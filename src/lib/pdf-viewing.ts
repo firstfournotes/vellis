@@ -6,7 +6,7 @@
  * `PdfViewer.svelte` は表示だけを持ち、「インラインで出せるのか・プレースホルダなのか」
  * 「導線を押したら何をするか」はこの純関数群が答える(`video-viewing.ts` と同じ家風)。
  *
- * 契約(2026-08-26 由谷決定 Q1〜Q8=docs/pdf-viewing.md §7):
+ * 契約(2026-08-26 由谷決定 Q1〜Q8=docs/archives/pdf-viewing.md §7):
  * - 描画は WKWebView のネイティブ PDF ビューアに任せる(案A。実機プローブで
  *   iframe / embed / object / 直ロードのすべてが表示可と確認済み)。採ったのは
  *   `<iframe src="vellis-asset:…">` で、CSP の緩和が `frame-src` の追加だけで済み

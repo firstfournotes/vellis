@@ -95,6 +95,7 @@ vi.mock('@tauri-apps/plugin-opener', () => ({
 vi.mock('@tauri-apps/plugin-dialog', () => ({
 	open: vi.fn(async () => null),
 	ask: vi.fn(async () => false),
+	message: vi.fn(async () => 'Cancel'), // #769 で改めた(2026-12-01 由谷指示): 確認は message 1 枚(追補o)。欠くと TypeError → 追補k の catch で黙って cancel に落ちる
 }));
 
 import { invoke } from '$lib/ipc';
@@ -104,7 +105,6 @@ import VideoViewer from './VideoViewer.svelte';
 import AudioViewer from './AudioViewer.svelte';
 import RecentFiles from './RecentFiles.svelte';
 import { windowState } from '../stores/window-state.svelte';
-import { saveSectionExpanded } from '$lib/recent-files-section';
 
 const invokeMock = vi.mocked(invoke);
 
@@ -638,7 +638,8 @@ function installRecentFilesInvoke() {
 
 function mountSection() {
 	return render(RecentFiles, {
-		props: { rootUri: ROOT, currentUri: null, paneHeight: 600, onOpened: vi.fn() },
+		// 要件92 第1段で改めた(2026-11-30 由谷承認): 開閉と高さはパネルの見出し・つかみ所へ移り、`paneHeight` の prop は無い。
+		props: { rootUri: ROOT, currentUri: null, onOpened: vi.fn() },
 	});
 }
 
@@ -659,18 +660,21 @@ describe('AC-64-追f(e) RecentFiles.refresh()= 記録のあとの読み直しの
 		expect(screen.getAllByTestId('recent-files-row')[0].getAttribute('data-uri')).toBe(PNG_UNDER_ROOT);
 	});
 
-	it('閉じているとき refresh() は読まない(契約10= 閉じている間は読まない)', async () => {
+	// 要件92 第1段で改めた(2026-11-30 由谷承認): 畳む / 開くはパネルの見出し(Sidebar)の持ち場になり、畳んだパネルの中身は
+	// 描かれない(部品が無いので読まない=契約10 はパネルの側で満たす)。区画は描かれている間、refresh() のたびに読み直す。
+	it('refresh() を続けて呼ぶと、そのたびに読み直す(描かれている間は常に開いている)', async () => {
 		installRecentFilesInvoke();
-		saveSectionExpanded(false);
 		const { component } = mountSection();
-		await flushTasks();
-		expect(screen.getByTestId('recent-files-header').getAttribute('aria-expanded')).toBe('false');
-		expect(listCalls()).toHaveLength(0);
+		await waitFor(() => expect(listCalls()).toHaveLength(1));
 
 		recent = [PNG_UNDER_ROOT];
 		await component.refresh();
 		await flushTasks();
-		expect(listCalls()).toHaveLength(0);
+		await waitFor(() => expect(listCalls()).toHaveLength(2));
+		await component.refresh();
+		await flushTasks();
+		await waitFor(() => expect(listCalls()).toHaveLength(3));
+		expect(screen.queryByTestId('recent-files-header'), 'the section has no header of its own any more (the panel header folds it)').toBeNull();
 	});
 });
 

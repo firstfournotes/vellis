@@ -1,0 +1,162 @@
+/**
+ * タブの中身の枠(要件92 契約16・契約8 の 6・契約9 の 1・3・契約14 の 3)。
+ *
+ * タブの中身は「種類」を持ち、種類ごとに 見出しの作り方・置き換えてよいか・分割したときの複製の仕方・閉じるときの確認・
+ * 表でないあいだの扱い を **1 つの表(登録簿)** に書く。要件76(ターミナル)・77(AI エージェント)は、`TabContent` の union と
+ * `CONTENT_KINDS` に行を足すだけで中央領域のタブに入る(契約16 の 2)。
+ *
+ * 判断に要る外の事実(文書が未保存か)は `ContentContext` で呼ぶ側が渡す(登録簿を stores に依存させない=
+ * panel-registry の `isEnabled` と同じ分担)。
+ */
+import { detectFileType } from '$lib/file-type';
+import { decodePercentLenient } from '$lib/uri';
+
+export type DocumentContent = { kind: 'document'; uri: string };
+export type EmptyContent = { kind: 'empty' };
+/** 要件76・77 は union に自分の種類を足す(例: `{ kind: 'terminal'; sessionId: string }`)。 */
+export type TabContent = DocumentContent | EmptyContent;
+export type ContentKind = TabContent['kind'];
+/** 表でないあいだ: 'keep'=描いたまま残す・'suspend'=描画の負荷を止める(3D・動画・PDF・音声=契約14 の 2・3)。 */
+export type HiddenPolicy = 'keep' | 'suspend';
+/** 閉じるときの確認: 'none'=聞かない・'unsaved'=未保存の確認(今の Save / Don't Save / Cancel)。 */
+export type CloseConfirm = 'none' | 'unsaved';
+
+/** 判断に要る外の事実(文書が未保存か)。文書の表(stores)が渡す。 */
+export interface ContentContext {
+	isDirty(uri: string): boolean;
+}
+
+export interface ContentKindDefinition<C extends TabContent = TabContent> {
+	kind: C['kind'];
+	/** 見出し(契約9 の 1)。文書=ファイル名(パーセント復号・ssh の authority は出ない)。空=EMPTY_TAB_TITLE。 */
+	title(content: C): string;
+	/** ポインタを載せたときの説明(契約9 の 3)。file:// は復号した絶対パス・ssh は URI そのまま・空は null。 */
+	tooltip(content: C): string | null;
+	/** 契約8 の 1・6: ツリーなどのクリックが今のタブを置き換えてよいか。文書=未保存でないとき・空=常に真。 */
+	replaceable(content: C, ctx: ContentContext): boolean;
+	/** 契約16 の 1・契約11 の 2: 分割したとき新しいグループに何を置くか(第3段で使う。既定 'same')。 */
+	onSplit: 'same' | 'empty';
+	/** 契約10 の 5・契約16: 閉じるときの確認。文書=未保存なら 'unsaved'・空='none'。 */
+	closeConfirm(content: C, ctx: ContentContext): CloseConfirm;
+	/**
+	 * 契約14 の 3: 表でないあいだ。文書=3D(model3d)・動画・音声・PDF は 'suspend'、ほかは 'keep'。空='keep'。
+	 * 効くのは keepMounted=true の種類(持ち続ける部品の負荷を止めるか)。第2段の document は作り直すので使われない。
+	 */
+	whenHidden(content: C): HiddenPolicy;
+	/**
+	 * 表でないあいだも部品(DOM)を持ち続けるか(契約16)。true=MainArea が表でないタブの枠にも中身を描き hidden で隠す。
+	 * false=表のタブだけ描き、表でない中身は作り直す(状態は TabView と下書きで戻す=第2段の document / empty)。
+	 * 要件76 のターミナルは true(セッションの画面と実行中のプロセスを部品が持つ)。
+	 */
+	keepMounted: boolean;
+}
+
+/** 空のタブの見出し(File ▸ New Tab の項目名と同じ)。 */
+export const EMPTY_TAB_TITLE = 'New Tab';
+
+/** 表でないあいだ描画の負荷を止める種類(契約14 の 2・3=(r) 確定)。 */
+const SUSPENDED_TYPES = new Set(['model3d', 'video', 'audio', 'pdf']);
+
+/** `scheme://authority/path` のパスの部分(パーセント符号のまま)。scheme の無い文字列はそのまま。 */
+export function uriPath(uri: string): string {
+	const scheme = uri.indexOf('://');
+	if (scheme < 0) return uri;
+	const slash = uri.indexOf('/', scheme + 3);
+	return slash < 0 ? '/' : uri.slice(slash);
+}
+
+/** 見出しのファイル名: パスの最後の区切りの後(復号)。空になるとき(`/` で終わる・`/` だけ)は手前の区切りか URI そのもの。 */
+function documentTitle(uri: string): string {
+	const segments = uriPath(uri)
+		.split('/')
+		.filter((s) => s.length > 0);
+	const last = segments.at(-1);
+	if (last !== undefined) return decodePercentLenient(last);
+	return uri.length > 0 ? uri : EMPTY_TAB_TITLE;
+}
+
+const DOCUMENT_KIND: ContentKindDefinition<DocumentContent> = {
+	kind: 'document',
+	title: (content) => documentTitle(content.uri),
+	tooltip: (content) => (content.uri.startsWith('file://') ? decodePercentLenient(uriPath(content.uri)) : content.uri),
+	replaceable: (content, ctx) => !ctx.isDirty(content.uri),
+	onSplit: 'same',
+	closeConfirm: (content, ctx) => (ctx.isDirty(content.uri) ? 'unsaved' : 'none'),
+	whenHidden: (content) => (SUSPENDED_TYPES.has(detectFileType(content.uri)) ? 'suspend' : 'keep'),
+	// 由谷の決定(2026-12-01): 第2段は切り替えのたびに作り直す(描いたまま残すのは第3段=契約14 の 3)。
+	keepMounted: false
+};
+
+const EMPTY_KIND: ContentKindDefinition<EmptyContent> = {
+	kind: 'empty',
+	title: () => EMPTY_TAB_TITLE,
+	tooltip: () => null,
+	replaceable: () => true,
+	onSplit: 'same',
+	closeConfirm: () => 'none',
+	whenHidden: () => 'keep',
+	keepMounted: false
+};
+
+/** 登録簿。キー=種類。第2段は document と empty の 2 行(要件76・77 が足す)。 */
+export const CONTENT_KINDS: { [K in ContentKind]: ContentKindDefinition<Extract<TabContent, { kind: K }>> } = {
+	document: DOCUMENT_KIND,
+	empty: EMPTY_KIND
+};
+
+/** 表の行(知らない kind は throw=表に無いものはタブに入れない)。 */
+export function kindOf(content: TabContent): ContentKindDefinition {
+	const row = (CONTENT_KINDS as Record<string, ContentKindDefinition | undefined>)[content?.kind];
+	if (!row || !Object.hasOwn(CONTENT_KINDS, content.kind)) {
+		throw new Error(`unknown tab content kind: ${String(content?.kind)}`);
+	}
+	return row;
+}
+
+/** 復元の読み込みが中身を受け入れるか(契約19 の 3)。 */
+export function isTabContent(value: unknown): value is TabContent {
+	if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
+	const kind = (value as { kind?: unknown }).kind;
+	if (kind === 'document') {
+		const uri = (value as { uri?: unknown }).uri;
+		return typeof uri === 'string' && uri.length > 0;
+	}
+	return kind === 'empty';
+}
+
+export function contentTitle(content: TabContent): string {
+	return kindOf(content).title(content);
+}
+
+export function contentTooltip(content: TabContent): string | null {
+	return kindOf(content).tooltip(content);
+}
+
+export function isReplaceable(content: TabContent, ctx: ContentContext): boolean {
+	return kindOf(content).replaceable(content, ctx);
+}
+
+export function closeConfirmOf(content: TabContent, ctx: ContentContext): CloseConfirm {
+	return kindOf(content).closeConfirm(content, ctx);
+}
+
+export function hiddenPolicyOf(content: TabContent): HiddenPolicy {
+	return kindOf(content).whenHidden(content);
+}
+
+/** 表でないあいだも部品を持ち続ける種類か(契約16)。 */
+export function keepsMounted(content: TabContent): boolean {
+	return kindOf(content).keepMounted;
+}
+
+/** document なら uri、ほかは null。 */
+export function documentUriOf(content: TabContent): string | null {
+	return content.kind === 'document' ? content.uri : null;
+}
+
+/** 同じ種類で、document なら同じ uri。 */
+export function sameContent(a: TabContent, b: TabContent): boolean {
+	if (a.kind !== b.kind) return false;
+	if (a.kind === 'document' && b.kind === 'document') return a.uri === b.uri;
+	return true;
+}

@@ -891,8 +891,9 @@ describe('AC-60-20: 依存追加ゼロ・Tauri command 追加ゼロ・不変フ�
 			'set_root',
 			'switch_root_confirmed',
 			'new_window',
-			'new_tab',
-			'set_tab_title',
+			// 要件92 第2段で改めた(2026-11-30 由谷承認): OS のタブをやめ(契約17)、`new_tab` / `set_tab_title` を撤去。
+			// 窓の文書セッションを URI の集合にする `retain_documents` を new_window の直後に追加(AC-92-19)。
+			'retain_documents',
 			'search_in_folder',
 			'search_in_folder_page',
 			'search_in_folder_reset',
@@ -960,6 +961,8 @@ describe('AC-60-20: 依存追加ゼロ・Tauri command 追加ゼロ・不変フ�
 			'dialog:default',
 			'window-state:default',
 			'core:window:allow-destroy',
+			// 要件92 追補a で改めた(2026-12-01 由谷承認): タイトルバーの帯のドラッグに要る 1 行(要件92 追補a 契約11 の例外)
+			'core:window:allow-start-dragging',
 		]);
 	});
 
@@ -993,7 +996,7 @@ describe('AC-60-20: 依存追加ゼロ・Tauri command 追加ゼロ・不変フ�
 		const hash = (rel: string) =>
 			createHash('sha256').update(readFileSync(resolve(REPO_ROOT, rel))).digest('hex');
 		expect(hash('src/components/Viewer.find.wiring.test.ts')).toBe(
-			'8cd9779f989d21aa4ba27a946b03fd38f06f36884ec7e9e1077afc657dd3e3d4'
+			'30da204aa6badfe9b088f67dbcc8624104412c0a908e4da20c1f6f5243c9aedb'
 		);
 		// 要件#49 追補h(3)(2026-10-05)で AC-54-14 の edit.ts 固定値を更新したため、このファイルの固定値も更新
 		// 要件#49 追補i(3)(2026-10-07)で AC-54-14 の edit.ts 固定値を再び更新したため、このファイルの固定値も更新
@@ -1006,8 +1009,12 @@ describe('AC-60-20: 依存追加ゼロ・Tauri command 追加ゼロ・不変フ�
 		// (6c8768d で Viewer.find.wiring を撤去の後の形=面の検索の形に直したため、その固定値を再び更新)
 		// (要件74 第3段 3-1 で依存の固定に prosemirror-gapcursor / prosemirror-inputrules、3-5 で prosemirror-dropcursor を足したため=棚卸し 1・2、再び更新)
 		// 要件#88(2026-11-26・オーケストレーターの決定=req-88.md に記帳)で AC-54-14 の html-viewer.ts の固定値を更新したため、このファイルの固定値も更新
+		// #769 で改めた(2026-12-01 由谷指示): Viewer.find.wiring の plugin-dialog のモックに message を足した(確認は message 1 枚=要件#48 追補o)ため、その固定値を更新
+		// 要件92 追補a で改めた(2026-12-01 由谷承認): 契約11 の例外=capability に core:window:allow-start-dragging を足したため、
+		// find-in-document.acceptance の capabilities/default.json の SHA 固定値(658109a)を更新し、このファイルの固定値も更新(連鎖する固定)
+		// #870 で改めた(2026-12-01 由谷指示): find-in-document.acceptance の AC-54-14 の html-viewer.ts の固定値を更新したため、このファイルの固定値も更新
 		expect(hash('src/lib/find-in-document.acceptance.test.ts')).toBe(
-			'97080b4e4d8a7f9e67240ac7e8bbdbf226ba48fa187756242b18a3baa5a9155e'
+			'c349db7ddd6773b532a6824bb30a025b3b15f4e0b934a6f0f2de31d9c9d4b2da'
 		);
 	});
 });

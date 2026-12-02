@@ -1,5 +1,13 @@
 //! 要件#62 の受け入れテスト(docs/requirements/req-62.md)— Rust 層
-//! (AC-62-1〜6・AC-62-13・AC-62-14 の Rust 側。契約 2・3・7・8・11)
+//! (AC-62-5・6・14 の Rust 側。契約 3・7・11)
+//!
+//! **要件92 第2段で改めた(2026-11-30 由谷承認・docs/requirements/req-92.md「要件側更新の承認」)**: 要件92 契約17 で macOS 標準の
+//! ウィンドウタブをやめた。タブ群の鍵(AC-62-1〜4=`tab_group_key`・`.tabbing_identifier(`・`tauri.conf.json` の `tabbingIdentifier`・
+//! 鍵の付け替え)と OS のタブの見出し(AC-62-13=`derive_tab_title`)の判定は撤去し、入れ替わりの判定は `acceptance_req92b.rs`
+//! (tabbingMode の禁止・鍵が無いこと)が持つ。残るのは File ▸ New Tab(Command + T。中身は要件92 契約17 の 2=空のタブ)、
+//! Window ▸ Show Previous / Next Tab(Shift + Command + [ / ]。中身は要件92 契約7 の 4=窓の中のタブ)、依存の不変(AC-62-14)。
+//! New Tab の並び(New Window と Duplicate Window の間)と Window の並び(Previous が Next より前)は要件92 でも同じ。
+//! 下の「確定契約」の `tab_group_key` / `derive_tab_title` / 鍵の走査の記述は当時の記録で、今は効かない。
 //!
 //! 「タブで1つのウィンドウに複数のファイルを開く。タブは取り出して別のウィンドウに
 //!  でき、root が同じなら元のウィンドウへ戻せる」— タブの実体は **macOS 標準の
@@ -87,6 +95,8 @@
 //! タブの見出し・root を変えたタブが別の窓へ出ること・全画面での自動タブ・
 //! SpaceMouse・タブを10枚開いたときの重さ。
 
+#![allow(dead_code)]
+
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
@@ -96,8 +106,6 @@ use vellis_lib::menu::{
     MENU_NEW_TAB_EVENT, NEW_TAB_ACCELERATOR, NEW_TAB_ITEM_ID, NEXT_TAB_ACCELERATOR,
     NEXT_TAB_ITEM_ID, PREVIOUS_TAB_ACCELERATOR, PREVIOUS_TAB_ITEM_ID,
 };
-use vellis_lib::window::tab::{derive_tab_title, tab_group_key};
-use vellis_lib::window_title::derive_window_title;
 
 // ---------------------------------------------------------------------------
 // 共通ヘルパ — ソースの読み込み・コメント落とし・括弧の対応
@@ -327,234 +335,6 @@ fn string_literals(code: &str) -> Vec<String> {
 }
 
 // ---------------------------------------------------------------------------
-// AC-62-1 — タブ群の鍵の規則(契約2)
-// ---------------------------------------------------------------------------
-
-/// 1. 大文字小文字(file://)と末尾スラッシュの違いは同じ鍵に畳まれ、形は
-///    `vellis-root:<小文字・末尾スラッシュなし>`(要件#60 追補d の前例)。
-#[test]
-fn file_root_key_folds_case_and_trailing_slash() {
-    let a = tab_group_key(Some("file:///Users/a/notes"), "w1");
-    let b = tab_group_key(Some("file:///users/a/notes/"), "w2");
-    assert_eq!(a, "vellis-root:file:///users/a/notes");
-    assert_eq!(a, b, "same folder spelled differently must share one tab group");
-}
-
-/// 2. パーセントエンコードは復号してから比べる(`%20` と空白は同じフォルダ)。
-#[test]
-fn file_root_key_decodes_percent_encoding() {
-    let encoded = tab_group_key(Some("file:///Users/a/my%20notes"), "w1");
-    let plain = tab_group_key(Some("file:///Users/a/my notes"), "w2");
-    assert_eq!(encoded, plain, "%20 and a space must yield the same key");
-    assert_eq!(encoded, "vellis-root:file:///users/a/my notes");
-}
-
-/// 3. ssh:// は大文字小文字を畳まない(接続先の Linux は区別する)。末尾スラッシュは落とす。
-#[test]
-fn ssh_root_key_keeps_case_but_drops_trailing_slash() {
-    let upper = tab_group_key(Some("ssh://h/srv/Notes"), "w1");
-    let lower = tab_group_key(Some("ssh://h/srv/notes"), "w2");
-    assert_ne!(upper, lower, "ssh roots differing only in case are different folders");
-    assert_eq!(upper, "vellis-root:ssh://h/srv/Notes");
-    assert_eq!(
-        tab_group_key(Some("ssh://h/srv/Notes/"), "w3"),
-        upper,
-        "a trailing slash on an ssh root must not change the key"
-    );
-}
-
-/// 4. ラベルは root のある窓の鍵に影響しない(同じ root なら別の窓でも同じ鍵)。
-#[test]
-fn label_does_not_affect_a_rooted_key() {
-    assert_eq!(
-        tab_group_key(Some("file:///a/b"), "main"),
-        tab_group_key(Some("file:///a/b"), "vellis-7")
-    );
-}
-
-/// 5. root の無い窓は `vellis-noroot:<label>`=窓ごとに一意(誰とも合流しない)。
-#[test]
-fn no_root_key_is_unique_per_window_label() {
-    assert_eq!(tab_group_key(None, "main"), "vellis-noroot:main");
-    assert_eq!(tab_group_key(None, "vellis-2"), "vellis-noroot:vellis-2");
-    assert_ne!(tab_group_key(None, "main"), tab_group_key(None, "vellis-2"));
-}
-
-/// 6. root の無い窓の鍵は、どんな root の鍵とも一致しない(接頭辞が違う)。
-#[test]
-fn no_root_key_never_matches_a_rooted_key() {
-    let noroot = tab_group_key(None, "main");
-    assert!(noroot.starts_with("vellis-noroot:"));
-    for root in ["file:///main", "file:///", "ssh://main/", "main"] {
-        let rooted = tab_group_key(Some(root), "main");
-        assert!(rooted.starts_with("vellis-root:"), "rooted key for {root}: {rooted}");
-        assert_ne!(rooted, noroot);
-    }
-}
-
-// ---------------------------------------------------------------------------
-// AC-62-2 — 全ての窓の生成経路で鍵を付ける(契約2・ソース走査)
-// ---------------------------------------------------------------------------
-
-/// `src-tauri/src/**` の `WebviewWindowBuilder::new(` 呼び出しごとのメソッド連鎖
-/// (ファイル相対パス, 連鎖テキスト)。
-fn builder_chains() -> Vec<(String, String)> {
-    let mut out = Vec::new();
-    for (rel, src) in all_rust_sources() {
-        let code = strip_line_comments(&src);
-        let mut search = 0;
-        while let Some(pos) = code[search..].find("WebviewWindowBuilder::new(") {
-            let start = search + pos;
-            let chain = method_chain(&code, start).to_string();
-            search = start + "WebviewWindowBuilder::new(".len();
-            out.push((rel.clone(), chain));
-        }
-    }
-    out
-}
-
-/// 7. 走査が空振りしていない: 既知の3経路(`commands/window.rs`・`ipc/handler.rs`・
-///    `print.rs`)が網に入っている(前提の固定=これが崩れたら走査を見直す)。
-#[test]
-fn builder_scan_covers_the_three_known_creation_paths() {
-    let files: BTreeSet<String> = builder_chains().into_iter().map(|(f, _)| f).collect();
-    for expected in ["commands/window.rs", "ipc/handler.rs", "print.rs"] {
-        assert!(
-            files.contains(expected),
-            "WebviewWindowBuilder::new( must be found in {expected} (found in: {files:?})"
-        );
-    }
-}
-
-/// 8. 全ての `WebviewWindowBuilder::new(` の連鎖が、同じ連鎖の中で
-///    `.tabbing_identifier(` を呼ぶ。1枚でも鍵の無い窓を作ると tao が
-///    `allowsAutomaticWindowTabbing = false` を**アプリ全体**に設定するため(契約2)。
-#[test]
-fn every_webview_window_builder_sets_a_tabbing_identifier() {
-    let chains = builder_chains();
-    assert!(!chains.is_empty(), "no WebviewWindowBuilder::new( found under src-tauri/src");
-    for (file, chain) in &chains {
-        assert!(
-            chain.contains(".tabbing_identifier("),
-            "{file}: this WebviewWindowBuilder chain must call .tabbing_identifier(…):\n{chain}"
-        );
-    }
-}
-
-/// 9. 最初の窓(`tauri.conf.json` の `app.windows`)も鍵を持つ。起動時は root が
-///    未定なので `vellis-noroot:main`(`init_window` で root が決まったら付け替える)。
-#[test]
-fn every_configured_window_has_a_tabbing_identifier() {
-    let conf: serde_json::Value = serde_json::from_str(&read_source("tauri.conf.json"))
-        .expect("tauri.conf.json must be valid JSON");
-    let windows = conf["app"]["windows"]
-        .as_array()
-        .expect("app.windows must be an array");
-    assert!(!windows.is_empty(), "app.windows must configure the first window");
-    for (i, window) in windows.iter().enumerate() {
-        let id = window["tabbingIdentifier"]
-            .as_str()
-            .unwrap_or_else(|| panic!("app.windows[{i}] must set a string tabbingIdentifier"));
-        assert!(!id.is_empty(), "app.windows[{i}].tabbingIdentifier must not be empty");
-    }
-    let label = windows[0]["label"].as_str().unwrap_or("main");
-    assert_eq!(
-        windows[0]["tabbingIdentifier"].as_str(),
-        Some(tab_group_key(None, label).as_str()),
-        "the first window starts without a root, so its key is the no-root key for its label"
-    );
-}
-
-// ---------------------------------------------------------------------------
-// AC-62-3 — 印刷窓は文書の窓と合流しない(契約2)
-// ---------------------------------------------------------------------------
-
-/// 10. 印刷窓(`print.rs` の builder 連鎖)が鍵を付け、その鍵の接頭辞
-///     `vellis-print:` が print.rs のコード行に文字列リテラルとして現れる。
-#[test]
-fn print_window_key_starts_with_the_print_prefix() {
-    let chains: Vec<String> = builder_chains()
-        .into_iter()
-        .filter(|(f, _)| f == "print.rs")
-        .map(|(_, c)| c)
-        .collect();
-    assert_eq!(chains.len(), 1, "print.rs must build exactly one print window");
-    assert!(chains[0].contains(".tabbing_identifier("));
-
-    let print_code = strip_line_comments(include_str!("../src/print.rs"));
-    assert!(
-        string_literals(&print_code)
-            .iter()
-            .any(|s| s.starts_with("vellis-print:")),
-        "print.rs must carry a string literal starting with \"vellis-print:\" for the print window's key"
-    );
-}
-
-/// 11. `tab_group_key` は決して `vellis-print:` で始まる鍵を作らない(文書の窓の鍵と
-///     印刷窓の鍵は接頭辞で排他)。
-#[test]
-fn document_keys_never_collide_with_the_print_prefix() {
-    for key in [
-        tab_group_key(None, "print-1"),
-        tab_group_key(Some("file:///print-1"), "w"),
-        tab_group_key(Some("vellis-print:abc"), "w"),
-    ] {
-        assert!(!key.starts_with("vellis-print:"), "{key}");
-        assert!(key.starts_with("vellis-root:") || key.starts_with("vellis-noroot:"), "{key}");
-    }
-}
-
-// ---------------------------------------------------------------------------
-// AC-62-4 — 鍵の付け替えの経路(契約2・9・ソース走査)
-// ---------------------------------------------------------------------------
-
-/// `set_title` を呼ぶ関数本体が、同じ本体の中で名前に `tabbing_identifier` を含む
-/// 関数を呼んでいるか。
-fn body_retags(body: &str) -> bool {
-    body.match_indices("tabbing_identifier")
-        .any(|(i, _)| {
-            let after = &body[i + "tabbing_identifier".len()..];
-            after.trim_start().starts_with('(')
-        })
-}
-
-/// 12. `init_window`(commands/app.rs)= root が決まったところで鍵を付け替える。
-#[test]
-fn init_window_retags_where_it_sets_the_title() {
-    let code = strip_line_comments(include_str!("../src/commands/app.rs"));
-    let body = fn_body(&code, "init_window");
-    assert!(body.contains("set_title("), "init_window must still set the title (要件#17)");
-    assert!(
-        body_retags(body),
-        "init_window must call a `…tabbing_identifier(…)` retag in the same body as set_title"
-    );
-}
-
-/// 13. `set_root`(commands/root.rs)= Open Folder… / ↑ / 履歴選択で root が変わる経路。
-#[test]
-fn set_root_retags_where_it_sets_the_title() {
-    let code = strip_line_comments(include_str!("../src/commands/root.rs"));
-    let body = fn_body(&code, "set_root");
-    assert!(body.contains("set_title("), "set_root must still set the title (要件#17)");
-    assert!(
-        body_retags(body),
-        "set_root must call a `…tabbing_identifier(…)` retag in the same body as set_title"
-    );
-}
-
-/// 14. `handle_switch_root`(ipc/handler.rs)= `vellis -r` で root が変わる経路。
-#[test]
-fn handle_switch_root_retags_where_it_sets_the_title() {
-    let code = strip_line_comments(include_str!("../src/ipc/handler.rs"));
-    let body = fn_body(&code, "handle_switch_root");
-    assert!(body.contains("set_title("), "handle_switch_root must still set the title (要件#17)");
-    assert!(
-        body_retags(body),
-        "handle_switch_root must call a `…tabbing_identifier(…)` retag in the same body as set_title"
-    );
-}
-
-// ---------------------------------------------------------------------------
 // AC-62-5 — File ▸ New Tab(契約3・11)
 // ---------------------------------------------------------------------------
 
@@ -705,55 +485,6 @@ fn tab_switch_item_ids_are_dispatched() {
             "{name} must be declared, bound to a MenuItem and dispatched (found {count} occurrence(s) across menu.rs + lib.rs)"
         );
     }
-}
-
-// ---------------------------------------------------------------------------
-// AC-62-13 — タブの見出し(契約8)
-// ---------------------------------------------------------------------------
-
-/// 25. 文書があればそのファイル名。
-#[test]
-fn tab_title_is_the_document_file_name() {
-    assert_eq!(
-        derive_tab_title(Some("file:///a/notes"), Some("file:///a/notes/plan.md")),
-        "plan.md"
-    );
-}
-
-/// 26. 文書が無ければ窓タイトルと同じ(root フォルダ名・root も無ければ "vellis")。
-#[test]
-fn tab_title_without_document_equals_window_title() {
-    assert_eq!(derive_tab_title(Some("file:///a/notes"), None), "notes");
-    assert_eq!(
-        derive_tab_title(Some("file:///a/notes"), None),
-        derive_window_title(Some("file:///a/notes"))
-    );
-    assert_eq!(derive_tab_title(None, None), "vellis");
-    assert_eq!(derive_tab_title(None, None), derive_window_title(None));
-}
-
-/// 27. ssh の authority(user@host:port)は見出しに出ない(文書あり・なしとも)。
-#[test]
-fn tab_title_never_leaks_the_ssh_authority() {
-    assert_eq!(
-        derive_tab_title(
-            Some("ssh://user@host:2222/home/user/notes"),
-            Some("ssh://user@host:2222/home/user/notes/plan.md")
-        ),
-        "plan.md"
-    );
-    assert_eq!(
-        derive_tab_title(Some("ssh://user@host:2222/home/user/notes"), None),
-        "notes"
-    );
-}
-
-/// 28. 見出しは空にならない(文書 URI が `/` で終わる等の境界でも root 側へ落ちる)。
-#[test]
-fn tab_title_is_never_empty() {
-    assert!(!derive_tab_title(Some("file:///a/notes"), Some("file:///a/notes/")).is_empty());
-    assert!(!derive_tab_title(Some("file:///"), Some("file:///")).is_empty());
-    assert!(!derive_tab_title(None, Some("")).is_empty());
 }
 
 // ---------------------------------------------------------------------------

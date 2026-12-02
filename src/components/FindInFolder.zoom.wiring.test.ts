@@ -53,6 +53,7 @@ vi.mock('@tauri-apps/plugin-opener', () => ({
 vi.mock('@tauri-apps/plugin-dialog', () => ({
 	open: vi.fn(async () => null),
 	ask: vi.fn(async () => false),
+	message: vi.fn(async () => 'Cancel'), // #769 で改めた(2026-12-01 由谷指示): 確認は message 1 枚(追補o)。欠くと TypeError → 追補k の catch で黙って cancel に落ちる
 }));
 vi.mock('$lib/events', () => ({
 	listen: vi.fn(async () => () => {}),
@@ -226,6 +227,7 @@ describe('AC-63-追a (b): default is unit zoom (prop omitted or 100)', () => {
 
 const PAGE_PATH = resolve(__dirname, '../routes/+page.svelte');
 const FIND_IN_FOLDER_PATH = resolve(__dirname, 'FindInFolder.svelte');
+const SIDEBAR_PATH = resolve(__dirname, 'layout/Sidebar.svelte');
 
 /**
  * `<tag ...>` の開始タグを、属性に `needle` を含むものから 1 つ取り出す(無ければ null)。
@@ -256,25 +258,29 @@ function openingTagWith(source: string, tag: string, needle: string): string | n
 	}
 }
 
-describe('AC-63-追a (a): +page.svelte marks .find-in-folder-pane as the explorer region (contract 1)', () => {
-	const page = readFileSync(PAGE_PATH, 'utf-8');
+// 要件92 第1段で改めた(2026-11-30 由谷承認・要件92 契約3・契約15 の 4): 検索パネルの器 `.find-in-folder-pane` は無くなり、
+// Find in Folder は SEARCH パネルとしてサイド領域(`src/components/layout/Sidebar.svelte` の `aside.sidebar`)の中に出る。
+// 領域の目印 `data-zoom-region="explorer"` はその `aside.sidebar` が持つ(ポインタがサイド領域の上ならパネル側)。
+describe('AC-63-追a (a): the Sidebar (the SEARCH panel\'s container) marks the explorer region (contract 1, requirement #92 stage 1)', () => {
+	const sidebar = readFileSync(SIDEBAR_PATH, 'utf-8');
 
-	it('the .find-in-folder-pane element carries data-zoom-region="explorer"', () => {
-		const tag = openingTagWith(page, 'div', 'find-in-folder-pane');
-		expect(tag, 'a <div class="find-in-folder-pane"> must exist in +page.svelte').not.toBeNull();
+	it('the aside.sidebar element carries data-zoom-region="explorer" (the page has no .find-in-folder-pane any more)', () => {
+		const tag = openingTagWith(sidebar, 'aside', 'sidebar');
+		expect(tag, 'an <aside class="sidebar"> must exist in Sidebar.svelte').not.toBeNull();
 		expect(tag).toMatch(/data-zoom-region=["']explorer["']/);
+		expect(readFileSync(PAGE_PATH, 'utf-8')).not.toMatch(/class="find-in-folder-pane"/);
 	});
 
-	it('FindInFolder.svelte itself still has no data-zoom-region (the marker belongs to the pane)', () => {
+	it('FindInFolder.svelte itself still has no data-zoom-region (the marker belongs to the container)', () => {
 		const src = readFileSync(FIND_IN_FOLDER_PATH, 'utf-8');
 		expect(src).not.toMatch(/data-zoom-region/);
 	});
 
-	it('regionOf: an element inside the marked pane resolves to "explorer" (the pure function is unchanged)', async () => {
-		// The pane is the page's responsibility; here it is reproduced around the real panel DOM.
+	it('regionOf: an element inside the marked container resolves to "explorer" (the pure function is unchanged)', async () => {
+		// The container is the Sidebar's responsibility; here it is reproduced around the real panel DOM.
 		const { panel, results, header } = await mountWithResults(150);
-		const pane = document.createElement('div');
-		pane.className = 'find-in-folder-pane';
+		const pane = document.createElement('aside');
+		pane.className = 'sidebar';
 		pane.setAttribute('data-zoom-region', 'explorer');
 		panel.parentElement?.insertBefore(pane, panel);
 		pane.appendChild(panel);

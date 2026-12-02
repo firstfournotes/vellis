@@ -170,13 +170,17 @@ describe('AC-48-追g (a): applyFileRemoved — dirty なら保つ・そうでな
 		expect(windowState.dirty).toBe(true);
 		expect(cm(container).state.doc.toString()).toBe('my edit\n' + TXT_CONTENT);
 	});
-	it('dirty でない面に同じ uri の削除 → close: 閉じて面も外れる(印は立たない)', async () => {
-		await mountText();
-		expect(windowState.applyFileRemoved(TXT_URI)).toBe('close');
+	// 要件92 第2段で改めた(2026-11-30 由谷承認・docs/requirements/req-92.md 契約13 の 1): 開いているファイルが消えてもタブは閉じない。
+	// dirty でなくても文書と面を保ち、印(帯)で知らせる。消えたことを帯で知らせる意図は同じ。
+	it('dirty でない面に同じ uri の削除 → keep: 閉じず文書と面が残り、印が立つ(要件92 契約13 の 1)', async () => {
+		const { container } = await mountText();
+		expect(windowState.applyFileRemoved(TXT_URI)).toBe('keep');
 		await settle();
-		expect(windowState.currentDocument).toBeNull();
-		expect(windowState.fileEditor).toBeNull();
-		expect(windowState.externalRemoved).toBe(false);
+		expect(windowState.currentDocument?.uri).toBe(TXT_URI);
+		expect(windowState.fileEditor).not.toBeNull();
+		expect(windowState.externalRemoved).toBe(true);
+		expect(windowState.dirty).toBe(false);
+		expect(container.querySelector('[data-testid="external-removed-banner"]')).not.toBeNull();
 	});
 	it('dirty でも別の uri の削除 → ignore', async () => {
 		await mountDirty();
@@ -307,13 +311,14 @@ describe('AC-48-追g (f): 配線(ソース走査)', () => {
 		expect(body).not.toContain('clearDocument(');
 		expect(src.split("'file_removed'").length - 1).toBe(1);
 	});
-	it('window-state.svelte.ts の applyFileRemoved の本体が dirty(面の dirty)を見て clearDocument( に分岐する', async () => {
+	// 要件92 第2段で改めた(2026-11-30 由谷承認・契約13 の 1): dirty を見て閉じる分岐は無くなり、表示中の文書なら印を立てて保つだけ。
+	it('window-state.svelte.ts の applyFileRemoved の本体は印(externalRemoved)を立て、clearDocument( に分岐しない(要件92 契約13 の 1)', async () => {
 		const src = await read('src/stores/window-state.svelte.ts');
 		const at = src.indexOf('applyFileRemoved(uri');
 		expect(at).toBeGreaterThanOrEqual(0);
 		const body = src.slice(at, at + 700);
-		expect(body).toMatch(/this\.dirty|fileEditor\?\.dirty|fileEditor\.dirty/);
-		expect(body).toContain('clearDocument(');
+		expect(body).toContain('externalRemoved = true');
+		expect(body).not.toContain('clearDocument(');
 		expect(body).not.toContain('externalChange');
 	});
 });

@@ -47,9 +47,9 @@
  *   `confirmDiscardEdits` / `openForDisplay` / `setDocument` を呼ばず(dirty でも)
  *   `onOpen(uri, query, index)` だけを 1 回呼ぶ。index = `matchIndex(shownHits, hit, query)`
  *   (`ordinal` があれば `ordinal - 1`、無ければ `occurrenceIndex`)
- * - 結果の行のクリック: `confirmDiscardEdits()`(`$lib/edit-guard`)→ 偽なら何もしない →
- *   `openForDisplay(uri)`(`$lib/open-document`・`uri = rootUri + '/' + path`)→
- *   `windowState.setDocument(payload)` → `onOpen(uri, query)`。open が reject したら
+ * - 結果の行のクリック: `openForDisplay(uri)`(`$lib/open-document`・`uri = rootUri + '/' + path`)→
+ *   `workspace.openDocument(payload, 'replace')`(要件92 第2段で改めた(2026-11-30 由谷承認): 要件92 契約8 の 1=未保存なら
+ *   置き換えず新しいタブ。`confirmDiscardEdits` は呼ばない)→ `onOpen(uri, query)`。open が reject したら
  *   `onOpen` を呼ばず、例外を外へ出さない。パネルは閉じない(`onClose` を呼ばない)
  * - localStorage / sessionStorage に書かない(ウインドウ単位・揮発)
  * - `Viewer.svelte` に prop `findInitialQuery?: string` を足す: `findRequest` が進んだとき、
@@ -78,6 +78,7 @@ vi.mock('@tauri-apps/plugin-opener', () => ({
 vi.mock('@tauri-apps/plugin-dialog', () => ({
 	open: vi.fn(async () => null),
 	ask: vi.fn(async () => false),
+	message: vi.fn(async () => 'Cancel'), // #769 で改めた(2026-12-01 由谷指示): 確認は message 1 枚(追補o)。欠くと TypeError → 追補k の catch で黙って cancel に落ちる
 }));
 vi.mock('$lib/mermaid-mounter', () => ({ mountMermaid: vi.fn(async () => undefined) }));
 // 要件#55 追補d(2026-09-25): `search_progress` / `search_done` の購読。`$lib/events` の listen を
@@ -650,17 +651,16 @@ describe('AC-55-16: 結果クリック → open_document(当該 URI)→ onOpen(u
 		expect(input().value).toBe('alpha');
 	});
 
-	it('編集の破棄を聞く経路(confirmDiscardEdits)を素通りしない — 偽なら開かない', async () => {
+	// 要件92 第2段で改めた(2026-11-30 由谷承認): 要件92 契約8 の 1=未保存の確認は聞かない(未保存なら置き換えず新しいタブ)。
+	it('未保存の確認(confirmDiscardEdits)は聞かずに開く(要件92 契約8 の 1)', async () => {
 		confirmMock.mockResolvedValue(false);
 		const { onOpen } = await mountWithResults();
 
 		await fireEvent.click(hitRows()[0]);
-		await settle();
-		await settle();
+		await waitFor(() => expect(onOpen).toHaveBeenCalledTimes(1));
 
-		expect(confirmMock).toHaveBeenCalledTimes(1);
-		expect(openCalls()).toHaveLength(0);
-		expect(onOpen).not.toHaveBeenCalled();
+		expect(confirmMock).not.toHaveBeenCalled();
+		expect(openCalls()).toHaveLength(1);
 	});
 
 	it('open_document が失敗しても例外を外へ出さず、onOpen は呼ばれない', async () => {
@@ -744,7 +744,10 @@ describe('AC-55-16(#54 側): Viewer の findInitialQuery — 同じ語で検索�
 // AC-55-14(+page.svelte / Explorer.svelte のソース走査)— 受信・ガード・共存・不変(契約①⑨)
 // ---------------------------------------------------------------------------
 
-describe('AC-55-14(ソース走査): +page.svelte が ⌘⇧F を受けてパネルを出す・Explorer は不変(契約①⑨)', () => {
+// 要件92 第1段で改めた(2026-11-30 由谷承認・要件92 契約3): Find in Folder は Explorer と入れ替わらず、SEARCH パネルとして
+// 並んで出る。root 未選択のガードは Dashboard(コンテンツの画面が出ない)が担うので `shouldShowFindInFolder` の配線は見ない。
+// パネルを出す・隠すは配置(`$lib/layout/side-layout`)の `showPanel` / `hidePanel`(`'find-in-folder'`)。
+describe('AC-55-14(ソース走査): +page.svelte が ⌘⇧F を受けて SEARCH パネルを出す・Explorer は不変(契約①⑨・要件92 契約3)', () => {
 	const page = () => readFileSync(resolve(__dirname, '../routes/+page.svelte'), 'utf-8');
 	const explorer = () => readFileSync(resolve(__dirname, 'Explorer.svelte'), 'utf-8');
 
@@ -754,19 +757,35 @@ describe('AC-55-14(ソース走査): +page.svelte が ⌘⇧F を受けてパネ
 		expect(src).toMatch(/listen\(\s*MENU_FIND_IN_FOLDER_EVENT\s*,/);
 	});
 
-	it('+page.svelte は root 未選択のガードに shouldShowFindInFolder を使う', () => {
+	it("+page.svelte の受け口(handleMenuFindInFolder)は SEARCH パネルを出して('find-in-folder')入力欄にフォーカスする", () => {
 		const src = page();
-		expect(src).toMatch(/import\s*\{[^}]*shouldShowFindInFolder[^}]*\}\s*from\s*'\$lib\/find-in-folder'/);
-		expect(src).toMatch(/shouldShowFindInFolder\(/);
+		const at = src.search(/(async\s+)?function\s+handleMenuFindInFolder\s*\(/);
+		expect(at, 'function handleMenuFindInFolder( in +page.svelte').toBeGreaterThanOrEqual(0);
+		const open = src.indexOf('{', src.indexOf(')', at));
+		let depth = 0;
+		let end = -1;
+		for (let i = open; i < src.length; i++) {
+			if (src[i] === '{') depth++;
+			else if (src[i] === '}' && --depth === 0) {
+				end = i;
+				break;
+			}
+		}
+		const body = src.slice(open, end + 1);
+		expect(body).toContain("'find-in-folder'");
+		expect(body).toContain('find-in-folder-input');
+		expect(body).not.toMatch(/\bfindInFolderOpen\b/);
 	});
 
-	it('+page.svelte が FindInFolder を Explorer と並べてマウントし、onOpen / onClose / rootUri を渡す', () => {
+	it('+page.svelte が FindInFolder を Explorer と同時にマウントし(入れ替えの {#if showFindInFolder} は無い)、onOpen / onClose / rootUri を渡す', () => {
 		const src = page();
 		expect(src).toMatch(/import FindInFolder from '\.\.\/components\/FindInFolder\.svelte'/);
 		expect(src).toMatch(/<FindInFolder[\s\S]*?rootUri=/);
 		expect(src).toMatch(/<FindInFolder[\s\S]*?onOpen=/);
 		expect(src).toMatch(/<FindInFolder[\s\S]*?onClose=/);
 		expect(src).toMatch(/<Explorer\b/);
+		expect(src).not.toContain('{#if showFindInFolder}');
+		expect(src).not.toMatch(/class="find-in-folder-pane"/);
 	});
 
 	it('+page.svelte は Viewer へ findInitialQuery を渡す(結果クリックの語で #54 を起動する口)', () => {
@@ -1194,32 +1213,33 @@ describe('要件#55 追補b-2・AC-55-31: クリックした結果が今開い�
 		expect(windowState.dirty).toBe(true);
 	});
 
-	it('違うファイルの行は従来どおり confirmDiscardEdits → open_document → onOpen', async () => {
+	// 要件92 第2段で改めた(2026-11-30 由谷承認): 要件92 契約8 の 1=confirmDiscardEdits は呼ばない。
+	it('違うファイルの行は open_document → onOpen(確認は聞かない=要件92 契約8 の 1)', async () => {
 		const { onOpen } = await mountWithResultsAndCurrent(A_URI);
 
 		await fireEvent.click(hitRows()[2]); // b.txt
 		await waitFor(() => expect(onOpen).toHaveBeenCalledTimes(1));
 
-		expect(confirmMock).toHaveBeenCalledTimes(1);
+		expect(confirmMock).not.toHaveBeenCalled();
 		expect(openCalls()).toHaveLength(1);
 		expect(openCalls()[0][1]).toEqual({ uri: `${ROOT}/b.txt` });
 		expect(onOpen).toHaveBeenCalledWith(`${ROOT}/b.txt`, 'alpha', 0);
 		expect(windowState.currentDocument?.uri).toBe(`${ROOT}/b.txt`);
 	});
 
-	it('違うファイルで編集中なら確認が出て、偽なら開かず onOpen も呼ばない(既存の経路は不変)', async () => {
-		const { onOpen, current } = await mountWithResultsAndCurrent(A_URI);
+	// 要件92 第2段で改めた(2026-11-30 由谷承認): 要件92 契約8 の 1=編集中でも確認は出さず開く(未保存のタブは置き換えず新しいタブ=
+	// 置き場の判断は $lib/layout/tabs の純関数。ここでは「確認なしで開いて onOpen が呼ばれる」ことだけを見る)。
+	it('違うファイルで編集中でも確認は出さず開く(要件92 契約8 の 1。置き換えか新しいタブかは workspace の純関数の持ち場)', async () => {
+		const { onOpen } = await mountWithResultsAndCurrent(A_URI);
 		makeCurrentDirty('changed');
 		confirmMock.mockResolvedValue(false);
 
 		await fireEvent.click(hitRows()[2]);
-		await settle();
-		await settle();
+		await waitFor(() => expect(onOpen).toHaveBeenCalledTimes(1));
 
-		expect(confirmMock).toHaveBeenCalledTimes(1);
-		expect(openCalls()).toHaveLength(0);
-		expect(onOpen).not.toHaveBeenCalled();
-		expect(windowState.currentDocument?.uri).toBe(current.uri);
+		expect(confirmMock).not.toHaveBeenCalled();
+		expect(openCalls()).toHaveLength(1);
+		expect(windowState.currentDocument?.uri).toBe(`${ROOT}/b.txt`);
 	});
 
 	it('何も開いていない(currentDocument が null)ときは従来どおり開く', async () => {

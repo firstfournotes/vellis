@@ -45,10 +45,19 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
  * build (docs/requirements/req-22.md「追補a の人間ゲート」). The founder has
  * already confirmed, on another Mac with v0.5.3, that Finder's "Move to Trash"
  * closes a clean Markdown document and shows the removed banner on a dirty one;
- * this spec drives the rest:
+ * this spec drives the rest.
  *
- *  gate 1  rename inside the same folder → a clean document closes
- *  gate 2  a raster image (png) in the Trash → the view closes
+ * 要件92 第2段で改めた(2026-11-30 由谷承認・docs/requirements/req-92.md「要件側更新の承認」): 契約13 の 1
+ * — 開いているファイルが消えたら「file was removed」の帯をそのタブに出し、タブは自動では閉じない。
+ * clean な文書も閉じなくなった(帯の文言は "This file was deleted outside the app."・ボタンは Save / Close、
+ * png など Viewer を通らない種類は `RemovedBanner` の Close だけ)。帯の Close がタブを閉じる(EmptyState へ)。
+ * gate 1・2・4 の手順3 の「閉じる」の期待と、閉じ方の段取り(`closeAnyOpenDocument`)・gate 5 の文言を
+ * それに合わせた。dirty の帯(gate 3・gate 4 の手順1・4)は 要件#48 追補g のまま。
+ *
+ *  gate 1  rename inside the same folder → a clean document stays open with
+ *          the clean removed banner (契約13 の 1), once
+ *  gate 2  a raster image (png) in the Trash → the image stays with the banner
+ *          (Close only); the banner's Close closes the tab
  *  gate 3  dirty document → Trash → banner; "Put Back" → the removed banner
  *          goes; the edits and the unsaved badge stay, no conflict banner (要件74
  *          契約13 replaced AC-48-追g (d): the file that came back equals the base
@@ -56,12 +65,15 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
  *          overlaps — a banner is only for an overlap); Trash again → the removed
  *          banner is back
  *  gate 4  dirty document → Trash → banner; Command + S writes the file at its
- *          path again → the banner goes; Trash again → the document closes
- *          (the save made it clean, 要件#48 追補g 契約1); put back, reopened and
- *          edited → Trash → the dirty banner is back
+ *          path again → the banner goes; Trash again → the clean banner (the
+ *          save made it clean, 要件#48 追補g 契約1 + 要件92 契約13 の 1: the tab
+ *          stays); the banner's Close closes it; put back, reopened and edited →
+ *          Trash → the dirty banner is back
  *  gate 5  the open document's parent folder is moved / put in the Trash →
- *          does the document close? (an observation, not a contract: closing
- *          is fine, not closing is recorded for a separate Issue — req-22.md)
+ *          does the removed banner reach the document? (an observation, not a
+ *          contract: the banner is fine, no banner is recorded for a separate
+ *          Issue — req-22.md; 要件92 契約13 の 1 means the tab never closes by
+ *          itself, so "closed" is no longer the question)
  *
  * Nothing is clicked in Finder. "Move to Trash" is the very call Finder makes,
  * `-[NSFileManager trashItemAtURL:resultingItemURL:error:]` (gate-helpers
@@ -140,6 +152,14 @@ const savedBytes = (title: string) => `# ${title}\n\nA line that stays as it is 
 /** The banners' wording (src/components/Viewer.svelte, 要件#48 追補g/h). */
 const REMOVED_DIRTY = 'This file was deleted outside the app. Your edits have not been saved.';
 const SAVE_TITLE_DIRTY = 'Save your edits to the file again';
+/**
+ * The clean banner (要件92 契約13 の 1: a clean document no longer closes; the same wording and
+ * titles in src/components/Viewer.svelte and src/components/layout/RemovedBanner.svelte).
+ */
+const REMOVED_CLEAN = 'This file was deleted outside the app.';
+const SAVE_TITLE_CLEAN = 'Save the file again';
+const CLOSE_TITLE_CLEAN = 'Close the file';
+const REMOVED_CLOSE = '[data-testid="external-removed-close"]';
 
 /** The UI is given this long for an event to show (header comment). */
 const ARRIVAL = 10_000;
@@ -474,12 +494,20 @@ async function safeShot(name: string): Promise<string | null> {
 	}
 }
 
+/** Press the removed banner's Close (要件92 契約13 の 1: it closes the tab) and wait for the empty state. */
+async function closeRemovedBanner(timeout = 5_000): Promise<{ ok: boolean; ms: number }> {
+	await browser.execute((sel) => document.querySelector<HTMLButtonElement>(sel)?.click(), REMOVED_CLOSE);
+	return pollUntil(async () => (await view()).emptyState, timeout);
+}
+
 /**
  * Leave no document open and nothing dirty, without a dialog: the removed banner's
- * Close (`clearDocument`), else take the typed EDITs back out of the face so it is
- * clean again (the badge goes), else open `closer.md` and delete it (a clean document
- * closes on `file_removed`). `plugin:dialog|message` is blocked meanwhile so an
- * unexpected ask can never leave a native sheet on the window.
+ * Close (要件92 契約13 の 1: `workspace.close` of the tab), else take the typed EDITs
+ * back out of the face so it is clean again (the badge goes), else open `closer.md`,
+ * delete it and press the banner's Close. 要件92 第2段で改めた(2026-11-30 由谷承認・
+ * 契約13 の 1): a clean document no longer closes on `file_removed`, so the last
+ * resort goes through the banner too. `plugin:dialog|message` is blocked meanwhile
+ * so an unexpected ask can never leave a native sheet on the window.
  */
 async function closeAnyOpenDocument(): Promise<Record<string, unknown>> {
 	const steps: string[] = [];
@@ -488,9 +516,8 @@ async function closeAnyOpenDocument(): Promise<Record<string, unknown>> {
 		let v = await view();
 		if (v.emptyState) return { steps };
 		if (v.removed.present) {
-			await browser.execute(() => document.querySelector<HTMLButtonElement>('[data-testid="external-removed-close"]')?.click());
 			steps.push('removed-banner-close');
-			if ((await pollUntil(async () => (await view()).emptyState, 5_000)).ok) return { steps };
+			if ((await closeRemovedBanner()).ok) return { steps };
 			v = await view();
 		}
 		if (v.editing) {
@@ -511,14 +538,18 @@ async function closeAnyOpenDocument(): Promise<Record<string, unknown>> {
 			v = await view();
 			if (v.emptyState) return { steps };
 		}
-		// A clean document closes when its file goes: open closer.md and delete it.
+		// 要件92 契約13 の 1: a clean document shows the banner when its file goes (it does not close) —
+		// open closer.md, delete it, wait for the banner, press its Close.
 		if (!fs.existsSync(closer)) fs.writeFileSync(closer, doc('Closer'));
 		await ensureGateDirExpanded();
 		await openMarkdown(closer, 'Closer');
 		fs.rmSync(closer, { force: true });
 		steps.push('closer-deleted');
-		const closed = await pollUntil(async () => (await view()).emptyState, ARRIVAL);
-		return { steps, closed: closed.ok, view: closed.ok ? undefined : await view() };
+		const bannered = await pollUntil(async () => (await view()).removed.present, ARRIVAL);
+		if (!bannered.ok) return { steps, bannered: false, view: await view() };
+		steps.push('closer-banner-close');
+		const closed = await closeRemovedBanner();
+		return { steps, bannered: true, closed: closed.ok, view: closed.ok ? undefined : await view() };
 	} finally {
 		await setIpcBlock([]);
 	}
@@ -590,7 +621,9 @@ describe('Requirement #22 追補a human gate (rename / Move to Trash / Put Back 
 		}
 	});
 
-	it('gate 1: rename inside the same folder → the clean document closes, once, and the new name is not followed', async function () {
+	// 要件92 第2段で改めた(2026-11-30 由谷承認・契約13 の 1): the clean document used to close on `file_removed`;
+	// now it stays open with the clean banner (Save / Close) and the tab is not closed by itself.
+	it('gate 1: rename inside the same folder → the clean document stays open with the removed banner (要件92 契約13 の 1), once, and the new name is not followed', async function () {
 		this.timeout(120_000);
 		await ensureGateDirExpanded();
 		await openMarkdown(renameMe, 'Rename me');
@@ -599,23 +632,28 @@ describe('Requirement #22 追補a human gate (rename / Move to Trash / Put Back 
 
 		const at = Date.now();
 		fs.renameSync(renameMe, renamed);
-		const closed = await pollUntil(async () => (await view()).emptyState, ARRIVAL);
+		const bannered = await pollUntil(async () => (await view()).removed.present, ARRIVAL);
 		await browser.pause(QUIET);
 		const ev = await evidence(renameMe, at);
 		const rows = await explorerNames();
 		await safeShot('req22a-gate1-after-rename');
-		report(REPORT, { gate: '22a-1', closed, rows, ...ev });
+		report(REPORT, { gate: '22a-1', bannered, rows, ...ev });
 
-		// 契約1: the rename is a removal — the document closed on `file_removed`.
-		expect(closed.ok).toBe(true);
-		expect(ev.view.emptyState).toBe(true);
-		expect(ev.view.h1).toBeNull();
+		// 契約1: the rename is a removal — `file_removed` once; 要件92 契約13 の 1: the banner, the document stays.
+		expect(bannered.ok).toBe(true);
+		expect(ev.view.emptyState).toBe(false);
+		expect(ev.view.h1).toBe('Rename me');
+		expect(ev.view.editing).toBe(false);
+		expect(ev.view.removed.present).toBe(true);
+		expect(ev.view.removed.text).toBe(REMOVED_CLEAN);
+		expect(ev.view.removed.buttons).toEqual(['Save', 'Close']);
+		expect(ev.view.removed.saveTitle).toBe(SAVE_TITLE_CLEAN);
+		expect(ev.view.removed.closeTitle).toBe(CLOSE_TITLE_CLEAN);
 		expect(ev.events.fileRemoved).toBe(1);
 		// 契約3: no re-read of the vanished path (no `file_changed` for it).
 		expect(ev.events.fileChanged).toBe(0);
 		// 契約2: the new name is not opened.
 		expect(ev.opened).toEqual([]);
-		expect(ev.view.removed.present).toBe(false);
 		expect(ev.dialogs).toEqual([]);
 		// 契約5: the folder listing itself follows the rename (要件#18).
 		const listed = await pollUntil(
@@ -626,7 +664,9 @@ describe('Requirement #22 追補a human gate (rename / Move to Trash / Put Back 
 		expect(listed.ok).toBe(true);
 	});
 
-	it('gate 2: a raster image (png) put in the Trash → the view closes, once, with no binary_file_changed', async function () {
+	// 要件92 第2段で改めた(2026-11-30 由谷承認・契約13 の 1): the image view used to close; now the image stays
+	// under the `RemovedBanner` (Close only — a binary has nothing to write back), and the banner's Close closes the tab.
+	it('gate 2: a raster image (png) put in the Trash → the image stays with the removed banner (要件92 契約13 の 1), once, with no binary_file_changed; the banner\'s Close closes it', async function () {
 		this.timeout(120_000);
 		await ensureGateDirExpanded();
 		await clearLogs();
@@ -641,24 +681,41 @@ describe('Requirement #22 追補a human gate (rename / Move to Trash / Put Back 
 		await clearLogs();
 
 		const t = moveToTrash(picture, '22a-2');
-		const closed = await pollUntil(async () => (await view()).emptyState, ARRIVAL);
+		const bannered = await pollUntil(async () => (await view()).removed.present, ARRIVAL);
 		await browser.pause(QUIET);
 		const ev = await evidence(picture, t.at);
 		await safeShot('req22a-gate2-after-trash');
-		report(REPORT, { gate: '22a-2', openedBefore, openCmds, closed, ...ev });
+		report(REPORT, { gate: '22a-2', openedBefore, openCmds, bannered, ...ev });
 
 		// The image was opened through the binary session (要件#22) …
 		expect(openedBefore).toEqual([uri(picture)]);
 		expect(openCmds.some((c) => c.startsWith('open_binary_document:true'))).toBe(true);
-		// … and 契約1: the Trash move closed the view on `file_removed`, once.
-		expect(closed.ok).toBe(true);
-		expect(ev.view.emptyState).toBe(true);
-		expect(ev.view.image.shown).toBe(false);
+		// … and 契約1: the Trash move raised `file_removed`, once; 要件92 契約13 の 1: the banner, the image stays.
+		expect(bannered.ok).toBe(true);
+		expect(ev.view.emptyState).toBe(false);
+		expect(ev.view.image.shown).toBe(true);
+		expect(ev.view.removed.present).toBe(true);
+		expect(ev.view.removed.text).toBe(REMOVED_CLEAN);
+		// `RemovedBanner` without onSave: no Save for a binary (nothing to write back).
+		expect(ev.view.removed.buttons).toEqual(['Close']);
+		expect(ev.view.removed.saveTitle).toBeNull();
+		expect(ev.view.removed.closeTitle).toBe(CLOSE_TITLE_CLEAN);
 		expect(ev.events.fileRemoved).toBe(1);
 		// 契約3: no `binary_file_changed` for the vanished path.
 		expect(ev.events.binaryFileChanged).toBe(0);
 		expect(ev.opened).toEqual([]);
 		expect(ev.dialogs).toEqual([]);
+
+		// 要件92 契約13 の 1(実装の要点): the banner's Close closes the tab → the empty state, no dialog, nothing opened.
+		const closed = await closeRemovedBanner();
+		const afterClose = await view();
+		report(REPORT, { gate: '22a-2-close', closed, view: afterClose, opened: openedUris(await readCapturedIpc()), dialogs: (await readGateRecord()).dialogs });
+		expect(closed.ok).toBe(true);
+		expect(afterClose.emptyState).toBe(true);
+		expect(afterClose.image.shown).toBe(false);
+		expect(afterClose.removed.present).toBe(false);
+		expect(openedUris(await readCapturedIpc())).toEqual([]);
+		expect((await readGateRecord()).dialogs).toEqual([]);
 	});
 
 	it('gate 3: dirty document → Trash → banner; Put Back → the banner goes, the edits stay, no conflict banner (要件74 契約13); Trash again → the banner is back', async function () {
@@ -748,7 +805,9 @@ describe('Requirement #22 追補a human gate (rename / Move to Trash / Put Back 
 		expect(c.dialogs).toEqual([]);
 	});
 
-	it('gate 4: dirty document → Trash → banner; Command + S writes it back → the banner goes; Trash again → the (now clean) document closes; put back, edited again → Trash → the banner is back', async function () {
+	// 要件92 第2段で改めた(2026-11-30 由谷承認・契約13 の 1): step 3 — the now clean document used to close on the second
+	// Trash move; now it shows the clean banner and stays, and the spec presses the banner's Close before step 4.
+	it('gate 4: dirty document → Trash → banner; Command + S writes it back → the banner goes; Trash again → the (now clean) document shows the clean banner (要件92 契約13 の 1), its Close closes it; put back, edited again → Trash → the dirty banner is back', async function () {
 		this.timeout(180_000);
 		await ensureGateDirExpanded();
 		await openMarkdown(resaveMe, 'Resave me');
@@ -803,33 +862,44 @@ describe('Requirement #22 追補a human gate (rename / Move to Trash / Put Back 
 		expect(b.events.fileRemoved).toBe(0);
 		expect(b.dialogs).toEqual([]);
 
-		// 3. Trash again → the document closes. The save (`markSaved`) made the
-		//    buffer equal the document, so it is clean; a clean document closes on
-		//    `file_removed` (要件#48 追補g 契約1), and the hub — its `gone` reset by
+		// 3. Trash again → the clean banner. The save (`markSaved`) made the
+		//    buffer equal the document, so it is clean (要件#48 追補g 契約1: the
+		//    clean wording, no "unsaved" sentence); 要件92 契約13 の 1: the tab stays
+		//    (a clean document no longer closes). The hub — its `gone` reset by
 		//    the save's own write — announces this second disappearance again
 		//    (追補a 契約3: one `file_removed` per move).
 		await clearLogs();
 		const t2 = moveToTrash(resaveMe, '22a-4');
-		const closed = await pollUntil(async () => (await view()).emptyState, ARRIVAL);
+		const bannered3 = await pollUntil(async () => (await view()).removed.present, ARRIVAL);
 		await browser.pause(QUIET);
 		const c = await evidence(resaveMe, t2.at);
-		await safeShot('req22a-gate4-c-trashed-again-closed');
-		report(REPORT, { gate: '22a-4-c-trashed-again', closed, ...c });
-		expect(closed.ok).toBe(true);
-		expect(c.view.emptyState).toBe(true);
-		expect(c.view.h1).toBeNull();
+		await safeShot('req22a-gate4-c-trashed-again-clean-banner');
+		report(REPORT, { gate: '22a-4-c-trashed-again', bannered: bannered3, ...c });
+		expect(bannered3.ok).toBe(true);
+		expect(c.view.emptyState).toBe(false);
+		expect(c.view.h1).toBe('Resave me');
 		expect(c.view.editing).toBe(false);
-		expect(c.view.removed.present).toBe(false);
+		expect(c.view.removed.present).toBe(true);
+		expect(c.view.removed.text).toBe(REMOVED_CLEAN);
+		expect(c.view.removed.saveTitle).toBe(SAVE_TITLE_CLEAN);
+		expect(c.view.removed.buttons).toEqual(['Save', 'Close']);
 		expect(c.view.changed.present).toBe(false);
 		expect(c.events.fileRemoved).toBe(1);
 		expect(c.events.fileChanged).toBe(0);
 		expect(c.opened).toEqual([]);
 		expect(c.dialogs).toEqual([]);
 
+		//    Close the tab through the banner (要件92 契約13 の 1) so step 4 reopens from the tree.
+		const closed3 = await closeRemovedBanner();
+		report(REPORT, { gate: '22a-4-c-banner-close', closed: closed3, view: await view() });
+		expect(closed3.ok).toBe(true);
+		expect((await view()).emptyState).toBe(true);
+
 		// 4. The dirty banner once more, from a file at its path: the file the save
 		//    wrote (now in the Trash after step 3) is *put back* — no new fixture —
-		//    so what is reopened is exactly what Command + S wrote. Reopen (the
-		//    document closed in step 3), edit again, Trash → the dirty banner.
+		//    so what is reopened is exactly what Command + S wrote. Reopen (the tab
+		//    was closed through the banner at the end of step 3), edit again, Trash
+		//    → the dirty banner.
 		const backAt = putBack(t2);
 		const putBackContent = fs.readFileSync(resaveMe, 'utf8');
 		report(REPORT, { gate: '22a-4-d-put-back', how: 'put back the saved file from the Trash (fs.renameSync), then reopen', backAt, onDiskIsSavedContent: putBackContent === savedBytes('Resave me') });
@@ -867,14 +937,17 @@ describe('Requirement #22 追補a human gate (rename / Move to Trash / Put Back 
 		expect(d.dialogs).toEqual([]);
 	});
 
-	// Gate 5 is an observation (req-22.md: no machine test covers it; closing is
-	// fine, not closing goes to a separate Issue). It fails only when the harness
-	// could not run the scenario; `closed` in the `[gate]` line is the answer.
+	// Gate 5 is an observation (req-22.md: no machine test covers it; the banner is
+	// fine, no banner goes to a separate Issue). It fails only when the harness
+	// could not run the scenario; `bannered` in the `[gate]` line is the answer.
+	// 要件92 第2段で改めた(2026-11-30 由谷承認・契約13 の 1): the question used to be
+	// "does the document close?"; a tab never closes by itself now, so what is
+	// observed is whether `file_removed` reaches the document and the banner shows.
 	for (const c of [
 		{ gate: '22a-5-trash', parent: parentTrash, inner: innerTrash, title: 'Inner trash', how: 'Move to Trash' },
 		{ gate: '22a-5-move', parent: parentMove, inner: innerMove, title: 'Inner move', how: 'rename to another folder' },
 	] as const) {
-		it(`gate 5 (${c.how}): the open document's parent folder goes → does the document close? (observed, recorded)`, async function () {
+		it(`gate 5 (${c.how}): the open document's parent folder goes → does the removed banner reach the document? (observed, recorded; 要件92 契約13 の 1)`, async function () {
 			this.timeout(120_000);
 			await expandFolder(c.parent, c.inner);
 			await openMarkdown(c.inner, c.title);
@@ -888,7 +961,7 @@ describe('Requirement #22 追補a human gate (rename / Move to Trash / Put Back 
 				at = Date.now();
 				fs.renameSync(c.parent, movedParent);
 			}
-			const closed = await pollUntil(async () => (await view()).emptyState, ARRIVAL);
+			const bannered = await pollUntil(async () => (await view()).removed.present, ARRIVAL);
 			await browser.pause(QUIET);
 			const ev = await evidence(c.inner, at);
 			const parentRowGone = await pollUntil(async () => !(await explorerHasRow(uri(c.parent))), 5_000);
@@ -896,8 +969,10 @@ describe('Requirement #22 追補a human gate (rename / Move to Trash / Put Back 
 			report(REPORT, {
 				gate: c.gate,
 				how: c.how,
-				observation: closed.ok ? 'document closed' : 'document stayed open (record for a separate Issue)',
-				closed,
+				observation: bannered.ok
+					? 'removed banner shown (the tab stays, 要件92 契約13 の 1)'
+					: 'no removed banner — the document shows as before (record for a separate Issue)',
+				bannered,
 				parentRowGone,
 				...ev,
 			});
@@ -905,8 +980,11 @@ describe('Requirement #22 追補a human gate (rename / Move to Trash / Put Back 
 			expect(fs.existsSync(c.inner)).toBe(false);
 			expect(ev.opened).toEqual([]);
 			expect(ev.dialogs).toEqual([]);
-			// When it did close, it closed the 追補a way: one `file_removed`, no re-read.
-			if (closed.ok) {
+			// 要件92 契約13 の 1: whatever reached the document, the tab is not closed by itself.
+			expect(ev.view.emptyState).toBe(false);
+			// When the banner did show, it came the 追補a way: one `file_removed`, no re-read, the clean wording.
+			if (bannered.ok) {
+				expect(ev.view.removed.text).toBe(REMOVED_CLEAN);
 				expect(ev.events.fileRemoved).toBe(1);
 				expect(ev.events.fileChanged).toBe(0);
 			}

@@ -1,4 +1,4 @@
-//! Window Manager — tracks window state including the active DocumentSession,
+//! Window Manager — tracks window state including the open DocumentSessions,
 //! root URI, and initial arguments for each window.
 
 use std::collections::HashMap;
@@ -9,8 +9,12 @@ use crate::watch::dir_watch::DirWatchSet;
 use crate::watch::hub::WatchSubscription;
 /// Per-window state held by the manager.
 pub struct WindowState<R: tauri::Runtime = tauri::Wry> {
-    /// Currently open document session (owns the watch subscription via RAII).
-    pub session: Option<DocumentSession<R>>,
+    /// The documents the window's tabs have open, keyed by `uri.raw`
+    /// (requirements.md #92 AC-92-19): one session — one watch subscription,
+    /// owned via RAII — per URI, however many tabs show it. The frontend
+    /// hands over the set its tabs hold (`retain_documents`); a URI that
+    /// leaves the set is dropped, and with it its watch.
+    pub sessions: HashMap<String, DocumentSession<R>>,
     /// The root URI for the explorer.
     pub root_uri: Option<Uri>,
     /// RAII handle for the directory watch on `root_uri` (issue #18).
@@ -177,7 +181,7 @@ impl<R: tauri::Runtime> WindowManager<R> {
         self.windows.insert(
             label.clone(),
             WindowState {
-                session: None,
+                sessions: HashMap::new(),
                 root_uri: None,
                 root_watch: None,
                 dir_watches: DirWatchSet::new(),
@@ -259,7 +263,7 @@ impl<R: tauri::Runtime> WindowManager<R> {
         label
     }
 
-    /// Unregister a window, dropping its DocumentSession (which triggers RAII unsubscribe).
+    /// Unregister a window, dropping its DocumentSessions (which triggers RAII unsubscribe).
     pub fn unregister_window(&mut self, label: &str) {
         self.windows.remove(label);
         if self.active_label.as_deref() == Some(label) {
@@ -278,29 +282,71 @@ impl<R: tauri::Runtime> WindowManager<R> {
         self.windows.get_mut(label)
     }
 
-    /// Swap the document session of the window `label` for `session` and hand
-    /// back the session the window no longer holds (requirements.md #71 契約1).
+    /// Put the opened `session` into the document set of the window `label` and
+    /// hand back the session it held for the same URI, if any
+    /// (requirements.md #71 契約1・#92 AC-92-19).
     ///
     /// Callers open the new session first and call this only once it opened,
-    /// so a failed open never touches the window's current session — its
-    /// watch subscription, and with it the change tracking, stays.  The
-    /// returned session is the caller's to drop: dropping it releases the
-    /// previous watch (RAII).  Opening the same document again therefore
-    /// briefly holds two subscriptions and settles back to one.
+    /// so a failed open never touches the window's sessions — their watch
+    /// subscriptions, and with them the change tracking, stay. The returned
+    /// session is the caller's to drop (after releasing the manager lock):
+    /// dropping it releases its watch (RAII). Opening the same document again
+    /// therefore briefly holds two subscriptions and settles back to one.
     ///
-    /// - `None` when the window held no session before.
+    /// - `None` when the window held no session for that URI.
     /// - When `label` is not registered (the window closed while the document
     ///   was opening), `session` itself is handed back: nothing keeps it, and
     ///   the caller's drop releases its watch like any replaced session.
-    pub fn replace_session(
+    pub fn insert_session(
         &mut self,
         label: &str,
         session: DocumentSession<R>,
     ) -> Option<DocumentSession<R>> {
         match self.windows.get_mut(label) {
-            Some(state) => state.session.replace(session),
+            Some(state) => state.sessions.insert(session.uri.raw.clone(), session),
             None => Some(session),
         }
+    }
+
+    /// Keep only the sessions of the window `label` whose URI is in `uris`
+    /// and hand back the others (requirements.md #92 AC-92-19) — the tabs
+    /// that showed them have closed. The caller drops them after releasing the
+    /// manager lock, which releases their watches (RAII).
+    ///
+    /// Only removes: a URI in `uris` the window holds no session for opens
+    /// nothing. An unknown `label` hands back nothing.
+    pub fn retain_documents(&mut self, label: &str, uris: &[String]) -> Vec<DocumentSession<R>> {
+        let Some(state) = self.windows.get_mut(label) else {
+            return Vec::new();
+        };
+        let gone: Vec<String> = state
+            .sessions
+            .keys()
+            .filter(|uri| !uris.contains(uri))
+            .cloned()
+            .collect();
+        gone.iter()
+            .filter_map(|uri| state.sessions.remove(uri))
+            .collect()
+    }
+
+    /// The URIs (`uri.raw`) the window `label` holds a session for, sorted.
+    /// Empty for an unknown `label`.
+    pub fn document_uris(&self, label: &str) -> Vec<String> {
+        let mut uris: Vec<String> = self
+            .windows
+            .get(label)
+            .map(|state| state.sessions.keys().cloned().collect())
+            .unwrap_or_default();
+        uris.sort();
+        uris
+    }
+
+    /// Whether the window `label` holds a session for `uri` (`uri.raw`).
+    pub fn has_document(&self, label: &str, uri: &str) -> bool {
+        self.windows
+            .get(label)
+            .is_some_and(|state| state.sessions.contains_key(uri))
     }
 
     /// Set the active (most recently focused) window.

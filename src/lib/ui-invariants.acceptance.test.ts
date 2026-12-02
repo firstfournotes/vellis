@@ -269,21 +269,20 @@ const DATA_TESTIDS = [
 	'go-to-input',
 	'go-to-message',
 	'html-find-surface',
+	// 要件92 第1段で改めた(2026-11-30 由谷承認・要件92 契約5・要件64 への波及): Recent Files の見出し行・目印・見出し・Clear・つかみ所
+	// (recent-files-header / recent-files-marker / recent-files-title / recent-files-clear / recent-files-sash)はパネルの見出しと
+	// つかみ所(`src/components/layout/Sidebar.svelte` の panel-header-<id> / panel-sash-<id>・Clear は +page.svelte の actions)へ移った。
 	'recent-files',
-	'recent-files-clear',
 	'recent-files-empty',
-	'recent-files-header',
 	'recent-files-list',
-	'recent-files-marker',
 	'recent-files-row',
 	'recent-files-row-folder',
 	'recent-files-row-name',
-	'recent-files-sash',
-	'recent-files-title',
 ] as const;
 // 要件74 第2段 2-5(2026-11-17 仮・棚卸し 9): 今の編集の掴み手 7 つ(edit-done・edit-source・external-change-banner・external-overwrite・
 // external-reload・html-edit-surface・htmledit-structure-notice)を外したので 52 → 45。
-const DATA_TESTID_OCCURRENCES = 45;
+// 要件92 第1段で改めた(2026-11-30 由谷承認): Recent Files の見出し行の 5 つを外したので 45 → 40。
+const DATA_TESTID_OCCURRENCES = 40;
 
 /**
  * 再起案時点の `aria-label` の値(39 箇所・29 種)。ソースに書かれたままの属性値
@@ -309,7 +308,7 @@ const ARIA_LABELS = [
 	'"Playback Position"',
 	'"Prev"',
 	'"Reset Waveform Zoom"',
-	'"Resize Recent Files"',
+	// 要件92 第1段で改めた(2026-11-30 由谷承認): "Resize Recent Files"(区画のつかみ所)はパネルのつかみ所 "Resize {title}" へ移った。
 	'"Resize Waveform"',
 	'"Sources"',
 	'"Toggle Search Details"',
@@ -320,7 +319,8 @@ const ARIA_LABELS = [
 	'"Zoom Out Waveform"',
 	'{RECENT_FILES_TITLE}',
 ] as const;
-const ARIA_LABEL_OCCURRENCES = 39;
+// 要件92 第1段で改めた(2026-11-30 由谷承認): "Resize Recent Files" を外したので 39 → 38。
+const ARIA_LABEL_OCCURRENCES = 38;
 
 function allTestIdOccurrences(): string[] {
 	return componentSources().flatMap(({ text }) =>
@@ -377,7 +377,8 @@ describe('AC-56-13 文言の不変(契約 6): menu.rs の文字列リテラル(�
 const HTML_VIEWER_SVELTE_SHA = '7e33f1e2c5430e87f19ed91a12797d0756136f76f1249405312d2216577483d1';
 // 要件#88(2026-11-26・オーケストレーターの決定=req-88.md と req-56.md に記帳)で buildSrcdoc に 4 つ目の引数 links(リンクの差し込み・省くと今までどおり)を足したため、
 // html-viewer.ts の固定値をその確定後の内容に更新(HtmlViewer.svelte は無改変のまま)
-const HTML_VIEWER_TS_SHA = 'fc644182c569359203321ff16c8eecc100ff6f6e00dff0ba2b07d3c2e066e52d';
+// #870 で改めた(2026-12-01 由谷指示): <base href> を appUriToUrl を通してから作る(文書のフォルダ名の # ? % で切れない)ため、再び更新
+const HTML_VIEWER_TS_SHA = 'de1c0b9adc46fd39572d061c5d064221827d926c9fcfc6141958cc0c2b1f6f87';
 
 describe('AC-56-14 iframe まわりの不変(契約 6): HtmlViewer.svelte と html-viewer.ts の SHA-256', () => {
 	test('src/components/HtmlViewer.svelte は再起案時点から不変', () => {
@@ -390,14 +391,18 @@ describe('AC-56-14 iframe まわりの不変(契約 6): HtmlViewer.svelte と ht
 });
 
 // ---------------------------------------------------------------------------
-// AC-56-15 — tauri.conf.json と窓の生成の不変(Overlay は取り下げ)
+// AC-56-15 — tauri.conf.json と窓の生成の不変(Overlay は要件92 追補a で採用)
 // ---------------------------------------------------------------------------
 
+// 要件92 第2段で改めた(2026-11-30 由谷承認): OS のタブをやめた(要件92 契約17 の 1)ので `tabbingIdentifier` は無い。4 項目 → 3 項目。
+// 要件92 追補a で改めた(2026-12-01 由谷承認): タイトルバーを Overlay にする(要件92 追補a 契約1。要件56 契約4 の「標準のまま」を
+// 置き換える)。`titleBarStyle: "Overlay"`・`hiddenTitle: true` の 2 項目を足して 5 項目。`trafficLightPosition` は使わない。
 const WINDOW0_BEFORE = {
 	title: 'vellis',
-	tabbingIdentifier: 'vellis-noroot:main',
 	width: 1280,
 	height: 800,
+	titleBarStyle: 'Overlay',
+	hiddenTitle: true,
 } as const;
 
 const CSP_BEFORE =
@@ -414,12 +419,13 @@ function tauriConf(): TauriConf {
 	return JSON.parse(readText('src-tauri/tauri.conf.json')) as TauriConf;
 }
 
-describe('AC-56-15 tauri.conf.json の不変(契約 4・6): windows[0] は再起案時点の 4 項目だけ・CSP 不変・窓の生成に title_bar_style 無し', () => {
+describe('AC-56-15 tauri.conf.json の不変(契約 4・6): windows[0] は 5 項目だけ(要件92 追補a で Overlay)・CSP 不変・窓の生成 2 箇所は Overlay', () => {
 	test('app.windows は 1 つのまま', () => {
 		expect(tauriConf().app.windows.length).toBe(1);
 	});
 
-	test('app.windows[0] は title / tabbingIdentifier / width / height の 4 項目だけで値も同じ(titleBarStyle / hiddenTitle / trafficLightPosition の追加なし)', () => {
+	// 要件92 追補a で改めた(2026-12-01 由谷承認): titleBarStyle / hiddenTitle を足した 5 項目。trafficLightPosition の追加はなし。
+	test('app.windows[0] は title / width / height / titleBarStyle / hiddenTitle の 5 項目だけで値も同じ(要件92 追補a 契約1。trafficLightPosition の追加なし・tabbingIdentifier は無い)', () => {
 		expect(tauriConf().app.windows[0]).toEqual(WINDOW0_BEFORE);
 	});
 
@@ -428,13 +434,22 @@ describe('AC-56-15 tauri.conf.json の不変(契約 4・6): windows[0] は再起
 		expect(CSP_BEFORE).toContain("style-src 'self' 'unsafe-inline'");
 	});
 
+	// 要件92 追補a で改めた(2026-12-01 由谷承認): 文書の窓の生成 2 箇所は Overlay(詳細は src-tauri/tests/acceptance_req92c.rs)。
+	// 印刷窓(print.rs)は今のまま(要件38)。
 	for (const site of WINDOW_CREATION_SITES) {
-		test(`${site} のコード行に title_bar_style( が無い(標準のタイトルバーのまま)`, () => {
+		test(`${site} のコード行に title_bar_style( がある(要件92 追補a 契約1: 文書の窓は Overlay)`, () => {
 			const code = stripRustLineComments(readText(site));
 			expect(code.includes('WebviewWindowBuilder::new('), `${site} は窓を作る箇所であること`).toBe(true);
-			expect(code.includes('title_bar_style(')).toBe(false);
+			expect(code.includes('title_bar_style(')).toBe(true);
+			expect(code.includes('TitleBarStyle::Overlay')).toBe(true);
 		});
 	}
+
+	test('src-tauri/src/print.rs(印刷窓=要件38)のコード行に title_bar_style( が無い(今のまま)', () => {
+		const code = stripRustLineComments(readText('src-tauri/src/print.rs'));
+		expect(code.includes('WebviewWindowBuilder::new('), '印刷窓を作る箇所であること').toBe(true);
+		expect(code.includes('title_bar_style(')).toBe(false);
+	});
 });
 
 // ---------------------------------------------------------------------------

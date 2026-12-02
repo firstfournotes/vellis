@@ -6,6 +6,9 @@
  */
 import { popupMenu } from '$lib/native-menu';
 import { requestReloadFile } from '$lib/reload-file';
+import { openableLinkUri } from '$lib/context-menu';
+import { openFileFailedMessage, openForDisplay } from '$lib/open-document';
+import { workspace } from '../stores/workspace.svelte';
 import { addBookmark, bookmarkSaveFailedMessage, isBookmarked, removeBookmark } from '$lib/bookmarks';
 import { bookmarks } from '../stores/bookmarks.svelte';
 import { activeFormat } from './active-format';
@@ -14,6 +17,7 @@ import type { FileEditorHandle, MarkdownEditorHandle } from './file-editor';
 import { selectionTableCell } from './table-commands';
 import {
 	buildEditorContextMenu,
+	EDITOR_MENU_OPEN_IN_NEW_TAB,
 	EDITOR_MENU_PIN,
 	EDITOR_MENU_RELOAD_FILE,
 	EDITOR_MENU_UNPIN,
@@ -30,8 +34,41 @@ export interface EditorContextMenuTarget {
 	handle?: FileEditorHandle | MarkdownEditorHandle | null;
 }
 
+/** リンクの行き先を新しいタブで開く(要件92 追補b 契約 3)。開けなければ 1 回知らせて、今のタブはそのまま。 */
+async function openLinkInNewTab(link: string): Promise<void> {
+	let doc;
+	try {
+		doc = await openForDisplay(link);
+	} catch (err) {
+		alert(openFileFailedMessage(err));
+		return;
+	}
+	workspace.openDocument(doc, 'new-tab');
+}
+
+/**
+ * 右クリックした場所の閉じた `<a>`(面の中)の行き先(要件92 追補b 契約 3)。Vellis の中で開けないリンク・リンクでない
+ * ところは null(`openableLinkUri`)。
+ */
+function linkTargetOf(event: MouseEvent, docUri: string): string | null {
+	const a = event.target instanceof Element ? event.target.closest('a[href]') : null;
+	if (a === null) return null;
+	const host = event.currentTarget;
+	if (host instanceof Node && !host.contains(a)) return null;
+	return openableLinkUri(a.getAttribute('href'), docUri);
+}
+
 /** 項目を押したとき。Bookmark の失敗は本文のメニュー(ContextMenu.svelte)と同じく 1 回知らせる。 */
-async function runEditorMenuAction(id: string, uri: string, handle: EditorContextMenuTarget['handle']): Promise<void> {
+async function runEditorMenuAction(
+	id: string,
+	uri: string,
+	handle: EditorContextMenuTarget['handle'],
+	link: string | null
+): Promise<void> {
+	if (id === EDITOR_MENU_OPEN_IN_NEW_TAB) {
+		if (link !== null) await openLinkInNewTab(link);
+		return;
+	}
 	// 第3段 3-4: Format ▸ / Table ▸ の項目はメニューバーの Format と同じ経路(変換中は確定後に 1 回)
 	if (id.startsWith('format-')) {
 		runFormatCommand(id as FormatItemId, handle ?? null);
@@ -57,16 +94,18 @@ export function handleEditorContextMenu(event: MouseEvent, target: EditorContext
 	event.stopPropagation();
 	const md = target.surface === 'markdown' && target.handle?.kind === 'markdown' ? (target.handle as MarkdownEditorHandle) : null;
 	const cell = event.target instanceof Element ? event.target.closest('td, th') : null;
+	const link = linkTargetOf(event, target.uri);
 	const entries = buildEditorContextMenu({
 		surface: target.surface,
 		inTable: md ? selectionTableCell(md.view.state) !== null : cell !== null,
 		pinned: isBookmarked(bookmarks.list, target.uri),
 		...(md ? { active: activeFormat(md.view.state) } : {}),
+		link,
 	});
 	const uri = target.uri;
 	const handle = target.handle;
 	// 位置は渡さない(カーソルの位置に開く)。client 座標を渡すと Tauri は窓の座標(タイトルバーを含む)として扱い、
 	// ポインタより上に開く(要件#74 実機ゲート (3))
-	void popupMenu(entries, (id) => void runEditorMenuAction(id, uri, handle));
+	void popupMenu(entries, (id) => void runEditorMenuAction(id, uri, handle, link));
 	return true;
 }

@@ -19,8 +19,9 @@
 	 *
 	 * - 入力のたびに世代を 1 つ進め(=それまでの検索を捨てる)、少し待ってから投げる。
 	 *   戻ってきた世代が現在と違えば捨てる(契約⑧)
-	 * - 結果の行のクリックは Explorer と同じ「この窓で開く」経路(編集の破棄を聞く →
-	 *   `openForDisplay` → `setDocument`)の後で `onOpen(uri, query, index)`。跳び先は +page が
+	 * - 結果の行のクリックは Explorer と同じ「この窓の今のタブで開く」経路(`openForDisplay` →
+	 *   `workspace.openDocument(…, 'replace')`=要件92 契約8 の 1。未保存なら置き換えず新しいタブなので確認は聞かない)
+	 *   の後で `onOpen(uri, query, index)`。跳び先は +page が
 	 *   同じ語で要件#54 の検索を起動し、index 番目の一致を現在にする(契約⑦・追補b)。
 	 *   パネルは閉じない
 	 * - 同じ文書の行をクリックしたときは開き直さず `onOpen` だけ(追補b-2=再描画で番目が
@@ -52,7 +53,6 @@
 	import { onDestroy, onMount, untrack } from 'svelte';
 	import { invoke } from '$lib/ipc';
 	import { listen } from '$lib/events';
-	import { confirmDiscardEdits } from '$lib/edit-guard';
 	import { openFileFailedMessage, openForDisplay } from '$lib/open-document';
 	import {
 		FIND_IN_FOLDER_INVALID_REGEX,
@@ -76,6 +76,7 @@
 		type SearchResponse,
 	} from '$lib/find-in-folder';
 	import { windowState } from '../stores/window-state.svelte';
+	import { workspace } from '../stores/workspace.svelte';
 	import { DEFAULT_ZOOM } from '$lib/zoom';
 
 	let {
@@ -478,9 +479,8 @@
 			return;
 		}
 		try {
-			// 要件#48 契約④: この窓で別のファイルを開くと編集は消える(Explorer と同じ)。
-			if (!(await confirmDiscardEdits())) return;
-			windowState.setDocument(await openForDisplay(uri));
+			// 要件92 契約8 の 1: 今のタブを置き換える(未保存なら置き換えず新しいタブ=編集は失われない)。
+			workspace.openDocument(await openForDisplay(uri), 'replace');
 		} catch (err) {
 			// 開けなかった(消えた・読めない)。知らせて(要件#71 契約2)、パネルと
 			// 表示中の文書はそのまま残す。

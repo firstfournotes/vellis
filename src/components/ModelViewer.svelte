@@ -11,6 +11,7 @@
 		WebGLRenderer,
 		type Object3D,
 	} from 'three';
+	import { untrack } from 'svelte';
 	import { listen } from '$lib/events';
 	import { applyCameraDelta, cameraPosition, type CameraState } from '$lib/model-camera';
 	import { modelStatsLabel, parseModel } from '$lib/model-viewing';
@@ -20,6 +21,7 @@
 		uri,
 		src,
 		onDisplayed,
+		cameraState = $bindable(null),
 	}: {
 		/** 表示中のファイルの絶対 URI(file: / ssh:)。パースの形式判定と表示名に使う。 */
 		uri: string;
@@ -34,13 +36,19 @@
 		 * 1 回へ絞るのはページの側。
 		 */
 		onDisplayed?: () => void;
+		/**
+		 * 今のカメラ(要件92 契約14 の 1: タブごとに持つ)。ビューアが動かすたびに外へ書き出し、ページが bind で控える。
+		 * ページが別の値を入れたら(タブへ戻ったときの当て直し)、そのカメラにする(読み込み中なら読み込み終わりに)。
+		 * null=モデルから決める初期のカメラ。
+		 */
+		cameraState?: CameraState | null;
 	} = $props();
 
 	/**
 	 * 読み込む上限(要件#23 ⑥)。スキャン由来の STL は 100MB 級があり、
 	 * パースは WebView のメインスレッドを塞ぐ。上限を超えたファイルは黙って
 	 * 固まるのではなくメッセージにして返す — 表示できないことが分かるほうが、
-	 * 数十秒無反応になるより良い(判断は実装側 = docs/3d-model-viewing.md §3 のリスク項)。
+	 * 数十秒無反応になるより良い(判断は実装側 = docs/archives/3d-model-viewing.md §3 のリスク項)。
 	 */
 	const MAX_BYTES = 256 * 1024 * 1024;
 
@@ -126,9 +134,40 @@
 	let renderPending = false;
 
 	/** 現在のカメラ状態。マウスも SpaceMouse(要件#24)もここへデルタを書く。 */
-	let cameraState: CameraState = { target: [0, 0, 0], distance: 10, orientation: [0, 0, 0, 1] };
+	let cam: CameraState = { target: [0, 0, 0], distance: 10, orientation: [0, 0, 0, 1] };
+	/** 最後に外へ書き出した(または受け取った)カメラ。`cameraState` がこれと違えば外から入れられた値。 */
+	let written: CameraState | null = null;
+	/** 読み込み中に外から入れられたカメラ(読み込み終わりに当てる)。null=モデルから決める初期のカメラ。 */
+	let pendingCamera: CameraState | null = null;
+
+	/** カメラを変えて外へ書き出す(マウス・SpaceMouse・リセット・読み込み)。 */
+	function setCamera(next: CameraState): void {
+		cam = next;
+		written = next;
+		cameraState = next;
+	}
+
+	// 外から入れられたカメラ(要件92 契約14 の 1)を当てる。
+	$effect(() => {
+		const next = cameraState;
+		untrack(() => {
+			if (next === written) return;
+			written = next;
+			if (!next) {
+				// 外が初期のカメラに戻した(別の文書へ移った)。読み込み中なら、前に入れられた値も当てない。
+				pendingCamera = null;
+				return;
+			}
+			if (load.kind !== 'ready') {
+				pendingCamera = next;
+				return;
+			}
+			cam = next;
+			syncCamera();
+		});
+	});
 	/** 初期カメラ(「視点をリセット」で戻る先)。 */
-	let initialCameraState: CameraState = cameraState;
+	let initialCameraState: CameraState = cam;
 	/** モデルの代表寸法。パン量とクリップ面の基準。 */
 	let modelRadius = 1;
 
@@ -153,18 +192,18 @@
 	 */
 	function syncCamera(): void {
 		if (!camera) return;
-		const [x, y, z] = cameraPosition(cameraState);
+		const [x, y, z] = cameraPosition(cam);
 		camera.position.set(x, y, z);
-		camera.quaternion.set(...cameraState.orientation);
-		camera.near = Math.max(cameraState.distance / 1000, modelRadius / 1000, 1e-4);
-		camera.far = cameraState.distance + modelRadius * 20;
+		camera.quaternion.set(...cam.orientation);
+		camera.near = Math.max(cam.distance / 1000, modelRadius / 1000, 1e-4);
+		camera.far = cam.distance + modelRadius * 20;
 		camera.updateProjectionMatrix();
 		requestRender();
 	}
 
 	/** マウス・(要件#24 では SpaceMouse)からのデルタを適用する唯一の入口。 */
 	function applyDelta(delta: Parameters<typeof applyCameraDelta>[1]): void {
-		cameraState = applyCameraDelta(cameraState, delta);
+		setCamera(applyCameraDelta(cam, delta));
 		syncCamera();
 	}
 
@@ -302,7 +341,8 @@
 			modelRoot?.add(model.object);
 
 			initialCameraState = frameBounds(model.bounds);
-			cameraState = initialCameraState;
+			setCamera(pendingCamera ?? initialCameraState);
+			pendingCamera = null;
 			resize();
 			syncCamera();
 			load = { kind: 'ready', stats: modelStatsLabel(model) };
@@ -351,7 +391,7 @@
 		// 距離と視野角で決まる(target を逆向きに動かすとモデルが指に付いてくる)。
 		const height = Math.max(stage?.clientHeight ?? 1, 1);
 		const unitsPerPixel =
-			(2 * cameraState.distance * Math.tan((FOV * Math.PI) / 360)) / height;
+			(2 * cam.distance * Math.tan((FOV * Math.PI) / 360)) / height;
 		applyDelta({ panX: -dx * unitsPerPixel, panY: dy * unitsPerPixel });
 	}
 
@@ -384,7 +424,7 @@
 		if (!document.hasFocus()) return;
 		// パンだけは world 単位なので、マウスのドラッグと同じ考えで
 		// 「今見えている高さ」から換算する(寄っているときは細かく動く)。
-		const visibleHeight = 2 * cameraState.distance * Math.tan((FOV * Math.PI) / 360);
+		const visibleHeight = 2 * cam.distance * Math.tan((FOV * Math.PI) / 360);
 		applyDelta(
 			spaceMouseToCameraDelta(axes, {
 				panSensitivity: visibleHeight * SPACEMOUSE_PAN_SCREEN_FRACTION,
@@ -412,7 +452,7 @@
 	});
 
 	function resetView(): void {
-		cameraState = initialCameraState;
+		setCamera(initialCameraState);
 		syncCamera();
 	}
 

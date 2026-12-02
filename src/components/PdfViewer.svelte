@@ -111,7 +111,7 @@
 
 <!--
 	要件#29: PDF はアプリ内で表示する。描画は WKWebView のネイティブ PDF ビューアに
-	任せ(実機プローブで確認済み=docs/pdf-viewing.md §7)、ライブラリは足さない。
+	任せ(実機プローブで確認済み=docs/archives/pdf-viewing.md §7)、ライブラリは足さない。
 	`sandbox` は付けない — 付けるとネイティブ PDF ビューアが立ち上がらないため。
 	ページ送り・ズーム・テキスト選択は WebKit 側の UI がそのまま出る(独自の操作 UI は
 	作らない=VideoViewer の `controls` と同じ整理)。マーク・部分選択コピーは置かない。

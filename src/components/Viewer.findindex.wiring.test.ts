@@ -37,7 +37,7 @@ vi.mock('@tauri-apps/plugin-opener', () => ({
 	openUrl: vi.fn(async () => undefined),
 	openPath: vi.fn(async () => undefined),
 }));
-vi.mock('@tauri-apps/plugin-dialog', () => ({ ask: vi.fn() }));
+vi.mock('@tauri-apps/plugin-dialog', () => ({ ask: vi.fn(), message: vi.fn() })); // #769 で改めた(2026-12-01 由谷指示): 確認は message 1 枚(追補o)
 vi.mock('$lib/mermaid-mounter', () => ({
 	mountMermaid: vi.fn(async () => undefined),
 }));

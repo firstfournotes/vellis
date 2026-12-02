@@ -1,7 +1,6 @@
 <script lang="ts">
+	import { onDestroy } from 'svelte';
 	import { invoke } from '$lib/ipc';
-	import { confirmDiscardEdits } from '$lib/edit-guard';
-	import { newTabFailedMessage, openNewTab, planNewTab } from '$lib/new-tab';
 	import { detectFileType } from '$lib/file-type';
 	import { openFileFailedMessage, openForDisplay } from '$lib/open-document';
 	import { openInNewWindowFailedMessage } from '$lib/open-in-new-window';
@@ -11,9 +10,10 @@
 	import { parentUri } from '$lib/uri';
 	import { createFolderReloader } from '$lib/reload-file';
 	import type { NewWindowAction } from '$lib/context-menu';
-	import { windowState, type Entry } from '../stores/window-state.svelte';
+	import { windowState, type DocumentPayload, type Entry } from '../stores/window-state.svelte';
+	import { workspace } from '../stores/workspace.svelte';
+	import type { OpenHow } from '$lib/layout/tabs';
 	import { contextMenu } from '../stores/context-menu.svelte';
-	import ContextMenu from './ContextMenu.svelte';
 	import ExplorerItem from './ExplorerItem.svelte';
 	import Icon from './Icon.svelte';
 
@@ -29,10 +29,7 @@
 		selectedUri,
 		width = DEFAULT_PANE_WIDTH,
 		explorerZoom = DEFAULT_ZOOM,
-		onDuplicateWindow,
-		onOpenInNewWindow,
-		onFindInFolder,
-		onReloadFile
+		onFindInFolder
 	}: {
 		root: string;
 		entries: Entry[];
@@ -47,20 +44,22 @@
 		 * (ペイン幅・見出し行は動かさない)。判別と保存は `$lib/zoom-target` の持ち場。
 		 */
 		explorerZoom?: number;
-		/** 「ウィンドウを複製」(要件#34)。ここは右クリックから呼ぶだけ。 */
+		/**
+		 * 以下の 3 つ(onDuplicateWindow / onOpenInNewWindow / onReloadFile)は、右クリックのメニュー(ContextMenu)が
+		 * Explorer の中にあった頃の受け口。#888 でメニューはページ側に 1 つになり、ページが ContextMenu へ直接渡す。
+		 * 呼び手の形を変えないよう受け取りだけ残す(ここでは使わない)。
+		 *
+		 * 「ウィンドウを複製」(要件#34)。
+		 */
 		onDuplicateWindow: () => void;
-		/** 「Open in New Window」(要件#59)。実行列はページ側=ここは中継するだけ。 */
+		/** 「Open in New Window」(要件#59)。 */
 		onOpenInNewWindow: (plan: NewWindowAction) => void;
 		/**
 		 * 見出し行の検索ボタン(要件#55 追補c)。メニューの Find in Folder… と同じ受け口を
 		 * ページ側から受け取って呼ぶだけ(パネルの出し入れはページ側の持ち場)。
 		 */
 		onFindInFolder?: () => void;
-		/**
-		 * 右クリックの Reload File(要件#80 契約 8・9)。実行列(確認・読み直し・ツリー)は
-		 * ページ側にあり、View ▸ Reload File と同じものを呼ぶ=ここは中継するだけ。
-		 * 引数は行の URI(本文のメニューは null=今の文書)。省略時は何もしない。
-		 */
+		/** 右クリックの Reload File(要件#80 契約 8・9)。省略可。 */
 		onReloadFile?: (uri: string | null) => void;
 	} = $props();
 
@@ -70,8 +69,8 @@
 
 	async function goUp() {
 		if (!parent) return;
-		// 要件#48 契約④: root を上げると編集は持ち越せない。先に始末を聞く。
-		if (!(await confirmDiscardEdits())) return;
+		// 要件92 契約18: root を上げてもタブは閉じず、未保存の編集もそのまま持ち越す(タブは URI で持つので、root の外でも
+		// 表示・保存できる)。だから未保存の確認は聞かない。
 		let res: RootPayload;
 		try {
 			res = await invoke<RootPayload>('set_root', { uri: parent });
@@ -80,23 +79,33 @@
 			alert(openFolderFailedMessage(err));
 			return;
 		}
-		windowState.applyRoot(res.root_uri, res.entries, res.document_retained);
+		windowState.applyRoot(res.root_uri, res.entries, res.document_retained, { keepEdits: true });
 	}
 
 	/**
-	 * ファイルを今の窓の新しいタブで開く(要件#62 契約3・4)。ツリーの Command +
-	 * クリックと右クリックの Open in New Tab がここを通る。新しいタブの root と
-	 * 展開は今の窓のもの。今のタブの文書は動かないので未保存確認は挟まない
-	 * (Shift+クリック=新しい窓と同じ線引き)。失敗は手応えが無いので alert。
+	 * ファイルをこの窓の中央領域のタブで開く(要件92 契約8 の 1・2)。開いてから `workspace.openDocument` に渡す:
+	 * 'replace'(クリック)は今のタブを置き換える(未保存なら置き換えず新しいタブ)・'new-tab'(Command + クリック・右クリックの
+	 * Open in New Tab)は今のタブの右隣に新しいタブ。どちらも今のタブの未保存の編集は失われないので、確認は聞かない。
 	 */
-	async function openInNewTab(path: string) {
-		const plan = planNewTab({ rootUri: root, docUri: path, expandedDirs: windowState.expandedDirs });
-		if (plan === null) return;
+	async function openInTab(uri: string, how: OpenHow) {
+		let doc: DocumentPayload;
 		try {
-			await openNewTab(plan);
+			// ラスタ画像だけは `open_document` を通らない(要件#16 ⑦)。Rust は開けたら窓の文書の集合に足す(AC-92-19)。
+			doc = await openForDisplay(uri);
 		} catch (err) {
-			alert(newTabFailedMessage(err));
+			// 要件#71 契約2: 知らせて、表示中の文書とツリーの選択は前のまま。
+			alert(openFileFailedMessage(err));
+			return;
 		}
+		workspace.openDocument(doc, how);
+	}
+
+	/**
+	 * 右クリックの Open in New Tab(要件92 契約8 の 2)。右クリックのメニューはページ側にある(#888)ので、ページが
+	 * `bind:this` で受けて呼べるよう export する。
+	 */
+	export async function openInNewTab(path: string) {
+		await openInTab(path, 'new-tab');
 	}
 
 	async function handleFileClick(e: MouseEvent, entry: Entry) {
@@ -104,35 +113,20 @@
 		// 画像(要件#16)・動画(要件#28)はここを通る — どちらも binary ではない。
 		if (detectFileType(entry.uri) === 'binary') return;
 		// 要件#70 契約6: リンク切れは開けないので、修飾キーによらず何もしない
-		// (未保存確認も alert も出さず、表示中の文書と選択はそのまま)。
+		// (alert も出さず、表示中の文書と選択はそのまま)。
 		if (entry.link?.broken) return;
-		// 要件#62 契約3: Command + クリックは新しいタブ。Shift が一緒なら従来どおり
-		// 新しい窓(Shift の意味を変えない)。
-		if (e.metaKey && !e.shiftKey) {
-			await openInNewTab(entry.uri);
-			return;
-		}
-		// 要件#48 契約④: この窓で別のファイルを開くと編集は消える。新しい窓で
-		// 開く(Shift)ときはこの窓の文書が動かないので聞かない。
-		if (!e.shiftKey && !(await confirmDiscardEdits())) return;
 		if (e.shiftKey) {
-			// Open in a new window -- current window state is unaffected.
+			// 要件92 契約8 の 4: Shift + クリックは今どおり新しい窓(Command が一緒でも Shift が勝つ)。この窓のタブは動かない。
 			try {
 				await invoke('new_window', { path: entry.uri, root });
 			} catch (err) {
 				// 要件#71 契約4
 				alert(openInNewWindowFailedMessage(err));
 			}
-		} else {
-			// Open in this window. Main swaps the DocumentSession only once the new
-			// one opened (要件#71 契約1). ラスタ画像だけは `open_document` を通らない(要件#16 ⑦)。
-			try {
-				windowState.setDocument(await openForDisplay(entry.uri));
-			} catch (err) {
-				// 要件#71 契約2: 知らせて、表示中の文書とツリーの選択は前のまま。
-				alert(openFileFailedMessage(err));
-			}
+			return;
 		}
+		// 要件92 契約8 の 1・2: クリックは今のタブを置き換える・Command + クリックは新しいタブ。
+		await openInTab(entry.uri, e.metaKey ? 'new-tab' : 'replace');
 	}
 
 	/**
@@ -153,6 +147,14 @@
 	});
 
 	/**
+	 * 右クリックの Reload Folder の受け口(#888)。メニューを描く部品はページ側にあり、ページが `bind:this` で受けて
+	 * ContextMenu の `onReloadFolder` から呼ぶ。実行列(folderReloader)は窓に 1 つのまま、ここが持つ。
+	 */
+	export function reloadFolder(uri: string | null) {
+		void folderReloader.reload(uri);
+	}
+
+	/**
 	 * ツリーの空白部分の右クリック(要件#34③)。アイテムを指していないので、
 	 * 出すのは窓に効く項目だけのメニュー。
 	 *
@@ -164,6 +166,10 @@
 		e.preventDefault();
 		contextMenu.openTreePaneAt(e.clientX, e.clientY);
 	}
+
+	// #892: メニューはページ側にある(#888)ので、EXPLORER を隠して Explorer が破棄されてもストアの `open` は残り、
+	// Open in New Tab / Reload Folder は受け手(`bind:this`)を失う。破棄時に閉じる(閉じていれば何もしない)。
+	onDestroy(() => contextMenu.close());
 </script>
 
 <!-- data-zoom-region=要件#63 契約3の領域の目印(見出し行の上もツリー側とみなす)。 -->
@@ -209,19 +215,6 @@
 		{/each}
 	</nav>
 </aside>
-
-<!--
-	コンテキストメニューはウインドウにつき1つ(要件#19)。position: fixed なので
-	Explorer の overflow には切られず、ツリーの外にもはみ出して表示できる。
-	アイテムのメニューも空白部のメニュー(要件#34)も文書の本文のメニュー(要件#80)もこの1つが描く。
--->
-<ContextMenu
-	{onDuplicateWindow}
-	{onOpenInNewWindow}
-	onOpenInNewTab={openInNewTab}
-	{onReloadFile}
-	onReloadFolder={(uri) => void folderReloader.reload(uri)}
-/>
 
 <style>
 	/*

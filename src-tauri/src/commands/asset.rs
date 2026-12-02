@@ -761,8 +761,8 @@ pub async fn handle_asset_for_window(
 }
 
 /// The ssh authorities the window `label` may load assets from
-/// (要件#27 追補b 契約1): the authority of its root and that of the document
-/// it has open, each only when that URI is `ssh://`.
+/// (要件#27 追補b 契約1): the authority of its root and those of the documents
+/// its tabs have open (要件92 AC-92-19), each only when that URI is `ssh://`.
 ///
 /// - A print window (`is_print_window`) borrows the allowance of the window
 ///   that asked for it (`WindowManager::print_owner`); with no owner
@@ -783,11 +783,11 @@ async fn allowed_ssh_authorities(state: &AppState, label: &str) -> Vec<Authority
     let Some(window) = manager.get(window_label) else {
         return Vec::new();
     };
-    let document = window.session.as_ref().map(|session| &session.uri);
+    let documents = window.sessions.values().map(|session| &session.uri);
     window
         .root_uri
         .iter()
-        .chain(document)
+        .chain(documents)
         .filter(|uri| uri.scheme == "ssh")
         .filter_map(|uri| uri.authority.clone())
         .collect()

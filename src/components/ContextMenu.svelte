@@ -15,6 +15,7 @@
 		clampMenuPosition,
 		planContextAction,
 		planOpenWith,
+		planRecentFileAction,
 		type BookmarkAction,
 		type ContextAction,
 		type ContextMenuEntry,
@@ -103,9 +104,12 @@
 	function planFor(
 		id: ContextMenuItemId,
 		entry: ContextMenuEntry | null,
-		viewerUri: string | null
+		viewerUri: string | null,
+		linkUri: string | null
 	): ContextAction | null {
 		if (entry !== null) return planContextAction(id, entry);
+		// 本文のメニューをリンクの上で開いたときの Open in New Tab(要件92 追補b 契約 3)= リンクの行き先。
+		if (id === 'open-in-new-tab' && linkUri !== null) return { command: 'new-tab', path: linkUri };
 		if (id === 'duplicate-window') return { command: 'duplicate-window' };
 		if (id === 'reload-file') return { command: 'reload-file', uri: null };
 		if (id === 'reload-folder') return { command: 'reload-folder', uri: null };
@@ -136,12 +140,18 @@
 		const entry = contextMenu.entry;
 		const viewerUri = contextMenu.viewerUri;
 		const dashboardTarget = contextMenu.dashboardTarget;
+		const recentFile = contextMenu.recentFile;
+		const linkUri = contextMenu.linkUri;
 		contextMenu.close();
 		if (dashboardTarget !== null) {
 			onDashboardItem?.(id, dashboardTarget);
 			return;
 		}
-		const action = planFor(id, entry, viewerUri);
+		// RECENT FILES の行のメニュー(要件92 追補b 契約 1)は行の URI と今の窓の root で計画し、下の分岐へ。
+		const action =
+			recentFile !== null
+				? planRecentFileAction(id, recentFile.uri, recentFile.root)
+				: planFor(id, entry, viewerUri, linkUri);
 		if (!action) return;
 		if (action.command === 'pin-bookmark' || action.command === 'unpin-bookmark') {
 			await changeBookmark(action);

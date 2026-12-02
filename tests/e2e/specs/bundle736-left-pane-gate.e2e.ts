@@ -69,11 +69,31 @@ const FILE_COUNT = 60;
 const fileName = (i: number) => `f-${String(i).padStart(3, '0')}.md`;
 const uri = (p: string) => `file://${p}`;
 
-const EXPLORER_WIDTH_KEY = 'vellis.explorer-width'; // src/lib/pane-resize.ts
-const RECENT_HEIGHT_KEY = 'vellis.recent-files-height'; // src/lib/recent-files-section.ts
-const RECENT_EXPANDED_KEY = 'vellis.recent-files-expanded';
-const MIN_TREE_HEIGHT = 100; // src/lib/recent-files-section.ts MIN_TREE_HEIGHT
+// 要件92 第1段で改めた(2026-11-30 由谷承認・docs/requirements/req-92.md「要件側更新の承認」): 左ペインは Left Sidebar
+// (`aside.sidebar[data-side="left"]`・仕切り `.side-divider[data-side="left"]`)になり、幅・開閉・高さは 1 つの保存値
+// `vellis.side-layout`(JSON: sides.left.width / heights['recent-files'] / folded)に移った。Recent Files はパネル
+// (`panel-recent-files`)で、見出し `panel-header-recent-files`・つかみ所 `panel-sash-recent-files`。幅の上限は窓の 40 %。
+const SIDE_LAYOUT_KEY = 'vellis.side-layout'; // src/lib/layout/persist.ts
+const MIN_PANEL_HEIGHT_HINT = 28; // src/lib/layout/side-layout.ts PANEL_HEADER_HEIGHT(畳んだパネルの高さ)
 const GO_TO_NOT_FOUND = 'File or folder not found'; // src/lib/go-to-path.ts
+
+interface StoredSideLayout {
+	sides?: { left?: { width?: number }; right?: { width?: number } };
+	heights?: Record<string, number>;
+	folded?: string[];
+}
+
+function parseStoredLayout(raw: string | null): StoredSideLayout | null {
+	if (raw === null) return null;
+	try {
+		return JSON.parse(raw) as StoredSideLayout;
+	} catch {
+		return null;
+	}
+}
+
+const storedLeftWidth = (raw: string | null) => parseStoredLayout(raw)?.sides?.left?.width ?? null;
+const storedRecentHeight = (raw: string | null) => parseStoredLayout(raw)?.heights?.['recent-files'] ?? null;
 
 function buildFixture(): void {
 	fs.rmSync(gateDir, { recursive: true, force: true });
@@ -333,14 +353,17 @@ async function exists(selector: string): Promise<boolean> {
 	return browser.execute((sel) => !!document.querySelector(sel), selector);
 }
 
-/** The Explorer (not the Find in Folder panel) is in the left pane. */
+/**
+ * The Explorer is in the Left Sidebar. Requirement #92 stage 1: the SEARCH panel no longer replaces the Explorer, so
+ * only the Explorer's presence is waited for (a SEARCH panel left open is closed to keep the layout as the gates expect).
+ */
 async function ensureExplorerVisible(): Promise<void> {
-	if (await exists('.find-in-folder-pane')) {
+	if (await exists('[data-testid="panel-find-in-folder"]')) {
 		await browser.execute(() => document.querySelector<HTMLButtonElement>('[data-testid="find-in-folder-close"]')?.click());
 	}
-	await browser.waitUntil(async () => exists('aside.explorer'), {
+	await browser.waitUntil(async () => exists('aside.sidebar[data-side="left"] aside.explorer'), {
 		timeout: 5_000,
-		timeoutMsg: 'the Explorer did not come back into the left pane',
+		timeoutMsg: 'the Explorer is not in the Left Sidebar',
 	});
 }
 
@@ -381,7 +404,7 @@ describe('PR #736 left pane human gates (req 9 追補a / 19 追補b / 60 追補e
 		await installGateRecorder();
 		await assertIpcInterceptionWorks();
 		await installProbe();
-		for (const k of [EXPLORER_WIDTH_KEY, RECENT_HEIGHT_KEY, RECENT_EXPANDED_KEY]) savedStorage[k] = await storageGet(k);
+		for (const k of [SIDE_LAYOUT_KEY]) savedStorage[k] = await storageGet(k);
 		await browser.waitUntil(
 			async () => browser.execute(() => document.querySelectorAll('.explorer-item').length > 0),
 			{ timeout: 30_000, timeoutMsg: 'explorer never showed the initial listing' },
@@ -476,11 +499,13 @@ describe('PR #736 left pane human gates (req 9 追補a / 19 追補b / 60 追補e
 		expect(menuAfter).toBeNull();
 	});
 
-	it('gate 9a: Explorer dragged to 400px, clamped while the window is narrow, back to 400px when widened; the stored width stays 400 (Issue #381)', async () => {
+	it('gate 9a: Left Sidebar dragged to 400px, clamped while the window is narrow, back to 400px when widened; the stored width stays 400 (Issue #381・要件92 第1段)', async () => {
 		await ensureExplorerVisible();
-		const width0 = (await explorerWidth())!;
-		const stored0 = await storageGet(EXPLORER_WIDTH_KEY);
-		const divider = (await rectOf('.pane-divider'))!;
+		const DIVIDER = '.side-divider[data-side="left"]';
+		const sidebarWidth = async () => (await rectOf('aside.sidebar[data-side="left"]'))?.width ?? null;
+		const width0 = (await sidebarWidth())!;
+		const stored0 = storedLeftWidth(await storageGet(SIDE_LAYOUT_KEY));
+		const divider = (await rectOf(DIVIDER))!;
 		const appBodyLeft = (await rectOf('.app-body'))!.x;
 		const grabX = divider.x + divider.width / 2;
 		const grabY = divider.y + Math.min(200, divider.height / 2);
@@ -488,30 +513,31 @@ describe('PR #736 left pane human gates (req 9 追補a / 19 追補b / 60 追補e
 		// Drag the divider to 400px from the left edge of .app-body (the
 		// product measures the width from there).
 		const dragTo = async (target: number) => {
-			await pointer('.pane-divider', 'pointerdown', grabX, grabY);
-			await pointer('.pane-divider', 'pointermove', appBodyLeft + target, grabY);
-			await pointer('.pane-divider', 'pointerup', appBodyLeft + target, grabY);
-			await browser.waitUntil(async () => Math.abs(((await explorerWidth()) ?? -1) - target) <= 1, {
+			await pointer(DIVIDER, 'pointerdown', grabX, grabY);
+			await pointer(DIVIDER, 'pointermove', appBodyLeft + target, grabY);
+			await pointer(DIVIDER, 'pointerup', appBodyLeft + target, grabY);
+			await browser.waitUntil(async () => Math.abs(((await sidebarWidth()) ?? -1) - target) <= 1, {
 				timeout: 3_000,
-				timeoutMsg: `Explorer did not follow the drag to ${target}px (is ${await explorerWidth()})`,
+				timeoutMsg: `the Left Sidebar did not follow the drag to ${target}px (is ${await sidebarWidth()})`,
 			});
 		};
 		await dragTo(400);
-		const afterDrag = { width: (await explorerWidth())!, stored: await storageGet(EXPLORER_WIDTH_KEY) };
+		const afterDrag = { width: (await sidebarWidth())!, stored: storedLeftWidth(await storageGet(SIDE_LAYOUT_KEY)) };
 		report(REPORT, { gate: '9a-drag', width0, stored0, ...afterDrag, captureThrew: await browser.execute(() => (window as unknown as { __b736?: Probe }).__b736?.captureThrew ?? []) });
 		expect(Math.abs(afterDrag.width - 400)).toBeLessThanOrEqual(1);
-		expect(afterDrag.stored).toBe('400');
+		expect(afterDrag.stored).toBe(400);
 		await safeShot('bundle736-9a-400px');
 
-		// Shrink the window so 50% of it is below 400: a 600 CSS px wide
-		// viewport clamps the pane to 300. The plugin's window rect is the
+		// Shrink the window so 40% of it is below 400: a 600 CSS px wide
+		// viewport clamps the sidebar to 240. The plugin's window rect is the
 		// *outer* size in physical pixels, so convert through devicePixelRatio
 		// and the current chrome (outer − inner).
 		const rect0 = await browser.getWindowRect();
 		const env = await browser.execute(() => ({ dpr: window.devicePixelRatio, innerWidth: window.innerWidth, innerHeight: window.innerHeight }));
 		const chromeW = Math.max(0, rect0.width - Math.round(env.innerWidth * env.dpr));
 		const narrowOuter = Math.round(600 * env.dpr) + chromeW;
-		const expectClamp = (inner: number) => Math.max(200, Math.min(400, inner * 0.5));
+		const expectClamp = (inner: number) => Math.max(200, Math.min(400, inner * 0.4));
+		const explorerWidth = sidebarWidth;
 		let narrow = { innerWidth: -1, width: -1, expected: -1, stored: null as string | null };
 		let shrink: EffectOutcome = { ok: false, synthetic: false, eventsSeen: -1, ms: 0 };
 		let wide = { innerWidth: -1, width: -1, stored: null as string | null };
@@ -532,7 +558,7 @@ describe('PR #736 left pane human gates (req 9 追補a / 19 追補b / 60 追補e
 					await browser.execute(() => window.dispatchEvent(new Event('resize')));
 				},
 			);
-			narrow = { innerWidth: innerNarrow, width: (await explorerWidth())!, expected: expectClamp(innerNarrow), stored: await storageGet(EXPLORER_WIDTH_KEY) };
+			narrow = { innerWidth: innerNarrow, width: (await explorerWidth())!, expected: expectClamp(innerNarrow), stored: String(storedLeftWidth(await storageGet(SIDE_LAYOUT_KEY))) };
 			report(REPORT, { gate: '9a-shrink', rect0, rectNarrow, chromeW, dpr: env.dpr, ...narrow, ...shrink });
 			await safeShot('bundle736-9a-narrow');
 
@@ -551,7 +577,7 @@ describe('PR #736 left pane human gates (req 9 追補a / 19 追補b / 60 追補e
 					await browser.execute(() => window.dispatchEvent(new Event('resize')));
 				},
 			);
-			wide = { innerWidth: innerWide, width: (await explorerWidth())!, stored: await storageGet(EXPLORER_WIDTH_KEY) };
+			wide = { innerWidth: innerWide, width: (await explorerWidth())!, stored: String(storedLeftWidth(await storageGet(SIDE_LAYOUT_KEY))) };
 			report(REPORT, { gate: '9a-widen', rectBack, ...wide, ...widen });
 			await safeShot('bundle736-9a-widened');
 		} catch (e) {
@@ -585,12 +611,12 @@ describe('PR #736 left pane human gates (req 9 追補a / 19 追補b / 60 追補e
 				),
 			);
 			await step('pane width', () => dragTo(width0));
-			await step('storage', () => storageRestore({ [EXPLORER_WIDTH_KEY]: stored0 }));
-			report(REPORT, { gate: '9a-restore', innerWidth: await browser.execute(() => window.innerWidth), width: await explorerWidth(), stored: await storageGet(EXPLORER_WIDTH_KEY), failures });
+			await step('storage', () => storageRestore({ [SIDE_LAYOUT_KEY]: savedStorage[SIDE_LAYOUT_KEY] ?? null }));
+			report(REPORT, { gate: '9a-restore', innerWidth: await browser.execute(() => window.innerWidth), width: await explorerWidth(), stored: await storageGet(SIDE_LAYOUT_KEY), failures });
 			if (failures.length > 0 && !bodyFailed) throw new Error(`gate 9a could not restore the window/pane: ${failures.join('; ')}`);
 		}
 
-		// Narrow: the pane followed the 50% ceiling, the stored width did not.
+		// Narrow: the sidebar followed the 40% ceiling, the stored width did not.
 		expect(narrow.innerWidth).toBeLessThan(800);
 		expect(shrink.ok).toBe(true);
 		expect(Math.abs(narrow.width - narrow.expected)).toBeLessThanOrEqual(1);
@@ -602,15 +628,16 @@ describe('PR #736 left pane human gates (req 9 追補a / 19 追補b / 60 追補e
 		expect(wide.stored).toBe('400');
 	});
 
-	// Go to while the Find in Folder panel is open (req-60 追補e). A file and a
-	// folder inside the root close the panel and the row is selected and in
-	// view; a missing path leaves the panel open and shows the message.
+	// Go to while the SEARCH panel is open (req-60 追補e, re-read for requirement #92
+	// stage 1: the panel no longer replaces the Explorer, so Go to leaves it open).
+	// A file and a folder inside the root select the row and bring it into view
+	// with the panel still open; a missing path shows the message.
 	for (const c of [
 		{ gate: '60e-file', target: path.join(gateDir, fileName(55)), exists: true },
 		{ gate: '60e-folder', target: emptyDir, exists: true },
 		{ gate: '60e-missing', target: path.join(gateDir, 'nowhere', 'missing.md'), exists: false },
 	] as const) {
-		it(`gate 60e: Go to ${c.exists ? 'an existing path' : 'a missing path'} with the Find in Folder panel open (${path.basename(c.target)}) (Issue #572)`, async () => {
+		it(`gate 60e: Go to ${c.exists ? 'an existing path' : 'a missing path'} with the SEARCH panel open (${path.basename(c.target)}) (Issue #572・要件92 第1段)`, async () => {
 			await closeGoToIfOpen();
 			await ensureExplorerVisible();
 			// Start with the gate folder collapsed and the tree at the top, so the
@@ -625,11 +652,11 @@ describe('PR #736 left pane human gates (req 9 追補a / 19 追補b / 60 追補e
 				timeout: 5_000,
 				timeoutMsg: 'bundle736-gate did not collapse before the jump',
 			});
-			// Open the panel (as req66 does) — the Explorer DOM is replaced by it.
+			// Open the panel (as req66 does) — the Explorer stays (requirement #92 contract 3).
 			await emitMenu('menu_find_in_folder');
-			await browser.waitUntil(async () => (await exists('.find-in-folder-pane')) && !(await exists('aside.explorer')), {
+			await browser.waitUntil(async () => (await exists('[data-testid="panel-find-in-folder"]')) && (await exists('aside.explorer')), {
 				timeout: 10_000,
-				timeoutMsg: 'Find in Folder panel did not replace the Explorer',
+				timeoutMsg: 'the SEARCH panel did not open next to the Explorer',
 			});
 			// Go to (as req70 does).
 			await emitMenu('menu_go_to');
@@ -646,10 +673,10 @@ describe('PR #736 left pane human gates (req 9 追補a / 19 追補b / 60 追補e
 
 			const targetUri = uri(c.target);
 			if (c.exists) {
-				await browser.waitUntil(
-					async () => !(await exists('.find-in-folder-pane')) && ((await rowClasses(targetUri)) ?? []).includes('active'),
-					{ timeout: 10_000, timeoutMsg: `panel still open or ${path.basename(c.target)} not selected after Go to` },
-				);
+				await browser.waitUntil(async () => ((await rowClasses(targetUri)) ?? []).includes('active'), {
+					timeout: 10_000,
+					timeoutMsg: `${path.basename(c.target)} not selected after Go to`,
+				});
 			} else {
 				await browser.waitUntil(
 					async () =>
@@ -661,7 +688,7 @@ describe('PR #736 left pane human gates (req 9 追補a / 19 追補b / 60 追補e
 			// Let any later state change show itself before measuring.
 			await browser.pause(300);
 			const state = {
-				panelOpen: await exists('.find-in-folder-pane'),
+				panelOpen: await exists('[data-testid="panel-find-in-folder"]'),
 				explorerShown: await exists('aside.explorer'),
 				goToBarOpen: await exists('[data-testid="go-to-bar"]'),
 				message: await browser.execute(() => document.querySelector('[data-testid="go-to-message"]')?.textContent?.trim() ?? ''),
@@ -671,25 +698,24 @@ describe('PR #736 left pane human gates (req 9 追補a / 19 追補b / 60 追補e
 			};
 			report(REPORT, { gate: c.gate, target: c.target, ...state, dialogs: (await readGateRecord()).dialogs });
 			await safeShot(`bundle736-${c.gate}`);
+			// Requirement #92 stage 1: the SEARCH panel and the Explorer are shown together, so Go to leaves the panel open either way.
+			expect(state.panelOpen).toBe(true);
+			expect(state.explorerShown).toBe(true);
 			if (c.exists) {
-				expect(state.panelOpen).toBe(false);
-				expect(state.explorerShown).toBe(true);
 				expect(state.goToBarOpen).toBe(false);
 				expect(state.rowClasses ?? []).toContain('active');
 				expect(state.activeRow).toBe(targetUri);
 				expect(state.row.visible).toBe(true);
 			} else {
-				expect(state.panelOpen).toBe(true);
-				expect(state.explorerShown).toBe(false);
 				expect(state.goToBarOpen).toBe(true);
 				expect(state.message).toBe(GO_TO_NOT_FOUND);
 				await closeGoToIfOpen();
-				await ensureExplorerVisible();
 			}
+			await ensureExplorerVisible();
 		});
 	}
 
-	it('gate 64g: dragging the Recent Files divider past its maximum keeps cursor: ns-resize over the tree, the ↑ button included (Issue #589)', async () => {
+	it('gate 64g: dragging the RECENT FILES panel sash past its maximum keeps cursor: ns-resize over the tree, the ↑ button included (Issue #589・要件92 第1段)', async () => {
 		await closeGoToIfOpen();
 		await ensureExplorerVisible();
 		await ensureGateDirExpanded();
@@ -699,46 +725,45 @@ describe('PR #736 left pane human gates (req 9 追補a / 19 追補b / 60 追補e
 			async () => (await browser.execute(() => document.querySelectorAll('[data-testid="recent-files-row"]').length)) >= 3,
 			{ timeout: 15_000, timeoutMsg: 'Recent Files did not list the three opened files' },
 		);
-		// The section must be expanded for the drag to resize it.
-		const expanded = await browser.execute(
-			() => document.querySelector('[data-testid="recent-files-header"]')?.getAttribute('aria-expanded') === 'true',
-		);
+		// The panel must be unfolded for the drag to resize it (the panel header folds it; requirement #92 contract 5).
+		const PANEL_HEADER = '[data-testid="panel-header-recent-files"]';
+		const expanded = await browser.execute((sel) => document.querySelector(sel)?.getAttribute('aria-expanded') === 'true', PANEL_HEADER);
 		if (!expanded) {
-			await browser.execute(() => document.querySelector<HTMLElement>('[data-testid="recent-files-header"]')!.click());
+			await browser.execute((sel) => document.querySelector<HTMLElement>(sel)!.click(), PANEL_HEADER);
 			await browser.waitUntil(
-				async () =>
-					browser.execute(() => document.querySelector('[data-testid="recent-files-header"]')?.getAttribute('aria-expanded') === 'true'),
-				{ timeout: 3_000, timeoutMsg: 'Recent Files did not expand' },
+				async () => browser.execute((sel) => document.querySelector(sel)?.getAttribute('aria-expanded') === 'true', PANEL_HEADER),
+				{ timeout: 3_000, timeoutMsg: 'the RECENT FILES panel did not unfold' },
 			);
 		}
-		const before = await browser.execute(() => {
-			const section = document.querySelector('[data-testid="recent-files"]')!.getBoundingClientRect();
-			const header = document.querySelector('[data-testid="recent-files-header"]')!.getBoundingClientRect();
+		// The sash sits on the boundary above the RECENT FILES panel (between EXPLORER and RECENT FILES).
+		const SASH = '[data-testid="panel-sash-recent-files"]';
+		const before = await browser.execute((sashSel) => {
+			const section = document.querySelector('[data-testid="panel-recent-files"]')!.getBoundingClientRect();
+			const sash = document.querySelector(sashSel)!.getBoundingClientRect();
 			const aside = document.querySelector('aside.explorer')!.getBoundingClientRect();
 			return {
 				sectionTop: section.top,
 				sectionHeight: section.height,
-				headerX: header.x + header.width / 2,
-				headerY: header.y + header.height / 2,
+				headerX: sash.x + sash.width / 2,
+				headerY: sash.y + sash.height / 2,
 				asideTop: aside.top,
 				asideHeight: aside.height,
-				paneHeight: document.querySelector('.explorer-pane')!.clientHeight,
+				paneHeight: document.querySelector('aside.sidebar[data-side="left"]')!.clientHeight,
 				rows: document.querySelectorAll('[data-testid="recent-files-row"]').length,
 			};
-		});
+		}, SASH);
 		const stalledNow = await framesStalled();
 
-		// Press on the header, move past the 3px threshold, then far above the
-		// maximum (the top of the tree): the height clamps at pane − 100 and the
-		// pointer is now over the tree.
-		const HEADER = '[data-testid="recent-files-header"]';
+		// Press on the sash, move past the 3px threshold, then far above the
+		// maximum (the top of the tree): the height clamps at the EXPLORER panel's
+		// minimum and the pointer is now over the tree.
 		const farY = before.asideTop + 10;
-		await pointer(HEADER, 'pointerdown', before.headerX, before.headerY);
-		await pointer(HEADER, 'pointermove', before.headerX, before.headerY - 10);
-		await pointer(HEADER, 'pointermove', before.headerX, farY);
+		await pointer(SASH, 'pointerdown', before.headerX, before.headerY);
+		await pointer(SASH, 'pointermove', before.headerX, before.headerY - 10);
+		await pointer(SASH, 'pointermove', before.headerX, farY);
 		await browser.waitUntil(
-			async () => browser.execute(() => document.querySelector('.app')?.classList.contains('resizing-recent-files') ?? false),
-			{ timeout: 3_000, timeoutMsg: '.app never got the resizing-recent-files class while dragging' },
+			async () => browser.execute(() => document.querySelector('.app')?.classList.contains('resizing-panel') ?? false),
+			{ timeout: 3_000, timeoutMsg: '.app never got the resizing-panel class while dragging' },
 		);
 
 		interface CursorProbe {
@@ -755,7 +780,7 @@ describe('PR #736 left pane human gates (req 9 追補a / 19 追補b / 60 追補e
 		const during = await browser.execute(
 			(pointerX, pointerY) => {
 				const app = document.querySelector<HTMLElement>('.app')!;
-				const section = document.querySelector('[data-testid="recent-files"]')!;
+				const section = document.querySelector('[data-testid="panel-recent-files"]')!;
 				const aside = document.querySelector('aside.explorer')!;
 				const list = document.querySelector('nav.explorer-list')!.getBoundingClientRect();
 				const centre = (el: Element | null) => {
@@ -779,11 +804,24 @@ describe('PR #736 left pane human gates (req 9 追補a / 19 追補b / 60 追補e
 						forcedDisabled,
 					};
 				};
-				const firstVisibleRow =
+				// 要件92 第2段で改めた(2026-11-30 由谷承認・docs/requirements/req-92.md「要件側更新の承認」): 契約5 の 2 で
+				// パネルの下限は MIN_PANEL_HEIGHT=80(src/lib/layout/side-layout.ts)。EXPLORER パネルが 80px まで縮むと
+				// `aside.explorer` は 52px(見出し 35px + 一覧 17px)で、24px の行は 1 つも丸ごと見えない(CI run 46800115270
+				// の 64g: hit=null)。要件64 の MIN_TREE_HEIGHT=100 の頃の「丸ごと見えている最初の行」は、「一覧と重なる最初の
+				// 行」に替え、probe の点はその見えている部分の中央にする。判断の記録(req-92.md): EXPLORER パネルの下限は
+				// 80px のままとし、パネルごとの下限は作らない。
+				const firstOverlappingRow =
 					Array.from(document.querySelectorAll<HTMLElement>('.explorer-item')).find((r) => {
 						const b = r.getBoundingClientRect();
-						return b.top >= list.top && b.bottom <= list.bottom;
+						return b.bottom > list.top && b.top < list.bottom;
 					}) ?? null;
+				const visibleCentre = (el: Element | null) => {
+					if (!el) return null;
+					const b = el.getBoundingClientRect();
+					const top = Math.max(b.top, list.top);
+					const bottom = Math.min(b.bottom, list.bottom);
+					return { x: b.x + b.width / 2, y: (top + bottom) / 2 };
+				};
 				const up = document.querySelector<HTMLButtonElement>('aside.explorer .up-button:not(.find-button)');
 				const probes: CursorProbe[] = [
 					probe('pointer (where the drag is now)', { x: pointerX, y: pointerY }),
@@ -792,7 +830,7 @@ describe('PR #736 left pane human gates (req 9 追補a / 19 追補b / 60 追補e
 					probe('find button', centre(document.querySelector('aside.explorer .find-button'))),
 					probe('up button (as rendered)', centre(up)),
 					probe('tree list, top', { x: list.x + list.width / 2, y: list.y + 6 }),
-					probe('first visible row', centre(firstVisibleRow)),
+					probe('first row overlapping the list (centre of its visible part)', visibleCentre(firstOverlappingRow)),
 					// 12px up: the section's sash overhangs the tree's bottom edge by 4px.
 					probe('tree list, bottom', { x: list.x + list.width / 2, y: list.bottom - 12 }),
 				];
@@ -808,11 +846,11 @@ describe('PR #736 left pane human gates (req 9 追補a / 19 追補b / 60 追補e
 				const s = section.getBoundingClientRect();
 				return {
 					appClasses: Array.from(app.classList),
-					sectionDragging: section.classList.contains('dragging'),
 					sectionTop: s.top,
 					sectionHeight: s.height,
-					paneHeight: document.querySelector('.explorer-pane')!.clientHeight,
+					paneHeight: document.querySelector('aside.sidebar[data-side="left"]')!.clientHeight,
 					asideHeight: aside.getBoundingClientRect().height,
+					explorerPanelHeight: document.querySelector('[data-testid="panel-explorer"]')!.getBoundingClientRect().height,
 					appCursor: getComputedStyle(app).cursor,
 					bodyCursor: getComputedStyle(document.body).cursor,
 					upDisabledNatively,
@@ -825,22 +863,18 @@ describe('PR #736 left pane human gates (req 9 追補a / 19 追補b / 60 追補e
 		await safeShot('bundle736-64g-dragging');
 
 		// Release where the pointer is; the class goes and the tree's own cursors return.
-		await pointer(HEADER, 'pointerup', before.headerX, farY);
+		await pointer(SASH, 'pointerup', before.headerX, farY);
 		await browser.waitUntil(
-			async () => browser.execute(() => !(document.querySelector('.app')?.classList.contains('resizing-recent-files') ?? true)),
-			{ timeout: 3_000, timeoutMsg: '.app kept resizing-recent-files after the release' },
+			async () => browser.execute(() => !(document.querySelector('.app')?.classList.contains('resizing-panel') ?? true)),
+			{ timeout: 3_000, timeoutMsg: '.app kept resizing-panel after the release' },
 		);
 		const after = await browser.execute(() => {
-			const list = document.querySelector('nav.explorer-list')!.getBoundingClientRect();
-			const row =
-				Array.from(document.querySelectorAll<HTMLElement>('.explorer-item')).find((r) => {
-					const b = r.getBoundingClientRect();
-					return b.top >= list.top && b.bottom <= list.bottom;
-				}) ?? null;
-			const s = document.querySelector('[data-testid="recent-files"]')!.getBoundingClientRect();
+			// 要件92 第2段で改めた(2026-11-30 由谷承認・契約5 の 2): 行は丸ごと見えなくてよい(上の probe と同じ理由)。
+			// 戻った cursor は行の computed style なので、最初の `.explorer-item` で足りる。
+			const row = document.querySelector<HTMLElement>('.explorer-item');
+			const s = document.querySelector('[data-testid="panel-recent-files"]')!.getBoundingClientRect();
 			return {
 				appClasses: Array.from(document.querySelector('.app')!.classList),
-				sectionDragging: document.querySelector('[data-testid="recent-files"]')!.classList.contains('dragging'),
 				sectionHeight: s.height,
 				rowCursor: row ? getComputedStyle(row).cursor : null,
 				// Recorded only (the row's own user-select is the browser default, not a contract).
@@ -849,52 +883,47 @@ describe('PR #736 left pane human gates (req 9 追補a / 19 追補b / 60 追補e
 					: null,
 				storedHeight: (() => {
 					try {
-						return localStorage.getItem('vellis.recent-files-height');
+						return localStorage.getItem('vellis.side-layout');
 					} catch {
 						return null;
 					}
 				})(),
 			};
 		});
-		const expectedMax = during.paneHeight - MIN_TREE_HEIGHT;
-		const reachedMax = Math.abs(during.sectionHeight - expectedMax) <= 1;
 		report(REPORT, {
 			gate: '64g',
 			framesStalled: stalledNow,
 			before,
 			pointerY: farY,
-			expectedMax,
-			reachedMax,
 			...during,
 		});
-		report(REPORT, { gate: '64g-release', ...after });
+		report(REPORT, { gate: '64g-release', ...after, storedRecentHeight: storedRecentHeight(after.storedHeight) });
 
-		// Put the section back to the height it had and restore the storage.
+		// Put the panel back to the height it had and restore the storage.
 		const delta = after.sectionHeight - before.sectionHeight;
 		if (Math.abs(delta) > 1) {
-			const h = (await rectOf('[data-testid="recent-files-header"]'))!;
+			const h = (await rectOf(SASH))!;
 			const y0 = h.y + h.height / 2;
-			await pointer(HEADER, 'pointerdown', before.headerX, y0);
-			await pointer(HEADER, 'pointermove', before.headerX, y0 + 10);
-			await pointer(HEADER, 'pointermove', before.headerX, y0 + delta);
-			await pointer(HEADER, 'pointerup', before.headerX, y0 + delta);
+			await pointer(SASH, 'pointerdown', before.headerX, y0);
+			await pointer(SASH, 'pointermove', before.headerX, y0 + 10);
+			await pointer(SASH, 'pointermove', before.headerX, y0 + delta);
+			await pointer(SASH, 'pointerup', before.headerX, y0 + delta);
 		}
-		await storageRestore({ [RECENT_HEIGHT_KEY]: savedStorage[RECENT_HEIGHT_KEY] ?? null, [RECENT_EXPANDED_KEY]: savedStorage[RECENT_EXPANDED_KEY] ?? null });
+		await storageRestore({ [SIDE_LAYOUT_KEY]: savedStorage[SIDE_LAYOUT_KEY] ?? null });
 
 		// While dragging: the window-wide class is on, the pointer is above the
-		// section (over the tree), and everything under the probe points — the
-		// header, both buttons, the list, a row, and the ↑ button forced into
-		// its disabled state — reports ns-resize.
-		expect(during.appClasses).toContain('resizing-recent-files');
-		expect(during.sectionDragging).toBe(true);
+		// panel (over the tree), and everything under the probe points — the
+		// header, both buttons, the list, a row (its visible part; 要件92 契約5 の 2
+		// lets the EXPLORER panel shrink to 80px, below one whole row), and the
+		// ↑ button forced into its disabled state — reports ns-resize.
+		expect(during.appClasses).toContain('resizing-panel');
 		expect(farY).toBeLessThan(during.sectionTop);
 		expect(during.sectionHeight).toBeGreaterThan(before.sectionHeight);
-		expect(during.asideHeight).toBeGreaterThanOrEqual(MIN_TREE_HEIGHT - 1);
-		// The upper bound comes from a ResizeObserver-fed `bind:clientHeight`;
-		// with the display off that observer may not have run, so the bound is
-		// only enforced when frames were running (recorded above either way).
-		if (!stalledNow) expect(reachedMax).toBe(true);
-		// `.app.resizing-recent-files :global(*)` (+page.svelte) carries both
+		// The EXPLORER panel keeps at least its header (the stack never squeezes a panel below its minimum).
+		expect(during.explorerPanelHeight).toBeGreaterThanOrEqual(MIN_PANEL_HEIGHT_HINT - 1);
+		// The release stored the new height in the app-wide layout (requirement #92 contract 5・2).
+		expect(storedRecentHeight(after.storedHeight)).not.toBeNull();
+		// `.app.resizing-panel :global(*)` (+page.svelte, requirement #92 stage 1) carries both
 		// `cursor: ns-resize` and `user-select: none` to every descendant, so every
 		// probed element — not only the header — must report both (decision (a)).
 		for (const p of during.probes) {
@@ -904,9 +933,8 @@ describe('PR #736 left pane human gates (req 9 追補a / 19 追補b / 60 追補e
 			expect(p.userSelect).toBe('none');
 		}
 		expect(during.probes.some((p) => p.forcedDisabled)).toBe(true);
-		// After release: the class is gone and a tree row is back to its own cursor.
-		expect(after.appClasses).not.toContain('resizing-recent-files');
-		expect(after.sectionDragging).toBe(false);
+		// After release: the class is gone and a tree row (the first `.explorer-item`) is back to its own cursor.
+		expect(after.appClasses).not.toContain('resizing-panel');
 		expect(after.rowCursor).toBe('pointer');
 	});
 

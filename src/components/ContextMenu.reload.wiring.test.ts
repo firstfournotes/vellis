@@ -43,10 +43,13 @@
  * ## スタブの設計(Explorer.symlink.wiring.test.ts の家風)
  * - $lib/ipc: `list_dir` は各テストが `listings` に差す一覧(Error なら reject)・`open_document` は DocumentPayload 形・
  *   他は null。観測は command 名と引数
- * - $lib/edit-guard / plugin-opener / plugin-dialog: Explorer が抱える ContextMenu.svelte の import を成立させるだけ
+ * - $lib/edit-guard / plugin-opener / plugin-dialog: ContextMenu.svelte の import を成立させるだけ
  * - `alert` は `vi.stubGlobal`
  * - ツリーのデータは props(root / entries)と windowState(root / expandedDirs / childEntries)に直接入れる。
  *   マウントで落ち着いた後に `invoke` の記録を消してから数える
+ * - #888 で改めた(2026-12-01 由谷指示): ContextMenu は Explorer の中ではなくページ側に 1 つ。`mountExplorer` が Explorer と
+ *   ContextMenu を並べてマウントし、ページと同じ受け渡し(ContextMenu の `onReloadFolder` / `onOpenInNewTab` は Explorer が
+ *   export する `reloadFolder(uri)` / `openInNewTab(path)` を呼ぶ=`bind:this` の形)をフィクスチャが担う。判定(押す項目・期待値)は不変
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
@@ -62,14 +65,44 @@ vi.mock('@tauri-apps/plugin-opener', () => ({
 vi.mock('@tauri-apps/plugin-dialog', () => ({
 	open: vi.fn(async () => null),
 	ask: vi.fn(async () => false),
+	message: vi.fn(async () => 'Cancel'), // #769 で改めた(2026-12-01 由谷指示): 確認は message 1 枚(追補o)。欠くと TypeError → 追補k の catch で黙って cancel に落ちる
 }));
 
 import { invoke } from '$lib/ipc';
+import type { NewWindowAction } from '$lib/context-menu';
 import Explorer from './Explorer.svelte';
+import ContextMenu from './ContextMenu.svelte';
 import { windowState, type DocumentPayload, type Entry } from '../stores/window-state.svelte';
 import { contextMenu } from '../stores/context-menu.svelte';
 
 const invokeMock = vi.mocked(invoke);
+
+/**
+ * #888 で改めた(2026-12-01 由谷指示): Explorer が export する関数(ページは `bind:this` で受けて ContextMenu へ渡す)。
+ * `reloadFolder(uri)`=Reload Folder の実行列(createFolderReloader は Explorer が持つ)・`openInNewTab(path)`=Open in New Tab。
+ */
+type ExplorerExports = {
+	reloadFolder: (uri: string | null) => unknown;
+	openInNewTab: (path: string) => unknown;
+};
+
+/** ページの `<ContextMenu …>` と同じ受け渡しで ContextMenu をマウントする(Explorer の export を呼ぶ)。 */
+function mountContextMenu(
+	explorer: ExplorerExports,
+	handlers: {
+		onDuplicateWindow: () => void;
+		onOpenInNewWindow: (plan: NewWindowAction) => void;
+		onReloadFile?: (uri: string | null) => void;
+	}
+) {
+	return render(ContextMenu, {
+		props: {
+			...handlers,
+			onOpenInNewTab: (path: string) => void explorer.openInNewTab(path),
+			onReloadFolder: (uri: string | null) => void explorer.reloadFolder(uri),
+		},
+	});
+}
 
 // ---------------------------------------------------------------------------
 // フィクスチャ(base ごとに組む=local と ssh で同じ形)
@@ -179,6 +212,8 @@ function mountExplorer(tree: Tree) {
 	});
 	const nav = result.container.querySelector('nav.explorer-list');
 	if (!(nav instanceof HTMLElement)) throw new Error('Explorer must render nav.explorer-list');
+	// #888 で改めた(2026-12-01 由谷指示): メニューを描く部品はページ側=Explorer の隣に 1 つマウントする。
+	mountContextMenu(result.component as unknown as ExplorerExports, { onDuplicateWindow, onOpenInNewWindow, onReloadFile });
 	return { ...result, nav, onReloadFile, onDuplicateWindow, onOpenInNewWindow };
 }
 
@@ -233,6 +268,8 @@ describe('AC-80-12: Explorer のファイルの行の Reload File(契約 9)', ()
 	const tree = treeOf('file:///Users/x/notes');
 
 	beforeEach(() => {
+		// 要件92 第2段で改めた(2026-11-30 由谷承認・フィクスチャのみ): 要件92 契約18 で applyRoot は文書を閉じないので、前のテストの文書を明示的に閉じる。
+		windowState.clearDocument();
 		windowState.applyRoot(tree.ROOT, tree.rootEntries, false);
 		windowState.setExpandedDirs([]);
 	});
@@ -388,7 +425,8 @@ describe('AC-80-13: 本文のメニュー(openViewerAt)は Reload File と Pin t
 	});
 
 	it('onReloadFile を渡さずにマウントしても、本文のメニューの Reload File を押して例外が出ない(省略可)', async () => {
-		render(Explorer, {
+		// #888 で改めた(2026-12-01 由谷指示): 省略可の prop は ContextMenu のもの。Explorer と ContextMenu の両方で省く。
+		const result = render(Explorer, {
 			props: {
 				root: tree.ROOT,
 				entries: tree.rootEntries,
@@ -396,6 +434,10 @@ describe('AC-80-13: 本文のメニュー(openViewerAt)は Reload File と Pin t
 				onDuplicateWindow: vi.fn(),
 				onOpenInNewWindow: vi.fn(),
 			},
+		});
+		mountContextMenu(result.component as unknown as ExplorerExports, {
+			onDuplicateWindow: vi.fn(),
+			onOpenInNewWindow: vi.fn(),
 		});
 
 		contextMenu.openViewerAt(30, 40);

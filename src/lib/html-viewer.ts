@@ -26,7 +26,7 @@
  * browser while the preview itself stays. The print document leaves `links`
  * out and gets exactly the bytes it always did.
  */
-import { toAssetUri } from './uri';
+import { appUriToUrl, toAssetUri } from './uri';
 import { DEFAULT_ZOOM } from './zoom';
 
 /**
@@ -500,7 +500,9 @@ export function buildSrcdoc(
 	// The href is an attribute value, so `&` is escaped: a folder named `&copy`
 	// would otherwise decode to `©` and shift the base (追補d 2026-10-25). `URL`
 	// already percent-encodes `"` in the path; it is escaped all the same.
-	const href = toAssetUri(docUri).replace(/&/g, '&amp;').replace(/"/g, '&quot;');
+	// `docUri` is an app URI (the path as it is), so its `%` `#` `?` are escaped
+	// before it is read as a URL — a folder named `b#c` stays a folder (#870).
+	const href = toAssetUri(appUriToUrl(docUri)).replace(/&/g, '&amp;').replace(/"/g, '&quot;');
 	const base = `<base href="${href}">`;
 	const injection = (body === content ? base : base + LINK_STYLE) + zoomStyleTag(zoom);
 	const at = injectionOffset(body);

@@ -412,6 +412,8 @@ describe('AC-59-14: src-tauri 無改変・依存追加ゼロ(契約③⑧)', () 
 			'dialog:default',
 			'window-state:default',
 			'core:window:allow-destroy',
+			// 要件92 追補a で改めた(2026-12-01 由谷承認): タイトルバーの帯のドラッグに要る 1 行(要件92 追補a 契約11 の例外)
+			'core:window:allow-start-dragging',
 		]);
 	});
 

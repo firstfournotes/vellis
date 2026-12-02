@@ -143,7 +143,7 @@ removed editor itself were retired (git rm). What each one looked at is now cove
   CRLF / LF), gate 9 (undo).
 - `req48nop-real-input-gate` — IME Return, real Command + Z / V, the one unsaved sheet, the
   double-click caret in `<pre>` / a paragraph / a fence / the HTML surface → IME: 人間ゲート B.1
-  (`docs/req74-stage1-device.md`); the unsaved sheet: `req48m`, `req80` gate 4, `req83` gate 3b,
+  (`docs/archives/req74-stage1-device.md`); the unsaved sheet: `req48m`, `req80` gate 4, `req83` gate 3b,
   `req84` gate 8; keys and caret: `req74-gate` gate 11 / 9 / 8 (the face places the caret itself).
 - `req48p-edit-caret-gate` — the caret lands where the user double-clicked, Command + E keeps the
   selection → no mode switch exists any more; the face keeps the caret: `req74-gate` gate 11 (a

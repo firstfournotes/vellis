@@ -399,7 +399,8 @@ describe('配線(ソース走査): +page が Reload File の実体を登録す�
 		expect(page).toContain('viewerContextMenuMode({');
 		expect(page).toContain('contextMenu.openViewerAt(');
 		const menu = readFileSync(resolve(__dirname, '../lib/context-menu.ts'), 'utf8');
-		expect(menu).toContain('export function buildViewerMenu(pinned: boolean = false): ContextMenuItem[] {');
+		// 要件92 追補b で改めた(2026-11-30 由谷承認): 契約3 でリンクの上の Open in New Tab のため引数 linkUri が増えた(省けば今の 2 項目のまま)
+		expect(menu).toContain('export function buildViewerMenu(pinned: boolean = false, linkUri?: string | null): ContextMenuItem[] {');
 	});
 });
 

@@ -31,6 +31,14 @@ export type DocumentPayload = {
  * - `close`: 表示中の文書で dirty でない → 従来どおり閉じる
  * - `ignore`: 表示中の文書ではない(文書が無いときも)
  */
+/** 表でないタブの文書の未保存の編集(要件92 第2段)。`base`=基準の版(保存の照合に使う中身)。 */
+export type DocumentDraft = {
+	text: string;
+	base: string;
+	/** 編集中にファイルが外で消えた印(要件#48 追補g)を、表でない間も持ち越す。 */
+	externalRemoved: boolean;
+};
+
 export type FileRemovedDecision = 'keep' | 'close' | 'ignore';
 
 export type Entry = {
@@ -138,6 +146,55 @@ class WindowState {
 		return this.fileEditor?.dirty ?? false;
 	}
 
+	/**
+	 * 表でないタブの文書の未保存の編集(要件92 第2段・契約12・14・20)。鍵=URI。今のタブから離れるとき、面が dirty なら
+	 * 面の文字列と基準の版をここに残し(`stashDraft`)、そのタブへ戻って面が置き直されたら面へ戻す(`takeDraft`)。
+	 * 面は表のタブの 1 つしか無い(第2段)ので、表でない文書の未保存はここが持つ。
+	 */
+	drafts = $state.raw<Record<string, DocumentDraft>>({});
+
+	/**
+	 * その文書に未保存の編集があるか(要件92 契約8 の 1・契約10 の 5・契約20)。表のタブの文書なら面の dirty、
+	 * 表でない文書なら残した下書きがあるか。
+	 */
+	isDirty(uri: string): boolean {
+		if (this.fileEditor && this.fileEditor.uri === uri) return this.fileEditor.dirty;
+		return Object.hasOwn(this.drafts, uri);
+	}
+
+	/** 今の面が dirty なら、その文字列と基準の版を下書きに残す(タブを離れる直前に呼ぶ)。 */
+	stashDraft(): void {
+		const face = this.fileEditor;
+		if (!face || !face.dirty) return;
+		const base = face.baseText?.() ?? (this.currentDocument?.uri === face.uri ? this.currentDocument.content : null);
+		if (base === null) return;
+		this.drafts = {
+			...this.drafts,
+			[face.uri]: { text: face.text(), base, externalRemoved: this.externalRemoved }
+		};
+	}
+
+	/** その文書の下書きを取り出して消す(無ければ null)。 */
+	takeDraft(uri: string): DocumentDraft | null {
+		if (!Object.hasOwn(this.drafts, uri)) return null;
+		const draft = this.drafts[uri];
+		this.dropDraft(uri);
+		return draft;
+	}
+
+	/** 下書きを差し替える(表でない文書の外の変更の取り込み)。 */
+	putDraft(uri: string, draft: DocumentDraft): void {
+		this.drafts = { ...this.drafts, [uri]: draft };
+	}
+
+	/** 下書きを捨てる(閉じた・破棄した)。 */
+	dropDraft(uri: string): void {
+		if (!Object.hasOwn(this.drafts, uri)) return;
+		const next = { ...this.drafts };
+		delete next[uri];
+		this.drafts = next;
+	}
+
 	setDocument(doc: DocumentPayload) {
 		// 別のファイルへ移るときは編集状態を持ち越さない(契約④)。
 		if (this.currentDocument?.uri !== doc.uri) {
@@ -215,19 +272,16 @@ class WindowState {
 	/**
 	 * `file_removed` 1件を扱う(要件#48 追補g)。返り値は呼び出し側の記録・試験用。
 	 *
-	 * 表示中の文書の面が dirty なら閉じない — 削除して作り直す書き方のツールが書き換えた
-	 * だけでも、未保存の編集が黙って消えるため。文書と面を保って印を立てる(Viewer が帯で
-	 * 知らせ、保存すれば同じパスに書き直す)。dirty でなければ従来どおり閉じる(画像などの
-	 * バイナリは dirty にならないので常にこちら=要件#22 ②)。
+	 * 表示中の文書なら閉じない — 削除して作り直す書き方のツールが書き換えただけでも、
+	 * 未保存の編集が黙って消えるため(要件#48 追補g)。要件92 契約13 の 1 で dirty でない文書
+	 * (画像などのバイナリも)も同じく、文書と面を保って印を立てる(Viewer が帯で知らせ、
+	 * 保存すれば同じパスに書き直す・Close でタブを閉じる)。
 	 */
 	applyFileRemoved(uri: string): FileRemovedDecision {
 		if (this.currentDocument?.uri !== uri) return 'ignore';
-		if (this.dirty) {
-			this.externalRemoved = true;
-			return 'keep';
-		}
-		this.clearDocument();
-		return 'close';
+		// 要件92 契約13 の 1: 開いているファイルが消えてもタブは閉じない。dirty でなくても文書と面を保ち、印(帯)で知らせる。
+		this.externalRemoved = true;
+		return 'keep';
 	}
 
 	/**
@@ -236,14 +290,18 @@ class WindowState {
 	 * 展開状態は root ごとにしか意味を持たないので、ここで捨てる。呼び出し側が
 	 * 個別に消し忘れる余地を残さないため、root と entries の差し替えと同じ場所に置く。
 	 * reload からの復元だけは、この呼び出しの直後に `setExpandedDirs` で戻す。
+	 *
+	 * `keepEdits`(要件92 契約18): 未保存の確認を聞かずに root だけを移す経路(Explorer の ↑)。タブは閉じず、
+	 * 編集も持ち越す(タブは URI で持つので、root の外でも表示・保存できる)。
 	 */
-	applyRoot(rootUri: string, entries: Entry[], documentRetained: boolean): void {
+	applyRoot(rootUri: string, entries: Entry[], documentRetained: boolean, options: { keepEdits?: boolean } = {}): void {
 		this.root = rootUri;
 		this.entries = entries;
 		this.expandedDirs = [];
 		this.childEntries = {};
 		// 選択も root ごとにしか意味を持たない(要件#60)。
 		this.selectedTreeUri = null;
+		if (options.keepEdits) return;
 		// root が変われば編集は持ち越さない(要件#48 契約④)。文書が残る切替
 		// (documentRetained)でも同じ — root の外へ出た編集を書き戻す先が無い。
 		this.resetEditState();
@@ -251,7 +309,8 @@ class WindowState {
 		if (documentRetained && this.fileEditor?.dirty && this.currentDocument) {
 			this.fileEditor.reset(this.currentDocument.content);
 		}
-		if (!documentRetained) this.clearDocument();
+		// 要件92 契約18: root が変わってもタブは閉じない(新しい root の外のファイルのタブもそのまま表示する)。
+		// 文書は documentRetained によらず残す。
 	}
 
 	/** 取得した子一覧を覚える(`ExplorerItem` の `list_dir` 応答)。 */

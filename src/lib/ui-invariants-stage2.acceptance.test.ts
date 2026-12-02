@@ -101,7 +101,9 @@ const FILES_WITH_UNICODE_ICONS = [
 	'DiffView.svelte',
 	'MarkList.svelte',
 	'ProvenancePanel.svelte',
-	'RecentFiles.svelte',
+	// 要件92 第1段で改めた(2026-11-30 由谷承認・要件92 契約5): Recent Files の見出しの目印(chev-d / chev-r)はパネルの見出し
+	// `.panel-marker`(src/components/layout/Sidebar.svelte)へ移った。RecentFiles.svelte は見出し行を持たないので Icon を使わない。
+	'layout/Sidebar.svelte',
 	'UpdateBanner.svelte',
 	'VideoViewer.svelte',
 ] as const;

@@ -48,7 +48,9 @@ use commands::app::init_window;
 use commands::asset::handle_asset_for_window;
 use commands::build_info::get_build_info;
 use commands::dir_watch::{subscribe_dir, unsubscribe_dir};
-use commands::document::{open_binary_document, open_document, save_document, save_document_as};
+use commands::document::{
+    open_binary_document, open_document, retain_documents, save_document, save_document_as,
+};
 use commands::bookmarks::{add_bookmark, list_bookmarks, move_bookmark, remove_bookmark};
 use commands::dashboard::{list_missing_paths, scan_recently_modified};
 use commands::history::{list_history, remove_history_entry};
@@ -61,7 +63,7 @@ use commands::theme::get_theme;
 use commands::video::get_video_frame_index;
 use commands::wav_waveform::analyze_wav_waveform;
 use commands::waveform::extract_waveform_audio;
-use commands::window::{new_tab, new_window, set_tab_title};
+use commands::window::new_window;
 use commands::AppState;
 use fs::registry::FileProviderRegistry;
 use ipc::handler::spawn_command_handler;
@@ -146,15 +148,8 @@ pub(crate) fn run_app(
     // E2E tests. The `debug_assertions` gate is a defence-in-depth: even
     // if someone passes `--release --features webdriver` the plugin is
     // not registered.  See `docs/implementation.md` §10 (E2E).
-    // Labels of the windows built as tabs (requirements.md #62 追補a). The
-    // window-state plugin's filter reads the set and `new_tab` writes to it
-    // through managed state, so both hold the same `Arc`.
-    let tab_window_labels = window::tab::TabWindowLabels::default();
-    let tab_labels_for_filter = tab_window_labels.clone();
-
     let builder = tauri::Builder::default()
         .manage(app_state)
-        .manage(tab_window_labels)
         // フォルダ横断検索の結果の保持(要件#55 追補a・窓ラベル×世代)。
         .manage(SearchResults::default())
         // 印刷文書のストア(要件#38)は AppState とは別に管理する。protocol
@@ -179,17 +174,13 @@ pub(crate) fn run_app(
     // launch, so for any later window "where the window with this label sat
     // last time" was some other window (#569). Entries an earlier launch left
     // on disk under other labels are never restored, so the plugin's exit-time
-    // save overwriting them is harmless (#570). A tab is never `main`; it stays
-    // in the label set as well (requirements.md #62 追補a). The self-check
+    // save overwriting them is harmless (#570). The self-check
     // launch does without the plugin altogether: it neither restores nor saves
     // (要件#72 契約8).
     let builder = if plan.window_state {
         builder.plugin(
             tauri_plugin_window_state::Builder::default()
-                .with_filter(move |label| {
-                    window::placement::tracks_window_state(label)
-                        && !tab_labels_for_filter.contains(label)
-                })
+                .with_filter(window::placement::tracks_window_state)
                 .build(),
         )
     } else {
@@ -330,8 +321,7 @@ pub(crate) fn run_app(
         set_root,
         switch_root_confirmed,
         new_window,
-        new_tab,
-        set_tab_title,
+        retain_documents,
         search_in_folder,
         search_in_folder_page,
         search_in_folder_reset,
@@ -379,8 +369,7 @@ pub(crate) fn run_app(
         set_root,
         switch_root_confirmed,
         new_window,
-        new_tab,
-        set_tab_title,
+        retain_documents,
         search_in_folder,
         search_in_folder_page,
         search_in_folder_reset,
@@ -455,6 +444,8 @@ pub(crate) fn run_app(
             menu::listen_alerts_state(app.handle());
             // View ▸ Show Audio Spectrum: the check follows the app-wide setting, the enabled state the front window (requirement #91)
             menu::listen_spectrum_state(app.handle());
+            // View ▸ Show Left / Right Sidebar と View ▸ Panels のチェック印はアプリ全体の配置に合わせる(要件92 契約21)
+            menu::listen_side_layout_state(app.handle());
             #[cfg(target_os = "macos")]
             let window_menu_owner = menu.clone();
             app.set_menu(menu)?;
@@ -480,43 +471,30 @@ pub(crate) fn run_app(
                     menu::handle_new_window_click(app_handle);
                 }
                 id if id == menu::NEW_TAB_ITEM_ID => {
-                    // 新しいタブの root と展開は窓の側にしかないので、Duplicate
-                    // Window と同じくフォーカス中の窓へ投げて任せる(要件#62 契約3)。
+                    // タブは窓の中の部品なので、フォーカス中の窓へ投げて任せる
+                    // (空のタブを作って Go to Path を開く=要件92 契約17 の 2)。
                     menu::handle_menu_open_click(app_handle, menu::MENU_NEW_TAB_EVENT);
                 }
+                id if id == menu::CLOSE_TAB_ITEM_ID => {
+                    // どのタブが今のタブか・未保存の確認は窓の側にしかないので、フォーカス中の
+                    // 文書の窓へ投げて任せる(要件92 契約10 の 1)。フォーカス中が印刷窓ならその窓を、
+                    // どの窓もフォーカスしていなければ(About など)keyWindow を閉じる(close_target)。
+                    menu::handle_close_tab_click(app_handle);
+                }
+                id if id == menu::CLOSE_WINDOW_ITEM_ID => {
+                    // 前面の窓に close() を送る。CloseRequested を通るので未保存の確認が効く(要件92 契約10 の 2・契約20)。
+                    menu::handle_close_window_click(app_handle);
+                }
                 id if id == menu::PREVIOUS_TAB_ITEM_ID => {
-                    // どのタブが隣かは AppKit が知っている。前面の NSWindow に
-                    // selectPreviousTab: を送るだけ(要件#62 契約7)。
-                    menu::handle_select_tab_click(
-                        app_handle,
-                        window::tab::TabDirection::Previous,
-                    );
+                    // タブは窓の中の部品なので、隣のタブは窓が知っている(要件92 契約7 の 4)。
+                    menu::handle_menu_open_click(app_handle, menu::MENU_PREVIOUS_TAB_EVENT);
                 }
                 id if id == menu::NEXT_TAB_ITEM_ID => {
-                    menu::handle_select_tab_click(app_handle, window::tab::TabDirection::Next);
-                }
-                id if id == menu::SHOW_TAB_BAR_ITEM_ID => {
-                    // AppKit's own tab items, which it never adds to a menu
-                    // built in code (requirements.md #62 追補b).
-                    menu::handle_tab_menu_click(app_handle, window::tab::TabMenuAction::ShowTabBar);
-                }
-                id if id == menu::SHOW_ALL_TABS_ITEM_ID => {
-                    menu::handle_tab_menu_click(
-                        app_handle,
-                        window::tab::TabMenuAction::ShowAllTabs,
-                    );
+                    menu::handle_menu_open_click(app_handle, menu::MENU_NEXT_TAB_EVENT);
                 }
                 id if id == menu::MOVE_TAB_TO_NEW_WINDOW_ITEM_ID => {
-                    menu::handle_tab_menu_click(
-                        app_handle,
-                        window::tab::TabMenuAction::MoveTabToNewWindow,
-                    );
-                }
-                id if id == menu::MERGE_ALL_WINDOWS_ITEM_ID => {
-                    menu::handle_tab_menu_click(
-                        app_handle,
-                        window::tab::TabMenuAction::MergeAllWindows,
-                    );
+                    // 新しい窓(new_window)を開き、元のタブを閉じるのは窓の側(要件92 契約17 の 3)。
+                    menu::handle_menu_open_click(app_handle, menu::MENU_MOVE_TAB_TO_NEW_WINDOW_EVENT);
                 }
                 id if id == menu::DUPLICATE_WINDOW_ITEM_ID => {
                     // 複製の中身(root・文書・展開)は窓しか知らないので、
@@ -638,6 +616,21 @@ pub(crate) fn run_app(
                     // The setting lives in the window (localStorage): the focused window toggles it and answers with
                     // spectrum_state, which sets the check again (no revert of muda's flip; requirement #91 contract 11).
                     menu::handle_menu_open_click(app_handle, menu::MENU_SHOW_SPECTRUM_EVENT);
+                }
+                id if id == menu::SHOW_LEFT_SIDEBAR_ITEM_ID => {
+                    // サイド領域の配置は窓の側(localStorage)にあるので前面の窓へ。muda が反転したチェックは、窓が
+                    // side_layout_state で知らせる値で合わせ直す(revert_check_toggle は呼ばない=要件92 契約21)。
+                    menu::handle_menu_open_click(app_handle, menu::MENU_SHOW_LEFT_SIDEBAR_EVENT);
+                }
+                id if id == menu::SHOW_RIGHT_SIDEBAR_ITEM_ID => {
+                    menu::handle_menu_open_click(app_handle, menu::MENU_SHOW_RIGHT_SIDEBAR_EVENT);
+                }
+                id if id == menu::RESET_PANEL_LAYOUT_ITEM_ID => {
+                    menu::handle_menu_open_click(app_handle, menu::MENU_RESET_PANEL_LAYOUT_EVENT);
+                }
+                id if let Some(panel) = menu::panel_of_item_id(id) => {
+                    // View ▸ Panels の各項目はパネルの識別子を payload に前面の窓へ(要件92 契約4 の 2)。
+                    menu::emit_to_focused(app_handle, menu::MENU_TOGGLE_PANEL_EVENT, panel.to_string());
                 }
                 id if let Some(kind) = menu::alert_kind_of_item_id(id) => {
                     // 種類のチェックは muda の自動反転のまま。窓が alerts_state で set_checked し直す

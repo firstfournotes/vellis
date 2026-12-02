@@ -349,7 +349,9 @@ describe('F11・契約16・(ak): Don\'t Save の後に root が変わり文書�
 		expect(windowState.externalRemoved).toBe(false);
 	});
 
-	it('documentRetained=false: 文書が閉じ、面の handle も外れる', async () => {
+	// 要件92 第2段で改めた(2026-11-30 由谷承認): 要件92 契約18(root が変わってもタブは閉じない。新しい root の外のファイルの
+	// タブもそのまま表示する)。documentRetained=false(文書が新しい root の外)でも文書は残る。面の扱いは判定しない。
+	it('documentRetained=false: 文書は閉じない(要件92 契約18=root の外に出ても残る)', async () => {
 		makeDirty();
 		messageMock.mockResolvedValueOnce("Don't Save");
 		await expect(requestSwitch()).resolves.toBe('switched');
@@ -357,9 +359,7 @@ describe('F11・契約16・(ak): Don\'t Save の後に root が変わり文書�
 		windowState.applyRoot(NEW_ROOT, [], false);
 
 		expect(windowState.root).toBe(NEW_ROOT);
-		expect(windowState.currentDocument).toBeNull();
-		expect(windowState.fileEditor).toBeNull();
-		expect(windowState.dirty).toBe(false);
+		expect(windowState.currentDocument?.uri).toBe(TXT_URI);
 	});
 
 	it('dirty でない面は documentRetained=true でも触らない(reset が呼ばれない)', async () => {

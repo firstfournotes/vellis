@@ -348,6 +348,7 @@ impl FileProvider for LocalProvider {
     ) -> Result<WatchHandle, FsError> {
         let watch_path = uri.path.clone();
         let uri_raw = uri.raw.clone();
+        let presence_tx = tx.clone();
 
         let mut watcher = RecommendedWatcher::new(
             move |res: Result<notify::Event, notify::Error>| {
@@ -377,7 +378,21 @@ impl FileProvider for LocalProvider {
         let id = WATCH_ID.fetch_add(1, Ordering::Relaxed);
         tracing::debug!(id, path = %watch_path.display(), "started local watch");
 
-        Ok(WatchHandle::new(id, watcher))
+        // A file watch also looks its path up on a timer (Issue #762): an
+        // ancestor folder that is renamed, moved or trashed takes the file's
+        // path away, but FSEvents reports that only at the folder's own path,
+        // which this non-recursive watch never sees. Directory watches (the
+        // Explorer root and expanded folders) keep notify alone.
+        let is_file = tokio::fs::metadata(&watch_path)
+            .await
+            .is_ok_and(|m| !m.is_dir());
+        if !is_file {
+            return Ok(WatchHandle::new(id, watcher));
+        }
+        // Dropping the handle drops `stop_tx`, which ends the presence loop.
+        let (stop_tx, stop_rx) = tokio::sync::oneshot::channel::<()>();
+        tokio::spawn(presence_loop(watch_path, uri.raw.clone(), presence_tx, stop_rx));
+        Ok(WatchHandle::new(id, (watcher, stop_tx)))
     }
 
     /// Replace the file at `uri` atomically (要件#48 契約①).
@@ -853,6 +868,82 @@ fn notify_to_fs(e: notify::Error, watch_path: &std::path::Path) -> FsError {
         notify::ErrorKind::PathNotFound => FsError::NotFound(watch_path.display().to_string()),
         notify::ErrorKind::Io(io) => io_to_fs(io),
         _ => FsError::Io(std::io::Error::new(std::io::ErrorKind::Other, e)),
+    }
+}
+
+/// How often a local file watch looks its path up again (Issue #762).
+const PRESENCE_POLL_INTERVAL: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// A path found missing is looked up once more after this pause before it
+/// counts as gone, so a save that briefly unlinks and recreates the file
+/// (rename-away + write-new) is not taken for a removal.
+const PRESENCE_CONFIRM_DELAY: std::time::Duration = std::time::Duration::from_millis(200);
+
+/// Whether `path` is not there (`NotFound` only: a permission failure or any
+/// other error does not mean the file left, the same rule as the hub's
+/// re-stat, 要件#22 追補a 契約4).
+async fn path_missing(path: &std::path::Path) -> bool {
+    matches!(
+        tokio::fs::metadata(path).await,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound
+    )
+}
+
+/// The timer half of a local file watch (Issue #762・要件#22 追補b).
+///
+/// An ancestor folder renamed, moved, trashed or deleted takes the file's
+/// path away, but FSEvents reports such a move only at the folder's own path,
+/// so the file's non-recursive notify watch hears nothing. This loop looks the
+/// path up every `PRESENCE_POLL_INTERVAL` and sends `Remove` when the file
+/// leaves its path and `Create` when it is back — only on those transitions,
+/// so a steady state sends nothing. The hub's `gone` flag already folds a
+/// `Remove` into the one `file_removed` the notify half may have announced
+/// first (追補a 契約3), and `Remove` never re-reads the file, so no
+/// `file_changed` comes of it.
+///
+/// Watching every ancestor folder with notify instead was not chosen: each
+/// FSEvents stream receives its whole subtree, and the chain reaches `/`.
+async fn presence_loop(
+    path: std::path::PathBuf,
+    uri_raw: String,
+    tx: mpsc::Sender<WatchEvent>,
+    mut stop_rx: tokio::sync::oneshot::Receiver<()>,
+) {
+    // `watch` saw the file at its path just before spawning this loop, and the
+    // loop may first run only after the caller has already moved on — so the
+    // starting state is that sighting, not a fresh look.
+    let mut present = true;
+    let mut ticker = tokio::time::interval(PRESENCE_POLL_INTERVAL);
+    ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    ticker.tick().await; // the first tick fires at once
+    loop {
+        tokio::select! {
+            _ = &mut stop_rx => return,
+            _ = ticker.tick() => {}
+        }
+        let missing = path_missing(&path).await;
+        let now_present = if present && missing {
+            tokio::time::sleep(PRESENCE_CONFIRM_DELAY).await;
+            !path_missing(&path).await
+        } else {
+            !missing
+        };
+        if now_present == present {
+            continue;
+        }
+        present = now_present;
+        let kind = if present {
+            WatchEventKind::Create
+        } else {
+            WatchEventKind::Remove
+        };
+        let event = WatchEvent {
+            kind,
+            uri: uri_raw.clone(),
+        };
+        if tx.send(event).await.is_err() {
+            return; // the hub stopped listening
+        }
     }
 }
 

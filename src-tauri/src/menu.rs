@@ -135,13 +135,11 @@ pub const NEW_WINDOW_ITEM_ID: &str = "new-window";
 pub const NEW_TAB_ITEM_ID: &str = "new-tab";
 
 /// Event emitted to the focused window when "New Tab" is clicked
-/// (requirements.md #62 契約3・4).
+/// (requirements.md #62 契約3・#92 契約17 の 2).
 ///
-/// Same shape and same reason as Duplicate Window: the new tab starts from this
-/// window's root and expanded directories, which only the window knows, so the
-/// window collects them and calls `new_tab` (`src/lib/new-tab.ts`). Name must
-/// stay in sync with `MENU_NEW_TAB_EVENT` there. A window with no root (the
-/// history picker) ignores it — there is nothing to open a tab on.
+/// The tabs live inside the window, so the window makes the new (empty) tab
+/// in its focused group and opens Go to Path (`src/lib/new-tab.ts`). Name must
+/// stay in sync with `MENU_NEW_TAB_EVENT` there.
 pub const MENU_NEW_TAB_EVENT: &str = "menu_new_tab";
 
 /// Accelerator for the New Tab item (requirements.md #62 契約3). Spelled out as
@@ -151,34 +149,60 @@ pub const MENU_NEW_TAB_EVENT: &str = "menu_new_tab";
 pub const NEW_TAB_ACCELERATOR: &str = "CmdOrCtrl+T";
 
 /// Stable identifiers for the Window menu's "Show Previous Tab" / "Show Next
-/// Tab" items (requirements.md #62 契約7).
+/// Tab" items (requirements.md #62 契約7・#92 契約7 の 4).
 pub const PREVIOUS_TAB_ITEM_ID: &str = "previous-tab";
 pub const NEXT_TAB_ITEM_ID: &str = "next-tab";
 
+/// Events emitted to the focused window when Show Previous / Next Tab is
+/// clicked (requirements.md #92 契約7 の 4): which tab is next to the current
+/// one is the window's knowledge (its focused group), so the menu only asks.
+/// No payload. Same spelling as `MENU_PREVIOUS_TAB_EVENT` /
+/// `MENU_NEXT_TAB_EVENT` in `src/lib/layout/tab-menu.ts`.
+pub const MENU_PREVIOUS_TAB_EVENT: &str = "menu_previous_tab";
+pub const MENU_NEXT_TAB_EVENT: &str = "menu_next_tab";
+
 /// Accelerators for Show Previous / Next Tab: Shift+Command+[ and
 /// Shift+Command+], the keys Safari, Terminal and Xcode use (requirements.md
-/// #62 起案時判断 (g)). AppKit's own Control+Tab / Control+Shift+Tab keep
-/// working next to them.
+/// #62 起案時判断 (g)). Control + Tab / Control + Shift + Tab do the same
+/// inside the window (requirements.md #92 契約7 の 4).
 pub const PREVIOUS_TAB_ACCELERATOR: &str = "CmdOrCtrl+Shift+[";
 pub const NEXT_TAB_ACCELERATOR: &str = "CmdOrCtrl+Shift+]";
 
-/// Stable identifiers for the tab items AppKit adds on its own only to a nib
-/// menu, never to one built in code like this one (requirements.md #62
-/// 追補b): View ▸ Show Tab Bar / Show All Tabs and Window ▸ Move Tab to New
-/// Window / Merge All Windows.
-pub const SHOW_TAB_BAR_ITEM_ID: &str = "show-tab-bar";
-pub const SHOW_ALL_TABS_ITEM_ID: &str = "show-all-tabs";
+/// Stable identifier for Window ▸ Move Tab to New Window (requirements.md #92
+/// 契約17 の 3).
 pub const MOVE_TAB_TO_NEW_WINDOW_ITEM_ID: &str = "move-tab-to-new-window";
-pub const MERGE_ALL_WINDOWS_ITEM_ID: &str = "merge-all-windows";
 
-/// Accelerators for Show Tab Bar (Shift+Command+T) and Show All Tabs
-/// (Shift+Command+Backslash), AppKit's own keys (requirements.md #62 追補b).
-/// Backslash is spelled out by name: an escaped backslash would parse too,
-/// but the accelerator collision scan of `acceptance_req60.rs` reads the
-/// literal without unescaping it and would miss it. Move Tab to New Window and Merge All
-/// Windows have no key, as in AppKit.
-pub const SHOW_TAB_BAR_ACCELERATOR: &str = "CmdOrCtrl+Shift+T";
-pub const SHOW_ALL_TABS_ACCELERATOR: &str = "CmdOrCtrl+Shift+Backslash";
+/// Event emitted to the focused window when Move Tab to New Window is clicked
+/// (requirements.md #92 契約17 の 3). The window opens its current tab's
+/// document in a new window on the same root (`new_window`) and closes the tab
+/// itself — nothing new on the Rust side. No payload. Same spelling as
+/// `MENU_MOVE_TAB_TO_NEW_WINDOW_EVENT` in `src/lib/layout/tab-menu.ts`.
+pub const MENU_MOVE_TAB_TO_NEW_WINDOW_EVENT: &str = "menu_move_tab_to_new_window";
+
+/// Stable identifier for File ▸ Close Tab (requirements.md #92 契約10 の 1・
+/// 契約21).
+pub const CLOSE_TAB_ITEM_ID: &str = "close-tab";
+
+/// Accelerator for Close Tab: Command + W, which closed the window before the
+/// tabs moved inside it (requirements.md #92 契約10 の 1). A constant for the
+/// same reason as the others: tauri drops an unparseable accelerator silently.
+pub const CLOSE_TAB_ACCELERATOR: &str = "CmdOrCtrl+W";
+
+/// Event emitted to the focused window when Close Tab is clicked
+/// (requirements.md #92 契約10 の 1): the window closes the current tab of its
+/// focused group (and asks about unsaved edits first, 契約10 の 5). No
+/// payload. Same spelling as `MENU_CLOSE_TAB_EVENT` in
+/// `src/lib/layout/tab-menu.ts`.
+pub const MENU_CLOSE_TAB_EVENT: &str = "menu_close_tab";
+
+/// Stable identifier for File ▸ Close Window (requirements.md #92 契約10 の 2・
+/// 契約21). An item of our own, not `PredefinedMenuItem::close_window`, whose
+/// Command + W now belongs to Close Tab.
+pub const CLOSE_WINDOW_ITEM_ID: &str = "close-window";
+
+/// Accelerator for Close Window: Shift + Command + W (requirements.md #92
+/// 契約10 の 2).
+pub const CLOSE_WINDOW_ACCELERATOR: &str = "CmdOrCtrl+Shift+W";
 
 /// Stable identifier for the "Duplicate Window" menu item (requirements.md #34).
 pub const DUPLICATE_WINDOW_ITEM_ID: &str = "duplicate-window";
@@ -336,8 +360,8 @@ pub const MENU_RELOAD_FILE_EVENT: &str = "menu_reload_file";
 pub const RELOAD_FILE_ACCELERATOR: &str = "CmdOrCtrl+R";
 
 /// Stable identifiers for View ▸ Appearance ▸ Light / Dark / System
-/// (requirements.md #56 契約 3・判断 (a)). Plain items with no check mark, like
-/// Show Tab Bar: which mode a window shows is the window's to know.
+/// (requirements.md #56 契約 3・判断 (a)). Plain items with no check mark:
+/// which mode a window shows is the window's to know.
 pub const APPEARANCE_LIGHT_ITEM_ID: &str = "appearance-light";
 pub const APPEARANCE_DARK_ITEM_ID: &str = "appearance-dark";
 pub const APPEARANCE_SYSTEM_ITEM_ID: &str = "appearance-system";
@@ -587,6 +611,60 @@ pub fn hide_all_alerts_enabled(shown: &[bool]) -> bool {
     shown.iter().any(|s| *s)
 }
 
+/// View ▸ Show Left Sidebar / Show Right Sidebar (requirements.md #92 契約6 の 1・契約21): check items right
+/// after Reload File's separator. The layout of the side areas is app-wide and lives in the window
+/// (`localStorage`, `src/lib/layout/persist.ts`); the window reports it with [`SIDE_LAYOUT_STATE_EVENT`].
+pub const SHOW_LEFT_SIDEBAR_ITEM_ID: &str = "show-left-sidebar";
+pub const SHOW_RIGHT_SIDEBAR_ITEM_ID: &str = "show-right-sidebar";
+/// Option + Command + [ / ] (判断 (g)). Command + B stays Bold (requirement #74).
+pub const SHOW_LEFT_SIDEBAR_ACCELERATOR: &str = "CmdOrCtrl+Alt+[";
+pub const SHOW_RIGHT_SIDEBAR_ACCELERATOR: &str = "CmdOrCtrl+Alt+]";
+/// Events emitted to the focused window (no payload). Same spelling as `src/lib/layout/side-layout-menu.ts`.
+pub const MENU_SHOW_LEFT_SIDEBAR_EVENT: &str = "menu_show_left_sidebar";
+pub const MENU_SHOW_RIGHT_SIDEBAR_EVENT: &str = "menu_show_right_sidebar";
+/// View ▸ Panels ▸ (requirements.md #92 契約4 の 2・契約21): a check per panel, a separator and Reset Panel Layout.
+pub const PANELS_MENU_ID: &str = "panels";
+/// Head of the id of a panel's check item: `panel:explorer` and so on.
+pub const PANEL_ITEM_ID_PREFIX: &str = "panel:";
+pub const RESET_PANEL_LAYOUT_ITEM_ID: &str = "reset-panel-layout";
+/// Event emitted to the focused window with the panel's id as payload.
+pub const MENU_TOGGLE_PANEL_EVENT: &str = "menu_toggle_panel";
+/// Event emitted to the focused window (no payload).
+pub const MENU_RESET_PANEL_LAYOUT_EVENT: &str = "menu_reset_panel_layout";
+/// Event a window sends with `{ left_shown, right_shown, panels: { explorer: bool, … } }` whenever the
+/// app-wide layout changed (see [`listen_side_layout_state`]).
+pub const SIDE_LAYOUT_STATE_EVENT: &str = "side_layout_state";
+/// The panels of the registry (requirements.md #92 契約3), in the table's order. Same as `PANEL_IDS` of
+/// `src/lib/layout/panel-registry.ts`.
+pub const PANEL_IDS: [&str; 4] = ["explorer", "recent-files", "find-in-folder", "marks"];
+
+/// The id of the check item of `panel` in View ▸ Panels.
+pub fn panel_item_id(panel: &str) -> String {
+    format!("{PANEL_ITEM_ID_PREFIX}{panel}")
+}
+
+/// The panel of a View ▸ Panels check item id; `None` for any other id.
+pub fn panel_of_item_id(id: &str) -> Option<&str> {
+    let rest = id.strip_prefix(PANEL_ITEM_ID_PREFIX)?;
+    PANEL_IDS.iter().copied().find(|panel| *panel == rest)
+}
+
+/// The English label of the check item of `panel` (契約21).
+pub fn panel_menu_label(panel: &str) -> Option<&'static str> {
+    match panel {
+        "explorer" => Some("Explorer"),
+        "recent-files" => Some("Recent Files"),
+        "find-in-folder" => Some("Search"),
+        "marks" => Some("Marks"),
+        _ => None,
+    }
+}
+
+/// Whether `panel` is shown by default (契約3), i.e. its check at build time.
+pub fn panel_default_shown(panel: &str) -> bool {
+    matches!(panel, "explorer" | "recent-files")
+}
+
 /// Stable identifier for the Window submenu, so it can be found again after
 /// the menu is installed (see [`attach_windows_menu_to_nsapp`]).
 pub const WINDOW_MENU_ID: &str = "window-menu";
@@ -711,6 +789,13 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
         Some("CmdOrCtrl+Shift+O"),
     )?;
     let file_sep = PredefinedMenuItem::separator(app)?;
+    // Close Tab (Command + W) and Close Window (Shift + Command + W) sit after
+    // the Open items and before Save — open, close, save, as Safari's and
+    // Finder's File menus have it (requirements.md #92 契約21). Both always
+    // enabled: a window with a single empty tab keeps that tab (契約10 の 1).
+    let close_tab_item = MenuItem::with_id(app, CLOSE_TAB_ITEM_ID, "Close Tab", true, Some(CLOSE_TAB_ACCELERATOR))?;
+    let close_window_item = MenuItem::with_id(app, CLOSE_WINDOW_ITEM_ID, "Close Window", true, Some(CLOSE_WINDOW_ACCELERATOR))?;
+    let close_sep = PredefinedMenuItem::separator(app)?;
     // Save sits between the Open items and Print, where macOS puts it
     // (requirements.md #48 契約⑤). Enabled unconditionally, like the zoom
     // items: the menu does not know whether anything is being edited, and a
@@ -740,6 +825,9 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
             &open_file_item,
             &open_folder_item,
             &file_sep,
+            &close_tab_item,
+            &close_window_item,
+            &close_sep,
             &save_item,
             &save_as_item,
             &save_sep,
@@ -886,11 +974,10 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
     )?;
 
     let minimize = PredefinedMenuItem::minimize(app, None)?;
-    let close = PredefinedMenuItem::close_window(app, None)?;
-    // Tab switching (requirements.md #62 契約7). A tab is a window, and Close
-    // Window already closes just that tab; these two move between the tabs of
-    // the front window. Enabled unconditionally: a window without tabs simply
-    // has nowhere to move.
+    // Tab switching (requirements.md #92 契約7 の 4): between the tabs of the
+    // front window's focused group. Enabled unconditionally: a group with a
+    // single tab simply has nowhere to move. Close Window moved to the File
+    // menu (契約21).
     let tab_sep = PredefinedMenuItem::separator(app)?;
     let previous_tab_item = MenuItem::with_id(
         app,
@@ -906,21 +993,12 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
         true,
         Some(NEXT_TAB_ACCELERATOR),
     )?;
-    // Moving a tab out and merging windows back (requirements.md #62 追補b),
-    // right after the tab switching, where AppKit's own menu has them. Merge
-    // All Windows only merges windows with the same tab group key, i.e. the
-    // same root (契約6).
+    // Moving the current tab out to a window of its own (requirements.md #92
+    // 契約17 の 3), right after the tab switching. No accelerator (契約21).
     let move_tab_to_new_window_item = MenuItem::with_id(
         app,
         MOVE_TAB_TO_NEW_WINDOW_ITEM_ID,
         "Move Tab to New Window",
-        true,
-        None::<&str>,
-    )?;
-    let merge_all_windows_item = MenuItem::with_id(
-        app,
-        MERGE_ALL_WINDOWS_ITEM_ID,
-        "Merge All Windows",
         true,
         None::<&str>,
     )?;
@@ -931,12 +1009,10 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
         true,
         &[
             &minimize,
-            &close,
             &tab_sep,
             &previous_tab_item,
             &next_tab_item,
             &move_tab_to_new_window_item,
-            &merge_all_windows_item,
         ],
     )?;
 
@@ -946,26 +1022,7 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
     // (contract ⑧): the menu does not know which viewer is on screen, and a
     // non-text viewer simply ignores the event.
     //
-    // Above them, Show Tab Bar and Show All Tabs (requirements.md #62 追補b),
-    // where AppKit's own View menu has them. A window with a single tab shows
-    // no tab bar, so Show Tab Bar is what lets another window be dragged into
-    // it. The title stays "Show Tab Bar" even while the bar is shown.
-    let show_tab_bar_item = MenuItem::with_id(
-        app,
-        SHOW_TAB_BAR_ITEM_ID,
-        "Show Tab Bar",
-        true,
-        Some(SHOW_TAB_BAR_ACCELERATOR),
-    )?;
-    let show_all_tabs_item = MenuItem::with_id(
-        app,
-        SHOW_ALL_TABS_ITEM_ID,
-        "Show All Tabs",
-        true,
-        Some(SHOW_ALL_TABS_ACCELERATOR),
-    )?;
-    let view_tab_sep = PredefinedMenuItem::separator(app)?;
-    // Reload File sits right under the tab items, behind its own separator
+    // Reload File sits at the top, behind its own separator
     // (requirements.md #80 契約 2), where Safari's View menu keeps Reload Page.
     // Always enabled: a window with no document simply ignores the event.
     let reload_file_item = MenuItem::with_id(
@@ -976,7 +1033,20 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
         Some(RELOAD_FILE_ACCELERATOR),
     )?;
     let view_reload_sep = PredefinedMenuItem::separator(app)?;
-    // Appearance and Toggle Full Width sit under the tab items, above the zoom
+    // Requirement #92 stage 1: the side areas. Show Left Sidebar is checked at build (the left side is open by
+    // default) and Show Right Sidebar is not (the right side is collapsed); the window's `side_layout_state`
+    // brings them and the Panels checks in line afterwards.
+    let show_left_sidebar_item = CheckMenuItem::with_id(app, SHOW_LEFT_SIDEBAR_ITEM_ID, "Show Left Sidebar", true, true, Some(SHOW_LEFT_SIDEBAR_ACCELERATOR))?;
+    let show_right_sidebar_item = CheckMenuItem::with_id(app, SHOW_RIGHT_SIDEBAR_ITEM_ID, "Show Right Sidebar", true, false, Some(SHOW_RIGHT_SIDEBAR_ACCELERATOR))?;
+    let panel_explorer_item = panel_item(app, "explorer")?;
+    let panel_recent_files_item = panel_item(app, "recent-files")?;
+    let panel_search_item = panel_item(app, "find-in-folder")?;
+    let panels_sep = PredefinedMenuItem::separator(app)?;
+    let reset_panel_layout_item = MenuItem::with_id(app, RESET_PANEL_LAYOUT_ITEM_ID, "Reset Panel Layout", true, None::<&str>)?;
+    let panels_menu = Submenu::with_id_and_items(app, PANELS_MENU_ID, "Panels", true, &[&panel_explorer_item, &panel_recent_files_item, &panel_search_item, &panels_sep, &reset_panel_layout_item])?;
+    insert_marks_panel_item(app, &panels_menu)?;
+    let view_sidebar_sep = PredefinedMenuItem::separator(app)?;
+    // Appearance and Toggle Full Width sit under the sidebar items, above the zoom
     // ones, so the items about the look stay together (requirements.md #56
     // 契約 3・4, 2026-11-02 由谷決定). Appearance holds the mode (Light / Dark /
     // System) and, behind a separator, the theme: the built-in Default and the
@@ -1100,11 +1170,12 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
         "View",
         true,
         &[
-            &show_tab_bar_item,
-            &show_all_tabs_item,
-            &view_tab_sep,
             &reload_file_item,
             &view_reload_sep,
+            &show_left_sidebar_item,
+            &show_right_sidebar_item,
+            &panels_menu,
+            &view_sidebar_sep,
             &appearance_menu,
             &toggle_full_width_item,
             &raw_source_item,
@@ -1186,6 +1257,22 @@ fn theme_item<R: Runtime>(app: &AppHandle<R>, name: &str) -> tauri::Result<MenuI
 /// no accelerator. The single place the five kind items are made.
 fn alert_kind_item<R: Runtime>(app: &AppHandle<R>, kind: &str) -> tauri::Result<CheckMenuItem<R>> {
     CheckMenuItem::with_id(app, alert_kind_item_id(kind), alert_kind_label(kind).unwrap_or(kind), true, true, None::<&str>)
+}
+
+/// The View ▸ Panels check item of `panel`: enabled, checked when the panel is shown by default, no
+/// accelerator. The single place the panel items are made.
+fn panel_item<R: Runtime>(app: &AppHandle<R>, panel: &str) -> tauri::Result<CheckMenuItem<R>> {
+    CheckMenuItem::with_id(app, panel_item_id(panel), panel_menu_label(panel).unwrap_or(panel), true, panel_default_shown(panel), None::<&str>)
+}
+
+/// The Marks panel exists in the development build only (requirements.md #92 契約3): its check goes right
+/// before the separator of View ▸ Panels when `ai_marks` is on. Kept out of [`build`], which reads no flag
+/// (requirement #74 2-5).
+fn insert_marks_panel_item<R: Runtime>(app: &AppHandle<R>, panels_menu: &Submenu<R>) -> tauri::Result<()> {
+    if crate::features::is_enabled(crate::features::AI_MARKS) {
+        panels_menu.insert(&panel_item(app, "marks")?, 3)?;
+    }
+    Ok(())
 }
 
 /// Replace the theme list of View ▸ Appearance with `names` — called when the
@@ -1302,7 +1389,6 @@ pub fn handle_export_default_theme_click(app: &AppHandle<Wry>) {
             Some(document),
             Some(root),
             Vec::new(),
-            crate::window::tab::WindowKind::Standalone,
         )
         .await
         {
@@ -1604,6 +1690,64 @@ pub fn listen_alerts_state(app: &AppHandle<Wry>) {
     });
 }
 
+/// The payload of [`SIDE_LAYOUT_STATE_EVENT`]. No sender label: the layout is app-wide, so any window's report
+/// applies (like [`AlertsState`]).
+#[derive(serde::Deserialize)]
+struct SideLayoutState {
+    left_shown: bool,
+    right_shown: bool,
+    panels: std::collections::HashMap<String, bool>,
+}
+
+/// The View ▸ Panels submenu (two levels down: menu bar ▸ View ▸ Panels).
+fn find_panels_submenu<R: Runtime>(menu: &Menu<R>) -> Option<Submenu<R>> {
+    menu.items().unwrap_or_default().into_iter().find_map(|kind| {
+        kind.as_submenu()
+            .and_then(|submenu| submenu.get(PANELS_MENU_ID))
+            .and_then(|found| found.as_submenu().cloned())
+    })
+}
+
+/// Keep View ▸ Show Left / Right Sidebar and the View ▸ Panels checks on the app-wide layout (requirements.md
+/// #92 契約21). muda's own click flip is set again here from the window's report (no `revert_check_toggle`, as
+/// requirements #90 / #91). No Tauri command: the frontend emits an event.
+pub fn listen_side_layout_state(app: &AppHandle<Wry>) {
+    let handle = app.clone();
+    app.listen(SIDE_LAYOUT_STATE_EVENT, move |event| {
+        let state: SideLayoutState = match serde_json::from_str(event.payload()) {
+            Ok(state) => state,
+            Err(e) => {
+                tracing::warn!("{}: unreadable payload: {}", SIDE_LAYOUT_STATE_EVENT, e);
+                return;
+            }
+        };
+        let Some(menu) = handle.menu() else {
+            return;
+        };
+        for (id, shown) in [(SHOW_LEFT_SIDEBAR_ITEM_ID, state.left_shown), (SHOW_RIGHT_SIDEBAR_ITEM_ID, state.right_shown)] {
+            let Some(item) = find_check_menu_item(&menu, id) else {
+                continue;
+            };
+            if let Err(e) = item.set_checked(shown) {
+                tracing::warn!("failed to set the check of {} to {}: {}", id, shown, e);
+            }
+        }
+        let Some(panels) = find_panels_submenu(&menu) else {
+            tracing::warn!("Panels submenu '{}' not found in the app menu", PANELS_MENU_ID);
+            return;
+        };
+        for (panel, shown) in &state.panels {
+            let id = panel_item_id(panel);
+            let Some(item) = panels.get(&id).and_then(|found| found.as_check_menuitem().cloned()) else {
+                continue;
+            };
+            if let Err(e) = item.set_checked(*shown) {
+                tracing::warn!("failed to set the check of {} to {}: {}", id, shown, e);
+            }
+        }
+    });
+}
+
 /// The payload of [`SPECTRUM_STATE_EVENT`]: the app-wide setting and whether the
 /// sending window shows a video or audio document.
 #[derive(serde::Deserialize)]
@@ -1756,7 +1900,6 @@ pub fn handle_new_window_click(app: &AppHandle<Wry>) {
             None,
             None,
             Vec::new(),
-            crate::window::tab::WindowKind::Standalone,
         )
         .await
         {
@@ -1796,7 +1939,6 @@ pub fn handle_settings_click(app: &AppHandle<Wry>) {
             Some(document),
             Some(root),
             Vec::new(),
-            crate::window::tab::WindowKind::Standalone,
         )
         .await
         {
@@ -1805,27 +1947,87 @@ pub fn handle_settings_click(app: &AppHandle<Wry>) {
     });
 }
 
-/// Handle Show Previous Tab / Show Next Tab (requirements.md #62 契約7) — move
-/// to the neighbouring tab of the front window.
-///
-/// Unlike New Tab this never reaches the frontend: which tab comes next is
-/// AppKit's knowledge, not the window's, so the front `NSWindow` is sent
-/// `selectPreviousTab:` / `selectNextTab:` directly.
-pub fn handle_select_tab_click(app: &AppHandle<Wry>, direction: crate::window::tab::TabDirection) {
-    let Some(window) = focused_or_first_window(app) else {
-        return;
-    };
-    crate::window::tab::select_adjacent_tab(app, window.label(), direction);
+/// What File ▸ Close Tab / Close Window acts on (requirements.md #92 契約10 の
+/// 1・2) — see [`close_target`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CloseTarget {
+    /// Close the current tab of this document window (`MENU_CLOSE_TAB_EVENT`).
+    Tab(String),
+    /// Close this window (`close()`, so `CloseRequested` and the unsaved
+    /// check run).
+    Window(String),
+    /// No webview window has focus — a native panel such as About is in
+    /// front: send `performClose:` to AppKit's key window, which is what the
+    /// predefined Close Window item used to do.
+    KeyWindowPerformClose,
 }
 
-/// Handle View ▸ Show Tab Bar / Show All Tabs and Window ▸ Move Tab to New
-/// Window / Merge All Windows (requirements.md #62 追補b). Same route as Show
-/// Previous / Next Tab: the front `NSWindow` is sent AppKit's own action.
-pub fn handle_tab_menu_click(app: &AppHandle<Wry>, action: crate::window::tab::TabMenuAction) {
-    let Some(window) = focused_or_first_window(app) else {
-        return;
-    };
-    crate::window::tab::perform_tab_menu_action(app, window.label(), action);
+/// The target of Close Tab (`close_window == false`) or Close Window
+/// (`close_window == true`), from every webview window as `(label, focused)`
+/// (print windows included).
+///
+/// Only the focused window counts — there is no "else the first window"
+/// fallback, which would close a tab or a window behind the About panel or a
+/// print window (reviewer P2-2):
+/// - a focused document window → `Tab` / `Window` of it;
+/// - a focused print window → `Window` of it with either key (it has no tabs);
+/// - nothing focused, or no window at all → `KeyWindowPerformClose`.
+pub fn close_target(windows: &[(&str, bool)], close_window: bool) -> CloseTarget {
+    match windows.iter().find(|(_, focused)| *focused) {
+        Some((label, _)) if close_window || crate::print::is_print_window(label) => {
+            CloseTarget::Window(label.to_string())
+        }
+        Some((label, _)) => CloseTarget::Tab(label.to_string()),
+        None => CloseTarget::KeyWindowPerformClose,
+    }
+}
+
+/// Handle File ▸ Close Tab (Command + W, requirements.md #92 契約10 の 1): the
+/// focused document window closes its current tab; see [`close_target`].
+pub fn handle_close_tab_click(app: &AppHandle<Wry>) {
+    let windows = webview_window_focus(app);
+    let windows: Vec<(&str, bool)> = windows.iter().map(|(label, focused)| (label.as_str(), *focused)).collect();
+    apply_close_target(app, close_target(&windows, false));
+}
+
+/// Handle File ▸ Close Window (Shift + Command + W, requirements.md #92 契約10
+/// の 2): close the focused window; see [`close_target`].
+///
+/// `close()`, not `destroy()`: the close goes through `CloseRequested`, so the
+/// window still asks about its unsaved documents first (契約20), exactly as
+/// the red button does.
+pub fn handle_close_window_click(app: &AppHandle<Wry>) {
+    let windows = webview_window_focus(app);
+    let windows: Vec<(&str, bool)> = windows.iter().map(|(label, focused)| (label.as_str(), *focused)).collect();
+    apply_close_target(app, close_target(&windows, true));
+}
+
+/// Every webview window as `(label, focused)`. A failed focus query counts as
+/// "not focused".
+fn webview_window_focus(app: &AppHandle<Wry>) -> Vec<(String, bool)> {
+    app.webview_windows()
+        .values()
+        .map(|w| (w.label().to_string(), w.is_focused().unwrap_or(false)))
+        .collect()
+}
+
+fn apply_close_target(app: &AppHandle<Wry>, target: CloseTarget) {
+    match target {
+        CloseTarget::Tab(label) => {
+            if let Err(e) = app.emit_to(label.as_str(), MENU_CLOSE_TAB_EVENT, ()) {
+                tracing::warn!("Close Tab: failed to emit {} to '{}': {}", MENU_CLOSE_TAB_EVENT, label, e);
+            }
+        }
+        CloseTarget::Window(label) => {
+            let Some(window) = app.get_webview_window(&label) else {
+                return;
+            };
+            if let Err(e) = window.close() {
+                tracing::warn!("Close Window: failed to close '{}': {}", label, e);
+            }
+        }
+        CloseTarget::KeyWindowPerformClose => crate::window::tab::perform_close_key_window(app),
+    }
 }
 
 /// Handle the "Toggle Developer Tools" menu click — opens or closes the

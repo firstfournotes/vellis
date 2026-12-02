@@ -70,7 +70,7 @@ import { resolve } from 'node:path';
 
 vi.mock('$lib/ipc', () => ({ invoke: vi.fn() }));
 vi.mock('$lib/events', () => ({ listen: vi.fn() }));
-vi.mock('@tauri-apps/plugin-dialog', () => ({ open: vi.fn() }));
+vi.mock('@tauri-apps/plugin-dialog', () => ({ open: vi.fn(), message: vi.fn() })); // #769 で改めた(2026-12-01 由谷指示): plugin-dialog のモックは message を欠かない(番人= src/lib/edit-guard.dialog-mock-shape.acceptance.test.ts)
 
 import { invoke } from '$lib/ipc';
 import { listen } from '$lib/events';

@@ -23,8 +23,9 @@
  * // 変換中(view.composing)は外部変更・Format・検索の塗り替えを待ち、compositionend の後に 1 回だけ当てる
  * // 貼り付け: text/html に data-pm-slice が無ければ text/plain を空行で段落に分けて文字として入れる(Markdown として読まない)
  * // コピー: clipboardTextSerializer=見えている文字(soft_break は空白・hard_break は改行)。text/html は ProseMirror の既定
- * // 航行(plugin の handleClick): リンクの mark のクリック=外部 URL → openUrl(`@tauri-apps/plugin-opener`)・相対の `.md` → 未保存の確認
- * //   (`confirmDiscardEdits`)→ `open_document` → windowState.setDocument・`#…` → id を持つ要素があれば運ぶ、無ければ何もしない。
+ * // 航行(plugin の handleClick): リンクの mark のクリック=外部 URL → openUrl(`@tauri-apps/plugin-opener`)・相対の `.md` →
+ * //   `open_document` → workspace.openDocument(doc, 'replace')(要件92 第2段で改めた: 未保存の確認は聞かず、未保存なら新しいタブ)・
+ * //   `#…` → id を持つ要素があれば運ぶ、無ければ何もしない。
  * //   クリックで文書は変わらない・選択も動かさない。Option(altKey)+クリックは航行せずカーソルを置く
  *
  * // --- src/components/Viewer.svelte
@@ -120,6 +121,9 @@ import { parseMarkdownDocument } from '../editor/from-mdast';
 import { invoke } from '$lib/ipc';
 import { confirmDiscardEdits } from '$lib/edit-guard';
 import * as eventsModule from '$lib/events';
+// 要件92 第2段で改めた(2026-11-30 由谷承認・周回 2): 本文のリンクの開く宛先は中央領域のタブ(契約8 の 1)。
+import { workspace } from '../stores/workspace.svelte';
+import { emptyWorkspace, tabsOf } from '$lib/layout/tabs';
 
 const messageMock = vi.mocked(message);
 const openDialogMock = vi.mocked(openDialog);
@@ -893,36 +897,51 @@ describe('航行(契約17・(aa)・判断 5): リンクのクリックで航行�
 	});
 });
 
-describe('AC-74-48(判断 7): dirty の面で別の .md のリンクをクリックすると未保存の確認を通る', () => {
+// 要件92 第2段で改めた(2026-11-30 由谷承認・周回 2・docs/requirements/req-92.md 契約8 の 1・確定 (i)): 本文の .md のリンクは
+// 未保存の確認を聞かず `workspace.openDocument(doc, 'replace')` に渡す。未保存なら純関数が置き換えず右隣の新しいタブで開く
+// (編集は元のタブに下書きとして残る)。AC-74-48 の「編集を黙って失わない」の意図は、確認でなく新しいタブで保つ。
+describe('AC-74-48(判断 7 → 要件92 契約8 の 1): dirty の面で別の .md のリンクをクリックすると、確認なしで新しいタブに開く', () => {
 	function mdLink(container: ParentNode) {
 		return [...container.querySelectorAll<HTMLAnchorElement>(`${PM} a`)].find((x) => (x.getAttribute('href') ?? '').endsWith('other.md'))!;
 	}
+	const urisInOrder = () => tabsOf(workspace.state).map((t) => (t.content.kind === 'document' ? t.content.uri : null));
 
-	it('Cancel なら open_document を呼ばず、文書はそのまま', async () => {
+	it('確認(message)は出ず open_document が呼ばれ、今のタブは置き換えず右隣の新しいタブが表になる', async () => {
+		workspace.load(emptyWorkspace());
+		workspace.openDocument(doc(MD_URI, LINKS), 'replace');
 		const { container } = await mountMd(LINKS);
 		type('x', 0, 0);
-		messageMock.mockResolvedValueOnce('Cancel');
-		await fireEvent.click(mdLink(container));
-		await settleLong();
-		expect(messageMock).toHaveBeenCalledTimes(1);
-		expect(invokeMock).not.toHaveBeenCalledWith('open_document', expect.anything());
-		expect(text()).toContain('xSee');
-		expect(windowState.currentDocument?.uri).toBe(MD_URI);
-	});
-
-	it("Don't Save なら open_document が呼ばれる(行き先は other.md)", async () => {
-		const { container } = await mountMd(LINKS);
-		type('x', 0, 0);
-		messageMock.mockResolvedValueOnce("Don't Save");
 		invokeMock.mockImplementation(async (cmd: string, args?: unknown) => {
 			if (cmd === 'open_document') return doc((args as { uri: string }).uri, '# Other\n');
 			return null;
 		});
 		await fireEvent.click(mdLink(container));
 		await settleLong();
+		expect(messageMock).not.toHaveBeenCalled();
 		const call = invokeMock.mock.calls.find((c) => c[0] === 'open_document');
 		expect(call).toBeDefined();
 		expect(String((call![1] as { uri: string }).uri)).toMatch(/other\.md$/);
+		const uris = urisInOrder();
+		expect(uris).toHaveLength(2);
+		expect(uris[0]).toBe(MD_URI);
+		expect(uris[1]).toMatch(/other\.md$/);
+		expect(windowState.currentDocument?.uri).toMatch(/other\.md$/);
+	});
+
+	it('元のタブの未保存の編集は失われない(下書きに残り isDirty のまま)', async () => {
+		workspace.load(emptyWorkspace());
+		workspace.openDocument(doc(MD_URI, LINKS), 'replace');
+		const { container } = await mountMd(LINKS);
+		type('x', 0, 0);
+		invokeMock.mockImplementation(async (cmd: string, args?: unknown) => {
+			if (cmd === 'open_document') return doc((args as { uri: string }).uri, '# Other\n');
+			return null;
+		});
+		await fireEvent.click(mdLink(container));
+		await settleLong();
+		expect(messageMock).not.toHaveBeenCalled();
+		expect(windowState.isDirty(MD_URI)).toBe(true);
+		expect(invokeMock).not.toHaveBeenCalledWith('save_document', expect.anything());
 	});
 
 	it('dirty でなければ確認なしで open_document', async () => {

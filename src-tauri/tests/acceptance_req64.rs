@@ -1108,10 +1108,12 @@ fn menu_rs_binds_the_recent_files_label_to_the_item_id_and_accelerator() {
         !code.contains("\"Recent Files...\""),
         "no three-dot spelling either"
     );
+    // 要件92 第1段で改めた(2026-11-30 由谷承認・要件92 契約21): View ▸ Panels ▸ Recent Files(`panel_menu_label`)が同じ綴りを
+    // 持つので、リテラルは Go メニューの分と Panels の分でちょうど 2 回(`concat!` などで回り道せず、素直なリテラルで書く)。
     assert_eq!(
         code.matches("\"Recent Files\"").count(),
-        1,
-        "the label literal appears exactly once"
+        2,
+        "the label literal appears exactly twice: Go ▸ Recent Files and View ▸ Panels ▸ Recent Files (requirement #92 stage 1)"
     );
 }
 

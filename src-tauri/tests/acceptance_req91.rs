@@ -258,12 +258,15 @@ fn squash(s: &str) -> String {
 }
 
 // Requirement-side update (2026-11-27, requirement #91 contract 11): `show_spectrum_item` right after `alerts_menu`. 16 → 17.
-const EXPECTED_VIEW: [&str; 17] = [
-    "show_tab_bar_item",
-    "show_all_tabs_item",
-    "view_tab_sep",
+// 要件92 第1段で改めた(2026-11-30 由谷承認): Show Left Sidebar / Show Right Sidebar / Panels ▸ / separator right after Reload File's separator. 17 → 21.
+// 要件92 第2段で改めた(2026-11-30 由谷承認): the OS tab items (show_tab_bar_item, show_all_tabs_item, view_tab_sep) are gone (要件92 契約17). 21 → 18.
+const EXPECTED_VIEW: [&str; 18] = [
     "reload_file_item",
     "view_reload_sep",
+    "show_left_sidebar_item",
+    "show_right_sidebar_item",
+    "panels_menu",
+    "view_sidebar_sep",
     "appearance_menu",
     "toggle_full_width_item",
     "raw_source_item",
@@ -344,11 +347,13 @@ fn ac91_8_view_menu_holds_show_audio_spectrum_right_after_alerts() {
     let code = menu_rs_code();
     let view = submenu_call_with_label(&code, "View").expect("menu.rs must build a \"View\" submenu");
     let idents = submenu_item_idents(view);
-    assert_eq!(idents, EXPECTED_VIEW, "the View menu must hold exactly these 17 entries in this order: found {idents:?}");
+    assert_eq!(idents, EXPECTED_VIEW, "the View menu must hold exactly these 18 entries in this order (要件92 第1段 adds the sidebar items; 要件92 第2段 drops the OS tab items): found {idents:?}");
     let alerts_at = idents.iter().position(|i| *i == "alerts_menu").expect("Alerts in View");
     assert_eq!(idents.get(alerts_at + 1), Some(&"show_spectrum_item"), "right after Alerts");
     let separators = separator_bindings(&code);
     assert!(separators.contains(idents[alerts_at + 2]), "the Zoom separator follows the spectrum item ({idents:?})");
+    // 要件92 第1段で改めた(2026-11-30 由谷承認): the sidebar group adds `view_sidebar_sep`. 4 → 5.
+    // 要件92 第2段で改めた(2026-11-30 由谷承認): the OS tab items' `view_tab_sep` is gone. 5 → 4.
     assert_eq!(idents.iter().filter(|i| separators.contains(**i)).count(), 4, "View keeps its 4 separators");
 }
 
@@ -357,7 +362,8 @@ fn ac91_8_view_menu_holds_show_audio_spectrum_right_after_alerts() {
 fn ac91_8_show_audio_spectrum_is_the_fourth_check_item() {
     let code = menu_rs_code();
     let checks: Vec<usize> = code.match_indices("CheckMenuItem::with_id(").map(|(i, _)| i).collect();
-    assert_eq!(checks.len(), 4, "Raw Source, Show Formatting Toolbar, alert_kind_item and Show Audio Spectrum are the CheckMenuItems");
+    // 要件92 第1段で改めた(2026-11-30 由谷承認): Show Left / Right Sidebar and the panels' helper `panel_item` are CheckMenuItems too. 4 → 7.
+    assert_eq!(checks.len(), 7, "Raw Source, Show Formatting Toolbar, alert_kind_item, Show Audio Spectrum, Show Left / Right Sidebar and panel_item are the CheckMenuItems");
     let calls: Vec<&str> = checks.iter().map(|&at| balanced_call(&code, at)).collect();
     assert!(calls.iter().any(|c| c.contains("SHOW_SPECTRUM_ITEM_ID")), "one of them is Show Audio Spectrum: {calls:?}");
 }

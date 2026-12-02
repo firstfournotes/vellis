@@ -312,12 +312,15 @@ fn squash(s: &str) -> String {
 // 要件側更新(2026-11-17 要件#74 第4段 4-2・4-5・棚卸し 3): Raw Source の直後に `show_format_toolbar_item`(View ▸ Show Formatting Toolbar)。14 → 15。
 // 要件90(2026-11-26)で改めた(docs/requirements/req-90.md「要件側の更新」): View ▸ Alerts ▸(`alerts_menu`)を Show Formatting Toolbar の直後に。15 → 16。
 // 要件91(2026-11-27)で改めた(docs/requirements/req-91.md「要件側の更新」): View ▸ Show Audio Spectrum(`show_spectrum_item`)を Alerts の直後に。16 → 17。
-const EXPECTED_VIEW: [&str; 17] = [
-    "show_tab_bar_item",
-    "show_all_tabs_item",
-    "view_tab_sep",
+// 要件92 第1段で改めた(2026-11-30 由谷承認): Reload File の区切りの直後に Show Left Sidebar / Show Right Sidebar / Panels ▸ / 区切り線(`view_sidebar_sep`)。17 → 21。
+// 要件92 第2段で改めた(2026-11-30 由谷承認): OS のタブをやめ、先頭の show_tab_bar_item・show_all_tabs_item・view_tab_sep を外した(要件92 契約17)。21 → 18。
+const EXPECTED_VIEW: [&str; 18] = [
     "reload_file_item",
     "view_reload_sep",
+    "show_left_sidebar_item",
+    "show_right_sidebar_item",
+    "panels_menu",
+    "view_sidebar_sep",
     "appearance_menu",
     "toggle_full_width_item",
     "raw_source_item",
@@ -395,10 +398,11 @@ fn view_menu_holds_reload_file_and_its_separator_right_after_the_tab_items() {
     let idents = submenu_item_idents(view);
     assert_eq!(
         idents, EXPECTED_VIEW,
-        "the View menu must hold exactly these 17 entries in this order (requirement #80 契約 2, (r); #74 2-3 adds Raw Source; #74 4-2 adds Show Formatting Toolbar; #90 adds Alerts; #91 adds Show Audio Spectrum): found {idents:?}"
+        "the View menu must hold exactly these 18 entries in this order (requirement #80 契約 2, (r); #74 2-3 adds Raw Source; #74 4-2 adds Show Formatting Toolbar; #90 adds Alerts; #91 adds Show Audio Spectrum; #92 stage 1 adds the sidebar items; #92 stage 2 drops the OS tab items): found {idents:?}"
     );
     let separators = separator_bindings(&code);
-    for sep in ["view_tab_sep", "view_reload_sep", "view_chrome_sep", "view_sep"] {
+    // 要件92 第2段で改めた(2026-11-30 由谷承認): `view_tab_sep` は OS のタブと一緒に無くなった。
+    for sep in ["view_reload_sep", "view_chrome_sep", "view_sep"] {
         assert!(
             separators.contains(sep),
             "`{sep}` must be a `PredefinedMenuItem::separator` binding (separators: {separators:?})"

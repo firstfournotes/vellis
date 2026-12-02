@@ -101,11 +101,11 @@ vi.mock('@tauri-apps/api/window', async (orig) => {
 	};
 	return { ...actual, getCurrentWindow: () => fake };
 });
-import { ask } from '@tauri-apps/plugin-dialog';
+import { message } from '@tauri-apps/plugin-dialog'; // #769 で改めた(2026-12-01 由谷指示): 確認は ask ではなく message 1 枚(追補o)なので、出ないことは message で見る
 import { invoke } from '$lib/ipc';
 import * as eventsModule from '$lib/events';
 
-const askMock = vi.mocked(ask);
+const messageMock = vi.mocked(message);
 const invokeMock = vi.mocked(invoke);
 const menuHandlers = (eventsModule as unknown as { __eventHandlers: Map<string, Array<(e: { payload: unknown }) => void>> }).__eventHandlers;
 
@@ -228,7 +228,7 @@ beforeEach(() => {
 	menuHandlers.clear();
 	invokeMock.mockReset();
 	invokeMock.mockImplementation(async () => null);
-	askMock.mockReset();
+	messageMock.mockReset();
 	windowEmitMock.mockClear();
 	vi.spyOn(window, 'confirm').mockImplementation(() => {
 		throw new Error('window.confirm が呼ばれた');
@@ -281,7 +281,7 @@ describe('AC-74-9・契約23: View ▸ Raw Source で raw(CodeMirror)に切り�
 		expect(handle().dirty).toBe(false);
 	});
 
-	it('もう一度で rendered に戻る(PM が出て raw は消える)。往復で確認(ask / confirm)は出ない', async () => {
+	it('もう一度で rendered に戻る(PM が出て raw は消える)。往復で確認(message / confirm)は出ない', async () => {
 		const { container } = await mountMd(MD);
 		await emitRawSource();
 		await emitRawSource();
@@ -289,7 +289,7 @@ describe('AC-74-9・契約23: View ▸ Raw Source で raw(CodeMirror)に切り�
 		expect(q(container, PM)?.getAttribute('contenteditable')).toBe('true');
 		expect(handle().raw).toBe(false);
 		expect(text()).toBe(MD);
-		expect(askMock).not.toHaveBeenCalled();
+		expect(messageMock).not.toHaveBeenCalled();
 		expect(undoDepth(pm().state), '変わっていなければ履歴に積まない').toBe(0);
 	});
 
@@ -306,7 +306,7 @@ describe('AC-74-9・契約23: View ▸ Raw Source で raw(CodeMirror)に切り�
 		await emitRawSource();
 		expect(handle().dirty).toBe(true);
 		expect(text()).toBe(MD.replace('Second', 'XSecond'));
-		expect(askMock).not.toHaveBeenCalled();
+		expect(messageMock).not.toHaveBeenCalled();
 	});
 
 	it('カーソルと選択を写す: PM の選択 → raw の同じ文字 → 戻すと同じ位置(触っていないブロックは正確)', async () => {
@@ -716,7 +716,7 @@ describe('F7・契約18・契約16: 閾値超えの raw で dirty のまま Raw 
 		expect(text()).toBe(edited);
 		expect(handle().dirty).toBe(true);
 		expect(q(container, BADGE)).not.toBeNull();
-		expect(askMock).not.toHaveBeenCalled();
+		expect(messageMock).not.toHaveBeenCalled();
 		expect(rawStateCalls().at(-1)).toEqual({ label: 'main', raw: true });
 		// 保存 → dirty でない → 今度は戻れる
 		await saveFileEditor(handle());

@@ -52,10 +52,9 @@
 //! /// 前面の窓が無い・位置が取れない(`None`)→ `Center`。
 //! pub fn cascade_from(front: Option<(f64, f64)>) -> NewWindowPosition;
 //!
-//! /// 種類ごとの置き場(契約 2「タブを除く」の判定を純関数に置く)。
-//! /// - `WindowKind::Tab` → `None`(位置を与えない。タブバーが置く=要件#62)
-//! /// - `WindowKind::Standalone` → `Some(cascade_from(front))`
-//! pub fn new_window_position(kind: WindowKind, front: Option<(f64, f64)>) -> Option<NewWindowPosition>;
+//! // 要件92 第2段で改めた(2026-11-30 由谷承認・docs/requirements/req-92.md「要件側更新の承認」): 要件92 契約17 で OS のタブを
+//! // やめ `WindowKind` が無くなった。`new_window_position(kind, front)` は撤去し、置き場は `cascade_from(front)` を直接使う
+//! // (全部の新しい窓が独立の窓)。判定は acceptance_req92b.rs と下の 12・13。
 //!
 //! // src-tauri/src/lib.rs(配線=ソース走査)
 //! // - `tauri_plugin_window_state::Builder::default()` の連鎖の `.with_filter(` の引数(クロージャ)で
@@ -63,15 +62,13 @@
 //! //   `TabWindowLabels` を併用してもよい)
 //! //
 //! // src-tauri/src/commands/window.rs(配線=ソース走査)
-//! // - `create_window` の本体で `new_window_position(kind, front)` を呼び(第 1 引数は引数の `kind`
-//! //   そのもの)、`Some(At { x, y })` なら builder の `.position(x, y)`、`Some(Center)` なら
-//! //   `.center()`、`None` なら何もしない。この 3 分岐は `create_window` の本体に書く(別関数に
-//! //   出さない)。`cascade_from(` を直接は呼ばない(タブの除外は `new_window_position` が担う)。
-//! //   `.inner_size(1280.0, 800.0)` は残す
+//! // - `create_window` の本体で `cascade_from(front)` を呼び、`At { x, y }` なら builder の `.position(x, y)`、
+//! //   `Center` なら `.center()`。この分岐は `create_window` の本体に書く(別関数に出さない)。
+//! //   `.inner_size(1280.0, 800.0)` は残す(要件92 第2段で改めた: `new_window_position(kind, …)` は無い)
 //! //
 //! // src-tauri/src/ipc/handler.rs(配線=ソース走査)
-//! // - `handle_open_path` の本体で `new_window_position(WindowKind::Standalone, front)` を呼び、
-//! //   同じ 3 分岐(`.position(` / `.center()`)を本体に書く。`.inner_size(1280.0, 800.0)` は残す
+//! // - `handle_open_path` の本体で `cascade_from(front)` を呼び、同じ分岐(`.position(` / `.center()`)を本体に書く。
+//! //   `.inner_size(1280.0, 800.0)` は残す
 //! //
 //! // 前面の窓の位置(どこか 1 つの関数の本体=ソース走査):
 //! // - `WindowManager::active_label()` の窓を `outer_position()` で読み、`scale_factor()` で
@@ -99,10 +96,8 @@ use tauri::test::MockRuntime;
 use vellis_lib::print::is_print_window;
 use vellis_lib::window::manager::WindowManager;
 use vellis_lib::window::placement::{
-    cascade_from, new_window_position, tracks_window_state, NewWindowPosition, CASCADE_OFFSET,
-    FIRST_WINDOW_LABEL,
+    cascade_from, tracks_window_state, NewWindowPosition, CASCADE_OFFSET, FIRST_WINDOW_LABEL,
 };
-use vellis_lib::window::tab::WindowKind;
 
 // ---------------------------------------------------------------------------
 // AC-12-追b (a) — 位置を追う窓の判定(純関数)
@@ -204,34 +199,18 @@ fn cascade_uses_the_offset_constant() {
 }
 
 // ---------------------------------------------------------------------------
-// 契約 2「タブを除く」— 種類ごとの置き場(純関数)
+// 契約 2 — 置き場(純関数)
+// 要件92 第2段で改めた(2026-11-30 由谷承認): 「タブを除く」の `new_window_position(kind, front)`(9・10)は、OS のタブと一緒に
+// 撤去した(要件92 契約17)。全部の新しい窓が独立の窓なので、置き場は `cascade_from(front)` だけ(上の 5〜8 が固定する)。
 // ---------------------------------------------------------------------------
 
-/// 9. タブには位置を与えない(前面の窓があっても無くても `None`)。
+/// 9. (要件92 第2段で改めた)placement.rs に `new_window_position` と `WindowKind` は無い。
 #[test]
-fn a_tab_gets_no_position_of_its_own() {
-    assert_eq!(new_window_position(WindowKind::Tab, Some((100.0, 200.0))), None);
-    assert_eq!(new_window_position(WindowKind::Tab, None), None);
-}
-
-/// 10. 独立の窓は (b) の位置: 前面の窓があればずらし、無ければ中央(`cascade_from` と同じ値)。
-#[test]
-fn a_standalone_window_gets_the_cascaded_position() {
-    assert_eq!(
-        new_window_position(WindowKind::Standalone, Some((100.0, 200.0))),
-        Some(NewWindowPosition::At { x: 124.0, y: 224.0 })
-    );
-    assert_eq!(
-        new_window_position(WindowKind::Standalone, None),
-        Some(NewWindowPosition::Center)
-    );
-    for front in [None, Some((0.0, 0.0)), Some((-12.0, 8.5))] {
-        assert_eq!(
-            new_window_position(WindowKind::Standalone, front),
-            Some(cascade_from(front)),
-            "front={front:?}"
-        );
-    }
+fn the_tab_kind_split_is_gone_from_placement() {
+    let code = strip_line_comments(include_str!("../src/window/placement.rs"));
+    assert!(!code.contains("new_window_position"), "placement.rs no longer splits by kind (要件92 契約17)");
+    assert!(!code.contains("WindowKind"), "placement.rs no longer imports WindowKind");
+    assert!(code.contains("fn cascade_from("), "cascade_from stays");
 }
 
 // ---------------------------------------------------------------------------
@@ -427,24 +406,21 @@ fn window_state_filter_uses_the_pure_judgement() {
     );
 }
 
-/// 12. `create_window` は `new_window_position(kind, …)` で置き場を決め(第 1 引数は引数の `kind`)、
-///     本体で `.position(` と `.center()` の両方を builder に渡せる。`cascade_from(` は直接呼ばない
-///     (タブの除外は純関数が担う)。`.inner_size(1280.0, 800.0)` は残る(契約 2「大きさは今のまま」)。
+/// 12. `create_window` は `cascade_from(front)` で置き場を決め、本体で `.position(` と `.center()` の両方を builder に渡せる。
+///     `.inner_size(1280.0, 800.0)` は残る(契約 2「大きさは今のまま」)。
+///     要件92 第2段で改めた(2026-11-30 由谷承認): `new_window_position(kind, …)` は無い(全部の窓が独立の窓)。
 #[test]
 fn create_window_places_standalone_windows_by_kind() {
     let code = commands_window_rs_code();
     let body = fn_body(&code, "create_window");
     let flat = no_ws(body);
-    let first = first_argument(&flat, "new_window_position(").unwrap_or_else(|| {
-        panic!("create_window must decide the position with new_window_position(kind, front): {body}")
-    });
-    assert_eq!(
-        first, "kind",
-        "new_window_position must be given create_window's own `kind` so a tab is left out: {body}"
+    assert!(
+        flat.contains("cascade_from("),
+        "create_window must decide the position with cascade_from(front): {body}"
     );
     assert!(
-        !flat.contains("cascade_from("),
-        "create_window must not call cascade_from directly (that would bypass the tab exclusion): {body}"
+        !flat.contains("new_window_position("),
+        "new_window_position (the tab/standalone split) is gone (要件92 契約17): {body}"
     );
     assert!(
         flat.contains(".position("),
@@ -460,20 +436,21 @@ fn create_window_places_standalone_windows_by_kind() {
     );
 }
 
-/// 13. IPC の経路(`handle_open_path`= 2 回目の CLI)は独立の窓なので
-///     `new_window_position(WindowKind::Standalone, …)` で同じ置き場を決め、本体で `.position(` と
+/// 13. IPC の経路(`handle_open_path`= 2 回目の CLI)も `cascade_from(front)` で同じ置き場を決め、本体で `.position(` と
 ///     `.center()` の両方を builder に渡せる。`.inner_size(1280.0, 800.0)` は残る。
+///     要件92 第2段で改めた(2026-11-30 由谷承認): `new_window_position(WindowKind::Standalone, …)` は無い。
 #[test]
 fn handle_open_path_places_the_cli_window_like_new_window() {
     let code = ipc_handler_rs_code();
     let body = fn_body(&code, "handle_open_path");
     let flat = no_ws(body);
-    let first = first_argument(&flat, "new_window_position(").unwrap_or_else(|| {
-        panic!("handle_open_path must decide the position with new_window_position(WindowKind::Standalone, front): {body}")
-    });
     assert!(
-        first.ends_with("WindowKind::Standalone"),
-        "the CLI window is a standalone window (found new_window_position({first}, …)): {body}"
+        flat.contains("cascade_from("),
+        "handle_open_path must decide the position with cascade_from(front): {body}"
+    );
+    assert!(
+        !flat.contains("new_window_position("),
+        "new_window_position is gone (要件92 契約17): {body}"
     );
     assert!(
         flat.contains(".position("),

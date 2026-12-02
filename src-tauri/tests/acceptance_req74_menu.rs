@@ -359,12 +359,15 @@ const EXPECTED_FORMAT: [&str; 28] = [
 
 // 要件90(2026-11-26)で改めた(docs/requirements/req-90.md「要件側の更新」): View ▸ Alerts ▸(`alerts_menu`)を Show Formatting Toolbar の直後に。15 → 16。
 // 要件91(2026-11-27)で改めた(docs/requirements/req-91.md「要件側の更新」): View ▸ Show Audio Spectrum(`show_spectrum_item`)を Alerts の直後に。16 → 17。
-const EXPECTED_VIEW: [&str; 17] = [
-    "show_tab_bar_item",
-    "show_all_tabs_item",
-    "view_tab_sep",
+// 要件92 第1段で改めた(2026-11-30 由谷承認): Reload File の区切りの直後に Show Left Sidebar / Show Right Sidebar / Panels ▸ / 区切り線。17 → 21。
+// 要件92 第2段で改めた(2026-11-30 由谷承認): OS のタブをやめ、先頭の show_tab_bar_item・show_all_tabs_item・view_tab_sep を外した(要件92 契約17)。21 → 18。
+const EXPECTED_VIEW: [&str; 18] = [
     "reload_file_item",
     "view_reload_sep",
+    "show_left_sidebar_item",
+    "show_right_sidebar_item",
+    "panels_menu",
+    "view_sidebar_sep",
     "appearance_menu",
     "toggle_full_width_item",
     "raw_source_item",
@@ -772,14 +775,17 @@ fn ac74_7_raw_source_is_a_check_item_right_after_toggle_full_width() {
     assert_eq!(item_binding(&code, "RAW_SOURCE_ITEM_ID"), "raw_source_item");
     // 要件90(2026-11-26)で改めた(docs/requirements/req-90.md「要件側の更新」): View ▸ Alerts の種類のチェック項目を helper `alert_kind_item` 1 か所で作る。2 → 3。
     // 要件91(2026-11-27)で改めた(docs/requirements/req-91.md「要件側の更新」): View ▸ Show Audio Spectrum も CheckMenuItem。3 → 4。
-    assert_eq!(code.matches("CheckMenuItem::with_id(").count(), 4, "Raw Source, Show Formatting Toolbar (第4段 4-2), the alert kinds' helper (要件90) and Show Audio Spectrum (要件91) are the only CheckMenuItems");
+    // 要件92 第1段で改めた(2026-11-30 由谷承認): View ▸ Show Left Sidebar / Show Right Sidebar と View ▸ Panels の helper `panel_item` も CheckMenuItem。4 → 7。
+    assert_eq!(code.matches("CheckMenuItem::with_id(").count(), 7, "Raw Source, Show Formatting Toolbar (第4段 4-2), the alert kinds' helper (要件90), Show Audio Spectrum (要件91), Show Left / Right Sidebar and the panels' helper panel_item (要件92) are the only CheckMenuItems");
 
     let view = submenu_call_with_label(&code, "View").expect("menu.rs must build a \"View\" submenu");
     let idents = slice_idents(view);
-    assert_eq!(idents, EXPECTED_VIEW, "View must hold these 17 entries ((ao)・第4段 4-2・要件90・要件91): found {idents:?}");
+    assert_eq!(idents, EXPECTED_VIEW, "View must hold these 18 entries ((ao)・第4段 4-2・要件90・要件91・要件92 第1段・第2段): found {idents:?}");
     let full_width = item_binding(&code, "TOGGLE_FULL_WIDTH_ITEM_ID");
-    assert_eq!(idents[6], full_width);
-    assert_eq!(idents[7], "raw_source_item");
+    // 要件92 第1段で改めた(2026-11-30 由谷承認): the sidebar group (4 entries) sits before Appearance, so [6]/[7] → [10]/[11].
+    // 要件92 第2段で改めた(2026-11-30 由谷承認): the 3 OS tab entries at the top are gone, so [10]/[11] → [7]/[8].
+    assert_eq!(idents[7], full_width);
+    assert_eq!(idents[8], "raw_source_item");
     let _ = TOGGLE_FULL_WIDTH_ITEM_ID;
 }
 
@@ -804,10 +810,12 @@ fn ac74_62_show_format_toolbar_is_a_check_item_right_after_raw_source() {
 
     let view = submenu_call_with_label(&code, "View").expect("menu.rs must build a \"View\" submenu");
     let idents = slice_idents(view);
-    assert_eq!(idents, EXPECTED_VIEW, "View must hold these 17 entries (要件90 adds alerts_menu, 要件91 adds show_spectrum_item): found {idents:?}");
+    assert_eq!(idents, EXPECTED_VIEW, "View must hold these 18 entries (要件90 adds alerts_menu, 要件91 adds show_spectrum_item, 要件92 第1段 adds the sidebar items, 要件92 第2段 drops the OS tab items): found {idents:?}");
     let raw_at = idents.iter().position(|i| *i == "raw_source_item").expect("Raw Source in View");
     assert_eq!(idents.get(raw_at + 1), Some(&"show_format_toolbar_item"), "right after Raw Source");
     let separators = separator_bindings(&code);
+    // 要件92 第1段で改めた(2026-11-30 由谷承認): the sidebar group adds `view_sidebar_sep`. 4 → 5.
+    // 要件92 第2段で改めた(2026-11-30 由谷承認): the OS tab items' `view_tab_sep` is gone. 5 → 4.
     assert_eq!(idents.iter().filter(|i| separators.contains(**i)).count(), 4, "View keeps its 4 separators");
 
     // lib.rs: 前面の窓へ(Raw Source と同じ形)・チェック印は窓からの状態で

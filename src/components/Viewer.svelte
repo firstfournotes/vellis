@@ -46,6 +46,7 @@
 	import { MENU_RAW_SOURCE_EVENT, watchFocusForRawSource } from '../editor/raw-sync';
 	import { buildEditSurface } from '../html/edit';
 	import { windowState, type DocumentPayload } from '../stores/window-state.svelte';
+	import { workspace } from '../stores/workspace.svelte';
 	import type { SourceIndex } from '../markdown/types';
 	import { buildAnchor, type BuiltAnchor } from '../markdown/selection';
 	let {
@@ -1150,7 +1151,9 @@
 				} else {
 					try {
 						const doc = await invoke<DocumentPayload>('open_document', { uri: href });
-						windowState.setDocument(doc);
+						// 要件92 契約8 の 1: 今のタブを置き換える(未保存なら置き換えず新しいタブ)。
+						// 追補b 契約 2: Command + クリックは新しいタブ(Shift は上で新しい窓=Shift が勝つ)。
+						workspace.openDocument(doc, e.metaKey ? 'new-tab' : 'replace');
 					} catch (err) {
 						// 要件#71 契約2: 知らせて、表示中の文書は前のまま。
 						alert(openFileFailedMessage(err));
@@ -1411,7 +1414,7 @@
 				class="toolbar-button"
 				data-testid="external-removed-close"
 				title={windowState.dirty ? 'Close the file (your edits are discarded)' : 'Close the file'}
-				onclick={() => windowState.clearDocument()}
+				onclick={() => void workspace.close([workspace.activeTabId])}
 			>
 				Close
 			</button>

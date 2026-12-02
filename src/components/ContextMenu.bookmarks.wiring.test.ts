@@ -26,8 +26,10 @@
  * - $lib/ipc: `list_bookmarks` は `[]`・`add_bookmark` / `remove_bookmark` は各テストが差す応答(Error なら reject)・
  *   `open_document` は DocumentPayload 形・他は null。観測は command 名と引数
  * - $lib/events: `listen` は event 名ごとに handler を記録し、テストが `bookmarks_changed` を起こす
- * - $lib/edit-guard / plugin-opener / plugin-dialog: Explorer が抱える ContextMenu.svelte の import を成立させるだけ
+ * - $lib/edit-guard / plugin-opener / plugin-dialog: ContextMenu.svelte の import を成立させるだけ
  * - `alert` は `vi.stubGlobal`
+ * - #888 で改めた(2026-12-01 由谷指示): ContextMenu は Explorer の中ではなくページ側に 1 つ。`mountExplorer` が Explorer と
+ *   ContextMenu を並べてマウントする(ページと同じ形)。判定(押す項目・期待値)は不変
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
@@ -44,12 +46,14 @@ vi.mock('@tauri-apps/plugin-opener', () => ({
 vi.mock('@tauri-apps/plugin-dialog', () => ({
 	open: vi.fn(async () => null),
 	ask: vi.fn(async () => false),
+	message: vi.fn(async () => 'Cancel'), // #769 で改めた(2026-12-01 由谷指示): 確認は message 1 枚(追補o)。欠くと TypeError → 追補k の catch で黙って cancel に落ちる
 }));
 
 import { invoke } from '$lib/ipc';
 import { listen } from '$lib/events';
 import type { Bookmark } from '$lib/bookmarks';
 import Explorer from './Explorer.svelte';
+import ContextMenu from './ContextMenu.svelte';
 import { windowState, type DocumentPayload, type Entry } from '../stores/window-state.svelte';
 import { contextMenu } from '../stores/context-menu.svelte';
 import { bookmarks } from '../stores/bookmarks.svelte';
@@ -128,6 +132,15 @@ function mountExplorer() {
 	});
 	const nav = result.container.querySelector('nav.explorer-list');
 	if (!(nav instanceof HTMLElement)) throw new Error('Explorer must render nav.explorer-list');
+	// #888 で改めた(2026-12-01 由谷指示): メニューを描く部品はページ側=Explorer の隣に 1 つマウントする(Pin / Unpin の
+	// 判定に Reload Folder / Open in New Tab は関わらないので、ここでは渡さない=省略可)。
+	render(ContextMenu, {
+		props: {
+			onDuplicateWindow: vi.fn(),
+			onOpenInNewWindow: vi.fn(),
+			onReloadFile: vi.fn(),
+		},
+	});
 	return { ...result, nav };
 }
 

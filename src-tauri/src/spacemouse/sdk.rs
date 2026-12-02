@@ -2,7 +2,7 @@
 //!
 //! 3DxWare(公式ドライバ)が入っている環境では、ドライバがデバイスを完全に
 //! 占有するので要件#24 の raw HID では 1 バイトも読めない
-//! (docs/3d-model-viewing.md §7.5 の実測)。その環境で唯一データを受け取れる
+//! (docs/archives/3d-model-viewing.md §7.5 の実測)。その環境で唯一データを受け取れる
 //! のが、ドライバが提供する `/Library/Frameworks/3DconnexionClient.framework`
 //! のクライアント API。
 //!

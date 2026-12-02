@@ -151,12 +151,15 @@ fn view_menu_keeps_the_eight_entries_from_before_req63() {
     let view_menu = submenu_call_with_label(&code, "View")
         .expect("menu.rs must build a submenu labelled \"View\"");
     let idents = submenu_item_idents(view_menu);
+    // 要件92 第2段で改めた(2026-11-30 由谷承認): OS のタブをやめ、先頭の show_tab_bar_item・show_all_tabs_item・view_tab_sep を外した(要件92 契約17)。21 → 18。
     let expected = [
-        "show_tab_bar_item",
-        "show_all_tabs_item",
-        "view_tab_sep",
         "reload_file_item",
         "view_reload_sep",
+        // 要件92 第1段で改めた(2026-11-30 由谷承認): View ▸ Show Left Sidebar / Show Right Sidebar / Panels ▸ / 区切り線は Reload File の区切りの直後。17 → 21。
+        "show_left_sidebar_item",
+        "show_right_sidebar_item",
+        "panels_menu",
+        "view_sidebar_sep",
         "appearance_menu",
         "toggle_full_width_item",
         "raw_source_item",
@@ -175,7 +178,7 @@ fn view_menu_keeps_the_eight_entries_from_before_req63() {
     ];
     assert_eq!(
         idents, expected,
-        "the View menu must hold exactly the 17 entries of requirement #62 追補b / #56 stage 1 / #80 / #74 2-3 / #74 4-2 / #90 / #91 in this order (found {idents:?})"
+        "the View menu must hold exactly the 18 entries of requirement #56 stage 1 / #80 / #74 2-3 / #74 4-2 / #90 / #91 / #92 stage 1 in this order (#62 追補b's tab items are gone with #92 stage 2) (found {idents:?})"
     );
 }
 

@@ -14,6 +14,8 @@
  * 既定になる。見え方は人間ゲート(acceptance/acceptance.md)。
  */
 import { message } from '@tauri-apps/plugin-dialog';
+import { invoke } from '$lib/ipc';
+import { contentHash } from '$lib/document-edit';
 import { saveFileEditor } from '../editor/file-editor';
 import { windowState } from '../stores/window-state.svelte';
 
@@ -68,5 +70,33 @@ export async function confirmDiscardEdits(): Promise<boolean> {
 		await saveFileEditor(face);
 		if (face.dirty || windowState.externalRemoved) return false;
 	}
+	return true;
+}
+
+/**
+ * 文書ごとの未保存の確認(要件92 契約10 の 5・契約20)。タブを閉じる・窓を閉じるとき、`documentsNeedingConfirmation` が集めた
+ * 文書ごとに呼ぶ。進んでよければ true。
+ *
+ * 表のタブの文書(面がある)は `confirmDiscardEdits` と同じ(保存は面の照合つきの経路)。表でないタブの文書は、残した下書き
+ * (`windowState.drafts`)を聞き、Save なら下書きを基準の版の照合つきで書く(照合が合わない・書けないなら知らせて取りやめる=
+ * 編集は下書きに残る)。Don't Save は下書きに触らずに進む(捨てるのは閉じる側)。
+ */
+export async function confirmDiscardDocumentEdits(uri: string): Promise<boolean> {
+	if (windowState.fileEditor?.uri === uri) return confirmDiscardEdits();
+	const draft = windowState.drafts[uri];
+	if (!draft) return true;
+	const choice = await askUnsavedChoice(true);
+	if (choice === 'cancel') return false;
+	if (choice === 'discard') return true;
+	const args: Record<string, string> = draft.externalRemoved
+		? { uri, content: draft.text }
+		: { uri, content: draft.text, expectedHash: contentHash(draft.base) };
+	try {
+		await invoke<void>('save_document', args);
+	} catch (err) {
+		alert(`Could not save: ${err}`);
+		return false;
+	}
+	windowState.dropDraft(uri);
 	return true;
 }

@@ -62,6 +62,11 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
  * The current root is read from the app's own reload snapshot
  * (`sessionStorage['vellis.reload-state'].rootUri`, requirement #10) and
  * cross-checked against the Explorer's rows; the file is read from disk.
+ *
+ * 要件92 第2段で改めた(2026-11-30 由谷承認・docs/requirements/req-92.md「要件側更新の承認」): 契約18 の 1
+ * — root を変えても開いているタブは閉じない(新しい root の外のファイルのタブもそのまま表示する)。
+ * m-2・m-3・m-4 の「切り替えたら文書は閉じる(emptyState)」の期待を「文書は残り、面はディスクの中身
+ * (Don't Save は編集を捨てた版・Save は保存した版)」に替えた。確認の出方・答えどおりの切り替えは不変。
  */
 
 const fixtureBase = path.join(__dirname, '..', 'fixtures');
@@ -642,7 +647,7 @@ describe('Requirement #48 追補m human gate (vellis -r with unsaved edits asks 
 			const view = await editorView();
 			const onDisk = fs.readFileSync(editFile, 'utf8');
 			await shot('req48m-gate2-after-dont-save');
-			report(REPORT, { gate: '48m-2-dont-save', cli, asks, ipc: rec.ipc, dialogs: rec.dialogs, root: await snapshotRoot(), emptyState: view.emptyState, onDiskUnchanged: onDisk === ORIGINAL });
+			report(REPORT, { gate: '48m-2-dont-save', cli, asks, ipc: rec.ipc, dialogs: rec.dialogs, root: await snapshotRoot(), emptyState: view.emptyState, text: view.text, onDiskUnchanged: onDisk === ORIGINAL });
 
 			expect(cli.code).toBe(0);
 			expect(asks.map((a) => a.message)).toEqual([SAVE_MESSAGE]);
@@ -652,9 +657,11 @@ describe('Requirement #48 追補m human gate (vellis -r with unsaved edits asks 
 			expect(onDisk).toBe(ORIGINAL);
 			expect(rec.ipc).not.toContain('save_document');
 			expect(rec.ipc).toContain('switch_root_confirmed');
-			// The document was under the old root, so it is closed with the edit.
+			// 要件92 第2段で改めた(2026-11-30 由谷承認・契約18 の 1): the document was under the old root, but the tab
+			// stays open; the edit is dropped (要件#48 契約④ / 要件74: the face goes back to the file's content).
 			expect(view.editing).toBe(false);
-			expect(view.emptyState).toBe(true);
+			expect(view.emptyState).toBe(false);
+			expect(view.text).toBe(ORIGINAL);
 			expect((await rowUris()).every((u) => u.startsWith(`${uri(otherDir)}/`))).toBe(true);
 			expect(rec.dialogs).toEqual([]);
 		} finally {
@@ -680,7 +687,7 @@ describe('Requirement #48 追補m human gate (vellis -r with unsaved edits asks 
 			const saveAt = rec.ipc.indexOf('save_document');
 			const switchAt = rec.ipc.indexOf('switch_root_confirmed');
 			await shot('req48m-gate3-after-save');
-			report(REPORT, { gate: '48m-3-save', cli, asks, ipc: rec.ipc, dialogs: rec.dialogs, root: await snapshotRoot(), saveAt, switchAt, onDisk: fs.readFileSync(editFile, 'utf8') });
+			report(REPORT, { gate: '48m-3-save', cli, asks, ipc: rec.ipc, dialogs: rec.dialogs, root: await snapshotRoot(), saveAt, switchAt, emptyState: view.emptyState, text: view.text, onDisk: fs.readFileSync(editFile, 'utf8') });
 
 			expect(cli.code).toBe(0);
 			expect(asks.map((a) => a.message)).toEqual([SAVE_MESSAGE]);
@@ -690,8 +697,11 @@ describe('Requirement #48 追補m human gate (vellis -r with unsaved edits asks 
 			// Save succeeded before the switch was asked for (契約1: 保存が成功してから切り替える).
 			expect(saveAt).toBeGreaterThanOrEqual(0);
 			expect(switchAt).toBeGreaterThan(saveAt);
+			// 要件92 第2段で改めた(2026-11-30 由谷承認・契約18 の 1): the tab stays open across the switch, clean, showing
+			// what Save wrote.
 			expect(view.editing).toBe(false);
-			expect(view.emptyState).toBe(true);
+			expect(view.emptyState).toBe(false);
+			expect(view.text).toBe(ORIGINAL + EDIT);
 			expect((await rowUris()).every((u) => u.startsWith(`${uri(otherDir)}/`))).toBe(true);
 			expect(rec.dialogs).toEqual([]);
 		} finally {
@@ -762,14 +772,17 @@ describe('Requirement #48 追補m human gate (vellis -r with unsaved edits asks 
 			const rec = await readGateRecord();
 			const view = await editorView();
 			await shot('req48m-gate4-no-edits');
-			report(REPORT, { gate: '48m-4-no-edits', cli, asks, ipc: rec.ipc, dialogs: rec.dialogs, root: await snapshotRoot(), emptyState: view.emptyState });
+			report(REPORT, { gate: '48m-4-no-edits', cli, asks, ipc: rec.ipc, dialogs: rec.dialogs, root: await snapshotRoot(), emptyState: view.emptyState, text: view.text });
 
 			expect(cli.code).toBe(0);
 			expect(cli.durationMs).toBeLessThan(5_000);
 			expect(asks).toEqual([]);
 			expect(rec.ipc).toContain('switch_root_confirmed');
 			expect(rec.ipc).not.toContain('save_document');
-			expect(view.emptyState).toBe(true);
+			// 要件92 第2段で改めた(2026-11-30 由谷承認・契約18 の 1): the tab stays open across the switch, unchanged.
+			expect(view.editing).toBe(false);
+			expect(view.emptyState).toBe(false);
+			expect(view.text).toBe(ORIGINAL);
 			expect((await rowUris()).every((u) => u.startsWith(`${uri(otherDir)}/`))).toBe(true);
 			expect(rec.dialogs).toEqual([]);
 			expect(fs.readFileSync(editFile, 'utf8')).toBe(ORIGINAL);

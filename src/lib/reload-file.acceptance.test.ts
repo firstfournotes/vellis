@@ -996,12 +996,19 @@ describe('AC-80-14(ソース走査): +page.svelte が実行列を 1 つ作り、
 		expect(tag).toMatch(/\boncontextmenu\b/);
 	});
 
-	test('viewerContextMenuMode( の呼び出しに showFindInFolder の字面がある(Explorer の有無=【(s) 決定】)', () => {
+	// 要件92 第1段で改めた(2026-11-30 由谷承認): Find in Folder は Explorer と入れ替わらない(要件92 契約3)ので
+	// `showFindInFolder` は無くなった。
+	// #888 で改めた(2026-12-01 由谷指示): 以前は「呼び出しに explorerShown の字面がある(ContextMenu は Explorer の中)」。
+	// ContextMenu をページ側へ出したので、`menuAvailable` は EXPLORER パネルの有無・サイド領域の畳みに依存しない(置き場の契約は
+	// src/lib/layout/side-layout.context-menu-placement.acceptance.test.ts)。引数 `menuAvailable` そのものは残す(AC-80-10)。
+	test('viewerContextMenuMode( の呼び出しに menuAvailable があり、explorerShown / showFindInFolder に依存しない(#888)', () => {
 		const src = page();
 		const at = src.indexOf('viewerContextMenuMode(');
 		expect(at, '+page.svelte must call viewerContextMenuMode(').toBeGreaterThanOrEqual(0);
 		const call = balancedCall(src, at);
-		expect(call).toContain('showFindInFolder');
+		expect(call).toMatch(/\bmenuAvailable\s*:/);
+		expect(call).not.toContain('explorerShown');
+		expect(call).not.toContain('showFindInFolder');
 	});
 
 	test('<Explorer に onReloadFile を渡している(Explorer のファイルの行=契約 9)', () => {
@@ -1018,9 +1025,12 @@ describe('AC-80-14(ソース走査): Explorer.svelte と ExplorerItem.svelte の
 		expect(src).toMatch(/import\s*\{[^}]*\bcreateFolderReloader\b[^}]*\}\s*from\s*'\$lib\/reload-file'/);
 	});
 
-	test('Explorer.svelte の <ContextMenu に onReloadFolder と onReloadFile を渡している', () => {
-		const tag = openingTagContaining(read('components/Explorer.svelte'), /<ContextMenu[\s/>]/);
-		expect(tag, 'a <ContextMenu ...> element must exist in Explorer.svelte').not.toBeNull();
+	// #888 で改めた(2026-12-01 由谷指示): 以前は「Explorer.svelte の <ContextMenu に onReloadFolder と onReloadFile を渡している」。
+	// ContextMenu はページ側(+page.svelte)に 1 つ。Reload Folder の実行列(createFolderReloader)は Explorer が持ち続け、
+	// ページの <ContextMenu へは Explorer から受けた関数を渡す。
+	test('ページの <ContextMenu に onReloadFolder と onReloadFile を渡している(#888)', () => {
+		const tag = openingTagContaining(read('routes/+page.svelte'), /<ContextMenu[\s/>]/);
+		expect(tag, 'a <ContextMenu ...> element must exist in +page.svelte').not.toBeNull();
 		expect(tag).toMatch(/\bonReloadFolder\b/);
 		expect(tag).toMatch(/\bonReloadFile\b/);
 	});

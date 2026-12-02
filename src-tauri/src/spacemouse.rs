@@ -1,7 +1,7 @@
 //! SpaceMouse(3Dconnexion 6DoF デバイス)の raw HID 読み(requirements.md #24)。
 //!
 //! WKWebView は WebHID を持たないので、デバイスは Rust 側で直接読む
-//! (docs/3d-model-viewing.md §5 の経路②)。3DxWare ドライバに依存しないのが
+//! (docs/archives/3d-model-viewing.md §5 の経路②)。3DxWare ドライバに依存しないのが
 //! この方式の利点で、代わりにレポート形式の解釈はこちらの持ち場になる。
 //!
 //! ここに置くのは3層:
@@ -366,7 +366,7 @@ fn open_device(api: &mut hidapi::HidApi) -> Option<hidapi::HidDevice> {
             Ok(device) => return Some(device),
             Err(e) => {
                 // 3DxWare が動いていると exclusive open に負けることがある
-                // (docs/3d-model-viewing.md §5 のリスク項)。次の周回で再挑戦。
+                // (docs/archives/3d-model-viewing.md §5 のリスク項)。次の周回で再挑戦。
                 tracing::debug!(
                     "SpaceMouse: open failed for {:04x}:{:04x}: {e}",
                     info.vendor_id(),

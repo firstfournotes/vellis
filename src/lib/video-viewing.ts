@@ -7,7 +7,7 @@
  * 「再生できるのか・プレースホルダなのか」「`<video>` に何を載せるか」
  * 「導線を押したら何をするか」はすべてこの純関数群が答える(`image-viewing.ts` と同じ家風)。
  *
- * 契約(2026-08-22 由谷決定=案C ハイブリッド。検討記録 docs/video-viewing.md §5〜§7):
+ * 契約(2026-08-22 由谷決定=案C ハイブリッド。検討記録 docs/archives/video-viewing.md §5〜§7):
  * - 再生は `<video controls src="vellis-asset:…">` の1経路のみ。デコードは WebKit に
  *   任せ、変換もサムネイル生成もしない(依存を増やさない)
  * - WebKit がデコードできるのは mp4 / mov / webm の3コンテナだけ。mkv / avi は

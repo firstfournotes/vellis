@@ -176,13 +176,16 @@ const RESERVED_KEYS: Combo[] = [
 // ---------------------------------------------------------------------------
 
 describe('前提: menu.rs のアクセラレータが集まる', () => {
-	test('Save(Mod+s)・Find(Mod+f)・Reload File(Mod+r)・Zoom In(Mod+=)・Show All Tabs(Mod+Shift+\\) を含む', () => {
+	// 要件92 第2段で改めた(2026-11-30 由谷承認): Show All Tabs(Mod+Shift+\)は OS のタブと一緒に外れた(要件92 契約17・21)。
+	// 代わりに File ▸ Close Tab(Mod+w)と Close Window(Mod+Shift+w)が集まることを見る。
+	test('Save(Mod+s)・Find(Mod+f)・Reload File(Mod+r)・Zoom In(Mod+=)・Close Tab(Mod+w)・Close Window(Mod+Shift+w) を含む', () => {
 		const accels = menuAccelerators();
 		expect(accels).toContain(combo(['Mod'], 's'));
 		expect(accels).toContain(combo(['Mod'], 'f'));
 		expect(accels).toContain(combo(['Mod'], 'r'));
 		expect(accels).toContain(combo(['Mod'], '='));
-		expect(accels).toContain(combo(['Mod', 'Shift'], '\\'));
+		expect(accels).toContain(combo(['Mod'], 'w'));
+		expect(accels).toContain(combo(['Mod', 'Shift'], 'w'));
 		expect(accels.length).toBeGreaterThanOrEqual(20);
 	});
 });

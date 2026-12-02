@@ -5,7 +5,7 @@
  * 項目を押したときの実行計画・メニュー座標のクランプ。実際の表示と
  * opener / clipboard の呼び出しは ContextMenu.svelte と ExplorerItem.svelte 側。
  */
-import { parentUri } from './uri';
+import { isExternal, parentUri, resolveAppUri } from './uri';
 import { RELOAD_FILE_LABEL, RELOAD_FOLDER_LABEL } from './reload-file';
 import { ADD_FILE_LABEL, ADD_FOLDER_LABEL, REMOVE_FROM_RECENT_FOLDERS_LABEL } from './dashboard';
 
@@ -238,14 +238,57 @@ export function buildTreePaneMenu(): ContextMenuItem[] {
  * 文書の本文(閲覧面)を右クリックしたときのメニュー(要件#80 契約 8)。項目は今の文書を
  * 読み直す Reload File と、今の文書を Bookmark に足す Pin to Bookmarks(要件#83 契約 7。
  * `pinned`=済みなら Unpin from Bookmarks)の 2 つ(出すかどうかの判定は `$lib/reload-file` の
- * `viewerContextMenuMode`)。
+ * `viewerContextMenuMode`)。`linkUri`(リンクの上で開いたときの行き先=`openableLinkUri`)があれば先頭に
+ * Open in New Tab(要件92 追補b 契約 3)。
  */
-export function buildViewerMenu(pinned: boolean = false): ContextMenuItem[] {
+export function buildViewerMenu(pinned: boolean = false, linkUri?: string | null): ContextMenuItem[] {
 	const pin: ContextMenuItemId = pinned ? 'unpin-from-bookmarks' : 'pin-to-bookmarks';
-	return [
+	const items: ContextMenuItem[] = [
 		{ id: 'reload-file', label: LABELS['reload-file'], enabled: true },
 		{ id: pin, label: LABELS[pin], enabled: true }
 	];
+	// 要件92 追補b 契約 3(#898): リンクの上で開いたときだけ、先頭にリンクの行き先を新しいタブで開く項目。
+	if (linkUri) items.unshift({ id: 'open-in-new-tab', label: LABELS['open-in-new-tab'], enabled: true });
+	return items;
+}
+
+/** 本文の中で Vellis が開くリンクのスキーム(これ以外のスキームは開かない)。 */
+const OPENABLE_LINK_SCHEMES: ReadonlySet<string> = new Set(['file', 'ssh']);
+
+/**
+ * 本文のリンクの `href`(原文の綴り・相対でも絶対でも)から、Vellis の中で開ける行き先のアプリの形の URI
+ * (要件92 追補b 契約 2・3・#898)。外の URL(`isExternal`)・文書の中へのリンク(`#…`)・file / ssh 以外のスキーム・
+ * 空は null。それ以外は `resolveAppUri`(フォルダ名の `#` `?` `%` でもそのフォルダの中に解け、`#…` `?…` は落とす)。
+ * 拡張子では絞らない(Explorer の行の Open in New Tab と同じく、表示できるかは開く側が決める)。
+ */
+export function openableLinkUri(href: string | null | undefined, docUri: string): string | null {
+	const trimmed = href?.trim() ?? '';
+	if (trimmed === '' || trimmed.startsWith('#') || isExternal(trimmed)) return null;
+	const scheme = /^([a-z][a-z0-9+.-]*):/i.exec(trimmed)?.[1].toLowerCase();
+	if (scheme !== undefined && !OPENABLE_LINK_SCHEMES.has(scheme)) return null;
+	return resolveAppUri(trimmed, docUri);
+}
+
+/**
+ * RECENT FILES の行を右クリックしたときのメニュー(要件92 追補b 契約 1・#897)= Open in New Tab・Open in New Window。
+ * ラベルは Explorer のファイルの行と同じ。実行はページ(`onOpenInNewTab` / `onOpenInNewWindow`)。
+ */
+export function buildRecentFileMenu(): ContextMenuItem[] {
+	return [
+		{ id: 'open-in-new-tab', label: LABELS['open-in-new-tab'], enabled: true },
+		{ id: 'open-in-new-window', label: LABELS['open-in-new-window'], enabled: true }
+	];
+}
+
+/**
+ * RECENT FILES の行のメニューの項目を押したときの計画(要件92 追補b 契約 1・#897)。Open in New Window の root は
+ * **今の窓の root**(行の Shift + クリックの `new_window { path, root }` と同じ。Explorer の行の「親フォルダを root に」とは違う)。
+ * URI と root は変形しない。ほかの id は null。
+ */
+export function planRecentFileAction(id: ContextMenuItemId, uri: string, root: string): ContextAction | null {
+	if (id === 'open-in-new-tab') return { command: 'new-tab', path: uri };
+	if (id === 'open-in-new-window') return { command: 'new-window', root, path: uri };
+	return null;
 }
 
 function dashboardItem(id: ContextMenuItemId, enabled = true, separatorBefore = false): ContextMenuItem {

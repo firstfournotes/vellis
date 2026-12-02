@@ -15,7 +15,7 @@
  * know the token, and a report whose token does not match is dropped.
  */
 
-import { urlToAppUri } from './uri';
+import { appUriToUrl, urlToAppUri } from './uri';
 
 /** The event the Rust side sends (`navigation.rs`'s constant of the same name). */
 export const HTML_LINK_CLICKED_EVENT = 'html_link_clicked';
@@ -149,7 +149,8 @@ function fileTarget(uri: string, base?: string): URL | null {
  * - the `href` (character references decoded, HTML whitespace trimmed) with
  *   http / https / mailto / tel → hand it to the OS as it is;
  * - with any other scheme but `file:` → nothing;
- * - else resolved against the document's URI (`new URL(href, docUri)`) and its
+ * - else resolved against the document's URI (`new URL(href, appUriToUrl(docUri))`:
+ *   the app URI's `%` `#` `?` escaped first, #870) and its
  *   `?…` and `#…` dropped: a `file:` / `ssh:` URI other than the document itself is the
  *   file to open; the document itself, or what does not resolve, is nothing.
  */
@@ -188,8 +189,9 @@ export function decideHtmlLink(input: { url: string; token: string; docUri: stri
 	if (scheme !== undefined && scheme !== 'file') {
 		return NONE;
 	}
-	const document = fileTarget(docUri);
-	const target = fileTarget(href, docUri);
+	const base = appUriToUrl(docUri);
+	const document = fileTarget(base);
+	const target = fileTarget(href, base);
 	if (document === null || target === null || !DOCUMENT_PROTOCOLS.has(target.protocol)) {
 		return NONE;
 	}

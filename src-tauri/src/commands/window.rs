@@ -1,13 +1,9 @@
 //! `new_window` command — create a new application window.
 
-use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder, Window};
+use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
 
 use super::AppState;
-use crate::window::placement::{front_window_position, new_window_position, NewWindowPosition};
-use crate::window::tab::{
-    add_tabbed_window, derive_tab_title, tab_group_key, window_placement, KeySource,
-    TabWindowLabels, WindowKind,
-};
+use crate::window::placement::{cascade_from, front_window_position, NewWindowPosition};
 use crate::window::title::derive_window_title;
 
 /// Register and open a new application window, returning its label.
@@ -25,10 +21,9 @@ use crate::window::title::derive_window_title;
 /// duplicate route (requirements.md #34); every other caller passes an empty
 /// `Vec` and gets exactly the window it got before.
 ///
-/// `kind` says how the window is placed (requirements.md #62 追補a・c,
-/// [`window_placement`]): `WindowKind::Standalone` for every caller but
-/// [`new_tab`], which asks for `WindowKind::Tab` — built hidden, left out of
-/// the window-state plugin and keyed by its root from birth.
+/// Every window is a window of its own: the tabs live inside a window
+/// (requirements.md #92 契約17), so Move Tab to New Window comes through here
+/// too, as an ordinary `new_window`.
 ///
 /// Callable from the menu (which has only an `AppHandle`) as well as from
 /// the command, so `AppState` is looked up here rather than taken as an
@@ -38,9 +33,7 @@ pub async fn create_window(
     path: Option<String>,
     root: Option<String>,
     expanded_dirs: Vec<String>,
-    kind: WindowKind,
 ) -> Result<String, String> {
-    let placement = window_placement(kind);
     let state = app.state::<AppState>();
     // The title names the root folder (requirements.md #17); `root` itself is
     // handed to the manager below. When it is `None` the window opens on the
@@ -53,36 +46,13 @@ pub async fn create_window(
         let front = front_window_position(app, &wm);
         (wm.register_new_window_with_dirs(path, root, expanded_dirs), front)
     };
-    // Every window carries a tab group key from birth (requirements.md #62
-    // 契約2): a single window built without one makes tao switch automatic
-    // window tabbing off for the whole app.
+    // Build the new window at the default size (1280 × 800). It carries no
+    // tab group key: AppKit's window tabs are off (requirements.md #92 契約17;
+    // `init_window` sets `tabbingMode` to Disallowed).
     //
-    // A standalone window is born with a key of its own and moves to its
-    // root's key in `init_window` (追補c): with the root's key, AppKit may
-    // tab it into a same-root window while it is still being built (full
-    // screen, "prefer tabs"), which re-enters tao's event handler and hangs
-    // the app. A tab keeps the root's key: `add_tabbed_window` compares keys.
-    let tab_key = match placement.key {
-        KeySource::Root => tab_group_key(root_for_title.as_deref(), &label),
-        KeySource::NoRoot => tab_group_key(None, &label),
-    };
-    // A tab is left out of the window-state plugin (追補a): it would get the
-    // position of whichever window had this label in an earlier launch, and
-    // the whole tab group — the caller included — would move there. The
-    // plugin's filter runs while the window is built, so the label goes into
-    // the set first.
-    if !placement.track_window_state {
-        app.state::<TabWindowLabels>().insert(&label);
-    }
-
-    // Build the new window — shown at once, or, for a tab, hidden until
-    // `add_tabbed_window` has put it in the tab bar (追補a) — at the default
-    // size (1280 × 800).
-    //
-    // A standalone window opens 24px down and to the right of the front
-    // window, or centred when there is none (requirements.md #12 追補b 契約2);
-    // a tab is left to the tab bar. The window-state plugin no longer moves
-    // it: its filter lets through only the first window of the launch
+    // It opens 24px down and to the right of the front window, or centred
+    // when there is none (requirements.md #12 追補b 契約2). The window-state
+    // plugin does not move it: its filter lets through only the first window of the launch
     // (`main`, `lib.rs`), because a label minted here says nothing about
     // where a window with that label sat in an earlier launch (#569).
     //
@@ -97,15 +67,16 @@ pub async fn create_window(
     // 2026-08-10; confirmed by a `sample` of the hung process).
     let builder = WebviewWindowBuilder::new(app, &label, WebviewUrl::default())
         .title(derive_window_title(root_for_title.as_deref()))
-        .tabbing_identifier(&tab_key)
-        .visible(placement.visible)
         .inner_size(1280.0, 800.0)
         // Let drags reach WKWebView (requirements.md #74 第3段 3-5, as in lib.rs).
         .disable_drag_drop_handler();
-    let builder = match new_window_position(kind, front) {
-        Some(NewWindowPosition::At { x, y }) => builder.position(x, y),
-        Some(NewWindowPosition::Center) => builder.center(),
-        None => builder,
+    // 要件92 追補a 契約1: the title bar is an overlay — the traffic lights stay, the
+    // page draws the band (TitleBar.svelte) from their right to the window's edge.
+    #[cfg(target_os = "macos")]
+    let builder = builder.title_bar_style(tauri::TitleBarStyle::Overlay).hidden_title(true);
+    let builder = match cascade_from(front) {
+        NewWindowPosition::At { x, y } => builder.position(x, y),
+        NewWindowPosition::Center => builder.center(),
     };
     match builder.build() {
         Ok(_) => Ok(label),
@@ -142,59 +113,7 @@ pub async fn new_window(
     expanded_dirs: Option<Vec<String>>,
     app: AppHandle,
 ) -> Result<String, String> {
-    create_window(
-        &app,
-        path,
-        root,
-        expanded_dirs.unwrap_or_default(),
-        WindowKind::Standalone,
-    )
-    .await
-}
-
-/// Open a new tab next to the calling window's current tab
-/// (requirements.md #62 契約3・4) and return its label.
-///
-/// A tab is an ordinary window, so it is made exactly the way `new_window`
-/// makes one — same `create_window`, same `WindowArgs`, same `init_window`
-/// route for the root, the document and the expanded directories, and the
-/// root is recorded in the history by the new tab's own `init_window`. It is
-/// only placed differently (`WindowKind::Tab`, 追補a): built hidden and out
-/// of the window-state plugin, then added to the calling window's tab bar
-/// (`addTabbedWindow:ordered:` with `NSWindowAbove`, i.e. right after the
-/// current tab) and brought to the front — so the calling window does not
-/// move and no second window flashes up.
-///
-/// `root` is required — the frontend never asks for a tab without one — and
-/// is the caller's own root, so both windows carry the same tab group key.
-/// `path` is the document to open (`None` for File ▸ New Tab); `expandedDirs`
-/// is the caller's tree expansion, already normalised by the frontend.
-#[tauri::command]
-pub async fn new_tab(
-    path: Option<String>,
-    root: String,
-    expanded_dirs: Vec<String>,
-    window: Window,
-    app: AppHandle,
-) -> Result<String, String> {
-    let label = create_window(&app, path, Some(root), expanded_dirs, WindowKind::Tab).await?;
-    add_tabbed_window(&app, window.label(), &label);
-    Ok(label)
-}
-
-/// Name the calling window's tab after the document it shows
-/// (requirements.md #62 契約8). The frontend calls this whenever the root or
-/// the document changes — opening, closing, a file that disappears — so the
-/// tab always reads `derive_tab_title(root, doc_uri)`. The window title (the
-/// root folder, requirements.md #17) is not touched.
-///
-/// `root` is `None` while the history picker is up. Best-effort: nothing is
-/// returned but success, since a tab title that failed to apply must not
-/// surface as an error.
-#[tauri::command]
-pub fn set_tab_title(root: Option<String>, doc_uri: Option<String>, window: Window) {
-    let title = derive_tab_title(root.as_deref(), doc_uri.as_deref());
-    crate::window::tab::set_tab_title(window.app_handle(), window.label(), &title);
+    create_window(&app, path, root, expanded_dirs.unwrap_or_default()).await
 }
 
 #[cfg(test)]

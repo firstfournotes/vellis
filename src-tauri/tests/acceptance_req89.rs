@@ -373,12 +373,16 @@ fn ac89_1_file_menu_holds_save_as_right_after_save() {
             "open_file_item",
             "open_folder_item",
             "file_sep",
+            // 要件92 第2段で改めた(2026-11-30 由谷承認): Close Tab / Close Window / 区切り線が Open の組と Save の組の間に(要件92 契約21)。
+            "close_tab_item",
+            "close_window_item",
+            "close_sep",
             "save_item",
             "save_as_item",
             "save_sep",
             "print_item",
         ],
-        "File: … Save, Save As…, separator, Print… (acceptance_req84 ac84_4_file_and_edit_slices_are_unchanged needs the same update)"
+        "File: … Close Tab, Close Window, separator, Save, Save As…, separator, Print… (acceptance_req84 ac84_4_file_and_edit_slices_are_unchanged needs the same update)"
     );
     let body = fn_body(&code, "build");
     assert!(!body.contains(".remove("), "build still removes nothing (要件74 契約21)");
@@ -614,6 +618,7 @@ fn ac89_1_generate_handler_lists_register_save_document_as_after_save_document()
         assert_eq!(save_as, save + 1, "{which}: save_document_as sits right after save_document");
         assert_eq!(list.iter().filter(|n| *n == "save_document_as").count(), 1, "{which}: registered once");
     }
-    assert_eq!(lists[0].len(), 46, "webdriver list: 45 + save_document_as");
-    assert_eq!(lists[1].len(), 45, "default list: 44 + save_document_as");
+    // 要件92 第2段で改めた(2026-11-30 由谷承認): new_tab / set_tab_title を撤去し retain_documents を足した(要件92 契約17・AC-92-19)。46/45 → 45/44。
+    assert_eq!(lists[0].len(), 45, "webdriver list: 46 - new_tab - set_tab_title + retain_documents");
+    assert_eq!(lists[1].len(), 44, "default list: 45 - new_tab - set_tab_title + retain_documents");
 }

@@ -71,7 +71,7 @@ const IMAGE_EXTENSIONS = new Set([
  * text, but a 3D file is more useful as a 3D scene than as source, so they join
  * the group rather than falling back to plain text (the same call as ASCII STL).
  * STEP is deliberately absent — it is a B-rep format that needs a CAD kernel
- * to tessellate (docs/3d-model-viewing.md §4). Other point-cloud containers
+ * to tessellate (docs/archives/3d-model-viewing.md §4). Other point-cloud containers
  * (.pcd / .xyz / .e57 / .las) stay out of scope (要件#58 スコープ).
  */
 const MODEL3D_EXTENSIONS = new Set(['stl', '3mf', 'obj', 'ply']);
@@ -99,7 +99,7 @@ const AUDIO_EXTENSIONS = new Set(['wav', 'mp3', 'm4a']);
 /**
  * PDF(要件#29)。バイナリのプレースホルダではなく `PdfViewer` へ回す唯一の拡張子。
  *
- * WKWebView が PDF を自前で描けることは実機プローブで確認済み(docs/pdf-viewing.md
+ * WKWebView が PDF を自前で描けることは実機プローブで確認済み(docs/archives/pdf-viewing.md
  * §7 の追記=案A 確定)なので、描画も依存も持たずに `<iframe>` へ渡す。ssh リモートは
  * 初版の対象外だが分類はここ — プレースホルダの出し分けは表示側(`pdf-viewing.ts` の
  * `pdfViewMode`)の持ち場で、動画(mkv/avi)と同じ整理。

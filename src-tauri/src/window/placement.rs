@@ -5,19 +5,19 @@
 //! geometry per label. A label is therefore not a window's identity: restoring
 //! `vellis-2` would put a New Window wherever some other window labelled
 //! `vellis-2` sat in an earlier launch (#569), and the plugin's exit-time save —
-//! which walks every entry on disk and ignores its filter — could write a tab's
-//! position back under such a label (#570).
+//! which walks every entry on disk and ignores its filter — could write a
+//! window's position back under such a label (#570).
 //!
 //! Only the first window of a launch has a stable meaning across launches, so
 //! only it is restored and saved ([`tracks_window_state`]). Every later window
-//! (New Window, Duplicate Window, a second CLI call) opens a little down and to
-//! the right of the front window ([`new_window_position`]); a tab is left to
-//! the tab bar (requirements.md #62).
+//! (New Window, Duplicate Window, Move Tab to New Window, a second CLI call)
+//! opens a little down and to the right of the front window ([`cascade_from`]).
+//! Tabs live inside a window (requirements.md #92), so every new window is a
+//! window of its own.
 
 use tauri::{AppHandle, Manager, Runtime};
 
 use super::manager::WindowManager;
-use super::tab::WindowKind;
 
 /// The first window of every launch: the window `tauri.conf.json` describes
 /// (no `label` there, so Tauri's default `"main"` — `lib.rs` registers it under
@@ -31,8 +31,7 @@ pub const CASCADE_OFFSET: f64 = 24.0;
 /// Whether the window-state plugin restores and saves the window `label`
 /// (契約1): only the first window, by exact match.
 ///
-/// `vellis-N`, print windows and tabs are all left out — a tab is an ordinary
-/// numbered window, so leaving out every numbered label covers it too.
+/// `vellis-N` and print windows are left out.
 pub fn tracks_window_state(label: &str) -> bool {
     label == FIRST_WINDOW_LABEL
 }
@@ -60,23 +59,8 @@ pub fn cascade_from(front: Option<(f64, f64)>) -> NewWindowPosition {
     }
 }
 
-/// The position a new window of `kind` is given (契約2「タブを除く」).
-///
-/// A standalone window cascades from the front window ([`cascade_from`]). A tab
-/// is given none: the tab bar places it (requirements.md #62), so `None` means
-/// "leave the builder as it is".
-pub fn new_window_position(
-    kind: WindowKind,
-    front: Option<(f64, f64)>,
-) -> Option<NewWindowPosition> {
-    match kind {
-        WindowKind::Standalone => Some(cascade_from(front)),
-        _ => None,
-    }
-}
-
 /// The top-left corner of the front document window (requirements.md #12
-/// 追補a's `active_label`), in logical px — what [`new_window_position`] takes
+/// 追補a's `active_label`), in logical px — what [`cascade_from`] takes
 /// as `front`.
 ///
 /// `outer_position` reports physical px while `WebviewWindowBuilder::position`

@@ -14,6 +14,8 @@
 		src,
 		source = '',
 		onDisplayed,
+		sizeMode = $bindable(DEFAULT_SIZE_MODE),
+		svgViewMode = $bindable(DEFAULT_SVG_VIEW_MODE),
 	}: {
 		/** 表示中のファイルの絶対 URI(file: / ssh:)。SVG 判定と表示名に使う。 */
 		uri: string;
@@ -26,10 +28,14 @@
 		 * 失敗したプレースホルダでは呼ばない。1 回開くごとに 1 回へ絞るのはページの側。
 		 */
 		onDisplayed?: () => void;
+		/**
+		 * Fit / Actual Size(要件#16)。要件92 契約14 の 1: タブごとに持つので、ページが bind で控えて戻す。
+		 * 別のファイルへ移ると既定へ戻る(下の effect)。
+		 */
+		sizeMode?: ImageSizeMode;
+		/** SVG の画像 / ソースの表示(要件#16)。sizeMode と同じく bind で控えて戻す。 */
+		svgViewMode?: SvgViewMode;
 	} = $props();
-
-	let sizeMode = $state<ImageSizeMode>(DEFAULT_SIZE_MODE);
-	let svgViewMode = $state<SvgViewMode>(DEFAULT_SVG_VIEW_MODE);
 	// 読み込み失敗(10MB 超・未対応形式・破損・ssh 切断)。壊れ画像アイコンの
 	// 代わりにプレースホルダを出すための1状態(要件#16 ⑧)。
 	let loadFailed = $state(false);

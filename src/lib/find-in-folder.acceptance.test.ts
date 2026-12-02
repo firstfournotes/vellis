@@ -417,6 +417,8 @@ describe('AC-55-18: 依存追加ゼロ・不変(契約⑧)', () => {
 			'dialog:default',
 			'window-state:default',
 			'core:window:allow-destroy',
+			// 要件92 追補a で改めた(2026-12-01 由谷承認): タイトルバーの帯のドラッグに要る 1 行(要件92 追補a 契約11 の例外)
+			'core:window:allow-start-dragging',
 		]);
 	});
 

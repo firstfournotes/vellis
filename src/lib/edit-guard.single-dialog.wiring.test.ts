@@ -22,7 +22,8 @@
  * - **AC (c)・契約3**: `message` が reject → false・`console.error` 1 回・保存も `endEdit`
  *   もしない・alert は出ない(追補k を 1 枚に)
  * - **AC (d)**: dirty でなければ `message` も `ask` も呼ばれず、そのまま進む
- * - **AC (e)**: 閉窓(`close-window.ts`)・別ファイル(Explorer の行のクリック)・root 変更
+ * - **AC (e)**: 閉窓(`close-window.ts`)・タブを閉じる(`confirmDiscardDocumentEdits`=要件92 第2段で改めた: 別ファイル
+ *   (Explorer の行のクリック)は要件92 契約8 の 1 で確認しなくなった)・root 変更
  *   (`root-picker.ts` の `pickFolderAndSetRoot`=履歴選択画面と同じ deps)・CLI の切り替え
  *   (`root-switch-request.ts`)のどの経路でも、確認は `message` 1 枚だけ(`ask` 0 回)
  *
@@ -48,8 +49,8 @@
  *   (*.wiring.test.ts)に置く
  */
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock, type MockInstance } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
-import { windowState, type DocumentPayload, type Entry } from '../stores/window-state.svelte';
+import { cleanup } from '@testing-library/svelte';
+import { windowState, type DocumentPayload } from '../stores/window-state.svelte';
 import type { FileEditorHandle } from '../editor/file-editor';
 import { contentHash } from '$lib/document-edit';
 
@@ -70,7 +71,6 @@ import { askUnsavedChoice, confirmDiscardEdits, UNSAVED_SAVE_MESSAGE, UNSAVED_TI
 import { handleCloseRequested } from './close-window';
 import { pickFolderAndSetRoot } from './root-picker';
 import { handleRootSwitchRequest, switchRootConfirmed } from './root-switch-request';
-import Explorer from '../components/Explorer.svelte';
 
 /**
  * `message` の戻り値は押されたボタンの文言(string)。想定外の値(undefined・null・
@@ -85,7 +85,6 @@ const invokeMock = vi.mocked(invoke);
 const OLD_ROOT = 'file:///Users/a/notes';
 const NEW_ROOT = 'file:///Users/a/other';
 const TXT_URI = `${OLD_ROOT}/memo.txt`;
-const OTHER_URI = `${OLD_ROOT}/plan.md`;
 const TXT_CONTENT = 'first line\nsecond line\n';
 const EDITED = TXT_CONTENT + 'my edit\n';
 
@@ -605,78 +604,49 @@ describe('AC-48-追o (e) 閉窓(handleCloseRequested): 確認は 1 枚だけ', (
 	});
 });
 
-describe('AC-48-追o (e) 別ファイル(Explorer の行のクリック): 確認は 1 枚だけ', () => {
-	const entries: Entry[] = [
-		{ uri: TXT_URI, name: 'memo.txt', kind: 'file' },
-		{ uri: OTHER_URI, name: 'plan.md', kind: 'file' },
-	];
-
-	/** Explorer を最小の props でマウントし、dirty の text 文書を開いた状態にする。 */
-	function mountDirtyExplorer() {
-		windowState.applyRoot(OLD_ROOT, entries, false);
+// 要件92 第2段で改めた(2026-11-30 由谷承認・docs/requirements/req-92.md「要件側更新の承認」): 要件92 契約8 の 1 で Explorer の行の
+// クリックは未保存の確認を聞かなくなった(未保存なら置き換えず新しいタブ)。(e) の「別ファイル」の経路は、確認がまだ残る入口=
+// **タブを閉じる**(要件92 契約10 の 5・契約20=文書ごとの `confirmDiscardDocumentEdits`)に置き換え、「確認は 1 枚だけ」の意図を保つ。
+describe('AC-48-追o (e) タブを閉じる(confirmDiscardDocumentEdits=要件92 契約10 の 5): 確認は 1 枚だけ', () => {
+	/** dirty の text 文書を開いた状態にする。 */
+	function openDirtyDocument() {
+		windowState.applyRoot(OLD_ROOT, [{ uri: TXT_URI, name: 'memo.txt', kind: 'file' }], false);
 		makeDirty();
-		invokeMock.mockImplementation(async (cmd, args) => {
-			if (cmd === 'open_document' || cmd === 'open_binary_document') {
-				return { uri: (args as { uri: string } | undefined)?.uri, content: '# plan\n', modified: null };
-			}
-			return null;
-		});
-		render(Explorer, {
-			props: {
-				root: OLD_ROOT,
-				entries,
-				selectedUri: TXT_URI,
-				onDuplicateWindow: vi.fn(),
-				onOpenInNewWindow: vi.fn(),
-			},
-		});
 	}
 
-	/** ツリーのファイル行(ExplorerItem の button は title に URI を持つ)。 */
-	const otherRow = () => screen.getByTitle(OTHER_URI);
-
-	it("'Cancel' → message 1 回・ask 0 回・open_document は呼ばれず、文書も編集もそのまま", async () => {
-		mountDirtyExplorer();
+	it("'Cancel' → message 1 回・ask 0 回・false(閉じない)。文書も編集もそのまま", async () => {
+		openDirtyDocument();
 		messageMock.mockResolvedValueOnce(CANCEL);
 
-		await fireEvent.click(otherRow());
+		await expect(editGuard.confirmDiscardDocumentEdits(TXT_URI)).resolves.toBe(false);
 		await flush();
 
 		expectSingleDialog();
-		expect(callsOf('open_document')).toHaveLength(0);
 		expectNoSave();
 		expectStillEditing();
 	});
 
-	it("\"Don't Save\" → message 1 回・ask 0 回・保存せずに open_document で別ファイルが開く", async () => {
-		mountDirtyExplorer();
+	it("\"Don't Save\" → message 1 回・ask 0 回・保存せずに true(閉じてよい)", async () => {
+		openDirtyDocument();
 		messageMock.mockResolvedValueOnce(DONT_SAVE);
 
-		await fireEvent.click(otherRow());
+		await expect(editGuard.confirmDiscardDocumentEdits(TXT_URI)).resolves.toBe(true);
 		await flush();
 
 		expectSingleDialog();
 		expectNoSave();
-		expect(callsOf('open_document')).toEqual([['open_document', { uri: OTHER_URI }]]);
-		expect(windowState.currentDocument?.uri).toBe(OTHER_URI);
-		expect(windowState.dirty).toBe(false);
 	});
 
-	it("'Save' → message 1 回・ask 0 回・save_document が成功してから open_document", async () => {
-		mountDirtyExplorer();
+	it("'Save' → message 1 回・ask 0 回・save_document が成功してから true", async () => {
+		openDirtyDocument();
 		messageMock.mockResolvedValueOnce(SAVE);
 
-		await fireEvent.click(otherRow());
+		await expect(editGuard.confirmDiscardDocumentEdits(TXT_URI)).resolves.toBe(true);
 		await flush();
 
 		expectSingleDialog();
-		const names = invokeMock.mock.calls.map((c) => c[0]);
-		const saveAt = names.indexOf('save_document');
-		const openAt = names.indexOf('open_document');
-		expect(saveAt).toBeGreaterThanOrEqual(0);
-		expect(openAt).toBeGreaterThan(saveAt);
 		expect(saveCalls()).toEqual([['save_document', { uri: TXT_URI, content: EDITED, expectedHash: contentHash(TXT_CONTENT) }]]);
-		expect(windowState.currentDocument?.uri).toBe(OTHER_URI);
+		expect(windowState.dirty).toBe(false);
 	});
 });
 

@@ -36,9 +36,10 @@ pub async fn list_recent_files(root: String, app: tauri::AppHandle) -> Result<Ve
 /// `open_binary_document` only sets up the watch, so a file too large, broken
 /// or unreadable is found out in the viewer; recording it there would list
 /// files that never opened. The record goes through only when the calling
-/// window's current session is still `uri` — a report that arrives after the
-/// window moved on, or from a window without a session (a print window),
-/// records nothing and still returns `Ok(())`. Best-effort like `record_file`.
+/// window still holds a session for `uri` (one of its tabs has it open,
+/// 要件92 AC-92-19) — a report that arrives after the tab moved on, or from a
+/// window without sessions (a print window), records nothing and still
+/// returns `Ok(())`. Best-effort like `record_file`.
 #[tauri::command]
 pub async fn record_displayed_file(
     window: tauri::Window,
@@ -49,7 +50,7 @@ pub async fn record_displayed_file(
     let session_uri = {
         let wm = state.window_manager.lock().await;
         wm.get(&label)
-            .and_then(|win_state| win_state.session.as_ref())
+            .and_then(|win_state| win_state.sessions.get(&uri))
             .map(|session| session.uri.raw.clone())
     };
     if recent_files::should_record_displayed(session_uri.as_deref(), &uri) {

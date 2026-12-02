@@ -600,13 +600,18 @@ fn ac84_4_file_and_edit_slices_are_unchanged() {
             "open_file_item",
             "open_folder_item",
             "file_sep",
+            // 要件92 第2段で改めた(2026-11-30 由谷承認): File ▸ Close Tab(Command + W)/ Close Window(Shift + Command + W)/ 区切り線を
+            // Open の組の後に(docs/requirements/req-92.md 契約21)。11 → 14。
+            "close_tab_item",
+            "close_window_item",
+            "close_sep",
             "save_item",
             // 要件89(2026-11-26): File ▸ Save As… は Save の直後(docs/requirements/req-89.md 契約1)
             "save_as_item",
             "save_sep",
             "print_item",
         ],
-        "the File slice must stay as built (+ save_as_item after save_item, 要件89); Save is removed after building (契約4)"
+        "the File slice must stay as built (+ save_as_item after save_item, 要件89; + close_tab_item / close_window_item / close_sep, 要件92); Save is removed after building (契約4)"
     );
     let edit = submenu_call_with_label(&code, "Edit").expect("menu.rs must build the Edit submenu");
     assert_eq!(
@@ -916,9 +921,11 @@ fn ac84_6_require_follows_is_enabled_of_this_build() {
 /// 23. `generate_handler!` の 2 つの一覧は無改変(command の数と並び=要件83 の後の 45 / 44)。
 ///     要件89(2026-11-26)で改めた(docs/requirements/req-89.md「要件側の更新」): Save As… の command `save_document_as` を
 ///     save_document の直後に足して 46 / 45。
+///     要件92 第2段で改めた(2026-11-30 由谷承認・docs/requirements/req-92.md 契約17・AC-92-19): OS のタブの `new_tab` / `set_tab_title`
+///     を撤去し、窓の文書セッションを URI の集合にする `retain_documents` を new_window の直後に足して 45 / 44。
 #[test]
 fn ac84_6_generate_handler_lists_are_unchanged() {
-    const COMMON: [&str; 45] = [
+    const COMMON: [&str; 44] = [
         "init_window",
         "open_document",
         "open_binary_document",
@@ -927,8 +934,7 @@ fn ac84_6_generate_handler_lists_are_unchanged() {
         "set_root",
         "switch_root_confirmed",
         "new_window",
-        "new_tab",
-        "set_tab_title",
+        "retain_documents",
         "search_in_folder",
         "search_in_folder_page",
         "search_in_folder_reset",
@@ -969,8 +975,8 @@ fn ac84_6_generate_handler_lists_are_unchanged() {
     assert_eq!(lists.len(), 2, "lib.rs builds the invoke handler twice (webdriver / not)");
     let mut webdriver: Vec<&str> = COMMON.to_vec();
     webdriver.push("__test_list_windows");
-    assert_eq!(lists[0], webdriver, "webdriver list: 46 commands (45 + save_document_as, 要件89)");
-    assert_eq!(lists[1], COMMON.to_vec(), "default list: 45 commands (44 + save_document_as, 要件89)");
+    assert_eq!(lists[0], webdriver, "webdriver list: 45 commands (46 - new_tab - set_tab_title + retain_documents, 要件92)");
+    assert_eq!(lists[1], COMMON.to_vec(), "default list: 44 commands (45 - new_tab - set_tab_title + retain_documents, 要件92)");
 }
 
 // ---------------------------------------------------------------------------

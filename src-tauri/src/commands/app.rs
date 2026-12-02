@@ -121,18 +121,10 @@ pub async fn init_window(
             e
         );
     }
-    // Key the window's tab group by the same root (requirements.md #62
-    // 契約2): the first window starts as `vellis-noroot:main` and a window
-    // opened on a file has no root until here. While the history picker is
-    // up the window keeps a key of its own, so it merges with nobody.
-    crate::window::tab::set_tabbing_identifier(
-        window.app_handle(),
-        &label,
-        &crate::window::tab::tab_group_key(
-            (!needs_root_selection).then_some(root_uri.raw.as_str()),
-            &label,
-        ),
-    );
+    // No macOS window tabs (requirements.md #92 契約17 の 1): the tabs live
+    // inside the window, so every document window — each one passes through
+    // here once — refuses AppKit's tabbing, whatever "prefer tabs" says.
+    crate::window::tab::disallow_window_tabbing(window.app_handle(), &label);
 
     // Subscribe to directory changes for the new root so the Explorer
     // auto-refreshes when files / folders are added, removed or

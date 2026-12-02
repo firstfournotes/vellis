@@ -53,7 +53,7 @@
 	import { open as openDialog } from '@tauri-apps/plugin-dialog';
 
 	import { contentHash, type FileChangedDecision } from '$lib/document-edit';
-	import { confirmDiscardEdits } from '$lib/edit-guard';
+	import { workspace } from '../stores/workspace.svelte';
 	import { invoke } from '$lib/ipc';
 	import { isExternal, resolveAppUri } from '$lib/uri';
 	import { mountMermaid } from '$lib/mermaid-mounter';
@@ -739,7 +739,10 @@
 		return null;
 	}
 
-	async function navigate(href: string, newWindow: boolean) {
+	/** 本文のリンクの開き方(要件92 追補b 契約 2・4)。Shift = 新しい窓(Command と一緒でも Shift が勝つ)・Command = 新しいタブ。 */
+	type LinkOpenHow = { newWindow: boolean; newTab: boolean };
+
+	async function navigate(href: string, how: LinkOpenHow) {
 		if (isExternal(href)) {
 			await openUrl(href);
 			return;
@@ -753,7 +756,7 @@
 		}
 		if (!/\.(md|markdown|mdx)(#.*)?$/i.test(href)) return;
 		const target = resolveHref(href.replace(/#.*$/, ''));
-		if (newWindow) {
+		if (how.newWindow) {
 			try {
 				await invoke('new_window', { path: target, root: windowState.root });
 			} catch (err) {
@@ -761,11 +764,12 @@
 			}
 			return;
 		}
-		// 判断 7: 本文のリンクで別の文書を開くときも未保存の確認を通す(AC-74-48)
-		if (!(await confirmDiscardEdits())) return;
 		try {
 			const doc = await invoke<DocumentPayload>('open_document', { uri: target });
-			if (doc) windowState.setDocument(doc);
+			if (!doc) return;
+			// 要件92 契約8 の 1・確定 (i)(AC-74-48 の読み替え): 今のタブを置き換える。未保存なら置き換えず右隣の新しいタブで開き、
+			// 編集は元のタブの下書きに残る(黙って失わない)ので、確認は聞かない。Command + クリックは新しいタブ(追補b 契約 2)。
+			workspace.openDocument(doc, how.newTab ? 'new-tab' : 'replace');
 		} catch (err) {
 			alert(openFileFailedMessage(err));
 		}
@@ -780,7 +784,7 @@
 		const href = anchor.getAttribute('href');
 		if (!href) return false;
 		event.preventDefault();
-		void navigate(href, event.shiftKey);
+		void navigate(href, { newWindow: event.shiftKey, newTab: event.metaKey });
 		return true;
 	}
 

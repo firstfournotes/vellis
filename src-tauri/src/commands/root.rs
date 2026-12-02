@@ -17,7 +17,10 @@ use super::AppState;
 pub struct RootPayload {
     pub root_uri: String,
     pub entries: Vec<Entry>,
-    /// `true` if the currently open document is under the new root and was retained.
+    /// Whether the window's documents were kept. Always `true` since
+    /// requirements.md #92 契約18: a root change closes no tab, so every
+    /// document stays open — under the new root or not. The field stays for
+    /// the frontend's `applyRoot`.
     pub document_retained: bool,
 }
 
@@ -25,10 +28,9 @@ pub struct RootPayload {
 ///
 /// - Lists entries in the new root via `FileProvider::list`, minus what the
 ///   exclude settings hide from the tree (requirements.md #65 契約9).
-/// - Checks whether the current document URI is a prefix-child of the new root.
-///   - If yes: session is kept (`document_retained = true`).
-///   - If no: session is dropped (`document_retained = false`), which triggers
-///     RAII unsubscribe in DocumentCoordinator.
+/// - Leaves the window's document sessions alone (requirements.md #92
+///   契約18): the tabs stay open, even those outside the new root, so
+///   `document_retained` is always `true`.
 /// - Updates the root URI in `WindowManager`.
 /// - Returns the result via command return value only (no event emit for
 ///   same-window operations).
@@ -54,19 +56,9 @@ pub async fn set_root(
         format!("window '{}' not registered in WindowManager", label)
     })?;
 
-    // Determine whether the current document lives under the new root.
-    let document_retained = if let Some(ref session) = win_state.session {
-        let doc_raw = &session.uri.raw;
-        let root_prefix = &new_root.raw;
-        doc_raw.starts_with(root_prefix)
-    } else {
-        false
-    };
-
-    if !document_retained {
-        // Drop the session — RAII triggers unsubscribe.
-        let _ = win_state.session.take();
-    }
+    // The documents stay (requirements.md #92 契約18): a root change closes no
+    // tab, so the window's sessions — and their watches — are left alone.
+    let document_retained = true;
 
     // Drop the previous directory watch before subscribing to the new
     // one so the refcount decrements first. The new subscription is
@@ -95,14 +87,6 @@ pub async fn set_root(
     if let Err(e) = window.set_title(&title) {
         tracing::warn!("set_root: failed to set window title to '{}': {}", title, e);
     }
-    // The tab group key follows the root (requirements.md #62 契約2・9): after
-    // Open Folder…, ↑ or a pick from the history, a tab that shared a tab bar
-    // with other tabs of the old root moves out to a window of its own.
-    crate::window::tab::set_tabbing_identifier(
-        window.app_handle(),
-        &label,
-        &crate::window::tab::tab_group_key(Some(&new_root.raw), &label),
-    );
 
     let coordinator = state.coordinator.clone();
     let app_handle = window.app_handle().clone();

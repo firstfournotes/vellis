@@ -13,6 +13,7 @@
  */
 import {
 	buildContextMenu,
+	buildRecentFileMenu,
 	buildTreePaneMenu,
 	buildViewerMenu,
 	type ContextMenuEntry,
@@ -45,6 +46,16 @@ class ContextMenuStore {
 	viewerUri = $state<string | null>(null);
 	/** Dashboard のメニュー(要件#83 契約 14)を開いた対象。ほかのメニューでは null。 */
 	dashboardTarget = $state<DashboardMenuTarget | null>(null);
+	/**
+	 * RECENT FILES の行のメニュー(要件92 追補b 契約 1・#897)を開いた行の URI と、開いた時点の窓の root
+	 * (Open in New Window の root)。ほかのメニューでは null。
+	 */
+	recentFile = $state<{ uri: string; root: string } | null>(null);
+	/**
+	 * 本文のメニューをリンクの上で開いたときの行き先(要件92 追補b 契約 3・#898=`openableLinkUri` で解いたアプリの形の URI)。
+	 * ほかでは null。
+	 */
+	linkUri = $state<string | null>(null);
 
 	/**
 	 * ツリーの行の右クリック。`openDocUri` は今の窓で開いている文書の URI(要件#80 契約 9=
@@ -73,13 +84,23 @@ class ContextMenuStore {
 
 	/**
 	 * 文書の本文の右クリック(要件#80 契約 8)。項目は今の文書の Reload File と Pin / Unpin
-	 * (要件#83 契約 7)。`docUri` を省くと窓の今の文書。
+	 * (要件#83 契約 7)。`docUri` を省くと窓の今の文書。`linkUri`(リンクの上で開いたときの行き先)があれば
+	 * 先頭に Open in New Tab(要件92 追補b 契約 3)。
 	 */
-	openViewerAt(x: number, y: number, docUri?: string | null): void {
+	openViewerAt(x: number, y: number, docUri?: string | null, linkUri?: string | null): void {
 		this.reset();
 		const uri = docUri === undefined ? (windowState.currentDocument?.uri ?? null) : docUri;
 		this.viewerUri = uri;
-		this.items = buildViewerMenu(uri !== null && isBookmarked(bookmarks.list, uri));
+		this.linkUri = linkUri ?? null;
+		this.items = buildViewerMenu(uri !== null && isBookmarked(bookmarks.list, uri), this.linkUri);
+		this.showAt(x, y);
+	}
+
+	/** RECENT FILES の行の右クリック(要件92 追補b 契約 1・#897)。`root` は今の窓の root。 */
+	openRecentFileAt(uri: string, root: string, x: number, y: number): void {
+		this.reset();
+		this.recentFile = { uri, root };
+		this.items = buildRecentFileMenu();
 		this.showAt(x, y);
 	}
 
@@ -105,6 +126,8 @@ class ContextMenuStore {
 		this.entry = null;
 		this.viewerUri = null;
 		this.dashboardTarget = null;
+		this.recentFile = null;
+		this.linkUri = null;
 	}
 
 	private showAt(x: number, y: number): void {

@@ -615,9 +615,11 @@ describe('AC-54-14 — 不変と依存(契約⑦)', () => {
 		);
 	});
 
-	test('capability(src-tauri/capabilities/default.json)は無改変(SHA-256 固定)', () => {
+	// 要件92 追補a で改めた(2026-12-01 由谷承認): 帯のドラッグに `core:window:allow-start-dragging` が要るので、permissions の
+	// 末尾("core:window:allow-destroy" の後ろ)にその 1 行だけを足した形の SHA(要件92 追補a 契約11 の例外)。他は無改変。
+	test('capability(src-tauri/capabilities/default.json)は無改変(SHA-256 固定。要件92 追補a の 1 行を足した形)', () => {
 		expect(sha256(readRepoFile('src-tauri/capabilities/default.json'))).toBe(
-			'faed09590bb5f8a89b1bf7d4ba6fa96b74767250d794edb4f50cd32dbe45bbff',
+			'96ff8778c74b7d256a9a7c11366a97c37b6b8eee68e8ae9842ada52a2ccf0342',
 		);
 	});
 
@@ -627,9 +629,10 @@ describe('AC-54-14 — 不変と依存(契約⑦)', () => {
 	// 要件#8 追補a(4)(2026-10-19)で追補a(retargetLinks のコメント終端・生テキスト要素)確定後の内容に更新
 	// 要件#8 追補d(2026-10-26・由谷承認)で追補d(base の href の & を逃がす・生の文字の要素の終わりのタグに境界・svg/math/select の中は生の文字にしない=Issue #380・#705)確定後の内容に更新
 	// 要件#88(2026-11-26・オーケストレーターの決定=req-88.md に記帳)で buildSrcdoc に 4 つ目の引数 links(リンクの差し込み・省くと今までどおり)を足したため、その確定後の内容に更新
+	// #870 で改めた(2026-12-01 由谷指示): <base href> を appUriToUrl を通してから作る(文書のフォルダ名の # ? % で切れない)ため、その確定後の内容に更新
 	test('src/lib/html-viewer.ts は無改変(SHA-256 固定)', () => {
 		expect(sha256(readRepoFile('src/lib/html-viewer.ts'))).toBe(
-			'fc644182c569359203321ff16c8eecc100ff6f6e00dff0ba2b07d3c2e066e52d',
+			'de1c0b9adc46fd39572d061c5d064221827d926c9fcfc6141958cc0c2b1f6f87',
 		);
 	});
 

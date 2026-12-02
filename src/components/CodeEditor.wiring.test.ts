@@ -1157,12 +1157,16 @@ describe('AC-74-15: dirty の面に file_removed が届く', () => {
 		expect(invokeMock).not.toHaveBeenCalled();
 	});
 
-	it('dirty でなければ従来どおり閉じる(追補h の印は今のまま)', async () => {
-		await mountText(TXT_URI, TXT_CONTENT);
-		expect(windowState.applyFileRemoved(TXT_URI)).toBe('close');
+	// 要件92 第2段で改めた(2026-11-30 由谷承認・docs/requirements/req-92.md 契約13 の 1): 開いているファイルが消えてもタブは閉じない。
+	// dirty でなくても文書と面を保ち、印(帯)で知らせる。
+	it('dirty でなくても閉じず、印を立てて帯で知らせる(要件92 契約13 の 1)', async () => {
+		const { container } = await mountText(TXT_URI, TXT_CONTENT);
+		expect(windowState.applyFileRemoved(TXT_URI)).toBe('keep');
 		await settle();
-		expect(windowState.currentDocument).toBeNull();
-		expect(windowState.fileEditor).toBeNull();
+		expect(windowState.currentDocument?.uri).toBe(TXT_URI);
+		expect(windowState.fileEditor).not.toBeNull();
+		expect(windowState.externalRemoved).toBe(true);
+		expect(q(container, '[data-testid="external-removed-banner"]')).not.toBeNull();
 	});
 });
 

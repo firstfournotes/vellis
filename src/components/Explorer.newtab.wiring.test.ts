@@ -1,39 +1,33 @@
 /**
- * 要件#62 の受け入れテスト(docs/requirements/req-62.md)— Explorer の配線
- * (AC-62-11・契約 3。component プロジェクト・`Explorer.svelte` を JSDOM にマウントする
- * 最初のテスト)
+ * 要件92 第2段の受け入れテスト(docs/requirements/req-92.md)— Explorer のクリックで開く宛先(契約8 の 1・2・4・AC-92-6 の配線)
+ * (component プロジェクト・`Explorer.svelte` を JSDOM にマウントする)
  *
- * 「ツリーのファイルを Command+クリック= そのファイルを新しいタブで開く」。
- * 純関数(計画)と実行列は src/lib/new-tab.acceptance.test.ts(unit 側)。ここは
- * `Explorer.svelte` をマウントし、**ファイル項目を metaKey 付きでクリック →
- * `invoke('new_tab', …)` が1回**の配線と、修飾キー無し / Shift+クリックが従来どおり
- * であることを判定する。
+ * **要件92 第2段で改めた(2026-11-30 由谷承認・docs/requirements/req-92.md「要件側更新の承認」)**: 本ファイルは要件62 の
+ * 「Command + クリック=Rust の `new_tab`」の配線(AC-62-11)だった。要件92 契約8 で開く宛先は中央領域のタブになった:
+ * - クリック: そのファイルのタブがフォーカス中のグループにあれば表に。無ければ今のタブの中身を置き換える。ただし今のタブに
+ *   未保存の編集があるときは置き換えずに新しいタブ(契約8 の 1・(i) 確定)。**未保存の確認(confirmDiscardEdits)は聞かない**
+ * - Command + クリック: フォーカス中のグループに新しいタブで開く(契約8 の 2)
+ * - Shift + クリック: 今どおり新しい窓(契約8 の 4=`new_window { path, root }`)
  *
- * ## 配線に求める契約(implementer はこれに従う)
- * - `Explorer.svelte` の `handleFileClick` が `e.metaKey` を見る。Command+クリックは
- *   `invoke('new_tab', { path: <そのファイルの URI>, root: <今の root>, expandedDirs: <今の
- *   窓の展開を normalizeExpandedDirs で整形したもの> })` を1回(`$lib/new-tab` の
- *   planNewTab → openNewTab を通ってよい。invoke は `$lib/ipc` 経由=本テストはそこを観測する)
- * - Command+クリックでは **今のタブの文書は動かない**ので `confirmDiscardEdits` を呼ばない
- *   (Shift+クリック=新しい窓と同じ線引き)。`open_document` / `open_binary_document` /
- *   `new_window` も呼ばない。`windowState.currentDocument` は変わらない
- * - 修飾キー無しのクリックは従来どおり `openForDisplay`(`open_document`)を通り、
- *   `confirmDiscardEdits` を先に聞く。Shift+クリックは従来どおり `new_window`
- *   (引数 `{ path, root }`)で、`confirmDiscardEdits` を聞かない
+ * ## 配線に求める契約(implementer はこれに従う=test-writer 決定 2026-12-01)
+ * - `Explorer.svelte` の `handleFileClick`: Shift なら `invoke('new_window', { path, root })`。それ以外は `openForDisplay(uri)`
+ *   (`open_document` / `open_binary_document`)で開き、`workspace.openDocument(doc, e.metaKey ? 'new-tab' : 'replace')` に渡す。
+ *   `confirmDiscardEdits` は呼ばない(`$lib/edit-guard` を import しない)。`export async function openInNewTab(path)`(右クリックの
+ *   Open in New Tab=ページが bind:this で呼ぶ)は同じ列を `'new-tab'` で通る
+ * - `src/stores/workspace.svelte.ts` の `workspace`: `state: Workspace`・`load(ws: Workspace)`・
+ *   `openDocument(doc: DocumentPayload, how: OpenHow): TabId`(`$lib/layout/tabs` の openDocument を `isDirty: (uri) => windowState.isDirty(uri)`
+ *   で当て、`windowState.currentDocument` を表のタブの文書に合わせる)
+ * - `windowState.isDirty(uri: string): boolean`(その文書に未保存の編集があるか。本テストは spy で差し替える)
  *
  * ## 判定しないもの
- * - 失敗 alert(newTabFailedMessage)の合流点 → reviewer 照合
- * - Rust 側 `new_tab` の実体・実機でタブとして右隣に開くこと → 人間ゲート(AppKit の実挙動)
+ * - 失敗 alert(openFileFailedMessage)の合流点 → reviewer 照合
+ * - 開いた文書の描画(MainArea / Viewer)→ 開発版で確かめる
  *
  * ## スタブの設計(ContextMenu.newwindow.wiring.test.ts の家風)
- * - $lib/ipc: モジュールモック(new_tab / open_document / new_window の観測台。
- *   open_document には DocumentPayload 形を返させて setDocument を成立させる)
- * - $lib/edit-guard: confirmDiscardEdits のモック(呼ばれる/呼ばれないの観測)
- * - @tauri-apps/plugin-opener / plugin-dialog: Explorer が抱える ContextMenu.svelte の
- *   import を成立させるだけ
- * - ツリーのデータは props(root / entries)と windowState(root / expandedDirs)に直接入れる。
- *   展開中ディレクトリはツリーに描画しない URI にして、ExplorerItem の展開 effect
- *   (subscribe_dir / list_dir)が観測を汚さないようにする
+ * - $lib/ipc: モジュールモック(open_document / new_window の観測台。open_document には DocumentPayload 形を返させる)
+ * - $lib/edit-guard: モックは残す(呼ばれないことの観測。Explorer が import しなければ使われないだけ)
+ * - @tauri-apps/plugin-opener / plugin-dialog: Explorer が抱える部品の import を成立させるだけ
+ * - workspace の store は本物を使い、beforeEach で `load(emptyWorkspace())` に戻す
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
@@ -55,157 +49,173 @@ vi.mock('@tauri-apps/plugin-opener', () => ({
 vi.mock('@tauri-apps/plugin-dialog', () => ({
 	open: vi.fn(async () => null),
 	ask: vi.fn(async () => false),
+	message: vi.fn(async () => 'Cancel'),
 }));
 
 import { invoke } from '$lib/ipc';
 import { confirmDiscardEdits } from '$lib/edit-guard';
 import Explorer from './Explorer.svelte';
 import { windowState, type Entry } from '../stores/window-state.svelte';
+import { workspace } from '../stores/workspace.svelte';
 import { contextMenu } from '../stores/context-menu.svelte';
+import { activeTab, emptyWorkspace, tabsOf } from '$lib/layout/tabs';
 
 const invokeMock = vi.mocked(invoke);
 const confirmMock = vi.mocked(confirmDiscardEdits);
 
 const ROOT = 'file:///Users/x/notes';
 const FILE = 'file:///Users/x/notes/plan.md';
+const OTHER = 'file:///Users/x/notes/other.md';
 const DIR = 'file:///Users/x/notes/sub';
-/** 展開中として windowState に入れる URI(ツリーには描画しない=展開 effect を起こさない)。 */
-const EXPANDED = 'file:///Users/x/notes/archive';
 
 const entries: Entry[] = [
 	{ uri: FILE, name: 'plan.md', kind: 'file' },
 	{ uri: DIR, name: 'sub', kind: 'dir' },
 ];
 
-/** 非同期の handleFileClick(confirm → invoke)を流しきる。 */
+/** 非同期の handleFileClick(invoke → workspace)を流しきる。 */
 const flushAsync = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
-/** Explorer を最小の props でマウントする。 */
 function mountExplorer() {
-	const onDuplicateWindow = vi.fn();
-	const onOpenInNewWindow = vi.fn();
 	render(Explorer, {
 		props: {
 			root: ROOT,
 			entries,
 			selectedUri: undefined,
-			onDuplicateWindow,
-			onOpenInNewWindow,
+			onDuplicateWindow: vi.fn(),
+			onOpenInNewWindow: vi.fn(),
 		},
 	});
-	return { onDuplicateWindow, onOpenInNewWindow };
 }
 
 /** ツリーのファイル行(ExplorerItem の button は title に URI を持つ)。 */
 const fileRow = () => screen.getByTitle(FILE);
-
-/** command 名で invoke の呼び出しを引く。 */
 const callsOf = (cmd: string) => invokeMock.mock.calls.filter((c) => c[0] === cmd);
+const urisInOrder = () => tabsOf(workspace.state).map((t) => (t.content.kind === 'document' ? t.content.uri : null));
 
 beforeEach(() => {
-	// 展開は「今の窓の展開」を引き継ぐ(契約4)。root と一緒に windowState へ直接入れる。
+	workspace.load(emptyWorkspace());
+	windowState.clearDocument();
 	windowState.applyRoot(ROOT, entries, false);
-	windowState.setExpandedDirs([EXPANDED, EXPANDED]);
 });
 
 afterEach(() => {
 	contextMenu.close();
 	cleanup();
+	vi.restoreAllMocks();
 	vi.clearAllMocks();
 });
 
 // ---------------------------------------------------------------------------
-// AC-62-11 — Command+クリック → new_tab(契約3)
+// 契約8 の 1 — クリックは今のタブを置き換える(未保存なら新しいタブ)。確認は聞かない
 // ---------------------------------------------------------------------------
 
-describe('AC-62-11: ファイルの Command+クリックは new_tab を1回・今のタブは動かさない(契約3)', () => {
-	it("metaKey 付きクリック → invoke('new_tab', { path: そのファイル, root: 今の root, expandedDirs: 今の展開 }) が1回", async () => {
+describe('契約8 の 1: クリック → open_document → workspace.openDocument(replace)。confirmDiscardEdits は聞かない', () => {
+	it("クリック → invoke('open_document', { uri }) が 1 回。空のタブが置き換わり、windowState.currentDocument がその文書", async () => {
 		mountExplorer();
-
-		await fireEvent.click(fileRow(), { metaKey: true });
-		await flushAsync();
-
-		const newTab = callsOf('new_tab');
-		expect(newTab).toHaveLength(1);
-		expect(newTab[0]?.[1]).toEqual({
-			path: FILE,
-			root: ROOT,
-			// windowState.expandedDirs の [EXPANDED, EXPANDED] は normalizeExpandedDirs で
-			// 重複除去される(契約4=要件#34 と同じ規則)。
-			expandedDirs: [EXPANDED],
-		});
-	});
-
-	it('open_document / open_binary_document / new_window は呼ばれず、confirmDiscardEdits も聞かない', async () => {
-		mountExplorer();
-
-		await fireEvent.click(fileRow(), { metaKey: true });
-		await flushAsync();
-
-		expect(callsOf('open_document')).toHaveLength(0);
-		expect(callsOf('open_binary_document')).toHaveLength(0);
-		expect(callsOf('new_window')).toHaveLength(0);
-		expect(confirmMock).not.toHaveBeenCalled();
-	});
-
-	it('今のタブの文書は動かない(windowState.currentDocument は変わらない)', async () => {
-		const before = { uri: 'file:///Users/x/notes/other.md', content: 'x', modified: null };
-		windowState.setDocument(before);
-		mountExplorer();
-
-		await fireEvent.click(fileRow(), { metaKey: true });
-		await flushAsync();
-
-		expect(windowState.currentDocument).toEqual(before);
-		expect(callsOf('new_tab')).toHaveLength(1);
-	});
-
-	it('展開が無ければ expandedDirs は空配列(発明しない)', async () => {
-		windowState.setExpandedDirs([]);
-		mountExplorer();
-
-		await fireEvent.click(fileRow(), { metaKey: true });
-		await flushAsync();
-
-		expect(callsOf('new_tab')[0]?.[1]).toEqual({ path: FILE, root: ROOT, expandedDirs: [] });
-	});
-});
-
-// ---------------------------------------------------------------------------
-// AC-62-11 — 修飾キー無し / Shift は従来どおり(契約3・10)
-// ---------------------------------------------------------------------------
-
-describe('AC-62-11: 修飾キー無しのクリックは従来どおり openForDisplay(今のタブを置き換える)', () => {
-	it("クリック → confirmDiscardEdits を聞いてから invoke('open_document', { uri }) が1回・new_tab は呼ばない", async () => {
-		mountExplorer();
+		const emptyId = activeTab(workspace.state).id;
 
 		await fireEvent.click(fileRow());
 		await flushAsync();
 
-		expect(confirmMock).toHaveBeenCalledTimes(1);
-		const opened = callsOf('open_document');
-		expect(opened).toHaveLength(1);
-		expect(opened[0]?.[1]).toEqual({ uri: FILE });
-		expect(callsOf('new_tab')).toHaveLength(0);
+		expect(callsOf('open_document')).toHaveLength(1);
+		expect(callsOf('open_document')[0]?.[1]).toEqual({ uri: FILE });
 		expect(callsOf('new_window')).toHaveLength(0);
+		expect(callsOf('new_tab')).toHaveLength(0);
+		expect(confirmMock).not.toHaveBeenCalled();
+		expect(urisInOrder()).toEqual([FILE]);
+		expect(activeTab(workspace.state).id).toBe(emptyId);
 		expect(windowState.currentDocument?.uri).toBe(FILE);
 	});
 
-	it('confirmDiscardEdits が false なら何も開かない(要件#48 契約④=従来どおり)', async () => {
-		confirmMock.mockResolvedValueOnce(false);
+	it('保存済みの文書の上でクリック → 置き換え(タブは増えない)', async () => {
+		workspace.openDocument({ uri: OTHER, content: '', modified: null }, 'replace');
 		mountExplorer();
 
 		await fireEvent.click(fileRow());
 		await flushAsync();
 
-		expect(callsOf('open_document')).toHaveLength(0);
-		expect(callsOf('new_tab')).toHaveLength(0);
+		expect(urisInOrder()).toEqual([FILE]);
+		expect(windowState.currentDocument?.uri).toBe(FILE);
+		expect(confirmMock).not.toHaveBeenCalled();
+	});
+
+	it('今のタブが未保存 → 置き換えず右隣に新しいタブ。確認は聞かない(AC-92-6)', async () => {
+		workspace.openDocument({ uri: OTHER, content: '', modified: null }, 'replace');
+		vi.spyOn(windowState, 'isDirty').mockImplementation((uri: string) => uri === OTHER);
+		mountExplorer();
+
+		await fireEvent.click(fileRow());
+		await flushAsync();
+
+		expect(urisInOrder()).toEqual([OTHER, FILE]);
+		expect(windowState.currentDocument?.uri).toBe(FILE);
+		expect(confirmMock).not.toHaveBeenCalled();
+	});
+
+	it('既に開いているファイルをクリック → そのタブが表に(2 つ目は作らない)', async () => {
+		workspace.openDocument({ uri: FILE, content: '', modified: null }, 'replace');
+		workspace.openDocument({ uri: OTHER, content: '', modified: null }, 'new-tab');
+		expect(windowState.currentDocument?.uri).toBe(OTHER);
+		mountExplorer();
+
+		await fireEvent.click(fileRow());
+		await flushAsync();
+
+		expect(urisInOrder()).toEqual([FILE, OTHER]);
+		expect(windowState.currentDocument?.uri).toBe(FILE);
 	});
 });
 
-describe('AC-62-11: Shift+クリックは従来どおり new_window(契約10=別の窓で開くまま)', () => {
-	it("shiftKey 付きクリック → invoke('new_window', { path, root }) が1回・new_tab は呼ばない・confirm は聞かない", async () => {
+// ---------------------------------------------------------------------------
+// 契約8 の 2 — Command + クリック=新しいタブ
+// ---------------------------------------------------------------------------
+
+describe('契約8 の 2: Command + クリック → 新しいタブで開く(今のタブは残る)', () => {
+	it("metaKey 付きクリック → invoke('open_document') が 1 回。今のタブの右隣に新しいタブで、表になる", async () => {
+		workspace.openDocument({ uri: OTHER, content: '', modified: null }, 'replace');
 		mountExplorer();
+
+		await fireEvent.click(fileRow(), { metaKey: true });
+		await flushAsync();
+
+		expect(callsOf('open_document')).toHaveLength(1);
+		expect(callsOf('new_tab')).toHaveLength(0);
+		expect(callsOf('new_window')).toHaveLength(0);
+		expect(confirmMock).not.toHaveBeenCalled();
+		expect(urisInOrder()).toEqual([OTHER, FILE]);
+		expect(windowState.currentDocument?.uri).toBe(FILE);
+	});
+
+	it('今のタブが空なら、空のタブを置き換える(判断の記録=空のタブを取り残さない)', async () => {
+		mountExplorer();
+
+		await fireEvent.click(fileRow(), { metaKey: true });
+		await flushAsync();
+
+		expect(urisInOrder()).toEqual([FILE]);
+	});
+
+	it('Command + Shift + クリックは Shift が勝つ(新しい窓)', async () => {
+		mountExplorer();
+
+		await fireEvent.click(fileRow(), { metaKey: true, shiftKey: true });
+		await flushAsync();
+
+		expect(callsOf('new_window')).toHaveLength(1);
+		expect(callsOf('open_document')).toHaveLength(0);
+		expect(urisInOrder()).toEqual([null]);
+	});
+});
+
+// ---------------------------------------------------------------------------
+// 契約8 の 4 — Shift + クリックは今どおり新しい窓
+// ---------------------------------------------------------------------------
+
+describe('契約8 の 4: Shift + クリックは new_window(この窓のタブは動かない)', () => {
+	it("shiftKey 付きクリック → invoke('new_window', { path, root }) が 1 回。open_document は呼ばず、タブも変わらない", async () => {
+		mountExplorer();
+		const before = JSON.parse(JSON.stringify(workspace.state));
 
 		await fireEvent.click(fileRow(), { shiftKey: true });
 		await flushAsync();
@@ -213,8 +223,9 @@ describe('AC-62-11: Shift+クリックは従来どおり new_window(契約10=別
 		const newWindow = callsOf('new_window');
 		expect(newWindow).toHaveLength(1);
 		expect(newWindow[0]?.[1]).toEqual({ path: FILE, root: ROOT });
-		expect(callsOf('new_tab')).toHaveLength(0);
 		expect(callsOf('open_document')).toHaveLength(0);
 		expect(confirmMock).not.toHaveBeenCalled();
+		expect(workspace.state).toEqual(before);
+		expect(windowState.currentDocument).toBeNull();
 	});
 });

@@ -6,7 +6,7 @@
  * 持ち、「再生できるのか・プレースホルダなのか」「`<audio>` に何を載せるか」
  * 「横軸にどの尺を使うか」はこの純関数群が答える(`video-viewing.ts` と同じ家風)。
  *
- * 契約(2026-09-10 由谷承認。検討記録 docs/audio-playback.md):
+ * 契約(2026-09-10 由谷承認。検討記録 docs/archives/audio-playback.md):
  * - 再生は `<audio src="vellis-asset:…">` の1経路のみ。デコードは WebKit に任せる
  * - 対象拡張子(wav / mp3 / m4a)はすべて再生できる前提なので、`videoViewMode` の
  *   `unsupported-container` にあたる枝を持たない=2値(契約②)

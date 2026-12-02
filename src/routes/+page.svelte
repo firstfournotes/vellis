@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { flushSync, onMount, tick, untrack } from 'svelte';
 	import Explorer from '../components/Explorer.svelte';
+	import ContextMenu from '../components/ContextMenu.svelte';
 	import FindInFolder from '../components/FindInFolder.svelte';
 	import RecentFiles from '../components/RecentFiles.svelte';
 	import GoToBar from '../components/GoToBar.svelte';
@@ -18,6 +19,11 @@
 	import DiffView from '../components/DiffView.svelte';
 	import Dashboard from '../components/Dashboard.svelte';
 	import UpdateBanner from '../components/UpdateBanner.svelte';
+	import Sidebar from '../components/layout/Sidebar.svelte';
+	import SideDivider from '../components/layout/SideDivider.svelte';
+	import MainArea from '../components/layout/MainArea.svelte';
+	import TitleBar from '../components/layout/TitleBar.svelte';
+	import RemovedBanner from '../components/layout/RemovedBanner.svelte';
 	import { invoke } from '$lib/ipc';
 	import { listen } from '$lib/events';
 	import { installFileDropGuard } from '$lib/file-drop-guard';
@@ -27,6 +33,25 @@
 	// capability も Rust も無改変で、依存も増えない。
 	import { homeDir } from '@tauri-apps/api/path';
 	import { windowState, type DocumentPayload, type Entry } from '../stores/window-state.svelte';
+	import { workspace } from '../stores/workspace.svelte';
+	import {
+		documentUris,
+		documentsNeedingConfirmation,
+		planMoveTabToNewWindow,
+		tabsToClose,
+		type CloseScope,
+		type TabId
+	} from '$lib/layout/tabs';
+	import {
+		MENU_CLOSE_TAB_EVENT,
+		MENU_MOVE_TAB_TO_NEW_WINDOW_EVENT,
+		MENU_NEXT_TAB_EVENT,
+		MENU_PREVIOUS_TAB_EVENT,
+		type TabMenuItemId
+	} from '$lib/layout/tab-menu';
+	import { loadWorkspaceSnapshot, saveWorkspaceSnapshot } from '$lib/layout/workspace-persist';
+	import { viewOf, viewsFromScrollPositions } from '$lib/layout/tab-view';
+	import { openableLinkUri, pathForCopy, pathForReveal } from '$lib/context-menu';
 	import { marksStore } from '../stores/marks.svelte';
 	import { featureFlags } from '$lib/flags.svelte';
 	import { legacyUi } from '$lib/legacy-features';
@@ -45,14 +70,33 @@
 		decideHtmlLink,
 		toDocumentUri
 	} from '$lib/html-link';
-	import { openUrl } from '@tauri-apps/plugin-opener';
+	import { openUrl, revealItemInDir } from '@tauri-apps/plugin-opener';
 	import { imageSrcWithVersion } from '$lib/image-watch';
+	import { panelRegistry, type PanelId, type Side } from '$lib/layout/panel-registry';
 	import {
-		DEFAULT_PANE_WIDTH,
-		clampPaneWidth,
-		loadPaneWidth,
-		savePaneWidth
-	} from '$lib/pane-resize';
+		dragSideWidth,
+		fitSideWidths,
+		hidePanel,
+		isPanelShown,
+		isSideShown,
+		normalizeSideLayout,
+		revealPanel as revealPanelIn,
+		setSideCollapsed,
+		setSideWidth,
+		sideOf,
+		toggleSideCollapsed,
+		type SideLayout
+	} from '$lib/layout/side-layout';
+	import { loadSideLayout, saveSideLayout, watchSideLayout } from '$lib/layout/persist';
+	import { windowTitleFor } from '$lib/layout/title-bar';
+	import {
+		MENU_RESET_PANEL_LAYOUT_EVENT,
+		MENU_SHOW_LEFT_SIDEBAR_EVENT,
+		MENU_SHOW_RIGHT_SIDEBAR_EVENT,
+		MENU_TOGGLE_PANEL_EVENT,
+		announceSideLayoutState,
+		applySideLayoutMenuEvent
+	} from '$lib/layout/side-layout-menu';
 	import {
 		initWindowOrPicker,
 		openFolderFailedMessage,
@@ -82,7 +126,7 @@
 		type DuplicateSnapshot
 	} from '$lib/duplicate-window';
 	import { openInNewWindow, openInNewWindowFailedMessage } from '$lib/open-in-new-window';
-	import { newTabFailedMessage, registerNewTabListener } from '$lib/new-tab';
+	import { registerNewTabListener } from '$lib/new-tab';
 	import type { NewWindowAction } from '$lib/context-menu';
 	import { MENU_FIND_EVENT } from '$lib/find-in-document';
 	import { MENU_FIND_IN_FOLDER_EVENT, shouldShowFindInFolder } from '$lib/find-in-folder';
@@ -102,7 +146,7 @@
 		viewerContextMenuMode
 	} from '$lib/reload-file';
 	import { contextMenu } from '../stores/context-menu.svelte';
-	import { confirmDiscardEdits } from '$lib/edit-guard';
+	import { confirmDiscardDocumentEdits, confirmDiscardEdits } from '$lib/edit-guard';
 	import { registerRootSwitchRequestListener, switchRootConfirmed } from '$lib/root-switch-request';
 	import { handleCloseRequested } from '$lib/close-window';
 	import { MENU_SAVE_EVENT } from '$lib/save-document';
@@ -118,6 +162,13 @@
 	} from '$lib/zoom-target';
 	import { isPrintAvailable, printFailedMessage, registerPrintListener } from '$lib/print-html';
 	import { videoViewMode } from '$lib/video-viewing';
+	import {
+		DEFAULT_SIZE_MODE,
+		DEFAULT_SVG_VIEW_MODE,
+		type ImageSizeMode,
+		type SvgViewMode
+	} from '$lib/image-viewing';
+	import type { CameraState } from '$lib/model-camera';
 	import {
 		loadProvenanceMap,
 		type ProvenanceLoad,
@@ -272,7 +323,6 @@
 	// 差分表示と指示のダイアログの描画はすべてこれを見る。フラグが届く前は閉じた側((r))。
 	const legacy = $derived(legacyUi((name) => featureFlags.isEnabled(name)));
 
-	let showMarks = $state(false);
 	let markFilter = $state<MarkFilterMode>('all');
 	// 要件#40: 素材パネル(出所)の開閉と、パネルが要る材料。開閉は reload-state に
 	// 載せない=毎回閉じて始まる(契約⑪=Q26。マーク一覧と同じ扱い)。
@@ -319,63 +369,174 @@
 	// 片付くまでスナップショットを書かない — 復元前の中間状態で復元元を潰さないため。
 	let startupSettled = $state(false);
 
-	// --- Explorer pane width (要件#9) ------------------------------------
-	// 幅の妥当性(下限200・ウインドウ幅50%の上限)と保存の判定は
-	// `$lib/pane-resize` の純関数が唯一の持ち場。ここは「いつ呼ぶか」だけを持つ。
-	// 初期値は既定幅 — onMount で保存値に差し替わる。
-	let explorerWidth = $state(DEFAULT_PANE_WIDTH);
-	// 利用者が選んだ幅(起動時に読んだ保存値・ドラッグで選んだ幅=追補a)。表示中の幅
-	// `explorerWidth` は、これを今の窓の幅で収めたもの —— 窓を縮めれば上限で詰め、
-	// 広げ直せばここへ戻る。描画には使わないので `$state` にしない。
-	let preferredExplorerWidth = DEFAULT_PANE_WIDTH;
-	let resizingPane = $state(false);
-	// 仕切りの位置は Explorer の左端(= .app-body の左端)からの距離で決まる。
-	let appBody = $state<HTMLDivElement | null>(null);
+	// --- サイド領域(要件92 第1段: 3 領域の枠・パネル・畳む・幅) ----------------------
+	// 配置(どのパネルがどちらに・順・表示・畳み・高さ・左右の幅)はアプリ全体で 1 つ。規則は `$lib/layout/side-layout`
+	// の純関数、保存と他の窓への追従は `$lib/layout/persist`、メニューとのつなぎは `$lib/layout/side-layout-menu`。
+	// ここは「いつ読む・書く・知らせるか」と、パネルの中身(snippet)を持つ。
 
-	function startPaneResize(event: PointerEvent) {
-		const handle = event.currentTarget as HTMLElement;
-		// ポインタを捕捉して、ハンドルの外へ速く振ってもドラッグが続くようにする
-		// (move / up がこの要素に届くので、window への購読を持たずに済む)。
-		handle.setPointerCapture(event.pointerId);
-		resizingPane = true;
-		event.preventDefault(); // ドラッグ中のテキスト選択を抑止
+	/** 今のビルドの登録簿(marks は ai_marks の下=要件92 契約3)。フラグが届くと変わる。 */
+	const panelDefs = $derived(panelRegistry((name) => featureFlags.isEnabled(name)));
+
+	/** 配置。起動時に保存値を読む(無ければ今までの保存値を移し替えた既定)。 */
+	let sideLayout = $state.raw<SideLayout>(
+		loadSideLayout(panelRegistry((name) => featureFlags.isEnabled(name)))
+	);
+
+	/**
+	 * 配置を変える 1 か所: 覚えて(localStorage=全部の窓に storage イベントで広がる)、メニューのチェック印の材料を
+	 * Rust に知らせる。
+	 */
+	function applySideLayout(next: SideLayout) {
+		sideLayout = next;
+		saveSideLayout(next);
+		void announceSideLayoutState(next, panelDefs);
 	}
 
-	function movePaneResize(event: PointerEvent) {
-		if (!resizingPane) return;
-		const originX = appBody?.getBoundingClientRect().left ?? 0;
-		explorerWidth = clampPaneWidth(event.clientX - originX, window.innerWidth);
+	/**
+	 * パネルを確かに見せる(メニューの Find in Folder・Recent Files・--marks): 出して・見出しの畳みを解き・その側を開く。
+	 * 登録簿が変わった直後(フラグが届いた直後)でも漏らさないよう、今の登録簿で正してから当てる。
+	 */
+	function revealPanel(id: PanelId) {
+		applySideLayout(revealPanelIn(normalizeSideLayout(sideLayout, panelDefs), id));
 	}
 
-	function endPaneResize(event: PointerEvent) {
-		if (!resizingPane) return;
-		resizingPane = false;
-		const handle = event.currentTarget as HTMLElement;
-		if (handle.hasPointerCapture(event.pointerId)) handle.releasePointerCapture(event.pointerId);
-		// ドラッグで決まった幅が、以後の窓のリサイズで戻る先になる(追補a)。
-		preferredExplorerWidth = explorerWidth;
-		// 保存はドラッグ確定時のみ。移動中に毎回書くと localStorage への
-		// 書き込みがドラッグ回数ぶん走るうえ、途中経過が保存値になる。
-		savePaneWidth(explorerWidth);
+	// 登録簿が変わったら(フラグが届いた)、その登録簿で保存値を読み直す。起動時の 1 回もここでメニューに知らせる。
+	$effect(() => {
+		const registry = panelDefs;
+		untrack(() => {
+			sideLayout = loadSideLayout(registry);
+			void announceSideLayoutState(sideLayout, registry);
+		});
+	});
+
+	// 他の窓が配置を変えたら追う(契約4 の 5)。
+	$effect(() => {
+		const registry = panelDefs;
+		return watchSideLayout(registry, (next) => {
+			sideLayout = next;
+		});
+	});
+
+	/** メニュー(View ▸ Show … Sidebar・Panels)のイベントを配置に写す(契約21)。 */
+	function handleSideLayoutMenu(name: string, payload?: unknown) {
+		applySideLayout(applySideLayoutMenuEvent(sideLayout, { name, payload }, panelDefs));
 	}
 
-	// 保存値の復元と、ウインドウ幅の変化への追従。
-	// 起動ごと(= 新規ウインドウごと)にこの onMount が走るので、再起動にも
-	// 新規ウインドウにも同じ保存値が効く。
+	/** 窓の幅(中央 400 px と 40 % の材料)。リサイズのたびに更新するだけで、保存はしない(要件9 追補a)。 */
+	let windowWidth = $state(typeof window === 'undefined' ? 0 : window.innerWidth);
 	onMount(() => {
-		// 選んだ幅は保存値そのもの(窓の幅では縮めず、下限だけ当てる=追補a 契約 1-2)。
-		// 縮めて読むと、狭い窓で起動したときに広げても保存した幅へ戻らない。
-		preferredExplorerWidth = loadPaneWidth(Number.POSITIVE_INFINITY);
 		const handleWindowResize = () => {
-			// 選んだ幅から上限50%に収め直す(縮めて広げれば選んだ幅へ戻る=Issue #381)。
-			// 保存はしない — 保存値はユーザーが選んだ幅であって、ウインドウ都合の縮小ではない。
-			explorerWidth = clampPaneWidth(preferredExplorerWidth, window.innerWidth);
+			windowWidth = window.innerWidth;
 		};
-		// 表示中の幅は、選んだ幅を今の窓の幅で収めたもの(リサイズと同じ式)。
 		handleWindowResize();
 		window.addEventListener('resize', handleWindowResize);
 		return () => window.removeEventListener('resize', handleWindowResize);
 	});
+
+	/**
+	 * 窓がフルスクリーンか(要件92 追補a 契約8: 帯の左の信号機ボタンの分の余白を詰める)。Tauri 2 にはフルスクリーンの専用の
+	 * イベントが無いので、窓の大きさが変わるたびに読み直す(出入りでは必ず大きさが変わる)。
+	 */
+	let windowFullscreen = $state(false);
+	onMount(() => {
+		let unlisten: (() => void) | null = null;
+		let disposed = false;
+		let appWindow: ReturnType<typeof getCurrentWindow>;
+		try {
+			appWindow = getCurrentWindow();
+		} catch {
+			return; // Tauri の外(テスト等)
+		}
+		const readFullscreen = () => {
+			void appWindow
+				.isFullscreen()
+				.then((value) => {
+					if (!disposed) windowFullscreen = value;
+				})
+				.catch(() => {});
+		};
+		readFullscreen();
+		void appWindow
+			.onResized(() => readFullscreen())
+			.then((off) => {
+				if (disposed) off();
+				else unlisten = off;
+			})
+			.catch(() => {});
+		return () => {
+			disposed = true;
+			unlisten?.();
+		};
+	});
+
+	/** あとから広げた側(中央が 400 を割るときに先に縮める側=契約1 の 3)。 */
+	let lastResizedSide = $state<Side | null>(null);
+
+	/** 表示する左右の幅(選んだ幅を今の窓で収めたもの)。畳んだ側は 0。 */
+	const sideWidths = $derived(
+		fitSideWidths({
+			windowWidth,
+			left: { width: sideLayout.sides.left.width, shown: !sideLayout.sides.left.collapsed },
+			right: { width: sideLayout.sides.right.width, shown: !sideLayout.sides.right.collapsed },
+			lastResized: lastResizedSide
+		})
+	);
+
+	/** パネルの中身に渡す幅(Explorer の inline の幅)。 */
+	function panelWidth(id: PanelId): number {
+		return sideWidths[sideOf(sideLayout, id) ?? 'left'];
+	}
+
+	/**
+	 * どちらかのサイド領域が描かれているか(ズームの対象の判別=契約15 の 4 の第1段分: ポインタがサイド領域の上なら
+	 * パネル側。EXPLORER を隠して RECENT FILES だけのときも)。
+	 */
+	let sidebarShown = $derived(
+		!rootPicker.open && (isSideShown(sideLayout, 'left') || isSideShown(sideLayout, 'right'))
+	);
+
+	/** MARKS パネルが画面に出ているか(Viewer のマーク一覧のトグルの印)。 */
+	let marksShown = $derived(isPanelShown(sideLayout, 'marks'));
+
+	function toggleMarks() {
+		if (marksShown) applySideLayout(hidePanel(sideLayout, 'marks'));
+		else revealPanel('marks');
+	}
+
+	// --- 仕切り(契約6 の 2・3) --------------------------------------------------
+	/** 幅をドラッグしている最中か(窓全体のカーソルを固定する=要件9 と同じ)。 */
+	let resizingPane = $state(false);
+	/** パネルの高さをドラッグしている最中か(同じく窓全体を ns-resize に=要件64 追補g の読み替え)。 */
+	let resizingPanel = $state(false);
+	// 仕切りの位置は .app-body の左端・右端からの距離で決まる。
+	let appBody = $state<HTMLDivElement | null>(null);
+
+	function startSideResize(side: Side) {
+		resizingPane = true;
+		lastResizedSide = side;
+	}
+
+	function moveSideResize(side: Side, clientX: number) {
+		if (!resizingPane) return;
+		const rect = appBody?.getBoundingClientRect();
+		const left = rect?.left ?? 0;
+		const right = rect?.right ?? windowWidth;
+		const proposed = side === 'left' ? clientX - left : right - clientX;
+		const other: Side = side === 'left' ? 'right' : 'left';
+		const width = dragSideWidth({ proposed, windowWidth, otherWidth: sideWidths[other] });
+		// 移動中は表示だけ(保存は離した時点=要件9 と同じ)。
+		sideLayout = setSideWidth(sideLayout, side, width);
+	}
+
+	function endSideResize() {
+		if (!resizingPane) return;
+		resizingPane = false;
+		applySideLayout(sideLayout);
+	}
+
+	function collapseSide(side: Side) {
+		applySideLayout(setSideCollapsed(sideLayout, side, true));
+	}
 
 	// --- Viewer zoom (要件#36) --------------------------------------------
 	// 倍率の刻み・上下限・対象ビューアの別・保存と復元は `$lib/zoom` の持ち場。
@@ -402,8 +563,8 @@
 	// 未確定(null)は本文側として扱われる。
 	let pointerRegion: ZoomRegion | null = null;
 
-	// Explorer が出ている画面か。履歴選択画面ではツリーが無いので本文側に倒す(契約3)。
-	let explorerShown = $derived(!rootPicker.open);
+	// サイド領域が出ている画面か(要件92 契約15 の 4 の第1段分)。履歴選択画面では
+	// ツリーが無いので本文側に倒す(契約3)。宣言は上のサイド領域の節(sidebarShown)。
 
 	// ポインタが領域に入るたびに「最後の領域」を更新する。pointerover は要素に入った
 	// ときだけ発火するので pointermove より軽い。仕切り・ステータスバー・更新バナーは
@@ -430,7 +591,7 @@
 		let unlisten: (() => void) | null = null;
 		let disposed = false;
 		void registerRoutedZoomListeners({
-			getTarget: () => resolveZoomTarget({ region: pointerRegion, explorerShown }),
+			getTarget: () => resolveZoomTarget({ region: pointerRegion, explorerShown: sidebarShown }),
 			isViewerZoomable: () => zoomTarget,
 			getViewerLevel: () => zoomLevel,
 			getExplorerLevel: () => explorerZoomLevel,
@@ -520,15 +681,7 @@
 	// 走査は Rust の `search_in_folder`、パネル(入力・結果・世代番号)は
 	// `FindInFolder.svelte`。ここが持つのは「いつパネルを出すか」(⌘⇧F・root の有無)と、
 	// 結果から文書を開いた後に**同じ語で要件#54 の検索を起動する**口だけ。
-	// パネルはウインドウ単位・揮発で、左ペインの Explorer と入れ替わる(Explorer は無改変)。
-
-	/** 左ペインに検索パネルを出しているか(false = Explorer)。 */
-	let findInFolderOpen = $state(false);
-
-	/** root が無い(履歴選択画面)ときは出さない。root が戻れば出ていた方が戻る。 */
-	let showFindInFolder = $derived(
-		findInFolderOpen && shouldShowFindInFolder(windowState.root, rootPicker.open)
-	);
+	// 要件92 第1段から SEARCH パネル(Explorer と入れ替わらず並んで出る=要件92 契約3)。出す・隠すは配置の操作。
 
 	/**
 	 * 結果から開いた文書で、レンダリングが済むのを待っている #54 の起動(契約⑦)。
@@ -539,7 +692,7 @@
 
 	async function handleMenuFindInFolder() {
 		if (!shouldShowFindInFolder(windowState.root, rootPicker.open)) return;
-		findInFolderOpen = true;
+		revealPanel('find-in-folder');
 		await tick();
 		document.querySelector<HTMLInputElement>('[data-testid="find-in-folder-input"]')?.focus();
 	}
@@ -712,51 +865,56 @@
 		if (revealed === null && !openedWindow) return;
 		closeGoTo();
 		if (revealed === null) return;
-		// 追補e: 検索パネル(要件#55)を出している間は Explorer の DOM が無いので、閉じて
-		// Explorer に戻してから運ぶ(閉じ方は Close ボタンと同じ・Go メニューの Recent Files と
-		// 同じ形)。跳べなかった・新しい窓だけのときは上で返っているので、パネルはそのまま。
-		if (findInFolderOpen) findInFolderOpen = false;
-		// 展開(とパネルを閉じたこと)が DOM に反映されてから運ぶ(行はまだ生えていない)。
+		// 要件92 第1段: 検索パネルは Explorer と同時に出る(入れ替わらない)ので、検索パネルには触れない。EXPLORER
+		// パネルが隠れている・畳んである・その側が畳んであると行が見えないので、出してから(追補e の症状=Issue #572)、
+		// 展開とパネルが DOM に反映されてから運ぶ(行はまだ生えていない)。
+		revealPanel('explorer');
 		await tick();
 		scrollTreeItemIntoView(revealed);
 	}
 
 	// --- 最近開いたファイル(要件#64) ----------------------------------------
-	// 記録はテキストの文書なら Rust の `open_in_window`(開く経路はすべてそこを通る)、区画(開閉・高さ・
-	// 一覧・クリック)は `RecentFiles.svelte`、開閉と高さの保存は `$lib/recent-files-section`。
-	// ここが持つのは「区画をどこに積むか」(Explorer の下・検索パネルの間は隠す)と、
-	// Command + Shift + R の受け口と、区画から開いた後にツリーのその行を見せる口と、
-	// 画像・PDF・動画・音声・3D をビューアが表示できた時点で記録を頼む口(追補f)。
+	// 記録はテキストの文書なら Rust の `open_in_window`(開く経路はすべてそこを通る)、区画(一覧・クリック)は
+	// `RecentFiles.svelte`。要件92 第1段から RECENT FILES パネルの中身で、開閉・高さはパネルの持ち場(Sidebar)、
+	// その保存は配置の保存(`$lib/layout/persist`)。ここが持つのは Command + Shift + R の受け口と、区画から
+	// 開いた後にツリーのその行を見せる口と、画像・PDF・動画・音声・3D をビューアが表示できた時点で記録を頼む口(追補f)。
 
 	/** 区画の実体(Go メニューから「開いて先頭の行へフォーカス」を頼む相手)。 */
 	let recentFilesSection = $state<ReturnType<typeof RecentFiles> | undefined>(undefined);
 
-	/** 左ペイン(Explorer と区画を縦に積む器)の高さ。区画の高さの上限の材料。 */
-	let explorerPaneHeight = $state(0);
-
 	/**
-	 * 区画の高さをドラッグしている最中か(追補g)。区画の外(ツリー)へポインタが出ても
-	 * リサイズのカーソルのままにするため、`.app` に付けて窓全体に当てる(要件#9 の
-	 * `resizingPane` と同じ形)。
+	 * EXPLORER パネルの実体(#888)。右クリックのメニュー(ContextMenu)はページに 1 つで、ツリーの行のメニューの
+	 * Open in New Tab・Reload Folder は Explorer が持つ実行列を呼ぶ。EXPLORER を隠している間は undefined
+	 * (そのときツリーの行のメニューは開かない。開いたまま隠されたら何もしない)。
 	 */
-	let resizingRecentFiles = $state(false);
-
-	/** 区画を出すか(root があり・履歴選択画面でなく・検索パネルを出していない)。 */
-	let showRecentFiles = $derived(
-		shouldShowRecentFiles(windowState.root, rootPicker.open, findInFolderOpen)
-	);
+	let explorer = $state<ReturnType<typeof Explorer> | undefined>(undefined);
 
 	/**
-	 * Go メニュー「Recent Files」(Command + Shift + R・契約5)。root が無い・履歴選択画面
-	 * なら何もしない。検索パネルを出していたら閉じて Explorer と区画に戻してから
-	 * (起案時判断 (l))、区画を開いて先頭の行へフォーカスを移す。
+	 * 右クリックのメニューの Open in New Tab(ツリーの行=要件92 契約8 の 2・RECENT FILES の行=追補b 契約 1・本文のリンク=
+	 * 追補b 契約 3)。ページが持ち、Explorer の bind を通らない(EXPLORER を隠していても RECENT FILES・本文から開ける=#897)。
+	 * 開いてから今のタブの右隣の新しいタブへ。バイナリは開かない(ツリーのクリックと同じ)。失敗は 1 回知らせて今のタブはそのまま。
+	 */
+	async function openInNewTabFromMenu(uri: string) {
+		if (detectFileType(uri) === 'binary') return;
+		let doc: DocumentPayload;
+		try {
+			doc = await openForDisplay(uri);
+		} catch (err) {
+			alert(openFileFailedMessage(err));
+			return;
+		}
+		workspace.openDocument(doc, 'new-tab');
+	}
+
+	/**
+	 * Go メニュー「Recent Files」(Command + Shift + R・契約5)。root が無い・履歴選択画面なら何もしない。
+	 * RECENT FILES パネルを出して畳みを解き(要件92 契約5。検索パネルは閉じない=同時に出る)、区画の一覧を
+	 * 読み直して先頭の行へフォーカスを移す。
 	 */
 	async function handleMenuRecentFiles() {
 		if (!shouldShowRecentFiles(windowState.root, rootPicker.open, false)) return;
-		if (findInFolderOpen) {
-			findInFolderOpen = false;
-			await tick();
-		}
+		revealPanel('recent-files');
+		await tick();
 		await recentFilesSection?.reveal();
 	}
 
@@ -991,6 +1149,20 @@
 			listen(MENU_RECENT_FILES_EVENT, () => {
 				void handleMenuRecentFiles();
 			}),
+			// 要件92 契約21: View ▸ Show Left / Right Sidebar・Panels ▸ の各項目・Reset Panel Layout。配置はアプリ全体で
+			// 1 つなので Dashboard の間も当てる(変わったらメニューのチェック印へ知らせる)。
+			listen(MENU_SHOW_LEFT_SIDEBAR_EVENT, () => {
+				handleSideLayoutMenu(MENU_SHOW_LEFT_SIDEBAR_EVENT);
+			}),
+			listen(MENU_SHOW_RIGHT_SIDEBAR_EVENT, () => {
+				handleSideLayoutMenu(MENU_SHOW_RIGHT_SIDEBAR_EVENT);
+			}),
+			listen<string>(MENU_TOGGLE_PANEL_EVENT, (e) => {
+				handleSideLayoutMenu(MENU_TOGGLE_PANEL_EVENT, e.payload);
+			}),
+			listen(MENU_RESET_PANEL_LAYOUT_EVENT, () => {
+				handleSideLayoutMenu(MENU_RESET_PANEL_LAYOUT_EVENT);
+			}),
 		]).then((offs) => {
 			const off = () => offs.forEach((f) => f());
 			if (disposed) off();
@@ -1132,8 +1304,8 @@
 	 * 本文(閲覧面)の右クリック(要件#80 契約 8)。条件が揃うときだけ既定のメニューを止めて
 	 * 自前のメニュー(Reload File)を出す。揃わなければイベントに触らない(選択中の Copy・
 	 * 編集の面の Paste などの既定のメニューのまま)。中の部品が先に受けて止めた右クリック
-	 * (3D の描画面の右ドラッグ=パン)にも割り込まない。メニューを描く部品は Explorer の中に
-	 * あるので、Find in Folder のパネルを出している間は出さない(【(s) 決定】)。
+	 * (3D の描画面の右ドラッグ=パン)にも割り込まない。メニューを描く部品はページに 1 つ(#888)なので、
+	 * EXPLORER パネルの有無・サイド領域の畳みによらず出す(履歴選択画面では本文が無いのでここに来ない)。
 	 */
 	function handleViewerContextMenu(e: MouseEvent) {
 		const pressed = selectionAtPress;
@@ -1145,11 +1317,15 @@
 			selectionText: pressed ?? window.getSelection()?.toString() ?? '',
 			targetEditable: isEditableTarget(target),
 			targetInModel: target?.closest('.model-stage') != null,
-			menuAvailable: !showFindInFolder
+			menuAvailable: true
 		});
 		if (mode !== 'app') return;
 		e.preventDefault();
-		contextMenu.openViewerAt(e.clientX, e.clientY);
+		// 要件92 追補b 契約 3: リンクの上なら、Vellis の中で開ける行き先を先頭の Open in New Tab に渡す(外の URL・`#…` は null)。
+		const docUri = windowState.currentDocument?.uri ?? null;
+		const anchor = target?.closest('a[href]') ?? null;
+		const linkUri = anchor !== null && docUri !== null ? openableLinkUri(anchor.getAttribute('href'), docUri) : null;
+		contextMenu.openViewerAt(e.clientX, e.clientY, docUri, linkUri);
 	}
 
 	function handleRequestAddMark(anchor: BuiltAnchor) {
@@ -1481,18 +1657,116 @@
 		};
 	});
 
-	// 要件#62: File ▸ New Tab(Command + T)。複製と同じく、今の窓の root・展開は
-	// ここにしかないので集めて `$lib/new-tab` の実行列へ渡す(文書は引き継がない)。
-	// 履歴選択画面では currentSnapshot が root を null にするので何もしない。
+	// --- 中央領域のタブ(要件92 第2段) ------------------------------------------------
+	// 形(Workspace)と規則は `$lib/layout/tabs` の純関数、窓の Workspace は `workspace` の store。ここは「メニュー・右クリック・
+	// ショートカットをどこへ当てるか」・未保存の確認・タブを離れる / 戻るときの表示の控え(契約14)・Rust の URI の集合
+	// (AC-92-19)・reload の復元(契約19)を持つ。描く面は今のタブの 1 つ(`windowState.currentDocument`=今のタブの文書)。
+
+	/**
+	 * 閉じる(Command + W・× ・右クリックの Close 系=契約10)。閉じた後にその文書を表示するタブが残らない未保存の文書を、
+	 * 文書ごとに確認してから閉じる(Cancel ならどれも閉じない)。
+	 */
+	async function closeTabsConfirmed(tabIds: TabId[]) {
+		if (tabIds.length === 0) return;
+		const unsaved = documentsNeedingConfirmation(workspace.state, tabIds, (uri) => windowState.isDirty(uri));
+		for (const uri of unsaved) {
+			if (!(await confirmDiscardDocumentEdits(uri))) return;
+		}
+		await workspace.close(tabIds);
+	}
+
+	/** 右クリックの Close / Close Others / Close to the Right / Close All。 */
+	function closeTabsInScope(scope: CloseScope, tabId: TabId) {
+		void closeTabsConfirmed(tabsToClose(workspace.state, scope, tabId));
+	}
+
+	/**
+	 * File ▸ Close Tab(Command + W)= 今のタブを閉じる(契約10 の 1)。Dashboard の間は閉じるタブが画面に無いので、以前の
+	 * Command + W と同じく窓を閉じる(後ろのタブには当てない)。
+	 */
+	function closeTabFromMenu() {
+		if (rootPicker.open) void closeWindowFromDashboard();
+		else void closeTabsConfirmed([workspace.activeTabId]);
+	}
+
+	/**
+	 * Dashboard の Command + W(P3-3)。窓の `close()` は capability に許可が無い(`allow-destroy` だけ)ので使わず、窓を閉じる
+	 * 要求と同じ未保存の確認(`handleCloseRequested`=後ろのタブの未保存の文書を文書ごとに聞く)を通してから destroy する。
+	 * 確認が要ったときは `handleCloseRequested` が自分で destroy する(止めなかった=未保存が無いときだけここで destroy)。
+	 */
+	async function closeWindowFromDashboard() {
+		const appWindow = getCurrentWindow();
+		let prevented = false;
+		await handleCloseRequested({ preventDefault: () => (prevented = true) }, appWindow);
+		if (!prevented) await appWindow.destroy();
+	}
+
+	/**
+	 * File ▸ New Tab(Command + T)= 空のタブを作って Go to Path を開く(契約17 の 2・(s) 確定)。root の無い窓
+	 * (Dashboard の間)では何もしない。
+	 */
+	function openNewEmptyTab() {
+		if (rootPicker.open || !windowState.root) return;
+		workspace.newEmptyTab();
+		void handleMenuGoTo();
+	}
+
+	/**
+	 * Move Tab to New Window(契約17 の 3): 新しい窓を同じ root・その文書で作り(`new_window`)、作れたら元のタブを閉じる。
+	 * 新しい窓はディスクから読むので、未保存の編集があれば先に確認する(Cancel なら何もしない)。
+	 */
+	async function moveTabToNewWindow(tabId: TabId) {
+		if (rootPicker.open) return;
+		const plan = planMoveTabToNewWindow(workspace.state, tabId, windowState.root);
+		if (plan === null) return;
+		if (plan.path !== null && windowState.isDirty(plan.path) && !(await confirmDiscardDocumentEdits(plan.path))) return;
+		try {
+			await invoke('new_window', { path: plan.path, root: plan.root });
+		} catch (err) {
+			alert(openInNewWindowFailedMessage(err));
+			return;
+		}
+		await workspace.close([tabId]);
+	}
+
+	/** タブの右クリックの項目(契約10 の 3・契約7 の 5・契約17 の 3・契約21)。 */
+	async function handleTabMenu(item: TabMenuItemId, tabId: TabId) {
+		const content = workspace.state.tabs[tabId]?.content;
+		const uri = content?.kind === 'document' ? content.uri : null;
+		switch (item) {
+			case 'close':
+				return closeTabsInScope('this', tabId);
+			case 'close-others':
+				return closeTabsInScope('others', tabId);
+			case 'close-to-the-right':
+				return closeTabsInScope('to-the-right', tabId);
+			case 'close-all':
+				return closeTabsInScope('all', tabId);
+			case 'move-left':
+				return workspace.moveTab(tabId, -1);
+			case 'move-right':
+				return workspace.moveTab(tabId, 1);
+			case 'move-tab-to-new-window':
+				return moveTabToNewWindow(tabId);
+			case 'copy-path':
+				if (uri) await navigator.clipboard.writeText(pathForCopy(uri)).catch(() => {});
+				return;
+			case 'reveal-in-finder':
+				if (uri?.startsWith('file://')) await revealItemInDir(pathForReveal(uri)).catch(() => {});
+				return;
+		}
+	}
+
+	/** タブのクリック(契約7 の 4)。 */
+	function activateTab(tabId: TabId) {
+		void workspace.activate(tabId);
+	}
+
+	// File ▸ New Tab の購読。購読の解除があるので await を挟まない専用の onMount に分けている。
 	onMount(() => {
 		let unlisten: (() => void) | null = null;
 		let disposed = false;
-		void registerNewTabListener({
-			getSnapshot: currentSnapshot,
-			// 新しいタブが開くだけで、この窓(タブ)には何も反映しない。
-			onOpened: () => {},
-			onError: (err) => alert(newTabFailedMessage(err))
-		}).then((off) => {
+		void registerNewTabListener({ onNewTab: () => openNewEmptyTab() }).then((off) => {
 			if (disposed) off();
 			else unlisten = off;
 		});
@@ -1502,19 +1776,185 @@
 		};
 	});
 
-	// 要件#62 契約8: タブの見出し=開いている文書のファイル名(無ければ root フォルダ名)。
-	// 文書を開く・閉じる・消えるたびに Rust へ伝え、NSWindow の tab.title を差し替える
-	// (窓タイトルは root 名のまま=要件#17)。$derived で値が変わったときだけ呼ぶ
-	// (同じ文書の再読み込みでは呼ばない)。失敗は見出しが古いままになるだけなので黙る。
-	// 要件#83 契約15 (y): 戻れる Dashboard では後ろの root のまま(見出しを Dashboard に替えない)。
-	const tabTitleRoot = $derived(
-		rootPicker.open && !rootPicker.returnable ? null : windowState.root || null
-	);
-	const tabTitleDoc = $derived(windowState.currentDocument?.uri ?? null);
+	// File ▸ Close Tab・Window ▸ Show Previous / Next Tab・Move Tab to New Window(契約21)。Rust は前面の窓へ送るだけ。
+	onMount(() => {
+		let unlisten: (() => void) | null = null;
+		let disposed = false;
+		void Promise.all([
+			listen(MENU_CLOSE_TAB_EVENT, () => closeTabFromMenu()),
+			listen(MENU_PREVIOUS_TAB_EVENT, () => {
+				if (!rootPicker.open) void workspace.previousTab();
+			}),
+			listen(MENU_NEXT_TAB_EVENT, () => {
+				if (!rootPicker.open) void workspace.nextTab();
+			}),
+			listen(MENU_MOVE_TAB_TO_NEW_WINDOW_EVENT, () => void moveTabToNewWindow(workspace.activeTabId))
+		]).then((offs) => {
+			const off = () => offs.forEach((f) => f());
+			if (disposed) off();
+			else unlisten = off;
+		});
+		return () => {
+			disposed = true;
+			unlisten?.();
+		};
+	});
+
+	// 契約7 の 4: Control + Tab / Control + Shift + Tab(同じグループの次 / 前)。メニューの鍵は Shift + Command + [ / ]。
+	onMount(() => {
+		const onKeyDown = (event: KeyboardEvent) => {
+			if (event.key !== 'Tab' || !event.ctrlKey || event.metaKey || event.altKey) return;
+			if (rootPicker.open) return;
+			event.preventDefault();
+			if (event.shiftKey) void workspace.previousTab();
+			else void workspace.nextTab();
+		};
+		document.addEventListener('keydown', onKeyDown, true);
+		return () => document.removeEventListener('keydown', onKeyDown, true);
+	});
+
+	// --- タブごとの表示の状態(契約14) ----------------------------------------------
+	// 描く面は今のタブの 1 つなので、離れる直前に DOM から控え(スクロール・検索の語・Raw Source・再生位置・倍率)、
+	// 戻って中身が描けたら当て直す。表でないあいだの動画・音声は面ごと外れるので止まり、戻っても自動では再生しない
+	// (契約14 の 2)。未保存の編集は store が下書きに残し、面が置き直されたらここで面へ戻す。
+
+	/** 画像の Fit / Actual Size と SVG の表示(ImageViewer と bind)・3D のカメラ(ModelViewer と bind)。今のタブの分。 */
+	let imageSizeMode = $state<ImageSizeMode>(DEFAULT_SIZE_MODE);
+	let imageSvgViewMode = $state<SvgViewMode>(DEFAULT_SVG_VIEW_MODE);
+	// three.js のカメラは動かすたびに差し替わる値なので、深い追跡はしない(参照で外からの値を見分ける=ModelViewer)。
+	let modelCamera = $state.raw<CameraState | null>(null);
+
+	// 別の文書へ移ったら 3D のカメラの控えは初期に戻す(前の文書のカメラを次のモデルへ持ち越さない)。タブへ戻ったときの
+	// 当て直し(restoreTabView)は、描けた後にこれより後で入れる。
 	$effect(() => {
-		const root = tabTitleRoot;
-		const docUri = tabTitleDoc;
-		invoke('set_tab_title', { root, docUri }).catch(() => {});
+		void displayedDocUri;
+		untrack(() => {
+			modelCamera = null;
+		});
+	});
+
+	/** 今のタブの中身の枠(MainArea の表のタブの枠)。 */
+	function activePanel(): HTMLElement | null {
+		return document.querySelector<HTMLElement>('.main-area .tab-panel:not([hidden])');
+	}
+
+	/** 離れる直前の控え(store が呼ぶ)。 */
+	function rememberTabView(tabId: TabId) {
+		const panel = activePanel();
+		const scroller = panel?.querySelector<HTMLElement>('article.viewer') ?? null;
+		const media = panel?.querySelector<HTMLMediaElement>('video, audio') ?? null;
+		const findInput = panel?.querySelector<HTMLInputElement>('[data-testid="find-input"]') ?? null;
+		const face = windowState.fileEditor;
+		workspace.rememberView(tabId, {
+			scrollTop: scroller?.scrollTop ?? 0,
+			findOpen: findInput !== null,
+			findQuery: findInput?.value ?? '',
+			rawSource: face !== null && 'raw' in face ? Boolean((face as { raw?: boolean }).raw) : false,
+			playbackPosition: media?.currentTime ?? 0,
+			playing: media !== null && !media.paused,
+			zoom: zoomLevel,
+			imageFit: imageSizeMode,
+			svgSource: imageSvgViewMode === 'source',
+			camera: modelCamera
+		});
+	}
+
+	onMount(() => {
+		workspace.setLeaveHandler(rememberTabView);
+		return () => workspace.setLeaveHandler(null);
+	});
+
+	/** 当て直しを待っている今のタブ(切り替えた直後だけ)。 */
+	let pendingTabRestore = $state<TabId | null>(null);
+	let previousActiveTab: TabId | null = null;
+
+	// 今のタブが変わったら(クリック・Previous / Next・閉じた後・新しいタブ)、倍率を戻し、中身が描けたら残りを当て直す。
+	$effect(() => {
+		const id = workspace.activeTabId;
+		untrack(() => {
+			if (previousActiveTab === id) return;
+			const first = previousActiveTab === null;
+			previousActiveTab = id;
+			if (first) return;
+			const view = workspace.views[id];
+			zoomLevel = view ? view.zoom : loadZoom();
+			pendingTabRestore = view ? id : null;
+		});
+	});
+
+	$effect(() => {
+		const id = pendingTabRestore;
+		if (id === null) return;
+		const doc = windowState.currentDocument;
+		const rendered = windowState.renderedUri;
+		untrack(() => {
+			if (workspace.activeTabId !== id) {
+				pendingTabRestore = null;
+				return;
+			}
+			if (!doc || rendered !== doc.uri) return;
+			pendingTabRestore = null;
+			const view = viewOf(workspace.views, id);
+			void tick().then(() => restoreTabView(id, doc.uri, view));
+		});
+	});
+
+	/** 控えた表示を当て直す(中身が描けた後)。 */
+	async function restoreTabView(tabId: TabId, uri: string, view: ReturnType<typeof viewOf>) {
+		if (workspace.activeTabId !== tabId || windowState.currentDocument?.uri !== uri) return;
+		const face = windowState.fileEditor as (typeof windowState.fileEditor & { raw?: boolean; toggleRaw?: () => void }) | null;
+		if (view.rawSource && face && face.uri === uri && face.raw === false) face.toggleRaw?.();
+		if (view.findOpen) pendingFolderFind = { uri, query: view.findQuery, index: 0 };
+		// 画像と 3D は bind で入れる(描かれた後なので、ビューアの「別のファイルで既定へ戻す」より後に当たる)。
+		imageSizeMode = view.imageFit;
+		imageSvgViewMode = view.svgSource ? 'source' : 'image';
+		if (view.camera) modelCamera = view.camera;
+		await tick();
+		const panel = activePanel();
+		const scroller = panel?.querySelector<HTMLElement>('article.viewer');
+		if (scroller && view.scrollTop > 0) scroller.scrollTop = view.scrollTop;
+		const media = panel?.querySelector<HTMLMediaElement>('video, audio');
+		if (media && view.playbackPosition > 0) {
+			const seek = () => {
+				media.currentTime = view.playbackPosition;
+			};
+			if (media.readyState >= 1) seek();
+			else media.addEventListener('loadedmetadata', seek, { once: true });
+		}
+	}
+
+	// 表のタブへ戻って面が置き直されたら、残した未保存の編集を面へ戻す(基準の版は残したときのまま=保存の照合が効く)。
+	$effect(() => {
+		const face = windowState.fileEditor;
+		if (!face) return;
+		untrack(() => {
+			// 戻せない面(読み取り専用・取引の口が無い)では下書きを取らずに残す(黙って捨てない)。
+			if (!Object.hasOwn(windowState.drafts, face.uri) || !face.applyMerge || face.readOnly) return;
+			const draft = windowState.takeDraft(face.uri);
+			if (!draft) return;
+			if (face.text() !== draft.text || face.baseText?.() !== draft.base) face.applyMerge(draft.text, draft.base);
+			if (draft.externalRemoved) windowState.externalRemoved = true;
+		});
+	});
+
+	// 窓の状態に直接入った文書(File ▸ Open…・Go to Path・Dashboard・Save As…・HTML のリンク・起動時・外の変更の反映)を
+	// 今のタブに合わせる。タブの操作(workspace.openDocument・切り替え)から来たものは、今のタブと同じなので何もしない。
+	$effect(() => {
+		const doc = windowState.currentDocument;
+		if (!doc) return;
+		untrack(() => workspace.adopt(doc));
+	});
+
+	// AC-92-19: タブの URI の集合が変わるたびに Rust へ(窓の文書セッション=監視をその集合に合わせる)。
+	let retainedUris = '';
+	$effect(() => {
+		// 起動の復元が片付くまでは送らない(reload の直後に、まだ開き直していない集合で監視を外さない)。
+		if (!startupSettled) return;
+		const uris = documentUris(workspace.state);
+		const key = JSON.stringify(uris);
+		if (key === retainedUris) return;
+		retainedUris = key;
+		invoke('retain_documents', { uris }).catch((err) => console.warn('[tabs] retain_documents failed:', err));
 	});
 
 	onMount(async () => {
@@ -1559,9 +1999,9 @@
 			// 断るので来ないが、ここでも閉じる)。起動時の 1 回きりの指示なので、頼まれたときだけ
 			// フラグが届くのを待ってから見る(開発版で取りこぼさない)。
 			if (!legacy.ai && (init.show_marks || init.show_changed)) await flagsReady.catch(() => {});
-			if (legacy.ai && init.show_marks) showMarks = true;
+			if (legacy.ai && init.show_marks) revealPanel('marks');
 			if (legacy.ai && init.show_changed) {
-				showMarks = true;
+				revealPanel('marks');
 				markFilter = 'drift';
 			}
 
@@ -1583,7 +2023,15 @@
 			if (snapshot && restored?.ok) {
 				// root と文書は restoreSnapshot が backend に反映済み。ここでは画面へ移すだけ。
 				windowState.applyRoot(restored.root.root_uri, restored.root.entries, false);
+				// 要件92 契約19: タブの集合(別のキー vellis.workspace)を先に戻し、今のタブの文書(=要件10 の docUri)を入れる。
+				// 壊れた・無い保存値は既定(空のタブ 1 つ)のまま。表でないタブの文書は表にしたときに開き直す。
+				restoreWorkspace();
+				// 文書なしで保存された窓(docUri が null)だけ、戻したタブの集合の表のタブの文書を開く。
+				// docUri があって開き直せなかったとき(restored.document が null)は showActive を呼ばない:
+				// 呼ぶと同じ URI をもう一度 open_document して失敗し、2 回目の知らせになる
+				// (要件#10 追補a 契約1「知らせは 1 回」。知らせは onOpenFailed 経由の 1 回だけ)。
 				if (restored.document) windowState.setDocument(restored.document);
+				else if (snapshot.docUri === null) void workspace.showActive();
 				// 展開は applyRoot の後に渡す(applyRoot は root 切替として展開を捨てるため)。
 				// 各ディレクトリの子は ExplorerItem が list_dir で読み直す。
 				windowState.setExpandedDirs(snapshot.expandedDirs);
@@ -1647,6 +2095,9 @@
 			if (e.payload.uri === windowState.currentDocument?.uri) {
 				// 要件#80 契約 11: 当たった外部変更を数える(読み直しの最中なら、その結果は当てない)。
 				if (windowState.applyFileChanged(e.payload) === 'apply') documentChangeStamp += 1;
+			} else {
+				// 要件92 AC-92-19: Rust は窓のタブの URI の集合を監視する。表でないタブの文書は覚えた中身と下書きへ。
+				workspace.applyBackgroundFileChanged(e.payload);
 			}
 		});
 
@@ -1665,7 +2116,7 @@
 		// 要件#48 追補g: 閉じるかどうかは `applyFileRemoved` が決める。表示中の文書で
 		// dirty なら閉じずに帯で知らせ、そうでなければ従来どおり閉じる。
 		await listen<FileRemovedPayload>('file_removed', (e) => {
-			windowState.applyFileRemoved(e.payload.uri);
+			if (windowState.applyFileRemoved(e.payload.uri) === 'ignore') workspace.applyBackgroundFileRemoved(e.payload.uri);
 		});
 
 		// Directory listing change event (for Explorer refresh, issue #18).
@@ -1684,7 +2135,7 @@
 		await listen<{ filter_drift: boolean } | undefined>('show_marks', (e) => {
 			// 要件#84 契約5: Rust の handle_show_marks も送らないが、ここでも閉じる(二重)。
 			if (!legacy.ai) return;
-			showMarks = true;
+			revealPanel('marks');
 			markFilter = e.payload?.filter_drift ? 'drift' : 'all';
 		});
 
@@ -1765,10 +2216,9 @@
 		const uri = toDocumentUri(action.uri);
 		// 要件#2: バイナリは開かない(Explorer のクリックと同じに、開く前に止まる)。
 		if (detectFileType(uri) === 'binary') return;
-		// 要件#48 契約④: この窓で別のファイルを開くと編集は消える。
-		if (!(await confirmDiscardEdits())) return;
 		try {
-			windowState.setDocument(await openForDisplay(uri));
+			// 要件92 契約8 の 1・確定 (i): 今のタブを置き換える(未保存なら置き換えず新しいタブ=編集は失われないので確認は聞かない)。
+			workspace.openDocument(await openForDisplay(uri), 'replace');
 		} catch (err) {
 			// 要件#71 契約2: 知らせて、表示中の文書は前のまま。
 			alert(openFileFailedMessage(err));
@@ -1824,6 +2274,23 @@
 		return { uri: doc.uri, src: imageSrcWithVersion(windowState.renderedVideoSrc, version) };
 	});
 
+	/**
+	 * 今の文書を Viewer を通らないビューア(HTML の表示・画像・3D・動画・音声・PDF)で描いているか(下の `{#if}` の連なりと
+	 * 同じ条件)。そのときだけページが「file was removed」の帯を出す(要件92 契約13 の 1。Viewer は自分の帯を持つ)。
+	 */
+	let binaryRemovedBanner = $derived.by(() => {
+		const doc = windowState.currentDocument;
+		if (!windowState.externalRemoved || !doc || windowState.renderedUri !== doc.uri) return false;
+		return (
+			(windowState.renderedSrcdoc !== null && !htmlFindOpen) ||
+			windowState.renderedImageSrc !== null ||
+			windowState.renderedModelSrc !== null ||
+			windowState.renderedVideoSrc !== null ||
+			windowState.renderedAudioSrc !== null ||
+			windowState.renderedPdfSrc !== null
+		);
+	});
+
 	// 素材パネルの対象はインライン再生する動画だけ(契約①)。mkv/avi・ssh の
 	// プレースホルダにはボタンもパネルも出さない。
 	let provenanceTarget = $derived(
@@ -1867,10 +2334,40 @@
 		videoViewer?.seekToSegmentStart(segment);
 	}
 
+	/** reload の前のタブの集合を戻す(契約19)。倍率は保存しないので、どのタブも今の窓の倍率で始める。 */
+	function restoreWorkspace() {
+		const saved = loadWorkspaceSnapshot();
+		if (!saved) return;
+		const zoom = loadZoom();
+		const views = viewsFromScrollPositions(saved.scroll);
+		for (const id of Object.keys(views)) views[id] = { ...views[id], zoom };
+		workspace.load(saved.workspace, views);
+		// 今のタブのスクロール位置は、中身が描けたら当て直す(切り替えの当て直しと同じ口)。
+		previousActiveTab = workspace.activeTabId;
+		pendingTabRestore = workspace.activeTabId;
+	}
+
+	// 要件92 契約19: タブの集合・表のタブ・スクロール位置を sessionStorage(vellis.workspace)へ。要件10 のスナップショットと
+	// 同じく、起動処理が終わるまでと Dashboard の間は書かない。今のタブのスクロール位置は離れたときにしか控えないので、
+	// 読み直しの直前(beforeunload)にも控えて書く。
+	$effect(() => {
+		if (!startupSettled || rootPicker.open) return;
+		saveWorkspaceSnapshot(workspace.state, workspace.views);
+	});
+	onMount(() => {
+		const onBeforeUnload = () => {
+			if (!startupSettled || rootPicker.open) return;
+			rememberTabView(workspace.activeTabId);
+			saveWorkspaceSnapshot(workspace.state, workspace.views);
+		};
+		window.addEventListener('beforeunload', onBeforeUnload);
+		return () => window.removeEventListener('beforeunload', onBeforeUnload);
+	});
+
 	// 要件#10: root・開いている文書・ツリー展開のいずれかが変わるたび、
 	// reload をまたぐスナップショットを sessionStorage へ残す。3つとも
 	// ウインドウ状態にあるので、個々の操作に手を入れず一箇所で拾える。
-	// スクロール位置とマーク一覧の開閉(showMarks / markFilter)は対象外
+	// スクロール位置とマーク一覧の開閉(MARKS パネル / markFilter)は対象外
 	// — 読まないので、変わっても保存は走らない。
 	//
 	// 書かない場合が2つある:
@@ -1934,14 +2431,91 @@
 	<symbol id="i-pin" viewBox="0 0 24 24"><path d="M9 4.5h6l-.6 6 3.1 3V15H6.5v-1.5l3.1-3z"/><path d="M12 15v5.5"/></symbol>
 	<symbol id="i-server" viewBox="0 0 24 24"><rect x="3.5" y="4" width="17" height="7" rx="2"/><rect x="3.5" y="13" width="17" height="7" rx="2"/><path d="M7.5 7.5h.1M7.5 16.5h.1"/></symbol>
 	<symbol id="i-window" viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="15" rx="2.5"/><path d="M3 9h18M6.5 6.8h.1M9 6.8h.1"/></symbol>
+	<!-- StatusBar の左右の端のサイド領域のボタン(要件92 契約6 の 1)。 -->
+	<symbol id="i-sidebar" viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="15" rx="2.5"/><path d="M9 4.5v15"/></symbol>
+	<symbol id="i-panel-r" viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="15" rx="2.5"/><path d="M15 4.5v15"/></symbol>
 	<symbol id="i-grip" viewBox="0 0 24 24"><circle cx="9" cy="6.5" r="1.4" fill="currentColor" stroke="none"/><circle cx="15" cy="6.5" r="1.4" fill="currentColor" stroke="none"/><circle cx="9" cy="12" r="1.4" fill="currentColor" stroke="none"/><circle cx="15" cy="12" r="1.4" fill="currentColor" stroke="none"/><circle cx="9" cy="17.5" r="1.4" fill="currentColor" stroke="none"/><circle cx="15" cy="17.5" r="1.4" fill="currentColor" stroke="none"/></symbol>
 </svg>
+
+<!--
+	サイド領域のパネルの中身(要件92 契約3)。root・一覧・ハンドラを持つのはこのページなので、中身は snippet で
+	Sidebar に渡す。Sidebar は見出し・畳み・高さ・右クリックを持つ。
+-->
+{#snippet sidePanel(id: PanelId)}
+	{#if id === 'explorer'}
+		<Explorer
+			bind:this={explorer}
+			root={windowState.root}
+			entries={windowState.entries}
+			selectedUri={windowState.selectedUri}
+			width={panelWidth('explorer')}
+			explorerZoom={explorerZoomLevel}
+			onDuplicateWindow={duplicateCurrentWindow}
+			onOpenInNewWindow={openPlanInNewWindow}
+			onFindInFolder={() => void handleMenuFindInFolder()}
+			onReloadFile={reloadCurrentFile}
+		/>
+	{:else if id === 'recent-files'}
+		<RecentFiles
+			bind:this={recentFilesSection}
+			rootUri={windowState.root}
+			currentUri={windowState.currentDocument?.uri ?? null}
+			explorerZoom={explorerZoomLevel}
+			onOpened={(uri) => void handleRecentFileOpened(uri)}
+		/>
+	{:else if id === 'find-in-folder'}
+		<!-- 要件#63 追補a: 結果の一覧にツリーと同じ倍率。領域の目印はサイド領域(Sidebar)が持つ。 -->
+		<FindInFolder
+			rootUri={windowState.root}
+			resultsZoom={explorerZoomLevel}
+			onOpen={handleFolderResultOpened}
+			onClose={() => applySideLayout(hidePanel(sideLayout, 'find-in-folder'))}
+		/>
+	{:else if id === 'marks'}
+		{#if legacy.ai && windowState.root}
+			<MarkList
+				rootUri={windowState.root}
+				filter={markFilter}
+				onFilterChange={(f) => (markFilter = f)}
+				onSelect={focusMark}
+				onShowDiff={(m) => (diffViewState = { open: true, mark: m })}
+				onClose={() => applySideLayout(hidePanel(sideLayout, 'marks'))}
+			/>
+		{/if}
+	{/if}
+{/snippet}
+
+<!-- パネルの見出しの右端の操作。RECENT FILES の Clear(要件#64 契約9)は区画の clear() を呼ぶ。 -->
+{#snippet sidePanelActions(id: PanelId)}
+	{#if id === 'recent-files'}
+		<button
+			type="button"
+			class="panel-clear"
+			data-testid="recent-files-clear"
+			onclick={() => void recentFilesSection?.clear()}
+		>Clear</button>
+	{/if}
+{/snippet}
 
 <div
 	class="app"
 	class:resizing-pane={resizingPane}
-	class:resizing-recent-files={resizingRecentFiles}
+	class:resizing-panel={resizingPanel}
 >
+	<!--
+		要件92 追補a: タイトルバーの帯(窓は Overlay)。信号機ボタンが左上に重なるので .app の最初の子。Dashboard の間も出す
+		(窓を動かすため)が、サイドバーが無いので切り替えボタンは出さない(契約7)。切り替えは View ▸ Show … Sidebar と同じ純関数。
+		文字は窓のタイトルと同じ(契約3): 起動時の履歴選択画面(戻る先の無い Dashboard)の間は Rust と同じくアプリ名。
+	-->
+	<TitleBar
+		title={windowTitleFor(rootPicker.open && !rootPicker.returnable ? null : windowState.root || null)}
+		fullscreen={windowFullscreen}
+		showSidebarToggles={!rootPicker.open}
+		leftSidebarShown={!sideLayout.sides.left.collapsed}
+		rightSidebarShown={!sideLayout.sides.right.collapsed}
+		onToggleLeftSidebar={() => applySideLayout(toggleSideCollapsed(sideLayout, 'left'))}
+		onToggleRightSidebar={() => applySideLayout(toggleSideCollapsed(sideLayout, 'right'))}
+	/>
 	{#if updateBanner}
 		<!-- 要件#14: 本体の上に1行。履歴選択画面のときも同じ位置に出る。 -->
 		<UpdateBanner
@@ -1961,76 +2535,29 @@
 				onOpenFile={openFileFromDashboard}
 			/>
 		{:else}
-			{#if showFindInFolder}
-				<!--
-					要件#55 契約①: 検索パネルは Explorer と入れ替わる(Close で戻る)。幅は
-					Explorer と同じ `explorerWidth`(要件#9)を薄い枠で当て、仕切りもそのまま効く。
-					要件#63 追補a: 器を Explorer の領域にし(目印はパネルの中ではなくここ)、結果の
-					一覧にツリーと同じ倍率(`explorerZoomLevel`=値は 1 つ)を渡す。
-				-->
-				<div
-					class="find-in-folder-pane"
-					style="width: {explorerWidth}px"
-					data-zoom-region="explorer"
-				>
-					<FindInFolder
-						rootUri={windowState.root}
-						resultsZoom={explorerZoomLevel}
-						onOpen={handleFolderResultOpened}
-						onClose={() => (findInFolderOpen = false)}
-					/>
-				</div>
-			{:else}
-				<!--
-					要件#64 契約6: 左ペインは上=Explorer(残りの高さ全部)・下=Recent Files の区画の
-					縦 2 段。幅は Explorer と同じ `explorerWidth`(要件#9)。Explorer 自身は無改変で、
-					縦に積むのはこの器の持ち場。器の高さは区画の高さの上限の材料になる。
-				-->
-				<div
-					class="explorer-pane"
-					style="width: {explorerWidth}px"
-					bind:clientHeight={explorerPaneHeight}
-				>
-					<Explorer
-						root={windowState.root}
-						entries={windowState.entries}
-						selectedUri={windowState.selectedUri}
-						width={explorerWidth}
-						explorerZoom={explorerZoomLevel}
-						onDuplicateWindow={duplicateCurrentWindow}
-						onOpenInNewWindow={openPlanInNewWindow}
-						onFindInFolder={() => void handleMenuFindInFolder()}
-						onReloadFile={reloadCurrentFile}
-					/>
-					{#if showRecentFiles}
-						<RecentFiles
-							bind:this={recentFilesSection}
-							rootUri={windowState.root}
-							currentUri={windowState.currentDocument?.uri ?? null}
-							paneHeight={explorerPaneHeight}
-							explorerZoom={explorerZoomLevel}
-							onOpened={(uri) => void handleRecentFileOpened(uri)}
-							onDragChange={(dragging) => (resizingRecentFiles = dragging)}
-						/>
-					{/if}
-				</div>
-			{/if}
 			<!--
-				Explorer と Viewer の仕切り(要件#9)。ドラッグ専用のハンドルで、
-				既定幅へ戻す手段(ダブルクリック等)は設けない。
+				要件92 第1段: 左・中央・右の 3 領域(契約1)。左右はサイド領域(Sidebar)、仕切りは SideDivider(幅のドラッグ・
+				ダブルクリックで畳む)。中央は今の 1 文書のまま(.viewer-stack)。畳んだ側は Sidebar が描かず、仕切りも出さない。
 			-->
-			<div
-				class="pane-divider"
-				class:dragging={resizingPane}
-				role="separator"
-				aria-orientation="vertical"
-				aria-label="Resize Explorer"
-				title="Drag to resize the Explorer"
-				onpointerdown={startPaneResize}
-				onpointermove={movePaneResize}
-				onpointerup={endPaneResize}
-				onpointercancel={endPaneResize}
-			></div>
+			<Sidebar
+				side="left"
+				layout={sideLayout}
+				panels={panelDefs}
+				width={sideWidths.left}
+				onLayoutChange={applySideLayout}
+				onDragChange={(dragging) => (resizingPanel = dragging)}
+				panel={sidePanel}
+				actions={sidePanelActions}
+			/>
+			{#if !sideLayout.sides.left.collapsed}
+				<SideDivider
+					side="left"
+					onCollapse={() => collapseSide('left')}
+					onResizeStart={() => startSideResize('left')}
+					onResize={(clientX) => moveSideResize('left', clientX)}
+					onResizeEnd={endSideResize}
+				/>
+			{/if}
 			<!--
 				要件#60 契約①: Go to バーは**閲覧面の上**に敷く1行。Viewer の中ではなく
 				ここに置くのは、文書が開いていなくても(EmptyState のときこそ)出るため。
@@ -2038,169 +2565,214 @@
 			-->
 			<!-- data-zoom-region=要件#63 契約3の領域の目印(Go to バーの上も本文側とみなす)。 -->
 			<div class="viewer-stack" data-zoom-region="viewer">
-				{#if goToOpen}
-					<GoToBar
-						onGo={(input) => void runGoTo(input)}
-						onClose={closeGoTo}
-						notFound={goToNotFound}
-						brokenLink={goToBrokenLink}
-						bind:inputEl={goToInputEl}
-						onComposingChange={(composing) => (goToComposing = composing)}
-					/>
-				{/if}
 				<!--
-					要件#80 契約 8: 閲覧面の右クリック(文書があれば Reload File の自前メニュー)。
-					マウスの近道でしかなく、キーボードでは View ▸ Reload File(Command + R)が同じものを呼ぶ。
+					要件92 第2段: 中央領域(契約7)。上端にタブのリスト、その下に今のタブの中身(Go to バーとビューア)。
+					描く面は今のタブの 1 つで、`windowState.currentDocument` は今のタブの文書(契約15)。
 				-->
-				<!-- svelte-ignore a11y_no_static_element_interactions -->
-				<div
-					class="viewer-main"
-					onpointerdowncapture={rememberSelectionAtPress}
-					onpointerupcapture={() => (selectionAtPress = null)}
-					oncontextmenu={handleViewerContextMenu}
+				<MainArea
+					ws={workspace.state}
+					isDirty={(uri) => windowState.isDirty(uri)}
+					onActivate={activateTab}
+					onClose={(tabId) => closeTabsInScope('this', tabId)}
+					onMenu={(item, tabId) => void handleTabMenu(item, tabId)}
 				>
-					{#if windowState.currentDocument}
-						<!--
-							srcdoc がある=HTML ファイル(要件#8)。生の content は {@html} 経路に載せない。
-							要件#74 契約21: HTML は要件79 が入るまで読むだけ(検索の間だけ Viewer の複製面)。
-						-->
-						{#if windowState.renderedUri === windowState.currentDocument.uri && windowState.renderedSrcdoc !== null && !htmlFindOpen}
-							<HtmlViewer srcdoc={windowState.renderedSrcdoc} />
-							<!-- imageSrc がある=画像ファイル(要件#16)。srcdoc と同じ形の分岐 -->
-						{:else if windowState.renderedUri === windowState.currentDocument.uri && windowState.renderedImageSrc !== null}
-							<ImageViewer
-								uri={windowState.currentDocument.uri}
-								src={imageSrcWithVersion(
-									windowState.renderedImageSrc,
-									binaryVersion.uri === windowState.currentDocument.uri ? binaryVersion.version : 0
-								)}
-								source={windowState.currentDocument.content}
-								onDisplayed={onDisplayedFor(windowState.currentDocument.uri)}
-							/>
-							<!-- modelSrc がある=3D モデル(要件#23)。imageSrc と同じ形の分岐で、
-							     版数も同じ `binary_file_changed` の機構に乗る -->
-						{:else if windowState.renderedUri === windowState.currentDocument.uri && windowState.renderedModelSrc !== null}
+					{#if goToOpen}
+						<GoToBar
+							onGo={(input) => void runGoTo(input)}
+							onClose={closeGoTo}
+							notFound={goToNotFound}
+							brokenLink={goToBrokenLink}
+							bind:inputEl={goToInputEl}
+							onComposingChange={(composing) => (goToComposing = composing)}
+						/>
+					{/if}
+					<!--
+						要件#80 契約 8: 閲覧面の右クリック(文書があれば Reload File の自前メニュー)。
+						マウスの近道でしかなく、キーボードでは View ▸ Reload File(Command + R)が同じものを呼ぶ。
+					-->
+					<!-- svelte-ignore a11y_no_static_element_interactions -->
+					<div
+						class="viewer-main"
+						class:with-banner={binaryRemovedBanner}
+						onpointerdowncapture={rememberSelectionAtPress}
+						onpointerupcapture={() => (selectionAtPress = null)}
+						oncontextmenu={handleViewerContextMenu}
+					>
+						{#if windowState.currentDocument}
 							<!--
-								three.js は重い(数百 KB)ので、3D モデルを開いたときだけ読み込む
-								(mermaid を図が出たときだけ `import()` するのと同じ整理)。
+								要件92 契約13 の 1: 開いているファイルが外で消えてもタブは閉じず、帯で知らせる。Viewer を通らないビューア
+								(HTML の表示・画像・3D・動画・音声・PDF)の上に置く(Viewer は自分の帯を持つ)。Close はそのタブを閉じる。
 							-->
-							{#await import('../components/ModelViewer.svelte') then module}
-								<module.default
+							{#if windowState.externalRemoved && binaryRemovedBanner}
+								<RemovedBanner dirty={windowState.dirty} onClose={() => void workspace.close([workspace.activeTabId])} />
+							{/if}
+							<!--
+								srcdoc がある=HTML ファイル(要件#8)。生の content は {@html} 経路に載せない。
+								要件#74 契約21: HTML は要件79 が入るまで読むだけ(検索の間だけ Viewer の複製面)。
+							-->
+							{#if windowState.renderedUri === windowState.currentDocument.uri && windowState.renderedSrcdoc !== null && !htmlFindOpen}
+								<HtmlViewer srcdoc={windowState.renderedSrcdoc} />
+								<!-- imageSrc がある=画像ファイル(要件#16)。srcdoc と同じ形の分岐 -->
+							{:else if windowState.renderedUri === windowState.currentDocument.uri && windowState.renderedImageSrc !== null}
+								<ImageViewer
 									uri={windowState.currentDocument.uri}
 									src={imageSrcWithVersion(
-										windowState.renderedModelSrc,
+										windowState.renderedImageSrc,
+										binaryVersion.uri === windowState.currentDocument.uri ? binaryVersion.version : 0
+									)}
+									source={windowState.currentDocument.content}
+									onDisplayed={onDisplayedFor(windowState.currentDocument.uri)}
+									bind:sizeMode={imageSizeMode}
+									bind:svgViewMode={imageSvgViewMode}
+								/>
+								<!-- modelSrc がある=3D モデル(要件#23)。imageSrc と同じ形の分岐で、
+								     版数も同じ `binary_file_changed` の機構に乗る -->
+							{:else if windowState.renderedUri === windowState.currentDocument.uri && windowState.renderedModelSrc !== null}
+								<!--
+									three.js は重い(数百 KB)ので、3D モデルを開いたときだけ読み込む
+									(mermaid を図が出たときだけ `import()` するのと同じ整理)。
+								-->
+								{#await import('../components/ModelViewer.svelte') then module}
+									<module.default
+										uri={windowState.currentDocument.uri}
+										src={imageSrcWithVersion(
+											windowState.renderedModelSrc,
+											binaryVersion.uri === windowState.currentDocument.uri ? binaryVersion.version : 0
+										)}
+										onDisplayed={onDisplayedFor(windowState.currentDocument.uri)}
+										bind:cameraState={modelCamera}
+									/>
+								{/await}
+								<!-- videoSrc がある=動画(要件#28)。imageSrc と同じ形の分岐で、版数も
+								     同じ `binary_file_changed` の機構に乗る。プレースホルダになる
+								     mkv/avi・ssh もこの経路を通る(出し分けは VideoViewer の中) -->
+							{:else if videoDisplay}
+								<!--
+									要件#40 追補1(Q31): 素材パネルは動画ペインの**下**に敷く横帯。右に置くと
+									動画の表示幅が削られるので、ビューアとパネルを縦に積む。内側の `.video-main` は
+									VideoViewer を今までどおり「行方向 flex の子」のまま置くための一枚 —— 縦積みの
+									直下だと min-height:auto が効いて動画が縮まず、帯が下へ押し出される。
+								-->
+								<div class="video-stack">
+									<div class="video-main">
+										<!--
+											要件#40: 素材パネルのトグルと、パネルが要る材料(再生位置・実尺)の
+											受け口を足す。位置は**パネルが開いているときだけ**上げる(契約⑪)。
+											区間クリックのシークはインスタンス経由で呼ぶ — 吸着に使うフレーム索引を
+											持っているのは VideoViewer の側。
+										-->
+										<VideoViewer
+											bind:this={videoViewer}
+											uri={videoDisplay.uri}
+											src={videoDisplay.src}
+											provenanceOpen={showProvenance}
+											onToggleProvenance={provenanceTarget
+												? () => (showProvenance = !showProvenance)
+												: undefined}
+											onPositionChange={showProvenance ? handleVideoPosition : undefined}
+											onDurationChange={handleVideoDuration}
+											onDisplayed={onDisplayedFor(videoDisplay.uri)}
+										/>
+									</div>
+									<!--
+										素材パネル本体(契約②・追補1)。`provenanceTarget` は `videoDisplay` の絞り込み
+										なので、真になり得るのはこの枝の中だけ。マーク一覧とは排他にしない —— 並びは
+										左からビューア(下に素材)・マーク一覧。
+									-->
+									{#if showProvenance && provenanceTarget}
+										<ProvenancePanel
+											videoUri={provenanceTarget.uri}
+											load={provenanceLoad}
+											position={videoPosition}
+											actualDurationSec={videoDurationSec}
+											onSeekSegment={seekToSegment}
+											onClose={() => (showProvenance = false)}
+										/>
+									{/if}
+								</div>
+								<!-- audioSrc がある=音声(要件#50)。videoSrc と同じ形の分岐で、版数も
+								     同じ `binary_file_changed` の機構に乗る。プレースホルダになる
+								     ssh もこの経路を通る(出し分けは AudioViewer の中) -->
+							{:else if windowState.renderedUri === windowState.currentDocument.uri && windowState.renderedAudioSrc !== null}
+								<AudioViewer
+									uri={windowState.currentDocument.uri}
+									src={imageSrcWithVersion(
+										windowState.renderedAudioSrc,
 										binaryVersion.uri === windowState.currentDocument.uri ? binaryVersion.version : 0
 									)}
 									onDisplayed={onDisplayedFor(windowState.currentDocument.uri)}
 								/>
-							{/await}
-							<!-- videoSrc がある=動画(要件#28)。imageSrc と同じ形の分岐で、版数も
-							     同じ `binary_file_changed` の機構に乗る。プレースホルダになる
-							     mkv/avi・ssh もこの経路を通る(出し分けは VideoViewer の中) -->
-						{:else if videoDisplay}
-							<!--
-								要件#40 追補1(Q31): 素材パネルは動画ペインの**下**に敷く横帯。右に置くと
-								動画の表示幅が削られるので、ビューアとパネルを縦に積む。内側の `.video-main` は
-								VideoViewer を今までどおり「行方向 flex の子」のまま置くための一枚 —— 縦積みの
-								直下だと min-height:auto が効いて動画が縮まず、帯が下へ押し出される。
-							-->
-							<div class="video-stack">
-								<div class="video-main">
-									<!--
-										要件#40: 素材パネルのトグルと、パネルが要る材料(再生位置・実尺)の
-										受け口を足す。位置は**パネルが開いているときだけ**上げる(契約⑪)。
-										区間クリックのシークはインスタンス経由で呼ぶ — 吸着に使うフレーム索引を
-										持っているのは VideoViewer の側。
-									-->
-									<VideoViewer
-										bind:this={videoViewer}
-										uri={videoDisplay.uri}
-										src={videoDisplay.src}
-										provenanceOpen={showProvenance}
-										onToggleProvenance={provenanceTarget
-											? () => (showProvenance = !showProvenance)
-											: undefined}
-										onPositionChange={showProvenance ? handleVideoPosition : undefined}
-										onDurationChange={handleVideoDuration}
-										onDisplayed={onDisplayedFor(videoDisplay.uri)}
-									/>
-								</div>
-								<!--
-									素材パネル本体(契約②・追補1)。`provenanceTarget` は `videoDisplay` の絞り込み
-									なので、真になり得るのはこの枝の中だけ。マーク一覧とは排他にしない —— 並びは
-									左からビューア(下に素材)・マーク一覧。
-								-->
-								{#if showProvenance && provenanceTarget}
-									<ProvenancePanel
-										videoUri={provenanceTarget.uri}
-										load={provenanceLoad}
-										position={videoPosition}
-										actualDurationSec={videoDurationSec}
-										onSeekSegment={seekToSegment}
-										onClose={() => (showProvenance = false)}
-									/>
-								{/if}
-							</div>
-							<!-- audioSrc がある=音声(要件#50)。videoSrc と同じ形の分岐で、版数も
-							     同じ `binary_file_changed` の機構に乗る。プレースホルダになる
-							     ssh もこの経路を通る(出し分けは AudioViewer の中) -->
-						{:else if windowState.renderedUri === windowState.currentDocument.uri && windowState.renderedAudioSrc !== null}
-							<AudioViewer
-								uri={windowState.currentDocument.uri}
-								src={imageSrcWithVersion(
-									windowState.renderedAudioSrc,
-									binaryVersion.uri === windowState.currentDocument.uri ? binaryVersion.version : 0
-								)}
-								onDisplayed={onDisplayedFor(windowState.currentDocument.uri)}
-							/>
-							<!-- pdfSrc がある=PDF(要件#29)。videoSrc と同じ形の分岐で、版数も
-							     同じ `binary_file_changed` の機構に乗る。プレースホルダになる
-							     ssh もこの経路を通る(出し分けは PdfViewer の中) -->
-						{:else if windowState.renderedUri === windowState.currentDocument.uri && windowState.renderedPdfSrc !== null}
-							<PdfViewer
-								uri={windowState.currentDocument.uri}
-								src={imageSrcWithVersion(
-									windowState.renderedPdfSrc,
-									binaryVersion.uri === windowState.currentDocument.uri ? binaryVersion.version : 0
-								)}
-								onDisplayed={onDisplayedFor(windowState.currentDocument.uri)}
-							/>
+								<!-- pdfSrc がある=PDF(要件#29)。videoSrc と同じ形の分岐で、版数も
+								     同じ `binary_file_changed` の機構に乗る。プレースホルダになる
+								     ssh もこの経路を通る(出し分けは PdfViewer の中) -->
+							{:else if windowState.renderedUri === windowState.currentDocument.uri && windowState.renderedPdfSrc !== null}
+								<PdfViewer
+									uri={windowState.currentDocument.uri}
+									src={imageSrcWithVersion(
+										windowState.renderedPdfSrc,
+										binaryVersion.uri === windowState.currentDocument.uri ? binaryVersion.version : 0
+									)}
+									onDisplayed={onDisplayedFor(windowState.currentDocument.uri)}
+								/>
+							{:else}
+								<Viewer
+									document={windowState.currentDocument}
+									html={windowState.renderedUri === windowState.currentDocument.uri
+										? windowState.renderedHtml
+										: ''}
+									index={windowState.renderedUri === windowState.currentDocument.uri
+										? windowState.sourceIndex
+										: null}
+									onRequestAddMark={handleRequestAddMark}
+									onToggleMarks={toggleMarks}
+									marksOpen={marksShown}
+									zoom={zoomTarget ? zoomLevel : DEFAULT_ZOOM}
+									{findRequest}
+									{findInitialQuery}
+									{findInitialIndex}
+									onFindOpenChange={handleFindOpenChange}
+									aiTools={legacy.ai}
+									{codeTheme}
+								/>
+							{/if}
 						{:else}
-							<Viewer
-								document={windowState.currentDocument}
-								html={windowState.renderedUri === windowState.currentDocument.uri
-									? windowState.renderedHtml
-									: ''}
-								index={windowState.renderedUri === windowState.currentDocument.uri
-									? windowState.sourceIndex
-									: null}
-								onRequestAddMark={handleRequestAddMark}
-								onToggleMarks={() => (showMarks = !showMarks)}
-								marksOpen={showMarks}
-								zoom={zoomTarget ? zoomLevel : DEFAULT_ZOOM}
-								{findRequest}
-								{findInitialQuery}
-								{findInitialIndex}
-								onFindOpenChange={handleFindOpenChange}
-								aiTools={legacy.ai}
-								{codeTheme}
-							/>
+							<EmptyState />
 						{/if}
-					{:else}
-						<EmptyState />
-					{/if}
-				</div>
+					</div>
+				</MainArea>
 			</div>
-			{#if legacy.ai && showMarks && windowState.root}
-				<MarkList
-					rootUri={windowState.root}
-					filter={markFilter}
-					onFilterChange={(f) => (markFilter = f)}
-					onSelect={focusMark}
-					onShowDiff={(m) => (diffViewState = { open: true, mark: m })}
-					onClose={() => (showMarks = false)}
+			{#if !sideLayout.sides.right.collapsed}
+				<SideDivider
+					side="right"
+					onCollapse={() => collapseSide('right')}
+					onResizeStart={() => startSideResize('right')}
+					onResize={(clientX) => moveSideResize('right', clientX)}
+					onResizeEnd={endSideResize}
 				/>
 			{/if}
+			<Sidebar
+				side="right"
+				layout={sideLayout}
+				panels={panelDefs}
+				width={sideWidths.right}
+				onLayoutChange={applySideLayout}
+				onDragChange={(dragging) => (resizingPanel = dragging)}
+				panel={sidePanel}
+				actions={sidePanelActions}
+			/>
+			<!--
+				コンテキストメニューはウインドウにつき1つ(要件#19)。ツリーの行・空白部(要件#34)・本文(要件#80)のメニューを
+				この 1 つが描く。EXPLORER パネル・サイド領域の外に置き、隠しても畳んでも本文のメニューが出るようにする(#888)。
+				Dashboard は自前のメニューを持つので、こちらは履歴選択画面の間は描かない(この {:else} 側)。
+				position: fixed なのでどこに置いても見た目は同じ。
+			-->
+			<ContextMenu
+				onDuplicateWindow={duplicateCurrentWindow}
+				onOpenInNewWindow={openPlanInNewWindow}
+				onOpenInNewTab={(path) => void openInNewTabFromMenu(path)}
+				onReloadFile={reloadCurrentFile}
+				onReloadFolder={(uri) => void explorer?.reloadFolder(uri)}
+			/>
 		{/if}
 	</div>
 	<StatusBar />
@@ -2248,6 +2820,24 @@
 	}
 
 	/*
+	 * 要件92 契約13 の 1: Viewer を通らないビューアの上に「file was removed」の帯を出している間だけ、縦に積む
+	 * (帯は 1 行・ビューアは残りの高さ)。
+	 */
+	.viewer-main.with-banner {
+		flex-direction: column;
+	}
+
+	.viewer-main.with-banner > :global(*) {
+		flex: 1;
+		min-height: 0;
+		min-width: 0;
+	}
+
+	.viewer-main.with-banner > :global(.external-change) {
+		flex: none;
+	}
+
+	/*
 	 * 動画ビューアと素材パネルの縦積み(要件#40 追補1)。行の中では今までの
 	 * VideoViewer と同じ場所を占め(`flex: 1`)、その中を上下に割る。
 	 */
@@ -2268,50 +2858,30 @@
 		display: flex;
 	}
 
-	/*
-	 * ペインの仕切り(要件#9)。Explorer 側の border-right が見た目の線で、
-	 * この要素は掴みやすさのための当たり判定。掴んでいる間だけ色が付く。
-	 */
-	/* 検索パネルの枠(要件#55)。Explorer の `aside.explorer` と同じ置かれ方・見た目。 */
-	.find-in-folder-pane {
-		flex: 0 0 auto;
-		display: flex;
-		flex-direction: column;
-		min-height: 0;
-		border-right: 1px solid var(--color-border);
-		background-color: var(--color-bg-secondary);
-		overflow: hidden;
+	/* パネルの見出しの右端の小さな文字ボタン(RECENT FILES の Clear=要件#64 契約9。モックの区画の見出しのボタン)。 */
+	.panel-clear {
+		flex-shrink: 0;
+		font: inherit;
+		font-size: var(--text-xs);
+		text-transform: none;
+		letter-spacing: normal;
+		font-weight: 500;
+		padding: 2px 6px;
+		border: none;
+		border-radius: 4px;
+		background: transparent;
+		color: var(--color-text-muted);
+		cursor: pointer;
 	}
 
-	/*
-	 * 要件#64 契約6: Explorer と Recent Files の区画を縦に積む器。上の段(Explorer)は残りの
-	 * 高さを全部使い、区画は下端に自分の高さで座る。grid にしているのは、Explorer の
-	 * `aside.explorer`(行方向で置かれる前提の `flex: 0 0 auto`)に手を入れずに縦へ縮める
-	 * ため —— 段を `minmax(0, 1fr)` にすると、中身の長いツリーでも段の高さを超えない
-	 * (はみ出しは Explorer の中の一覧がスクロールで受ける)。区画が無いときは下の段が 0。
-	 * Explorer の右クリックメニューは position: fixed なので段を取らない。
-	 */
-	.explorer-pane {
-		flex: 0 0 auto;
-		display: grid;
-		grid-template-rows: minmax(0, 1fr) auto;
-		grid-template-columns: minmax(0, 1fr);
-		min-height: 0;
-		overflow: hidden;
+	.panel-clear:hover {
+		background-color: var(--color-bg-hover);
+		color: var(--color-text-primary);
 	}
 
-	.pane-divider {
-		flex: 0 0 auto;
-		width: 5px;
-		margin-left: -2px; /* 境界線をまたいで置き、線の見た目を動かさない */
-		cursor: col-resize;
-		background-color: transparent;
-		touch-action: none; /* ドラッグがスクロールに取られないように */
-	}
-
-	.pane-divider:hover,
-	.pane-divider.dragging {
-		background-color: var(--color-border);
+	.panel-clear:focus-visible {
+		outline: 2px solid var(--color-focus-ring);
+		outline-offset: -2px;
 	}
 
 	/* ドラッグ中はポインタがどこにあってもカーソルと選択状態を固定する。 */
@@ -2321,12 +2891,11 @@
 	}
 
 	/*
-	 * 追補g: Recent Files の高さのドラッグ中も同じく窓全体で固定する。ツリーの行などは
-	 * 自分の `cursor: pointer` を持つ(継承より強い)ので、子孫(子コンポーネントの要素も)
-	 * にも当てる。
+	 * 要件64 追補g の読み替え(要件92 第1段): パネルの高さのドラッグ中も同じく窓全体で固定する。ツリーの行などは
+	 * 自分の `cursor: pointer` を持つ(継承より強い)ので、子孫(子コンポーネントの要素も)にも当てる。
 	 */
-	.app.resizing-recent-files,
-	.app.resizing-recent-files :global(*) {
+	.app.resizing-panel,
+	.app.resizing-panel :global(*) {
 		cursor: ns-resize;
 		user-select: none;
 	}

@@ -266,19 +266,21 @@ describe('AC-48-追h (d): dirty の面に、面の文字列と同じ中身の fi
 	});
 });
 
-describe('AC-48-追h (e): 画像(.png)を表示中にその uri の削除 → close(面が無い=dirty になり得ない)', () => {
-	it('close・currentDocument=null・印は立たない・帯なし', async () => {
+// 要件92 第2段で改めた(2026-11-30 由谷承認・docs/requirements/req-92.md 契約13 の 1): 開いているファイルが消えてもタブは閉じない。
+// 面の無い画像でも文書を保ち、印(帯)で知らせる。
+describe('AC-48-追h (e): 画像(.png)を表示中にその uri の削除 → keep(面が無くても閉じず、印で知らせる=要件92 契約13 の 1)', () => {
+	it('keep・currentDocument はそのまま・印が立ち帯が出る', async () => {
 		const PNG = 'file:///Users/a/notes/pic.png';
 		const d = doc(PNG, '');
 		windowState.setDocument(d);
 		const { container } = render(Viewer, { props: baseProps(d, '', null) });
 		await settleLong();
 		expect(windowState.fileEditor).toBeNull();
-		expect(windowState.applyFileRemoved(PNG)).toBe('close');
+		expect(windowState.applyFileRemoved(PNG)).toBe('keep');
 		await settleLong();
-		expect(windowState.currentDocument).toBeNull();
-		expect(windowState.externalRemoved).toBe(false);
-		expect(q(container, REMOVED)).toBeNull();
+		expect(windowState.currentDocument?.uri).toBe(PNG);
+		expect(windowState.externalRemoved).toBe(true);
+		expect(q(container, REMOVED)).not.toBeNull();
 	});
 	it('.png を表示中に別の uri の削除 → ignore(画像は残る)', async () => {
 		const PNG = 'file:///Users/a/notes/pic.png';

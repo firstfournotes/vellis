@@ -16,8 +16,7 @@ use crate::ipc::protocol::{Request, Response};
 use crate::ipc::server::IpcCommand;
 use crate::watch::hub::WindowId;
 use crate::window::manager::WindowArgs;
-use crate::window::placement::{front_window_position, new_window_position, NewWindowPosition};
-use crate::window::tab::WindowKind;
+use crate::window::placement::{cascade_from, front_window_position, NewWindowPosition};
 
 /// Spawn a tokio task that receives `IpcCommand` messages and dispatches them.
 ///
@@ -147,29 +146,26 @@ async fn handle_open_path(
         wm.register_window(label.clone(), args);
         (label, front)
     };
-    // Every window carries a tab group key from birth (requirements.md #62
-    // 契約2). Like `create_window`'s standalone windows it is the window's own
-    // no-root key, even for a directory URI, and `init_window` re-keys it to
-    // the root (追補c): with the root's key AppKit may tab it into a same-root
-    // window while it is still being built (full screen, "prefer tabs") and
-    // hang the app.
-    let tab_key = crate::window::tab::tab_group_key(None, &label);
-
+    // No tab group key, as in `create_window`: AppKit's window tabs are off
+    // (requirements.md #92 契約17; `init_window` sets `tabbingMode` to
+    // Disallowed).
     let builder = WebviewWindowBuilder::new(app, &label, WebviewUrl::default())
         .title(title)
-        .tabbing_identifier(&tab_key)
         // Match the default from `tauri.conf.json` (issue #16) so
         // IPC-spawned windows aren't smaller than first-launch ones.
         .inner_size(1280.0, 800.0)
         // Let drags reach WKWebView (requirements.md #74 第3段 3-5, as in lib.rs).
         .disable_drag_drop_handler();
+    // 要件92 追補a 契約1: the title bar is an overlay — the traffic lights stay, the
+    // page draws the band (TitleBar.svelte) from their right to the window's edge.
+    #[cfg(target_os = "macos")]
+    let builder = builder.title_bar_style(tauri::TitleBarStyle::Overlay).hidden_title(true);
     // Placed like File ▸ New Window: 24px down and to the right of the front
     // window, or centred when there is none (requirements.md #12 追補b 契約2).
     // The window-state plugin leaves it alone — it restores only `main`.
-    let builder = match new_window_position(WindowKind::Standalone, front) {
-        Some(NewWindowPosition::At { x, y }) => builder.position(x, y),
-        Some(NewWindowPosition::Center) => builder.center(),
-        None => builder,
+    let builder = match cascade_from(front) {
+        NewWindowPosition::At { x, y } => builder.position(x, y),
+        NewWindowPosition::Center => builder.center(),
     };
     match builder.build() {
         Ok(_) => {
@@ -206,7 +202,7 @@ pub struct RootSwitchRequestPayload {
 /// A switch drops unsaved edits, so the window asks about them first, just
 /// like a switch from the window itself (契約④), and only then calls
 /// `switch_root_confirmed`, which performs the switch (`handle_switch_root`).
-/// Nothing is switched here — root, watches, session, title, tab group and
+/// Nothing is switched here — root, watches, sessions, title and
 /// `root_changed` stay untouched (契約3).
 ///
 /// The URI and the listing are checked before the request is sent, so the CLI
@@ -340,17 +336,9 @@ pub(crate) async fn handle_switch_root(
         }
     };
 
-    let document_retained = if let Some(ref session) = win_state.session {
-        let doc_raw = &session.uri.raw;
-        let root_prefix = &new_root.raw;
-        doc_raw.starts_with(root_prefix)
-    } else {
-        false
-    };
-
-    if !document_retained {
-        let _ = win_state.session.take();
-    }
+    // Same as `set_root`: the documents stay (requirements.md #92 契約18) — a
+    // root change closes no tab, so the window's sessions are left alone.
+    let document_retained = true;
 
     // Tear down the previous directory watch first; the new one is
     // attached after the manager lock is released because
@@ -411,13 +399,6 @@ pub(crate) async fn handle_switch_root(
             );
         }
     }
-    // The tab group key follows the root (requirements.md #62 契約2・9): a
-    // tab whose root changed leaves a shared tab bar for a window of its own.
-    crate::window::tab::set_tabbing_identifier(
-        app,
-        label,
-        &crate::window::tab::tab_group_key(Some(&new_root.raw), label),
-    );
 
     // Emit `root_changed` event to the window that confirmed.
     // For IPC-originated root switches, we use events (not command return values).

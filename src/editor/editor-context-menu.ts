@@ -42,6 +42,11 @@ export interface EditorContextMenuInput {
 	pinned: boolean;
 	/** 第3段 3-4: 今の装飾(Format ▸ のチェック。`activeFormat(state)`)。省けば全部チェックなし。 */
 	active?: ActiveFormat;
+	/**
+	 * 要件92 追補b 契約 3(#898): 右クリックしたリンクの行き先(`openableLinkUri` で解いたアプリの形の URI)。あれば先頭に
+	 * Open in New Tab と区切り線。省略・null は今の並び。
+	 */
+	link?: string | null;
 }
 
 /** メニューバーの Format と同じアクセラレータの綴り(表示だけ。menu.rs の FORMAT_*_ACCELERATOR と同じ値)。 */
@@ -223,16 +228,23 @@ export const EDITOR_MENU_RELOAD_FILE = 'reload-file';
  */
 export const EDITOR_MENU_RELOAD_FILE_NATIVE_ID = 'ctx-reload-file';
 export const EDITOR_MENU_PIN = 'pin-to-bookmarks';
+/** 要件92 追補b 契約 3(#898): リンクの上の Open in New Tab(本文のメニュー `$lib/context-menu` と同じ id・ラベル)。 */
+export const EDITOR_MENU_OPEN_IN_NEW_TAB = 'open-in-new-tab';
 export const EDITOR_MENU_UNPIN = 'unpin-from-bookmarks';
 
 /**
  * どの面でも Cut / Copy / Paste / ─ / Reload File / Pin to Bookmarks(済みなら Unpin from Bookmarks)。
  * 第3段 3-4: Markdown の面(rendered)だけ、区切り線の後に Format ▸(表の中なら続けて Table ▸)と区切り線が入る。
+ * 要件92 追補b 契約 3: `link` があれば先頭に Open in New Tab と区切り線。
  */
 export function buildEditorContextMenu(input: EditorContextMenuInput): EditorMenuEntry[] {
 	const markdownMenus: EditorMenuEntry[] =
 		input.surface === 'markdown' ? [formatMenu(input.active), ...(input.inTable ? [tableMenu()] : []), { kind: 'separator' }] : [];
+	const linkMenus: EditorMenuEntry[] = input.link
+		? [{ kind: 'item', id: EDITOR_MENU_OPEN_IN_NEW_TAB, label: 'Open in New Tab' }, { kind: 'separator' }]
+		: [];
 	return [
+		...linkMenus,
 		{ kind: 'predefined', item: 'Cut' },
 		{ kind: 'predefined', item: 'Copy' },
 		{ kind: 'predefined', item: 'Paste' },

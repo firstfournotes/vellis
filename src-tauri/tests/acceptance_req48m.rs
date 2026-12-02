@@ -398,9 +398,9 @@ fn request_handler_rejects_bad_uri_and_unlistable_root_before_requesting() {
 fn confirmed_switch_keeps_the_existing_switch_body() {
     let code = ipc_handler_rs_code();
     let body = fn_body(&code, SWITCH_FN);
+    // 要件92 第2段で改めた(2026-11-30 由谷承認): タブ群の鍵の付け替え(`tabbing_identifier(`)は OS のタブと一緒に無くなった(要件92 契約17)。
     for kept in [
         "set_title(",
-        "tabbing_identifier(",
         "subscribe_directory(",
         "root_changed",
         "document_retained",

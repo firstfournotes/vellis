@@ -17,8 +17,10 @@ use crate::watch::hub::WindowId;
 
 use super::AppState;
 
-/// Open a document: drop any existing session, create a new one (subscribe-first),
-/// read content, and return a `DocumentPayload`.
+/// Open a document in the calling window: create a session (subscribe-first),
+/// read content, add it to the window's document set, and return a
+/// `DocumentPayload`. The window's other documents stay open (requirements.md
+/// #92 AC-92-19 — one session per URI the window's tabs hold).
 #[tauri::command]
 pub async fn open_document(
     uri: String,
@@ -29,7 +31,7 @@ pub async fn open_document(
 }
 
 /// Open a raster image as a watch-only document (要件#22): same session
-/// swap and subscribe-first ordering as `open_document`, but the file is
+/// handling and subscribe-first ordering as `open_document`, but the file is
 /// never read — the payload's content is empty and the bytes reach the
 /// `<img>` through `vellis-asset:`.
 #[tauri::command]
@@ -420,6 +422,31 @@ fn announce_settings_saved(window: &Window, path: &std::path::Path) {
     announce_changed(window.app_handle(), path);
 }
 
+/// Keep only the documents of the calling window whose URI is in `uris` — the
+/// set its tabs hold now (requirements.md #92 AC-92-19). The frontend calls
+/// this whenever that set changes (a tab closed, or its document replaced);
+/// every session that left the set is dropped, which releases its watch
+/// (RAII), unless another window holds the same document.
+///
+/// Only removes: a URI in `uris` the window has no session for opens nothing
+/// (opening goes through `open_document` / `open_binary_document`). The
+/// sessions are dropped after the manager lock is released, as in
+/// `open_in_window`.
+#[tauri::command]
+pub async fn retain_documents(
+    uris: Vec<String>,
+    window: Window,
+    state: tauri::State<'_, AppState>,
+) -> Result<(), String> {
+    let label = window.label().to_string();
+    let released = {
+        let mut wm = state.window_manager.lock().await;
+        wm.retain_documents(&label, &uris)
+    };
+    drop(released);
+    Ok(())
+}
+
 async fn open_in_window(
     uri: String,
     window: Window,
@@ -430,8 +457,8 @@ async fn open_in_window(
     let parsed_uri = Uri::parse(&uri).map_err(|e| e.to_string())?;
     let window_id = WindowId(label.clone());
 
-    // 要件#71 契約1: 前の文書のセッションには先に触らない。新しい文書を開けたときだけ
-    // 下で差し替える — 開けなければ前のセッション(監視の購読)がそのまま残り、
+    // 要件#71 契約1: 窓の文書のセッションには先に触らない。新しい文書を開けたときだけ
+    // 下で集合へ入れる — 開けなければ今のセッション(監視の購読)がそのまま残り、
     // 表示中の文書の変更追従も続く。
     //
     // Open new session: subscribe-first, then read (binary: no read at all).
@@ -500,12 +527,15 @@ async fn open_in_window(
         }
     };
 
-    // Swap the new session in (要件#71 契約1). The session it replaces is dropped
-    // after the manager lock is released — dropping it unsubscribes (RAII), and a
-    // reopen of the same document settles back to a single subscription.
+    // Add the new session to the window's document set (要件#71 契約1・要件92
+    // AC-92-19). The session it replaces — the same URI opened before — is
+    // dropped after the manager lock is released: dropping it unsubscribes
+    // (RAII), so a reopen of the same document settles back to a single
+    // subscription. The window's other documents are left alone; a tab that
+    // closes takes its URI out of the set through `retain_documents`.
     let previous = {
         let mut wm = state.window_manager.lock().await;
-        wm.replace_session(&label, session)
+        wm.insert_session(&label, session)
     };
     drop(previous);
 

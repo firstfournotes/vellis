@@ -475,10 +475,13 @@ fn ac74_23_cargo_dependencies_are_unchanged() {
 /// 変われば(値・欄の追加/削除・並び)赤のまま。capabilities の側はファイルの byte のまま固定する。
 #[test]
 fn ac74_23_capabilities_and_tauri_conf_are_unchanged() {
+    // 要件92 追補a で改めた(2026-12-01 由谷承認): タイトルバーの帯のドラッグに `core:window:allow-start-dragging` が要るので、
+    // permissions の末尾("core:window:allow-destroy" の後ろ・同じ 4 空白の字下げ)にその 1 行だけを足した形の SHA
+    // (要件92 追補a 契約11 の例外)。他は 2026-11-16 のまま。
     assert_eq!(
         sha256_hex(include_str!("../capabilities/default.json")),
-        "faed09590bb5f8a89b1bf7d4ba6fa96b74767250d794edb4f50cd32dbe45bbff",
-        "capabilities/default.json (契約20: capability は増やさない)"
+        "96ff8778c74b7d256a9a7c11366a97c37b6b8eee68e8ae9842ada52a2ccf0342",
+        "capabilities/default.json (契約20: capability は増やさない。要件92 追補a の 1 行だけ)"
     );
     let mut conf: serde_json::Value =
         serde_json::from_str(include_str!("../tauri.conf.json")).expect("tauri.conf.json is JSON");
@@ -486,10 +489,14 @@ fn ac74_23_capabilities_and_tauri_conf_are_unchanged() {
     // `remove` は preserve_order では swap_remove(最後の欄が前に来る)なので、並びを保つ shift_remove を使う
     top.shift_remove("version");
     let canonical = serde_json::to_string(&conf).expect("serialize tauri.conf.json");
+    // 要件92 第2段で改めた(2026-11-30 由谷承認): OS のタブをやめ app.windows[0] の `tabbingIdentifier` を外した(要件92 契約17)。
+    // 要件92 追補a で改めた(2026-12-01 由谷承認): タイトルバーを Overlay にするため app.windows[0] に
+    // `"titleBarStyle": "Overlay", "hiddenTitle": true` を title / width / height の後ろにこの並びで足した(要件92 追補a 契約1)。
+    // 期待値はその形(windows[0] 以外は 2026-11-16 のまま)。並びが違えば赤(acceptance_req92c.rs の ac92a_1 が並びも固定する)。
     assert_eq!(
         sha256_hex(&canonical),
-        "2b2a63ed1b7b490cb01f514eb644286faa05c8d05dcd076ff9486ee4980c13aa",
-        "tauri.conf.json without the top-level `version` (契約19-18)"
+        "75f34aee211f63f420f04e4da0286ed9ef1504eb1f11785902f0648be3724a9c",
+        "tauri.conf.json without the top-level `version` (契約19-18; 要件92 追補a で titleBarStyle / hiddenTitle を足した形)"
     );
 }
 
@@ -500,8 +507,9 @@ fn ac74_23_capabilities_and_tauri_conf_are_unchanged() {
 fn ac74_23_generate_handler_lists_keep_45_and_44_commands() {
     let lists = generate_handler_lists(&lib_rs_code());
     assert_eq!(lists.len(), 2);
-    assert_eq!(lists[0].len(), 46, "webdriver list (45 + save_document_as, 要件89)");
-    assert_eq!(lists[1].len(), 45, "default list (44 + save_document_as, 要件89)");
+    // 要件92 第2段で改めた(2026-11-30 由谷承認): new_tab / set_tab_title を撤去し retain_documents を足した(要件92 契約17・AC-92-19)。46/45 → 45/44。
+    assert_eq!(lists[0].len(), 45, "webdriver list (46 - new_tab - set_tab_title + retain_documents, 要件92)");
+    assert_eq!(lists[1].len(), 44, "default list (45 - new_tab - set_tab_title + retain_documents, 要件92)");
     assert!(lists[0].contains(&"save_document".to_string()));
     assert!(lists[1].contains(&"save_document".to_string()));
 }
