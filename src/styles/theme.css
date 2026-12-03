@@ -78,6 +78,27 @@
 	--color-find-match: #fef08a;
 	--color-find-current: #fb923c;
 	--color-find-current-text: #1f2328;
+	--color-terminal-background: #ffffff;
+	--color-terminal-foreground: #1b1d22;
+	--color-terminal-cursor: #1b1d22;
+	--color-terminal-cursor-accent: #ffffff;
+	--color-terminal-selection: rgba(66,86,232,.22);
+	--color-terminal-black: #1b1d22;
+	--color-terminal-red: #c4302b;
+	--color-terminal-green: #1a7f37;
+	--color-terminal-yellow: #9a6700;
+	--color-terminal-blue: #3447d4;
+	--color-terminal-magenta: #8250df;
+	--color-terminal-cyan: #1b7c83;
+	--color-terminal-white: #6e7781;
+	--color-terminal-bright-black: #57606a;
+	--color-terminal-bright-red: #d33b3b;
+	--color-terminal-bright-green: #16905a;
+	--color-terminal-bright-yellow: #b7791f;
+	--color-terminal-bright-blue: #4256e8;
+	--color-terminal-bright-magenta: #a475f9;
+	--color-terminal-bright-cyan: #3192aa;
+	--color-terminal-bright-white: #8c959f;
 
 	/* Names from 要件#7 kept as aliases (not theme keys). */
 	--color-bg-primary: var(--color-bg-surface);
@@ -129,6 +150,27 @@
 	--color-find-match: rgba(229,180,80,.32);
 	--color-find-current: #e8913a;
 	--color-find-current-text: #1b1d22;
+	--color-terminal-background: #1b1c20;
+	--color-terminal-foreground: #e8e9ec;
+	--color-terminal-cursor: #e8e9ec;
+	--color-terminal-cursor-accent: #1b1c20;
+	--color-terminal-selection: rgba(112,128,255,.35);
+	--color-terminal-black: #24262b;
+	--color-terminal-red: #f0716c;
+	--color-terminal-green: #4cc48b;
+	--color-terminal-yellow: #e5b450;
+	--color-terminal-blue: #93a0ff;
+	--color-terminal-magenta: #d2a8ff;
+	--color-terminal-cyan: #56c8d8;
+	--color-terminal-white: #c9ccd3;
+	--color-terminal-bright-black: #6d717a;
+	--color-terminal-bright-red: #ff8f8a;
+	--color-terminal-bright-green: #6fdca5;
+	--color-terminal-bright-yellow: #f2cc75;
+	--color-terminal-bright-blue: #b4bdff;
+	--color-terminal-bright-magenta: #e2c5ff;
+	--color-terminal-bright-cyan: #7fdce8;
+	--color-terminal-bright-white: #ffffff;
 }
 
 /* Dark, following the OS (System). */
@@ -172,6 +214,27 @@
 		--color-find-match: rgba(229,180,80,.32);
 		--color-find-current: #e8913a;
 		--color-find-current-text: #1b1d22;
+		--color-terminal-background: #1b1c20;
+		--color-terminal-foreground: #e8e9ec;
+		--color-terminal-cursor: #e8e9ec;
+		--color-terminal-cursor-accent: #1b1c20;
+		--color-terminal-selection: rgba(112,128,255,.35);
+		--color-terminal-black: #24262b;
+		--color-terminal-red: #f0716c;
+		--color-terminal-green: #4cc48b;
+		--color-terminal-yellow: #e5b450;
+		--color-terminal-blue: #93a0ff;
+		--color-terminal-magenta: #d2a8ff;
+		--color-terminal-cyan: #56c8d8;
+		--color-terminal-white: #c9ccd3;
+		--color-terminal-bright-black: #6d717a;
+		--color-terminal-bright-red: #ff8f8a;
+		--color-terminal-bright-green: #6fdca5;
+		--color-terminal-bright-yellow: #f2cc75;
+		--color-terminal-bright-blue: #b4bdff;
+		--color-terminal-bright-magenta: #e2c5ff;
+		--color-terminal-bright-cyan: #7fdce8;
+		--color-terminal-bright-white: #ffffff;
 	}
 }
 
@@ -247,6 +310,27 @@
 		--color-find-match: #fef08a;
 		--color-find-current: #fb923c;
 		--color-find-current-text: #1f2328;
+		--color-terminal-background: #ffffff;
+		--color-terminal-foreground: #1b1d22;
+		--color-terminal-cursor: #1b1d22;
+		--color-terminal-cursor-accent: #ffffff;
+		--color-terminal-selection: rgba(66,86,232,.22);
+		--color-terminal-black: #1b1d22;
+		--color-terminal-red: #c4302b;
+		--color-terminal-green: #1a7f37;
+		--color-terminal-yellow: #9a6700;
+		--color-terminal-blue: #3447d4;
+		--color-terminal-magenta: #8250df;
+		--color-terminal-cyan: #1b7c83;
+		--color-terminal-white: #6e7781;
+		--color-terminal-bright-black: #57606a;
+		--color-terminal-bright-red: #d33b3b;
+		--color-terminal-bright-green: #16905a;
+		--color-terminal-bright-yellow: #b7791f;
+		--color-terminal-bright-blue: #4256e8;
+		--color-terminal-bright-magenta: #a475f9;
+		--color-terminal-bright-cyan: #3192aa;
+		--color-terminal-bright-white: #8c959f;
 	}
 }
 

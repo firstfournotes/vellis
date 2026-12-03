@@ -436,6 +436,12 @@ describe('AC-59-14: src-tauri 無改変・依存追加ゼロ(契約③⑧)', () 
 				'@tauri-apps/api',
 				'@tauri-apps/plugin-dialog',
 				'@tauri-apps/plugin-opener',
+				// 要件76 で改めた(2026-12-01 由谷承認): xterm.js 一式 5 つ=4 つ+addon-unicode11(契約19・起案時判断 (g)・絵文字の幅=2026-12-01 由谷承認)。
+				'@xterm/addon-fit',
+				'@xterm/addon-search',
+				'@xterm/addon-unicode11',
+				'@xterm/addon-webgl',
+				'@xterm/xterm',
 				// 要件74 第2段 2-5(2026-11-17 仮・契約20・棚卸し 1=承認済み (r)(as)): 撤去で hast-util-to-mdast を外した
 				'mdast-util-to-markdown',
 				'mdast-util-to-string',
@@ -539,6 +545,8 @@ describe('AC-59-14: src-tauri 無改変・依存追加ゼロ(契約③⑧)', () 
 				'tauri-plugin-window-state',
 				// 要件#66 で `regex` を直接宣言=2026-10-08 由谷承認(契約12)。
 				'regex',
+				// 要件76 で改めた(2026-12-01 由谷承認): PTY の crate `portable-pty` 0.9(契約19・起案時判断 (g))。
+				'portable-pty',
 			].sort()
 		);
 	});

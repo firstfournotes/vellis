@@ -13,13 +13,21 @@ import { decodePercentLenient } from '$lib/uri';
 
 export type DocumentContent = { kind: 'document'; uri: string };
 export type EmptyContent = { kind: 'empty' };
-/** 要件76・77 は union に自分の種類を足す(例: `{ kind: 'terminal'; sessionId: string }`)。 */
-export type TabContent = DocumentContent | EmptyContent;
+/**
+ * 要件76 のターミナル。セッション ID は持たない(spawn の後に決まり、reload では復元しない。タブの id ↔ セッションの対応は
+ * ページが持つ)。
+ */
+export type TerminalContent = { kind: 'terminal' };
+/** 要件77 は union に自分の種類を足す。 */
+export type TabContent = DocumentContent | EmptyContent | TerminalContent;
 export type ContentKind = TabContent['kind'];
 /** 表でないあいだ: 'keep'=描いたまま残す・'suspend'=描画の負荷を止める(3D・動画・PDF・音声=契約14 の 2・3)。 */
 export type HiddenPolicy = 'keep' | 'suspend';
-/** 閉じるときの確認: 'none'=聞かない・'unsaved'=未保存の確認(今の Save / Don't Save / Cancel)。 */
-export type CloseConfirm = 'none' | 'unsaved';
+/**
+ * 閉じるときの確認: 'none'=聞かない・'unsaved'=未保存の確認(今の Save / Don't Save / Cancel)・
+ * 'terminal'=実行中のプロセスがあれば確認(要件76 契約7。実行中かは非同期なので呼ぶ側が terminal_busy で確かめる)。
+ */
+export type CloseConfirm = 'none' | 'unsaved' | 'terminal';
 
 /** 判断に要る外の事実(文書が未保存か)。文書の表(stores)が渡す。 */
 export interface ContentContext {
@@ -53,6 +61,9 @@ export interface ContentKindDefinition<C extends TabContent = TabContent> {
 
 /** 空のタブの見出し(File ▸ New Tab の項目名と同じ)。 */
 export const EMPTY_TAB_TITLE = 'New Tab';
+
+/** ターミナルのタブの見出し(要件76 読み替え 2。何個あっても同じ)。 */
+export const TERMINAL_TAB_TITLE = 'Terminal';
 
 /** 表でないあいだ描画の負荷を止める種類(契約14 の 2・3=(r) 確定)。 */
 const SUSPENDED_TYPES = new Set(['model3d', 'video', 'audio', 'pdf']);
@@ -98,10 +109,26 @@ const EMPTY_KIND: ContentKindDefinition<EmptyContent> = {
 	keepMounted: false
 };
 
-/** 登録簿。キー=種類。第2段は document と empty の 2 行(要件76・77 が足す)。 */
+/**
+ * 要件76 読み替え 2: 置き換えない(要件92 契約8 の 6)・閉じるときは実行中なら確認(契約7)・表でないあいだも部品を隠したまま
+ * 持ち、出力も受け続ける((p) 確定)・分割しても複製しない。
+ */
+const TERMINAL_KIND: ContentKindDefinition<TerminalContent> = {
+	kind: 'terminal',
+	title: () => TERMINAL_TAB_TITLE,
+	tooltip: () => null,
+	replaceable: () => false,
+	onSplit: 'empty',
+	closeConfirm: () => 'terminal',
+	whenHidden: () => 'keep',
+	keepMounted: true
+};
+
+/** 登録簿。キー=種類。document・empty・terminal(要件77 が足す)。 */
 export const CONTENT_KINDS: { [K in ContentKind]: ContentKindDefinition<Extract<TabContent, { kind: K }>> } = {
 	document: DOCUMENT_KIND,
-	empty: EMPTY_KIND
+	empty: EMPTY_KIND,
+	terminal: TERMINAL_KIND
 };
 
 /** 表の行(知らない kind は throw=表に無いものはタブに入れない)。 */
@@ -121,7 +148,7 @@ export function isTabContent(value: unknown): value is TabContent {
 		const uri = (value as { uri?: unknown }).uri;
 		return typeof uri === 'string' && uri.length > 0;
 	}
-	return kind === 'empty';
+	return kind === 'empty' || kind === 'terminal';
 }
 
 export function contentTitle(content: TabContent): string {
@@ -154,9 +181,10 @@ export function documentUriOf(content: TabContent): string | null {
 	return content.kind === 'document' ? content.uri : null;
 }
 
-/** 同じ種類で、document なら同じ uri。 */
+/** 同じ種類で、document なら同じ uri。terminal どうしは別のセッションなので false。 */
 export function sameContent(a: TabContent, b: TabContent): boolean {
 	if (a.kind !== b.kind) return false;
 	if (a.kind === 'document' && b.kind === 'document') return a.uri === b.uri;
+	if (a.kind === 'terminal') return false;
 	return true;
 }

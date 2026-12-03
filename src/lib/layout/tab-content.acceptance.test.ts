@@ -90,9 +90,10 @@ const CJK = /[　-ヿ㐀-鿿豈-﫿＀-￯]/;
 // 契約16 の 1 — 表の形
 // ---------------------------------------------------------------------------
 
-describe('契約16 の 1: 中身の種類の登録簿は document と empty の 2 行で、各行が 6 つの決めごとを持つ', () => {
-	test('キーは document と empty だけ(第2段)。要件76・77 はここに行を足す', () => {
-		expect(Object.keys(CONTENT_KINDS).sort()).toEqual(['document', 'empty']);
+describe('契約16 の 1: 中身の種類の登録簿は document と empty(と要件76 の terminal)の行で、各行が 6 つの決めごとを持つ', () => {
+	// 要件76 段階1 で改めた(2026-12-01 由谷承認・要件92 契約16): 要件76 が terminal の行を足した(値は terminal-tab.acceptance.test.ts)。
+	test('キーは document・empty・terminal(要件77 はここに行を足す)', () => {
+		expect(Object.keys(CONTENT_KINDS).sort()).toEqual(['document', 'empty', 'terminal']);
 	});
 
 	test.each(Object.entries(CONTENT_KINDS))('%s の行は kind・title・tooltip・replaceable・onSplit・closeConfirm・whenHidden を持つ', (key, row) => {
@@ -109,7 +110,8 @@ describe('契約16 の 1: 中身の種類の登録簿は document と empty の 
 	test('kindOf は中身の種類の行を返し、知らない種類は throw(表に無いものはタブに入れない)', () => {
 		expect(kindOf(doc('file:///a/b.md')).kind).toBe('document');
 		expect(kindOf(EMPTY).kind).toBe('empty');
-		expect(() => kindOf({ kind: 'terminal' } as unknown as TabContent)).toThrow();
+		// 要件76 段階1 で改めた(2026-12-01 由谷承認・要件92 契約16): terminal は表に入ったので、知らない種類の例を agent(要件77・未登録)にする。
+		expect(() => kindOf({ kind: 'agent' } as unknown as TabContent)).toThrow();
 	});
 
 	test('既定の複製の仕方(契約16 の 1「既定=同じものをもう 1 つ」)は両方 same', () => {
@@ -135,7 +137,8 @@ describe('isTabContent: 復元の読み込みが中身を受け入れるか(契�
 	});
 
 	test('知らない kind・null・文字列・配列は受け入れない', () => {
-		expect(isTabContent({ kind: 'terminal', sessionId: 'x' })).toBe(false);
+		// 要件76 段階1 で改めた(2026-12-01 由谷承認・要件92 契約16): terminal は受け入れる種類になった(terminal-tab.acceptance.test.ts)。
+		expect(isTabContent({ kind: 'agent', sessionId: 'x' })).toBe(false);
 		expect(isTabContent(null)).toBe(false);
 		expect(isTabContent('document')).toBe(false);
 		expect(isTabContent(['document'])).toBe(false);

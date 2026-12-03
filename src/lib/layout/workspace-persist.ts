@@ -64,6 +64,7 @@ function parseWorkspace(value: unknown): Workspace | null {
 	if (!tree) return null;
 
 	// タブ: 中身が受け入れられないもの(知らない kind・uri の無い document)は捨てる。
+	// terminal は空のタブに戻す(要件76 契約7: セッションは reload で閉じる。捨てるとグループが空になり得る)。
 	const tabs: Record<TabId, Tab> = {};
 	for (const [id, raw] of Object.entries(rawTabs)) {
 		if (!isRecord(raw) || !isTabContent(raw.content)) continue;

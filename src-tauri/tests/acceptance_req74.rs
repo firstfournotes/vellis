@@ -397,7 +397,8 @@ fn ac74_16_save_document_takes_expected_hash_and_checks_before_the_snapshot() {
 // ---------------------------------------------------------------------------
 
 /// 2026-11-16 の main の `[dependencies]`(31 名=AC-56-11 と同じ数え方)。
-const CARGO_DEPENDENCIES: [&str; 31] = [
+/// 要件76 で改めた(2026-12-01 由谷承認): 要件76 の `portable-pty` を足して 32 名(契約19・起案時判断 (g))。
+const CARGO_DEPENDENCIES: [&str; 32] = [
     "async-trait",
     "bytes",
     "chrono",
@@ -409,6 +410,7 @@ const CARGO_DEPENDENCIES: [&str; 31] = [
     "mime_guess",
     "notify",
     "percent-encoding",
+    "portable-pty",
     "regex",
     "reqwest",
     "russh",
@@ -500,16 +502,19 @@ fn ac74_23_capabilities_and_tauri_conf_are_unchanged() {
     );
 }
 
-/// 19. `generate_handler!` の 2 つの一覧は 46 / 45(並びは AC-84-6 の 23 が固定)。
+/// 19. `generate_handler!` の 2 つの一覧は 52 / 51(並びは AC-84-6 の 23 が固定)。
 ///     要件89(2026-11-26)で改めた(docs/requirements/req-89.md「要件側の更新」): Save As… の command `save_document_as` を足して
 ///     45/44 → 46/45。テスト名の数は要件74 当時のまま残す(名前は変えない)。
+///     要件76 で改めた(2026-12-01 由谷承認): ターミナルの command 6 つを足して 46/45 → 52/51(契約19・AC-76-14)。
 #[test]
 fn ac74_23_generate_handler_lists_keep_45_and_44_commands() {
     let lists = generate_handler_lists(&lib_rs_code());
     assert_eq!(lists.len(), 2);
     // 要件92 第2段で改めた(2026-11-30 由谷承認): new_tab / set_tab_title を撤去し retain_documents を足した(要件92 契約17・AC-92-19)。46/45 → 45/44。
-    assert_eq!(lists[0].len(), 45, "webdriver list (46 - new_tab - set_tab_title + retain_documents, 要件92)");
-    assert_eq!(lists[1].len(), 44, "default list (45 - new_tab - set_tab_title + retain_documents, 要件92)");
+    // 要件76 で改めた(2026-12-01 由谷承認): ターミナルの command 6 つを足した(契約19・AC-76-14)。
+    // 要件76 と要件92 のマージで改めた(2026-12-01): 45/44 + 6 → 51/50。
+    assert_eq!(lists[0].len(), 51, "webdriver list (46 - new_tab - set_tab_title + retain_documents, 要件92 + 6 terminal commands, 要件76)");
+    assert_eq!(lists[1].len(), 50, "default list (45 - new_tab - set_tab_title + retain_documents, 要件92 + 6 terminal commands, 要件76)");
     assert!(lists[0].contains(&"save_document".to_string()));
     assert!(lists[1].contains(&"save_document".to_string()));
 }

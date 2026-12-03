@@ -368,6 +368,8 @@ fn no_new_dependency_is_declared() {
                 "hidapi",
                 "toml",
                 "regex",
+                // 要件76 で改めた(2026-12-01 由谷承認): PTY の crate `portable-pty` 0.9(契約19・起案時判断 (g))。
+                "portable-pty",
                 "tauri-plugin-webdriver",
                 "tauri-plugin-window-state",
             ],

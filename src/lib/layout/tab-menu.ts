@@ -13,6 +13,8 @@ export const MENU_CLOSE_TAB_EVENT = 'menu_close_tab';
 export const MENU_PREVIOUS_TAB_EVENT = 'menu_previous_tab';
 export const MENU_NEXT_TAB_EVENT = 'menu_next_tab';
 export const MENU_MOVE_TAB_TO_NEW_WINDOW_EVENT = 'menu_move_tab_to_new_window';
+/** 要件76 読み替え 3: File ▸ New Terminal Tab(menu.rs の MENU_NEW_TERMINAL_TAB_EVENT と同じ綴り)。 */
+export const MENU_NEW_TERMINAL_TAB_EVENT = 'menu_new_terminal_tab';
 
 export type TabMenuItemId =
 	| 'close'

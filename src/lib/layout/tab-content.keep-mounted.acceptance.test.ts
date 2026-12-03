@@ -45,7 +45,9 @@ describe('契約16: keepMounted=表でないあいだ部品を持ち続けるか
 		expect(keepsMounted({ kind: 'document', uri: 'file:///a/plan.md' })).toBe(false);
 		expect(keepsMounted({ kind: 'document', uri: 'file:///a/clip.mp4' })).toBe(false);
 		expect(keepsMounted({ kind: 'empty' })).toBe(false);
-		expect(() => keepsMounted({ kind: 'terminal' } as unknown as TabContent)).toThrow();
+		// 要件76 段階1 で改めた(2026-12-01 由谷承認・要件92 契約16): terminal は表に入り keepMounted=true(terminal-tab.acceptance.test.ts)。
+		// 知らない種類の例は agent(要件77・未登録)。
+		expect(() => keepsMounted({ kind: 'agent' } as unknown as TabContent)).toThrow();
 	});
 });
 

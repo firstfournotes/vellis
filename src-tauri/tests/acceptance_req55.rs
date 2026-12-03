@@ -1210,6 +1210,8 @@ fn cargo_dependencies_are_unchanged() {
             "tauri-plugin-window-state",
             // 要件#66 で `regex` を直接宣言=2026-10-08 由谷承認(契約12)。
             "regex",
+            // 要件76 で改めた(2026-12-01 由谷承認): PTY の crate `portable-pty` 0.9(契約19・起案時判断 (g))。
+            "portable-pty",
         ])
     );
 }

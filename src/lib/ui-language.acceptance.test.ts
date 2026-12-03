@@ -493,6 +493,12 @@ const RUNTIME_DEPS_AT_REQ51 = [
 	'@tauri-apps/api',
 	'@tauri-apps/plugin-dialog',
 	'@tauri-apps/plugin-opener',
+	// 要件76 で改めた(2026-12-01 由谷承認): xterm.js 一式 5 つ=4 つ+addon-unicode11(契約19・起案時判断 (g)・絵文字の幅=2026-12-01 由谷承認)。
+	'@xterm/addon-fit',
+	'@xterm/addon-search',
+	'@xterm/addon-unicode11',
+	'@xterm/addon-webgl',
+	'@xterm/xterm',
 	// 要件74 第2段 2-5(2026-11-17 仮・契約20・棚卸し 1=承認済み (r)(as)): 撤去で hast-util-to-mdast を外した
 	'mdast-util-to-markdown',
 	'mdast-util-to-string',

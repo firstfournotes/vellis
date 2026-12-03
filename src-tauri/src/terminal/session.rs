@@ -1,0 +1,475 @@
+//! PTY sessions of the built-in terminal (requirements.md #76 契約3・7・8・16).
+//!
+//! A session is one shell on one pseudo-terminal, owned by the window (label)
+//! that started it. Every operation names the caller's label, and a session
+//! answers only to its owner (契約16-2).
+//!
+//! Each session has three threads:
+//! - the **writer** takes what `write` queued and writes it to the PTY, so a
+//!   program that does not read its input blocks only its own session's
+//!   writer, never the caller (a Tauri command) or the other terminals;
+//! - the **reader** reads the PTY, counts what it read against the flow
+//!   control and stops while the frontend is behind (契約8). It polls a
+//!   duplicate of the master so that closing the session also stops it,
+//!   even when a process left behind (`nohup`) keeps the terminal open;
+//! - the **batcher** gathers what was read for [`BATCH_INTERVAL`] or up to
+//!   [`BATCH_MAX_BYTES`] and hands it to the output sink, then — once the
+//!   reader is done — waits for the shell and reports its exit code.
+//!
+//! The bytes themselves are never logged (契約16-6).
+
+use std::collections::HashMap;
+use std::io::{Read, Write};
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::mpsc;
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::Instant;
+
+use portable_pty::{native_pty_system, CommandBuilder, MasterPty, PtySize};
+
+use super::{
+    FlowAction, FlowControl, BATCH_INTERVAL, BATCH_MAX_BYTES, KILL_GRACE, MAX_WRITE_BYTES,
+    READ_CHUNK_BYTES,
+};
+
+/// The writer thread writes this much at a time, so a closed session stops
+/// writing between pieces.
+const WRITE_CHUNK_BYTES: usize = 16 * 1024;
+
+/// Receives the output, batch by batch.
+pub type OutputSink = Box<dyn FnMut(Vec<u8>) + Send>;
+/// Receives the shell's exit code once, when it has ended.
+pub type ExitSink = Box<dyn FnOnce(i32) + Send>;
+
+/// What to start (the internal API: the Tauri commands fill it from Rust's
+/// own decisions, never from the web side — 契約16-3).
+pub struct SpawnSpec {
+    /// Absolute path of the program.
+    pub program: PathBuf,
+    /// Its arguments (without argv[0]).
+    pub args: Vec<String>,
+    /// Working directory.
+    pub cwd: PathBuf,
+    /// The whole environment of the child.
+    pub env: Vec<(String, String)>,
+    /// Columns.
+    pub cols: u16,
+    /// Rows.
+    pub rows: u16,
+}
+
+#[derive(Default)]
+struct GateState {
+    flow: FlowControl,
+    closed: bool,
+}
+
+/// The flow-control state shared by the reader and `ack`.
+#[derive(Default)]
+struct Gate {
+    state: Mutex<GateState>,
+    cv: Condvar,
+}
+
+impl Gate {
+    /// Block while paused. `false` once the session is closed.
+    fn wait_open(&self) -> bool {
+        let mut s = self.state.lock().unwrap();
+        while s.flow.is_paused() && !s.closed {
+            s = self.cv.wait(s).unwrap();
+        }
+        !s.closed
+    }
+
+    fn is_closed(&self) -> bool {
+        self.state.lock().unwrap().closed
+    }
+
+    fn on_read(&self, n: usize) {
+        self.state.lock().unwrap().flow.on_sent(n);
+    }
+
+    fn on_ack(&self, n: usize) {
+        let mut s = self.state.lock().unwrap();
+        if s.flow.on_ack(n) == FlowAction::Resume {
+            self.cv.notify_all();
+        }
+    }
+
+    fn close(&self) {
+        self.state.lock().unwrap().closed = true;
+        self.cv.notify_all();
+    }
+}
+
+struct Session {
+    owner: String,
+    master: Arc<Mutex<Option<Box<dyn MasterPty + Send>>>>,
+    /// The queue to the writer thread; `None` once the session is closed.
+    input: Mutex<Option<mpsc::Sender<Vec<u8>>>>,
+    shell_pid: i32,
+    gate: Arc<Gate>,
+}
+
+fn alive(pid: i32) -> bool {
+    // SAFETY: signal 0 only checks for existence.
+    unsafe { libc::kill(pid, 0) == 0 }
+}
+
+fn signal_group(pgid: i32, sig: libc::c_int) {
+    if pgid > 0 {
+        // SAFETY: plain kill(2) on a process group.
+        unsafe {
+            libc::kill(-pgid, sig);
+        }
+    }
+}
+
+impl Session {
+    fn foreground_pgid(&self) -> Option<i32> {
+        self.master.lock().unwrap().as_ref()?.process_group_leader()
+    }
+
+    /// Whether something other than the shell holds the foreground (契約7).
+    fn is_busy(&self) -> bool {
+        self.foreground_pgid()
+            .is_some_and(|fg| super::needs_close_confirmation(self.shell_pid, fg))
+    }
+
+    /// Close the PTY and end the processes (契約7): SIGHUP to the shell's
+    /// group and the foreground group, then SIGKILL after [`KILL_GRACE`].
+    /// With `wait`, the grace period is spent on this thread; otherwise on a
+    /// thread of its own.
+    fn close(self, wait: bool) {
+        let fg = self.foreground_pgid();
+        let pgid = self.shell_pid;
+        self.gate.close();
+        signal_group(pgid, libc::SIGHUP);
+        if let Some(fg) = fg.filter(|fg| *fg != pgid) {
+            signal_group(fg, libc::SIGHUP);
+        }
+        // Closed after the hangup: the writer thread then ends and drops the
+        // PTY writer, whose drop sends "\n" + EOF, which should reach nothing
+        // that is still running.
+        self.input.lock().unwrap().take();
+        self.master.lock().unwrap().take();
+        tracing::info!("terminal: session of '{}' closed", self.owner);
+        let finish = move || {
+            let deadline = Instant::now() + KILL_GRACE;
+            while Instant::now() < deadline {
+                let fg_alive = fg.is_some_and(|fg| fg != pgid && alive(fg));
+                if !alive(pgid) && !fg_alive {
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            signal_group(pgid, libc::SIGKILL);
+            if let Some(fg) = fg.filter(|fg| *fg != pgid) {
+                signal_group(fg, libc::SIGKILL);
+            }
+        };
+        if wait {
+            finish();
+        } else {
+            std::thread::spawn(finish);
+        }
+    }
+}
+
+/// All terminal sessions of the app, keyed by id.
+#[derive(Default)]
+pub struct TerminalManager {
+    sessions: Mutex<HashMap<u32, Session>>,
+    next_id: AtomicU32,
+}
+
+fn not_found(id: u32) -> String {
+    format!("no terminal session {id} for this window")
+}
+
+impl TerminalManager {
+    /// An empty manager.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Start `spec` on a new PTY for the window `owner`; returns the id.
+    pub fn spawn(
+        &self,
+        owner: &str,
+        spec: SpawnSpec,
+        mut output: OutputSink,
+        exit: ExitSink,
+    ) -> Result<u32, String> {
+        let pty = native_pty_system();
+        let pair = pty
+            .openpty(PtySize {
+                rows: spec.rows.max(1),
+                cols: spec.cols.max(1),
+                pixel_width: 0,
+                pixel_height: 0,
+            })
+            .map_err(|e| format!("cannot open a pseudo-terminal: {e}"))?;
+        let mut cmd = CommandBuilder::new(&spec.program);
+        cmd.args(&spec.args);
+        cmd.cwd(&spec.cwd);
+        cmd.env_clear();
+        for (k, v) in &spec.env {
+            cmd.env(k, v);
+        }
+        let mut child = pair
+            .slave
+            .spawn_command(cmd)
+            .map_err(|e| format!("cannot start {}: {e}", spec.program.display()))?;
+        // The child holds the slave now; keeping ours would hide its EOF.
+        drop(pair.slave);
+        let master = pair.master;
+        let mut reader = master
+            .try_clone_reader()
+            .map_err(|e| format!("cannot read the pseudo-terminal: {e}"))?;
+        let writer = master
+            .take_writer()
+            .map_err(|e| format!("cannot write the pseudo-terminal: {e}"))?;
+        let shell_pid = child.process_id().map(|p| p as i32).unwrap_or(-1);
+        let poll_fd = master
+            .as_raw_fd()
+            // SAFETY: dup(2) of a live descriptor; the result is owned below.
+            .map(|fd| unsafe { libc::dup(fd) })
+            .filter(|fd| *fd >= 0)
+            // SAFETY: a fresh descriptor from dup(2), owned by nobody else.
+            .map(|fd| unsafe { OwnedFd::from_raw_fd(fd) })
+            .ok_or_else(|| "cannot watch the pseudo-terminal".to_string())?;
+
+        let gate = Arc::new(Gate::default());
+        let (tx, rx) = mpsc::channel::<Vec<u8>>();
+        let (input_tx, input_rx) = mpsc::channel::<Vec<u8>>();
+
+        let writer_gate = gate.clone();
+        std::thread::Builder::new()
+            .name("terminal-writer".into())
+            .spawn(move || {
+                let mut writer = writer;
+                for data in input_rx {
+                    for chunk in data.chunks(WRITE_CHUNK_BYTES) {
+                        if writer_gate.is_closed() {
+                            return;
+                        }
+                        if writer.write_all(chunk).and_then(|_| writer.flush()).is_err() {
+                            return;
+                        }
+                    }
+                }
+            })
+            .map_err(|e| format!("cannot start the writer: {e}"))?;
+
+        let reader_gate = gate.clone();
+        std::thread::Builder::new()
+            .name("terminal-reader".into())
+            .spawn(move || {
+                let mut buf = vec![0u8; READ_CHUNK_BYTES];
+                while reader_gate.wait_open() {
+                    let mut pfd = libc::pollfd {
+                        fd: poll_fd.as_raw_fd(),
+                        events: libc::POLLIN,
+                        revents: 0,
+                    };
+                    // SAFETY: one valid pollfd.
+                    let ready = unsafe { libc::poll(&mut pfd, 1, 100) };
+                    if ready == 0 {
+                        continue;
+                    }
+                    if ready < 0 {
+                        if std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted {
+                            continue;
+                        }
+                        break;
+                    }
+                    match reader.read(&mut buf) {
+                        Ok(0) | Err(_) => break,
+                        Ok(n) => {
+                            reader_gate.on_read(n);
+                            if tx.send(buf[..n].to_vec()).is_err() {
+                                break;
+                            }
+                        }
+                    }
+                }
+            })
+            .map_err(|e| format!("cannot start the reader: {e}"))?;
+
+        let owner_for_log = owner.to_string();
+        let batch_gate = gate.clone();
+        std::thread::Builder::new()
+            .name("terminal-batcher".into())
+            .spawn(move || {
+                let mut done = false;
+                while !done {
+                    let Ok(first) = rx.recv() else { break };
+                    let mut pending = first;
+                    let deadline = Instant::now() + BATCH_INTERVAL;
+                    while pending.len() < BATCH_MAX_BYTES {
+                        let now = Instant::now();
+                        if now >= deadline {
+                            break;
+                        }
+                        match rx.recv_timeout(deadline - now) {
+                            Ok(more) => pending.extend_from_slice(&more),
+                            Err(mpsc::RecvTimeoutError::Timeout) => break,
+                            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                                done = true;
+                                break;
+                            }
+                        }
+                    }
+                    if !batch_gate.is_closed() {
+                        output(pending);
+                    }
+                }
+                let code = match child.wait() {
+                    Ok(status) => status.exit_code() as i32,
+                    Err(_) => -1,
+                };
+                tracing::info!("terminal: shell of '{}' exited with {}", owner_for_log, code);
+                exit(code);
+            })
+            .map_err(|e| format!("cannot start the batcher: {e}"))?;
+
+        let id = self.next_id.fetch_add(1, Ordering::Relaxed) + 1;
+        self.sessions.lock().unwrap().insert(
+            id,
+            Session {
+                owner: owner.to_string(),
+                master: Arc::new(Mutex::new(Some(master))),
+                input: Mutex::new(Some(input_tx)),
+                shell_pid,
+                gate,
+            },
+        );
+        tracing::info!("terminal: session {} started for '{}'", id, owner);
+        Ok(id)
+    }
+
+    fn with<T>(&self, owner: &str, id: u32, f: impl FnOnce(&Session) -> T) -> Result<T, String> {
+        let sessions = self.sessions.lock().unwrap();
+        match sessions.get(&id) {
+            Some(s) if s.owner == owner => Ok(f(s)),
+            _ => Err(not_found(id)),
+        }
+    }
+
+    /// Send keystrokes / pasted text to the session (at most
+    /// [`MAX_WRITE_BYTES`]).
+    pub fn write(&self, owner: &str, id: u32, data: &[u8]) -> Result<(), String> {
+        if data.len() > MAX_WRITE_BYTES {
+            return Err(format!("too much input at once ({} bytes)", data.len()));
+        }
+        // Queued for the session's writer thread: the call returns at once even
+        // when the program in the terminal is not reading its input.
+        let input = self.with(owner, id, |s| s.input.lock().unwrap().clone())?;
+        input
+            .ok_or_else(|| not_found(id))?
+            .send(data.to_vec())
+            .map_err(|_| format!("terminal session {id} is closed"))
+    }
+
+    /// Change the size (the shell gets SIGWINCH).
+    pub fn resize(&self, owner: &str, id: u32, cols: u16, rows: u16) -> Result<(), String> {
+        let master = self.with(owner, id, |s| s.master.clone())?;
+        let guard = master.lock().unwrap();
+        let m = guard.as_ref().ok_or_else(|| not_found(id))?;
+        m.resize(PtySize {
+            rows: rows.max(1),
+            cols: cols.max(1),
+            pixel_width: 0,
+            pixel_height: 0,
+        })
+        .map_err(|e| e.to_string())
+    }
+
+    /// The frontend has drawn `bytes` more (契約8).
+    pub fn ack(&self, owner: &str, id: u32, bytes: usize) -> Result<(), String> {
+        self.with(owner, id, |s| s.gate.on_ack(bytes))
+    }
+
+    /// Whether something other than the shell holds the foreground (契約7).
+    pub fn busy(&self, owner: &str, id: u32) -> Result<bool, String> {
+        self.with(owner, id, Session::is_busy)
+    }
+
+    /// How many sessions of every window are busy (契約7: Command + Q asks
+    /// once when this is not 0).
+    pub fn busy_count(&self) -> usize {
+        self.sessions.lock().unwrap().values().filter(|s| s.is_busy()).count()
+    }
+
+    /// The shell's pid (for tests and diagnostics).
+    pub fn shell_pid(&self, owner: &str, id: u32) -> Result<i32, String> {
+        self.with(owner, id, |s| s.shell_pid)
+    }
+
+    /// Close one session.
+    pub fn kill(&self, owner: &str, id: u32) -> Result<(), String> {
+        let session = {
+            let mut sessions = self.sessions.lock().unwrap();
+            match sessions.get(&id) {
+                Some(s) if s.owner == owner => sessions.remove(&id),
+                _ => None,
+            }
+        }
+        .ok_or_else(|| not_found(id))?;
+        session.close(false);
+        Ok(())
+    }
+
+    /// Close every session of the window `owner` (destroyed or reloaded).
+    pub fn forget(&self, owner: &str) {
+        let closing: Vec<Session> = {
+            let mut sessions = self.sessions.lock().unwrap();
+            let ids: Vec<u32> = sessions
+                .iter()
+                .filter(|(_, s)| s.owner == owner)
+                .map(|(id, _)| *id)
+                .collect();
+            ids.into_iter().filter_map(|id| sessions.remove(&id)).collect()
+        };
+        for s in closing {
+            s.close(false);
+        }
+    }
+
+    /// Close everything; with `wait`, spend the grace period here (app exit).
+    pub fn close_all(&self, wait: bool) {
+        let closing: Vec<Session> = self.sessions.lock().unwrap().drain().map(|(_, s)| s).collect();
+        if wait {
+            let handles: Vec<_> = closing
+                .into_iter()
+                .map(|s| std::thread::spawn(move || s.close(true)))
+                .collect();
+            for h in handles {
+                let _ = h.join();
+            }
+        } else {
+            for s in closing {
+                s.close(false);
+            }
+        }
+    }
+
+    /// How many sessions are open.
+    pub fn len(&self) -> usize {
+        self.sessions.lock().unwrap().len()
+    }
+
+    /// Whether no session is open.
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+}
+
+impl Drop for TerminalManager {
+    fn drop(&mut self) {
+        self.close_all(true);
+    }
+}

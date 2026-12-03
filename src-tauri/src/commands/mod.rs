@@ -12,6 +12,7 @@ pub mod print;
 pub mod recent_files;
 pub mod root;
 pub mod search;
+pub mod terminal;
 #[cfg(feature = "webdriver")]
 pub mod test_helpers;
 pub mod theme;

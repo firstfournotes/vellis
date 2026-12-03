@@ -754,6 +754,12 @@ describe('AC-60-20: 依存追加ゼロ・Tauri command 追加ゼロ・不変フ�
 				'@tauri-apps/api',
 				'@tauri-apps/plugin-dialog',
 				'@tauri-apps/plugin-opener',
+				// 要件76 で改めた(2026-12-01 由谷承認): xterm.js 一式 5 つ=4 つ+addon-unicode11(契約19・起案時判断 (g)・絵文字の幅=2026-12-01 由谷承認)。
+				'@xterm/addon-fit',
+				'@xterm/addon-search',
+				'@xterm/addon-unicode11',
+				'@xterm/addon-webgl',
+				'@xterm/xterm',
 				// 要件74 第2段 2-5(2026-11-17 仮・契約20・棚卸し 1=承認済み (r)(as)): 撤去で hast-util-to-mdast を外した
 				'mdast-util-to-markdown',
 				'mdast-util-to-string',
@@ -856,6 +862,8 @@ describe('AC-60-20: 依存追加ゼロ・Tauri command 追加ゼロ・不変フ�
 				'tauri-plugin-window-state',
 				// 要件#66 で `regex` を直接宣言=2026-10-08 由谷承認(契約12)。
 				'regex',
+				// 要件76 で改めた(2026-12-01 由谷承認): PTY の crate `portable-pty` 0.9(契約19・起案時判断 (g))。
+				'portable-pty',
 			].sort()
 		);
 	});
@@ -929,6 +937,13 @@ describe('AC-60-20: 依存追加ゼロ・Tauri command 追加ゼロ・不変フ�
 			'print_html',
 			'set_print_available',
 			'print_pdf',
+			// 要件76 で改めた(2026-12-01 由谷承認): ターミナルの command 6 つ(契約19・AC-76-14。print_pdf の直後・両方の一覧に 1 回ずつ)。
+			'terminal_spawn',
+			'terminal_write',
+			'terminal_resize',
+			'terminal_ack',
+			'terminal_busy',
+			'terminal_kill',
 		];
 		// webdriver ブランチはテストヘルパ1つだけ多い(lib.rs のコメントどおり)。
 		expect(blocks).toHaveLength(2);
@@ -1012,9 +1027,12 @@ describe('AC-60-20: 依存追加ゼロ・Tauri command 追加ゼロ・不変フ�
 		// #769 で改めた(2026-12-01 由谷指示): Viewer.find.wiring の plugin-dialog のモックに message を足した(確認は message 1 枚=要件#48 追補o)ため、その固定値を更新
 		// 要件92 追補a で改めた(2026-12-01 由谷承認): 契約11 の例外=capability に core:window:allow-start-dragging を足したため、
 		// find-in-document.acceptance の capabilities/default.json の SHA 固定値(658109a)を更新し、このファイルの固定値も更新(連鎖する固定)
+		// 要件76 で改めた(2026-12-01 由谷承認): 契約19 の依存の書き換えで AC-54-14 の依存の一覧に xterm.js の 5 つ(@xterm/* 4+addon-unicode11)を足したため、このファイルの固定値も更新
+		// 要件76 と要件92 のマージで改めた(2026-12-01): find-in-document.acceptance に両方の変更(xterm.js の依存 5 つ・capability の SHA)が入ったため、このファイルの固定値も更新
 		// #870 で改めた(2026-12-01 由谷指示): find-in-document.acceptance の AC-54-14 の html-viewer.ts の固定値を更新したため、このファイルの固定値も更新
+		// 要件76 と要件92 のマージ(2 回目・2026-12-01): #870 の html-viewer.ts の固定値の更新も入ったため、このファイルの固定値を実測で更新
 		expect(hash('src/lib/find-in-document.acceptance.test.ts')).toBe(
-			'c349db7ddd6773b532a6824bb30a025b3b15f4e0b934a6f0f2de31d9c9d4b2da'
+			'93f2fb74c4bbc36540432860c4b6bd77abaac8f6c016660b1ba49e89a59a2b2c'
 		);
 	});
 });

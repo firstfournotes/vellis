@@ -57,7 +57,7 @@ const APP_CSS = resolve(REPO_ROOT, 'src/styles/app.css');
 const DEFAULT_THEME_JSON = resolve(REPO_ROOT, 'themes/default.json');
 const BUILD_SCRIPT = resolve(REPO_ROOT, 'scripts/build-theme-css.mjs');
 
-/** 契約 2 の 65 名(第1段の design-tokens.acceptance と同じ集合。`--` 付き)。 */
+/** 契約 2 の 65 名(第1段の design-tokens.acceptance と同じ集合。`--` 付き)+ 要件76 で改めた(2026-12-01 由谷承認): ターミナルの 21 名(要件76 契約10)= 86 名。 */
 const TOKEN_NAMES: readonly string[] = [
 	'--color-bg-base', '--color-bg-surface', '--color-bg-raised', '--color-bg-hover', '--color-bg-active',
 	'--color-text-primary', '--color-text-secondary', '--color-text-muted', '--color-border', '--color-border-strong',
@@ -73,6 +73,13 @@ const TOKEN_NAMES: readonly string[] = [
 	'--duration-fast', '--duration-base', '--duration-slow', '--ease-out',
 	'--ft-md', '--ft-html', '--ft-pdf', '--ft-img', '--ft-video', '--ft-audio', '--ft-3d', '--ft-code', '--ft-folder',
 	'--color-find-match', '--color-find-current', '--color-find-current-text',
+	// 要件76 で改めた(2026-12-01 由谷承認): ターミナルの 21(背景・文字・カーソル 2・選択・ANSI 16)。
+	'--color-terminal-background', '--color-terminal-foreground', '--color-terminal-cursor', '--color-terminal-cursor-accent',
+	'--color-terminal-selection',
+	'--color-terminal-black', '--color-terminal-red', '--color-terminal-green', '--color-terminal-yellow',
+	'--color-terminal-blue', '--color-terminal-magenta', '--color-terminal-cyan', '--color-terminal-white',
+	'--color-terminal-bright-black', '--color-terminal-bright-red', '--color-terminal-bright-green', '--color-terminal-bright-yellow',
+	'--color-terminal-bright-blue', '--color-terminal-bright-magenta', '--color-terminal-bright-cyan', '--color-terminal-bright-white',
 ];
 
 /**
@@ -115,6 +122,8 @@ const STAGE2_COMPONENT_FILES = [
 	// 要件#74 第4段 4-3(2026-11-17 由谷の許可=新しい部品の名前を集合に足すだけ): 浮遊バー。トークンだけで描く(契約 2)。
 	'SelectionBar.svelte',
 	'StatusBar.svelte',
+	// 要件76 で改めた(2026-12-01 由谷承認): 要件76 段階1a のターミナルの部品(xterm.js)。色は --color-terminal-* のトークンだけ(要件76 契約10)。AC-56-3 の部品の集合への追加=由谷の常の扱い(承認不要・記帳する)。
+	'TerminalView.svelte',
 	'UpdateBanner.svelte',
 	'VideoViewer.svelte',
 	'Viewer.svelte',
@@ -449,7 +458,7 @@ async function loadBuildThemeCss(): Promise<(theme: unknown) => string> {
 // ---------------------------------------------------------------------------
 
 describe('AC-56-3 ハードコード色ゼロ(契約 2・第2段= src/components/*.svelte の <style> 全部)', () => {
-	test('対象は契約 4 の 22 個のコンポーネント+契約 5・判断 (i) の Icon.svelte+要件#74 の CodeEditor.svelte・MarkdownEditor.svelte・RawSourceEditor.svelte = 26 個(名前の集合で固定。増減があれば要件側で確認)', () => {
+	test('対象は契約 4 の 22 個のコンポーネント+契約 5・判断 (i) の Icon.svelte+要件#74 の CodeEditor.svelte・MarkdownEditor.svelte・RawSourceEditor.svelte+要件76 の TerminalView.svelte = 30 個(名前の集合で固定。増減があれば要件側で確認)', () => {
 		expect(componentFiles()).toEqual([...STAGE2_COMPONENT_FILES].sort());
 	});
 
@@ -596,7 +605,8 @@ describe('契約 7 第2段 (e) color-scheme: app.css で標準部品もモード
 // AC-56-22(CSS 側)— @media print ブロック
 // ---------------------------------------------------------------------------
 
-describe('AC-56-22 ダークのまま印刷の固定(CSS 側): theme.css の @media print は 1 つ・:root:root:root・65 名= Default のライトの値', () => {
+// 要件76 で改めた(2026-12-01 由谷承認): 86 名(65 + ターミナルの 21)。
+describe('AC-56-22 ダークのまま印刷の固定(CSS 側): theme.css の @media print は 1 つ・:root:root:root・86 名= Default のライトの値', () => {
 	test('@media print のブロックがちょうど 1 つ', () => {
 		expect(printRulesOf(readText(THEME_CSS)).atRules.length).toBe(1);
 	});

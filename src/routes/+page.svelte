@@ -35,20 +35,27 @@
 	import { windowState, type DocumentPayload, type Entry } from '../stores/window-state.svelte';
 	import { workspace } from '../stores/workspace.svelte';
 	import {
+		activeTab,
 		documentUris,
 		documentsNeedingConfirmation,
 		planMoveTabToNewWindow,
 		tabsToClose,
+		terminalTabs,
 		type CloseScope,
 		type TabId
 	} from '$lib/layout/tabs';
 	import {
 		MENU_CLOSE_TAB_EVENT,
 		MENU_MOVE_TAB_TO_NEW_WINDOW_EVENT,
+		MENU_NEW_TERMINAL_TAB_EVENT,
 		MENU_NEXT_TAB_EVENT,
 		MENU_PREVIOUS_TAB_EVENT,
 		type TabMenuItemId
 	} from '$lib/layout/tab-menu';
+	import { clearBell, ringBell, type BellMarks } from '$lib/layout/terminal-tabs';
+	import { announceTabState, registerTabStateReporter } from '$lib/layout/tab-state';
+	import { keepsMounted } from '$lib/layout/tab-content';
+	import { confirmClosingTerminals, handleCloseRequestedWithTerminals } from '$lib/terminal-close';
 	import { loadWorkspaceSnapshot, saveWorkspaceSnapshot } from '$lib/layout/workspace-persist';
 	import { viewOf, viewsFromScrollPositions } from '$lib/layout/tab-view';
 	import { openableLinkUri, pathForCopy, pathForReveal } from '$lib/context-menu';
@@ -308,6 +315,8 @@
 		void registerAlertVisibilityListeners().then(keep);
 		// Requirement #91 contract 11: View ▸ Show Audio Spectrum (a receiver even without media), other windows, the focus
 		void registerSpectrumVisibilityListeners().then(keep);
+		// 要件76 読み替え 4: Window ▸ Move Tab to New Window は前面の窓の表のタブに従う(前面になるたびに報告し直す)
+		void registerTabStateReporter(() => ({ ws: workspace.state, rootUri: windowState.root })).then(keep);
 		return () => {
 			disposed = true;
 			for (const off of unlisteners) off();
@@ -765,6 +774,12 @@
 	 */
 	async function handleMenuGoTo() {
 		if (!windowState.root || rootPicker.open) return;
+		// 要件76 契約1(P2-1): ターミナルのタブ(部品を持ち続ける種類)の枠には Go to バーが描かれないので、右隣に空のタブを
+		// 作って表にし、そこでバーを開く(New Tab と同じ道。ターミナルは閉じない)。
+		if (keepsMounted(activeTab(workspace.state).content)) {
+			workspace.newEmptyTab();
+			await tick();
+		}
 		if (goToOpen) {
 			// 既に出ているときは入力欄へフォーカスを戻して現在の値を全選択する。
 			focusGoToInput();
@@ -1176,12 +1191,20 @@
 
 	// 要件#48 契約④: dirty のまま閉じようとしたら聞く。判断の実体は
 	// `$lib/close-window` の `handleCloseRequested`(ここは購読の管理だけ)。
+	// 要件76 契約7・AC-76-21: 実行中のターミナルがあれば、その前に 1 回聞く(ターミナル → 未保存の順)。
 	onMount(() => {
 		let unlisten: (() => void) | null = null;
 		let disposed = false;
 		const appWindow = getCurrentWindow();
 		void appWindow
-			.onCloseRequested((event) => handleCloseRequested(event, appWindow))
+			.onCloseRequested((event) =>
+				handleCloseRequestedWithTerminals(
+					event,
+					appWindow,
+					{ tabIds: terminalTabs(workspace.state), isBusy: isTerminalBusy },
+					handleCloseRequested
+				)
+			)
 			.then((off) => {
 				if (disposed) off();
 				else unlisten = off;
@@ -1668,6 +1691,8 @@
 	 */
 	async function closeTabsConfirmed(tabIds: TabId[]) {
 		if (tabIds.length === 0) return;
+		// 要件76 AC-76-21: 実行中のターミナルがあれば先に 1 回聞く(待っているだけのシェルは黙って閉じる)。
+		if (!(await confirmClosingTerminals(terminalTabs(workspace.state, tabIds), isTerminalBusy))) return;
 		const unsaved = documentsNeedingConfirmation(workspace.state, tabIds, (uri) => windowState.isDirty(uri));
 		for (const uri of unsaved) {
 			if (!(await confirmDiscardDocumentEdits(uri))) return;
@@ -1697,7 +1722,13 @@
 	async function closeWindowFromDashboard() {
 		const appWindow = getCurrentWindow();
 		let prevented = false;
-		await handleCloseRequested({ preventDefault: () => (prevented = true) }, appWindow);
+		// 要件76: ターミナルは Dashboard の間も生きているので、窓を閉じる要求と同じく実行中なら先に聞く。
+		await handleCloseRequestedWithTerminals(
+			{ preventDefault: () => (prevented = true) },
+			appWindow,
+			{ tabIds: terminalTabs(workspace.state), isBusy: isTerminalBusy },
+			(event, win) => handleCloseRequested(event, win)
+		);
 		if (!prevented) await appWindow.destroy();
 	}
 
@@ -1709,6 +1740,63 @@
 		if (rootPicker.open || !windowState.root) return;
 		workspace.newEmptyTab();
 		void handleMenuGoTo();
+	}
+
+	// --- ターミナルのタブ(要件76 段階1) -----------------------------------------------
+	// 中身の部品(TerminalView)は MainArea の kept で描き、表でないあいだも隠したまま持つ((p) 確定)。部品は動的 import
+	// (AC-76-23: xterm.js は最初のターミナルを開くまで読まない)。セッションはタブが Workspace から消えると部品の unmount で
+	// 終わる(terminal_kill)。
+
+	/** タブの id → セッション ID(TerminalView の onStarted)。terminal_busy に渡す。 */
+	const terminalSessions = new Map<TabId, number>();
+
+	/** 契約10: ベルの印のあるタブ(表でないターミナルが BEL を受けた)。 */
+	let terminalBells = $state.raw<BellMarks>(new Set());
+
+	// 表になったタブの印を消す。
+	$effect(() => {
+		terminalBells = clearBell(terminalBells, workspace.activeTabId);
+	});
+
+	/** タブの id → TerminalView の実体(bind:this。フォーカスの口)。 */
+	let terminalViews = $state<Record<TabId, { focus: () => void } | null | undefined>>({});
+
+	// Workspace から消えたタブのセッション ID と実体を忘れる(部品は unmount で自分のセッションを終わらせる)。
+	$effect(() => {
+		const tabs = workspace.state.tabs;
+		for (const id of [...terminalSessions.keys()]) if (!tabs[id]) terminalSessions.delete(id);
+		untrack(() => {
+			for (const id of Object.keys(terminalViews)) if (!tabs[id]) delete terminalViews[id];
+		});
+	});
+
+	// 2026-12-02 の基準: ターミナルのタブが表になったら(新しく開いた・切り替えた・Dashboard から戻った)そこへフォーカス。
+	// 新しく開いたときは実体が bind されたところでもう一度走る。
+	$effect(() => {
+		const id = workspace.activeTabId;
+		if (rootPicker.open) return;
+		terminalViews[id]?.focus();
+	});
+
+	// 要件76 読み替え 4: 表のタブ・root が変わったら、Window ▸ Move Tab to New Window の有効を Rust に知らせる。
+	$effect(() => {
+		void announceTabState(workspace.state, windowState.root);
+	});
+
+	/** そのターミナルで実行中のプロセスがあるか(契約7)。セッションが無い・聞けなければ実行中でない。 */
+	function isTerminalBusy(tabId: TabId): Promise<boolean> {
+		const id = terminalSessions.get(tabId);
+		if (id === undefined) return Promise.resolve(false);
+		return invoke<boolean>('terminal_busy', { id }).catch(() => false);
+	}
+
+	/**
+	 * File ▸ New Terminal Tab(Control + Shift + Backquote=読み替え 3): フォーカス中のグループの今のタブの右隣にターミナルの
+	 * タブを作る。root の無い窓(Dashboard の間)では何もしない。
+	 */
+	function openNewTerminalTab() {
+		if (rootPicker.open || !windowState.root) return;
+		workspace.newTerminalTab();
 	}
 
 	/**
@@ -1788,7 +1876,8 @@
 			listen(MENU_NEXT_TAB_EVENT, () => {
 				if (!rootPicker.open) void workspace.nextTab();
 			}),
-			listen(MENU_MOVE_TAB_TO_NEW_WINDOW_EVENT, () => void moveTabToNewWindow(workspace.activeTabId))
+			listen(MENU_MOVE_TAB_TO_NEW_WINDOW_EVENT, () => void moveTabToNewWindow(workspace.activeTabId)),
+			listen(MENU_NEW_TERMINAL_TAB_EVENT, () => openNewTerminalTab())
 		]).then((offs) => {
 			const off = () => offs.forEach((f) => f());
 			if (disposed) off();
@@ -2558,24 +2647,45 @@
 					onResizeEnd={endSideResize}
 				/>
 			{/if}
+		{/if}
+		<!--
+			要件#60 契約①: Go to バーは**閲覧面の上**に敷く1行。Viewer の中ではなく
+			ここに置くのは、文書が開いていなくても(EmptyState のときこそ)出るため。
+			ビューアとバーを縦に積むので、行の中では今までのビューアと同じ場所を占める。
+		-->
+		<!-- data-zoom-region=要件#63 契約3の領域の目印(Go to バーの上も本文側とみなす)。 -->
+		<!--
+			要件76(2026-12-02): Main Area は Dashboard の間も DOM に残して隠す(ターミナルの部品とセッションを持ち続ける=(p))。
+			文書の面(MainArea の children)は今までどおり Dashboard の間は描かない。
+		-->
+		<div class="viewer-stack" data-zoom-region="viewer" hidden={rootPicker.open}>
 			<!--
-				要件#60 契約①: Go to バーは**閲覧面の上**に敷く1行。Viewer の中ではなく
-				ここに置くのは、文書が開いていなくても(EmptyState のときこそ)出るため。
-				ビューアとバーを縦に積むので、行の中では今までのビューアと同じ場所を占める。
+				要件92 第2段: 中央領域(契約7)。上端にタブのリスト、その下に今のタブの中身(Go to バーとビューア)。
+				描く面は今のタブの 1 つで、`windowState.currentDocument` は今のタブの文書(契約15)。
 			-->
-			<!-- data-zoom-region=要件#63 契約3の領域の目印(Go to バーの上も本文側とみなす)。 -->
-			<div class="viewer-stack" data-zoom-region="viewer">
-				<!--
-					要件92 第2段: 中央領域(契約7)。上端にタブのリスト、その下に今のタブの中身(Go to バーとビューア)。
-					描く面は今のタブの 1 つで、`windowState.currentDocument` は今のタブの文書(契約15)。
-				-->
-				<MainArea
-					ws={workspace.state}
-					isDirty={(uri) => windowState.isDirty(uri)}
-					onActivate={activateTab}
-					onClose={(tabId) => closeTabsInScope('this', tabId)}
-					onMenu={(item, tabId) => void handleTabMenu(item, tabId)}
-				>
+			<MainArea
+				ws={workspace.state}
+				isDirty={(uri) => windowState.isDirty(uri)}
+				onActivate={activateTab}
+				onClose={(tabId) => closeTabsInScope('this', tabId)}
+				onMenu={(item, tabId) => void handleTabMenu(item, tabId)}
+				bells={terminalBells}
+			>
+				<!-- 要件76: ターミナルのタブの中身(表でなくても描いたまま隠す)。部品は動的 import(AC-76-23)。 -->
+				{#snippet kept(tab)}
+					{#if tab.content.kind === 'terminal'}
+						{#await import('../components/TerminalView.svelte') then { default: TerminalView }}
+							<TerminalView
+								bind:this={terminalViews[tab.id]}
+								zoom={zoomLevel}
+								onClose={() => void workspace.close([tab.id])}
+								onBell={() => (terminalBells = ringBell(terminalBells, tab.id, workspace.activeTabId))}
+								onStarted={(id) => terminalSessions.set(tab.id, id)}
+							/>
+						{/await}
+					{/if}
+				{/snippet}
+				{#if !rootPicker.open}
 					{#if goToOpen}
 						<GoToBar
 							onGo={(input) => void runGoTo(input)}
@@ -2739,8 +2849,10 @@
 							<EmptyState />
 						{/if}
 					</div>
-				</MainArea>
-			</div>
+				{/if}
+			</MainArea>
+		</div>
+		{#if !rootPicker.open}
 			{#if !sideLayout.sides.right.collapsed}
 				<SideDivider
 					side="right"
@@ -2806,6 +2918,11 @@
 		min-width: 0;
 		display: flex;
 		flex-direction: column;
+	}
+
+	/* Dashboard の間は隠す(要件76: ターミナルを持ち続けるため DOM からは外さない)。 */
+	.viewer-stack[hidden] {
+		display: none;
 	}
 
 	/*

@@ -21,6 +21,7 @@ pub mod self_check;
 pub mod session;
 pub mod settings;
 pub mod spacemouse;
+pub mod terminal;
 pub mod theme;
 pub mod update_check;
 pub mod video_frames;
@@ -59,6 +60,9 @@ use commands::print::{print_current_window, print_html, print_pdf, set_print_ava
 use commands::recent_files::{clear_recent_files, list_recent_files, record_displayed_file};
 use commands::root::{set_root, switch_root_confirmed};
 use commands::search::{search_in_folder, search_in_folder_page, search_in_folder_reset, SearchResults};
+use commands::terminal::{
+    terminal_ack, terminal_busy, terminal_kill, terminal_resize, terminal_spawn, terminal_write,
+};
 use commands::theme::get_theme;
 use commands::video::get_video_frame_index;
 use commands::wav_waveform::analyze_wav_waveform;
@@ -113,6 +117,9 @@ pub(crate) fn run_app(
     // The writers deep inside the commands (root history, Recent Files,
     // `.vellis/`) read the plan from here.
     self_check::install_plan(plan);
+    // A held key repeats in a terminal (Issue #905): press-and-hold is read
+    // once, at the first key, so it is turned off here, before any window.
+    terminal::disable_press_and_hold();
 
     // Initialise the tracing subscriber so `tracing::warn!` / `info!` /
     // `error!` calls actually surface on stderr. Default filter level is
@@ -164,7 +171,20 @@ pub(crate) fn run_app(
         .manage(PendingOpens::default())
         // 解決済みのテーマ(要件#56 契約 3)。アプリに 1 つ。最初の窓の `get_theme` が
         // `setup` と競っても答えられるよう、Builder の段階で読んで置いておく。
-        .manage(theme::ThemeState::load());
+        .manage(theme::ThemeState::load())
+        // The built-in terminal's PTY sessions, owned by window label (要件76).
+        .manage(terminal::session::TerminalManager::new())
+        // A reloaded page has lost its terminals' state, so its sessions end
+        // (要件76 契約7).
+        .on_page_load(|webview, payload| {
+            if payload.event() == tauri::webview::PageLoadEvent::Started {
+                if let Some(terminals) =
+                    webview.app_handle().try_state::<terminal::session::TerminalManager>()
+                {
+                    terminals.forget(webview.label());
+                }
+            }
+        });
 
     #[cfg(all(feature = "webdriver", debug_assertions))]
     let builder = builder.plugin(tauri_plugin_webdriver::init());
@@ -238,6 +258,12 @@ pub(crate) fn run_app(
                 // ...and so is what it reported about printing (要件#38 追補f).
                 if let Some(print) = window.app_handle().try_state::<PrintAvailability>() {
                     print.forget(window.label());
+                }
+                // ...and so are its terminals (要件76 契約7).
+                if let Some(terminals) =
+                    window.app_handle().try_state::<terminal::session::TerminalManager>()
+                {
+                    terminals.forget(window.label());
                 }
                 // ...and so is its WindowManager entry (要件#12 追補a 契約1): this
                 // per-window event is where the unregister lives, since
@@ -357,6 +383,12 @@ pub(crate) fn run_app(
         print_html,
         set_print_available,
         print_pdf,
+        terminal_spawn,
+        terminal_write,
+        terminal_resize,
+        terminal_ack,
+        terminal_busy,
+        terminal_kill,
         commands::test_helpers::__test_list_windows,
     ]);
     #[cfg(not(feature = "webdriver"))]
@@ -405,6 +437,12 @@ pub(crate) fn run_app(
         print_html,
         set_print_available,
         print_pdf,
+        terminal_spawn,
+        terminal_write,
+        terminal_resize,
+        terminal_ack,
+        terminal_busy,
+        terminal_kill,
     ]);
 
     // `vellis --self-check` builds its own window in `setup` (below), so the
@@ -444,6 +482,8 @@ pub(crate) fn run_app(
             menu::listen_alerts_state(app.handle());
             // View ▸ Show Audio Spectrum: the check follows the app-wide setting, the enabled state the front window (requirement #91)
             menu::listen_spectrum_state(app.handle());
+            // Window ▸ Move Tab to New Window follows the front window's tab (要件76 読み替え 4).
+            menu::listen_tab_state(app.handle());
             // View ▸ Show Left / Right Sidebar と View ▸ Panels のチェック印はアプリ全体の配置に合わせる(要件92 契約21)
             menu::listen_side_layout_state(app.handle());
             #[cfg(target_os = "macos")]
@@ -474,6 +514,15 @@ pub(crate) fn run_app(
                     // タブは窓の中の部品なので、フォーカス中の窓へ投げて任せる
                     // (空のタブを作って Go to Path を開く=要件92 契約17 の 2)。
                     menu::handle_menu_open_click(app_handle, menu::MENU_NEW_TAB_EVENT);
+                }
+                id if id == menu::QUIT_ITEM_ID => {
+                    // Command + Q: 実行中のターミナルがあれば 1 回聞いてから終わる(要件76 契約7)。
+                    menu::handle_quit_click(app_handle);
+                }
+                id if id == menu::NEW_TERMINAL_TAB_ITEM_ID => {
+                    // ターミナルのタブも窓の中の部品なので、フォーカス中の窓へ投げて任せる
+                    // (要件76 読み替え 3)。
+                    menu::handle_menu_open_click(app_handle, menu::MENU_NEW_TERMINAL_TAB_EVENT);
                 }
                 id if id == menu::CLOSE_TAB_ITEM_ID => {
                     // どのタブが今のタブか・未保存の確認は窓の側にしかないので、フォーカス中の
@@ -852,6 +901,13 @@ pub(crate) fn run_app(
                     if let Some(spacemouse) = app_handle.try_state::<spacemouse::SpaceMouseHandle>()
                     {
                         spacemouse.shutdown();
+                    }
+                    // Managed state is not dropped either, so the terminals'
+                    // shells are ended here (要件76 契約7).
+                    if let Some(terminals) =
+                        app_handle.try_state::<terminal::session::TerminalManager>()
+                    {
+                        terminals.close_all(true);
                     }
                 }
                 // Finder's Open With, a drop on the Dock icon, `open -a`

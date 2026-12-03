@@ -574,6 +574,8 @@ fn cargo_dependencies_section_is_unchanged() {
         "tauri-plugin-window-state",
         // 要件#66 で `regex` を直接宣言=2026-10-08 由谷承認(契約12)。
         "regex",
+        // 要件76 で改めた(2026-12-01 由谷承認): PTY の crate `portable-pty` 0.9(契約19・起案時判断 (g))。
+        "portable-pty",
     ]
     .into_iter()
     .map(String::from)
@@ -644,6 +646,8 @@ fn cargo_lock_package_set_is_unchanged() {
 
 /// 登録時点(2026-09-23・main 79aae03)の Cargo.lock の `[[package]]` 名(重複除去・
 /// 609 件)。ハッシュではなく全名で持つ=差分が出たとき何が増えたか読めるように。
+/// 要件76 で改めた(2026-12-01 由谷承認): `portable-pty` 0.9 が連れてきた 6 名(downcast-rs・filedescriptor・portable-pty・
+/// serial2・shared_library・shell-words)を足す。別の版が入った cfg_aliases 0.1.1・nix 0.28.0・winreg 0.10.1 は名前としては既存。
 const LOCKED_PACKAGES: &[&str] = &[
     "adler2",
     "aead",
@@ -763,6 +767,8 @@ const LOCKED_PACKAGES: &[&str] = &[
     "dlopen2",
     "dom_query",
     "dpi",
+    // 要件76 で改めた(2026-12-01 由谷承認): `portable-pty` 0.9 が連れてきた(契約19・起案時判断 (g)・周回0 で記帳)。
+    "downcast-rs",
     "dtoa-short",
     "dtoa",
     "dunce",
@@ -787,6 +793,8 @@ const LOCKED_PACKAGES: &[&str] = &[
     "ff",
     "fiat-crypto",
     "field-offset",
+    // 要件76 で改めた(2026-12-01 由谷承認): `portable-pty` 0.9 が連れてきた(契約19・起案時判断 (g)・周回0 で記帳)。
+    "filedescriptor",
     "filetime",
     "find-msvc-tools",
     "flate2",
@@ -992,6 +1000,8 @@ const LOCKED_PACKAGES: &[&str] = &[
     "polling",
     "poly1305",
     "polyval",
+    // 要件76 で改めた(2026-12-01 由谷承認): `portable-pty` 0.9 が連れてきた(契約19・起案時判断 (g)・周回0 で記帳)。
+    "portable-pty",
     "potential_utf",
     "powerfmt",
     "ppv-lite86",
@@ -1067,12 +1077,17 @@ const LOCKED_PACKAGES: &[&str] = &[
     "serde_with",
     "serde-untagged",
     "serde",
+    // 要件76 で改めた(2026-12-01 由谷承認): `portable-pty` 0.9 が連れてきた(契約19・起案時判断 (g)・周回0 で記帳)。
+    "serial2",
     "serialize-to-javascript-impl",
     "serialize-to-javascript",
     "servo_arc",
     "sha1",
     "sha2",
     "sharded-slab",
+    // 要件76 で改めた(2026-12-01 由谷承認): `portable-pty` 0.9 が連れてきた(契約19・起案時判断 (g)・周回0 で記帳)。
+    "shared_library",
+    "shell-words",
     "shlex",
     "signal-hook-registry",
     "signature",

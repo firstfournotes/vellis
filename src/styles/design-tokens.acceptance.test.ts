@@ -152,6 +152,30 @@ const FILETYPE_TOKENS = [
 	'--ft-folder',
 ] as const;
 const FIND_TOKENS = ['--color-find-match', '--color-find-current', '--color-find-current-text'] as const;
+/** 要件76 で改めた(2026-12-01 由谷承認): ターミナルの 21(背景・文字・カーソル 2・選択・ANSI 16)。要件76 契約10(色のトークン)。 */
+const TERMINAL_TOKENS = [
+	'--color-terminal-background',
+	'--color-terminal-foreground',
+	'--color-terminal-cursor',
+	'--color-terminal-cursor-accent',
+	'--color-terminal-selection',
+	'--color-terminal-black',
+	'--color-terminal-red',
+	'--color-terminal-green',
+	'--color-terminal-yellow',
+	'--color-terminal-blue',
+	'--color-terminal-magenta',
+	'--color-terminal-cyan',
+	'--color-terminal-white',
+	'--color-terminal-bright-black',
+	'--color-terminal-bright-red',
+	'--color-terminal-bright-green',
+	'--color-terminal-bright-yellow',
+	'--color-terminal-bright-blue',
+	'--color-terminal-bright-magenta',
+	'--color-terminal-bright-cyan',
+	'--color-terminal-bright-white',
+] as const;
 
 const TOKEN_NAMES: readonly string[] = [
 	...COLOR_TOKENS,
@@ -163,6 +187,7 @@ const TOKEN_NAMES: readonly string[] = [
 	...DURATION_TOKENS,
 	...FILETYPE_TOKENS,
 	...FIND_TOKENS,
+	...TERMINAL_TOKENS,
 ];
 
 /** 契約 2 の本文に値まで書かれているトークン(空白と先頭 0 の違いは吸収する)。 */
@@ -575,10 +600,11 @@ async function loadBuildThemeCss(): Promise<(theme: unknown) => string> {
 // AC-56-1 — トークンの集合
 // ---------------------------------------------------------------------------
 
-describe('AC-56-1 トークンの集合(契約 2): 生成物 theme.css の :root と正本 themes/default.json の鍵が同じ 65 名', () => {
-	test('名前の集合は 65(色 23+emphasis 1・余白 6・角丸 2・タイポ 15・影 2・遷移 4・ファイル種別 9・検索 3)', () => {
-		expect(TOKEN_NAMES.length).toBe(65);
-		expect(new Set(TOKEN_NAMES).size).toBe(65);
+// 要件76 で改めた(2026-12-01 由谷承認): 要件76 段階1a で `--color-terminal-*` 21 名が入り 65 → 86。
+describe('AC-56-1 トークンの集合(契約 2): 生成物 theme.css の :root と正本 themes/default.json の鍵が同じ 86 名', () => {
+	test('名前の集合は 86(色 23+emphasis 1・余白 6・角丸 2・タイポ 15・影 2・遷移 4・ファイル種別 9・検索 3・ターミナル 21)', () => {
+		expect(TOKEN_NAMES.length).toBe(86);
+		expect(new Set(TOKEN_NAMES).size).toBe(86);
 	});
 
 	test('65 名が theme.css の :root(at-rule の外・属性なし)に定義されている', () => {

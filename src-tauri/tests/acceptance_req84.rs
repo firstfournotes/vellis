@@ -596,6 +596,9 @@ fn ac84_4_file_and_edit_slices_are_unchanged() {
             "new_window_item",
             "new_tab_item",
             "duplicate_window_item",
+            // 要件76 段階1 で改めた(2026-12-01 由谷承認・契約2): File ▸ New Terminal Tab(Control + Shift + Backquote)を Duplicate Window の
+            // 直後に(docs/requirements/req-76.md 契約2)。14 → 15。
+            "new_terminal_tab_item",
             "new_window_sep",
             "open_file_item",
             "open_folder_item",
@@ -923,9 +926,11 @@ fn ac84_6_require_follows_is_enabled_of_this_build() {
 ///     save_document の直後に足して 46 / 45。
 ///     要件92 第2段で改めた(2026-11-30 由谷承認・docs/requirements/req-92.md 契約17・AC-92-19): OS のタブの `new_tab` / `set_tab_title`
 ///     を撤去し、窓の文書セッションを URI の集合にする `retain_documents` を new_window の直後に足して 45 / 44。
+///     要件76 で改めた(2026-12-01 由谷承認): ターミナルの command 6 つを print_pdf の直後に足して 52 / 51(契約19・AC-76-14)。
+///     要件76 と要件92 のマージで改めた(2026-12-01): 両方を合わせて 51 / 50。
 #[test]
 fn ac84_6_generate_handler_lists_are_unchanged() {
-    const COMMON: [&str; 44] = [
+    const COMMON: [&str; 50] = [
         "init_window",
         "open_document",
         "open_binary_document",
@@ -970,13 +975,20 @@ fn ac84_6_generate_handler_lists_are_unchanged() {
         "print_html",
         "set_print_available",
         "print_pdf",
+        // 要件76 で改めた(2026-12-01 由谷承認): ターミナルの command 6 つ(契約19・AC-76-14)
+        "terminal_spawn",
+        "terminal_write",
+        "terminal_resize",
+        "terminal_ack",
+        "terminal_busy",
+        "terminal_kill",
     ];
     let lists = generate_handler_lists(&lib_rs_code());
     assert_eq!(lists.len(), 2, "lib.rs builds the invoke handler twice (webdriver / not)");
     let mut webdriver: Vec<&str> = COMMON.to_vec();
     webdriver.push("__test_list_windows");
-    assert_eq!(lists[0], webdriver, "webdriver list: 45 commands (46 - new_tab - set_tab_title + retain_documents, 要件92)");
-    assert_eq!(lists[1], COMMON.to_vec(), "default list: 44 commands (45 - new_tab - set_tab_title + retain_documents, 要件92)");
+    assert_eq!(lists[0], webdriver, "webdriver list: 51 commands (46 - new_tab - set_tab_title + retain_documents, 要件92 + 6 terminal commands, 要件76)");
+    assert_eq!(lists[1], COMMON.to_vec(), "default list: 50 commands (45 - new_tab - set_tab_title + retain_documents, 要件92 + 6 terminal commands, 要件76)");
 }
 
 // ---------------------------------------------------------------------------

@@ -369,6 +369,8 @@ fn ac89_1_file_menu_holds_save_as_right_after_save() {
             "new_window_item",
             "new_tab_item",
             "duplicate_window_item",
+            // 要件76 段階1 で改めた(2026-12-01 由谷承認・契約2): File ▸ New Terminal Tab を Duplicate Window の直後に(docs/requirements/req-76.md 契約2)。
+            "new_terminal_tab_item",
             "new_window_sep",
             "open_file_item",
             "open_folder_item",
@@ -619,6 +621,8 @@ fn ac89_1_generate_handler_lists_register_save_document_as_after_save_document()
         assert_eq!(list.iter().filter(|n| *n == "save_document_as").count(), 1, "{which}: registered once");
     }
     // 要件92 第2段で改めた(2026-11-30 由谷承認): new_tab / set_tab_title を撤去し retain_documents を足した(要件92 契約17・AC-92-19)。46/45 → 45/44。
-    assert_eq!(lists[0].len(), 45, "webdriver list: 46 - new_tab - set_tab_title + retain_documents");
-    assert_eq!(lists[1].len(), 44, "default list: 45 - new_tab - set_tab_title + retain_documents");
+    // 要件76 で改めた(2026-12-01 由谷承認): ターミナルの command 6 つが増えた(契約19・AC-76-14)。
+    // 要件76 と要件92 のマージで改めた(2026-12-01): 45/44 + 6 → 51 / 50。
+    assert_eq!(lists[0].len(), 51, "webdriver list: 46 - new_tab - set_tab_title + retain_documents + 6 terminal commands (要件92・要件76)");
+    assert_eq!(lists[1].len(), 50, "default list: 45 - new_tab - set_tab_title + retain_documents + 6 terminal commands (要件92・要件76)");
 }

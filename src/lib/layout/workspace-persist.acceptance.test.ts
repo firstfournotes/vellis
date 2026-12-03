@@ -163,7 +163,9 @@ describe('契約19 の 3: 部分的に壊れた保存値は正して受け入れ
 			...ws,
 			tabs: {
 				...ws.tabs,
-				[b]: { id: b, content: { kind: 'terminal', sessionId: 'x' } },
+				// 要件76 段階1 で改めた(2026-12-01 由谷承認・要件92 契約16): terminal は受け入れる種類(空のタブに戻す=terminal-tab.acceptance.test.ts)に
+				// なったので、知らない kind の例を agent(要件77・未登録)にする。
+				[b]: { id: b, content: { kind: 'agent', sessionId: 'x' } },
 				[e]: { id: e, content: { kind: 'document' } },
 			},
 			groups: { [group.id]: { ...group, tabs: [a, b, e], active: a } },

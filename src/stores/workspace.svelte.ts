@@ -19,6 +19,7 @@ import {
 	emptyWorkspace,
 	moveTab as moveTabIn,
 	newEmptyTab as newEmptyTabIn,
+	newTerminalTab as newTerminalTabIn,
 	nextTab as nextTabIn,
 	openDocument as openDocumentIn,
 	previousTab as previousTabIn,
@@ -112,6 +113,18 @@ class WorkspaceStore {
 	newEmptyTab(): TabId {
 		this.#leave(this.activeTabId);
 		const { workspace, tabId } = newEmptyTabIn(this.state);
+		this.state = workspace;
+		windowState.clearDocument();
+		return tabId;
+	}
+
+	/**
+	 * 要件76 読み替え 3(File ▸ New Terminal Tab): ターミナルのタブを今のタブの右隣に作って表にする(今のタブが空なら置き換える)。
+	 * 表のタブは文書でなくなるので、窓の今の文書を外す。
+	 */
+	newTerminalTab(): TabId {
+		this.#leave(this.activeTabId);
+		const { workspace, tabId } = newTerminalTabIn(this.state);
 		this.state = workspace;
 		windowState.clearDocument();
 		return tabId;

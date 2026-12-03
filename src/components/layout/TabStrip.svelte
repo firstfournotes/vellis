@@ -6,6 +6,7 @@
 	- タブが 1 つでも描く(契約7 の 2=(h) 確定)。入りきらなければ横にスクロールし、表のタブを見える位置へ運ぶ(契約7 の 3)
 	- 見出し=ファイル名・区別の親フォルダ(薄い字)・未保存の印 ●・閉じるボタン ×(表のタブとポインタを載せたタブに出す。
 	  印と同じ位置)。ポインタを載せるとフルパス(契約9)
+	- ターミナルのベルの印(要件76 契約10): 表でないターミナルのタブが BEL を受けたら、見出しの前に小さな点を出す
 	- 右クリックのメニューの中身は外(MainArea)が描く。ここは位置と id を返すだけ
 	- 印刷では描かない(<style> の印刷用の規則で隠す。print.css は触らない)
 -->
@@ -19,6 +20,8 @@
 		hint: string | null;
 		tooltip: string | null;
 		dirty: boolean;
+		/** 要件76 契約10: 表でないターミナルのタブが BEL を受けた(表になったら外が消す)。 */
+		bell?: boolean;
 	}
 </script>
 
@@ -98,6 +101,9 @@
 			oncontextmenu={(event) => handleContextMenu(event, tab.id)}
 		>
 			<span class="tab-label">
+				{#if tab.bell}
+					<span class="tab-bell" data-testid="tab-bell-{tab.id}" aria-label="Terminal bell"></span>
+				{/if}
 				<span class="tab-title">{tab.title}</span>
 				{#if tab.hint !== null}
 					<span class="tab-hint">{tab.hint}</span>
@@ -175,6 +181,16 @@
 		min-width: 0;
 		overflow: hidden;
 		white-space: nowrap;
+	}
+
+	/* ベルの印(要件76 契約10)。見出しの前の小さな点。 */
+	.tab-bell {
+		flex: none;
+		align-self: center;
+		width: 6px;
+		height: 6px;
+		border-radius: 50%;
+		background-color: var(--color-accent);
 	}
 
 	.tab-title {

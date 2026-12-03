@@ -86,7 +86,8 @@ use vellis_lib::theme::{
 // 名前の集合(docs/theme-architecture.md §3.1・JSON の鍵の形=`--` 無し)
 // ---------------------------------------------------------------------------
 
-const TOKEN_NAMES: [&str; 65] = [
+// 要件76 で改めた(2026-12-01 由谷承認): 要件76 段階1a で `color-terminal-*` 21 名(要件76 契約10)が入り 65 → 86。下の `.len(), 86` も同じ理由。
+const TOKEN_NAMES: [&str; 86] = [
     // 色 23 + emphasis
     "color-bg-base",
     "color-bg-surface",
@@ -160,6 +161,28 @@ const TOKEN_NAMES: [&str; 65] = [
     "color-find-match",
     "color-find-current",
     "color-find-current-text",
+    // ターミナル 21(要件76 契約10・2026-12-01 由谷承認)
+    "color-terminal-background",
+    "color-terminal-foreground",
+    "color-terminal-cursor",
+    "color-terminal-cursor-accent",
+    "color-terminal-selection",
+    "color-terminal-black",
+    "color-terminal-red",
+    "color-terminal-green",
+    "color-terminal-yellow",
+    "color-terminal-blue",
+    "color-terminal-magenta",
+    "color-terminal-cyan",
+    "color-terminal-white",
+    "color-terminal-bright-black",
+    "color-terminal-bright-red",
+    "color-terminal-bright-green",
+    "color-terminal-bright-yellow",
+    "color-terminal-bright-blue",
+    "color-terminal-bright-magenta",
+    "color-terminal-bright-cyan",
+    "color-terminal-bright-white",
 ];
 
 // ---------------------------------------------------------------------------
@@ -235,8 +258,8 @@ fn light_theme(key: &str, value: &str) -> String {
 fn default_theme_resolves_cleanly_with_all_65_tokens() {
     let d = default_theme();
     assert!(d.warnings.is_empty(), "Default must produce no warnings: {:?}", d.warnings);
-    assert_eq!(d.light.len(), 65, "light must hold every token");
-    assert_eq!(d.dark.len(), 65, "dark must hold every token");
+    assert_eq!(d.light.len(), 86, "light must hold every token");
+    assert_eq!(d.dark.len(), 86, "dark must hold every token");
     assert_eq!(d.code, ("github-light".to_string(), "github-dark".to_string()));
     assert_eq!(d.name, "default");
     let names: BTreeSet<&str> = d.light.keys().copied().collect();
@@ -247,9 +270,9 @@ fn default_theme_resolves_cleanly_with_all_65_tokens() {
 /// 2. `TOKENS` は 65 行で、名前の集合は §3.1 の 65 名と一致する。
 #[test]
 fn tokens_table_has_the_65_names() {
-    assert_eq!(TOKENS.len(), 65);
+    assert_eq!(TOKENS.len(), 86);
     let names: BTreeSet<&str> = TOKENS.iter().map(|(name, _)| *name).collect();
-    assert_eq!(names.len(), 65, "no duplicate names in TOKENS");
+    assert_eq!(names.len(), 86, "no duplicate names in TOKENS");
     assert_eq!(names, TOKEN_NAMES.iter().copied().collect::<BTreeSet<_>>());
 }
 
@@ -464,8 +487,8 @@ fn unknown_and_missing_names_are_silent() {
     let t = with_forest(r##"{"version": 1, "light": {"color-nope": "#000", "color-accent": "#1f7a4d"}}"##);
     assert!(t.warnings.is_empty(), "{:?}", t.warnings);
     assert!(!t.light.contains_key("color-nope"));
-    assert_eq!(t.light.len(), 65);
-    assert_eq!(t.dark.len(), 65);
+    assert_eq!(t.light.len(), 86);
+    assert_eq!(t.dark.len(), 86);
     assert_only_light_key_differs(&t, "color-accent", "#1f7a4d");
 }
 
@@ -572,13 +595,13 @@ fn resolve_theme_never_panics() {
     ];
     for body in bodies {
         let t = with_forest(body);
-        assert_eq!(t.light.len(), 65, "{body:?}");
-        assert_eq!(t.dark.len(), 65, "{body:?}");
+        assert_eq!(t.light.len(), 86, "{body:?}");
+        assert_eq!(t.dark.len(), 86, "{body:?}");
     }
     let settings = ["{\"appearance.theme\": \"../../etc/passwd\"}", "{\"appearance.theme\": \"\"}", "{\"appearance.theme\": null}"];
     for s in settings {
         let t = resolve_theme(Some(s), none_reader);
-        assert_eq!(t.light.len(), 65, "{s:?}");
+        assert_eq!(t.light.len(), 86, "{s:?}");
     }
 }
 

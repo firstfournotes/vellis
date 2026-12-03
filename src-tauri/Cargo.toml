@@ -1,6 +1,6 @@
 [package]
 name = "vellis"
-version = "0.7.5"
+version = "0.7.6"
 description = "A desktop viewer and text editor for AI-generated documents"
 authors = ["FirstFourNotes"]
 edition = "2021"
@@ -66,6 +66,10 @@ toml = "1.1.2"
 # `tauri-utils` / `urlpattern` (1.12.3 in Cargo.lock); this only declares the
 # direct use, the same arrangement as `percent-encoding`.
 regex = "1"
+# Terminal (要件76): the PTY under the built-in terminal. WezTerm's PTY
+# crate (MIT); opens the pseudo-terminal, makes the login shell its session
+# leader and reports the foreground process group.
+portable-pty = "0.9"
 
 # E2E test harness — exposes a W3C WebDriver server inside the running app
 # so external clients (WebdriverIO / Selenium) can drive the Webview.

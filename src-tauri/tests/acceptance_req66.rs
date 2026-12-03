@@ -1202,8 +1202,11 @@ fn tauri_commands_are_not_added() {
     // 要件#89(2026-11-26)で改めた(docs/requirements/req-89.md「要件側の更新」): Save As… の `save_document_as` が 1 つ増えて 46・45。
     // 要件92 第2段で改めた(2026-11-30 由谷承認・docs/requirements/req-92.md 契約17・AC-92-19): OS のタブの `new_tab` / `set_tab_title` を
     // 撤去し、窓の文書セッションを URI の集合にする `retain_documents` を足して 45・44。
-    assert_eq!(blocks[0].len(), 45, "{:?}", blocks[0]);
-    assert_eq!(blocks[1].len(), 44, "{:?}", blocks[1]);
+    // 要件76 で改めた(2026-12-01 由谷承認): ターミナルの command 6 つ(terminal_spawn / terminal_write / terminal_resize /
+    // terminal_ack / terminal_busy / terminal_kill)が増えて 52・51(契約19・AC-76-14)。
+    // 要件76 と要件92 のマージで改めた(2026-12-01): 両方を合わせて 51・50。
+    assert_eq!(blocks[0].len(), 51, "{:?}", blocks[0]);
+    assert_eq!(blocks[1].len(), 50, "{:?}", blocks[1]);
 }
 
 /// 42. Rust の `INVALID_PATTERN_MESSAGE` と TS の `FIND_IN_FOLDER_INVALID_REGEX` が同じ値。
@@ -1301,10 +1304,12 @@ const DEPENDENCIES_BEFORE_REQ66: &[&str] = &[
 ];
 
 /// 43. `[dependencies]` のクレート集合= 周回開始時点の集合 + `regex`(それ以外の追加・削除なし)。
+///     要件76 で改めた(2026-12-01 由谷承認): 要件76 の `portable-pty` も足す(契約19・起案時判断 (g))。テスト名は当時のまま残す。
 #[test]
 fn cargo_dependencies_gain_exactly_regex() {
     let mut expected = set(DEPENDENCIES_BEFORE_REQ66);
     expected.insert("regex".to_string());
+    expected.insert("portable-pty".to_string());
     assert_eq!(cargo_section_keys("[dependencies]"), expected);
 }
 

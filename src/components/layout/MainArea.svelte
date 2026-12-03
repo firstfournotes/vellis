@@ -27,7 +27,8 @@
 		onClose,
 		onMenu,
 		children,
-		kept
+		kept,
+		bells
 	}: {
 		/** 窓の Workspace(store の state)。 */
 		ws: Workspace;
@@ -41,6 +42,8 @@
 		children?: Snippet;
 		/** 持ち続ける種類(keepsMounted)のタブの中身。表でなくても描く(引数=タブ・表か)。要件76 が渡す。 */
 		kept?: Snippet<[Tab, boolean]>;
+		/** 要件76 契約10: ベルの印のあるタブ(表でないターミナルが BEL を受けた)。 */
+		bells?: ReadonlySet<TabId>;
 	} = $props();
 
 	const tabs = $derived(tabsOf(ws));
@@ -53,7 +56,8 @@
 			title: labels[tab.id].title,
 			hint: labels[tab.id].hint,
 			tooltip: labels[tab.id].tooltip,
-			dirty: tab.content.kind === 'document' && isDirty(tab.content.uri)
+			dirty: tab.content.kind === 'document' && isDirty(tab.content.uri),
+			bell: bells?.has(tab.id) ?? false
 		}));
 	});
 

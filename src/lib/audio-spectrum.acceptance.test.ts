@@ -801,13 +801,14 @@ describe('AC-91-9 the spectrum band height uses the waveform\'s rules under its 
 // ---------------------------------------------------------------------------
 
 describe('contract 3 the FFT is own code: package.json gains no dependency', () => {
-	test('dependencies stay the 35 of v0.7.3 and none of them is an FFT / DSP package', () => {
+	// 要件76 で改めた(2026-12-01 由谷承認): 要件76 段階1a で xterm.js 一式 5 つ(4 つ+addon-unicode11)が入り 35 → 40(契約19・起案時判断 (g))。
+	test('dependencies stay the 40 (35 of v0.7.3 + the 5 of 要件76) and none of them is an FFT / DSP package', () => {
 		const pkg = JSON.parse(readFileSync(resolve(REPO_ROOT, 'package.json'), 'utf8')) as {
 			dependencies: Record<string, string>;
 			devDependencies: Record<string, string>;
 		};
 		const names = Object.keys(pkg.dependencies);
-		expect(names).toHaveLength(35);
+		expect(names).toHaveLength(40);
 		for (const name of [...names, ...Object.keys(pkg.devDependencies)]) {
 			expect(name, `${name} looks like a signal-processing dependency`).not.toMatch(/fft|dsp|spectr|audio|wave|signal/i);
 		}

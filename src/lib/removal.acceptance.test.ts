@@ -63,6 +63,8 @@ const STAGE2_DEPS = [
 ];
 /** 第3段(2026-11-17 昼 由谷の決定 3-18)。3-1=入力規則と gap cursor・3-5=dropcursor。 */
 const STAGE3_DEPS = ['prosemirror-dropcursor', 'prosemirror-gapcursor', 'prosemirror-inputrules'];
+/** 要件76 で改めた(2026-12-01 由谷承認): 要件76 段階1a の xterm.js 一式 5 つ=4 つ+addon-unicode11(契約19・起案時判断 (g)・絵文字の幅)。 */
+const REQ76_DEPS = ['@xterm/addon-fit', '@xterm/addon-search', '@xterm/addon-unicode11', '@xterm/addon-webgl', '@xterm/xterm'];
 /** 2026-11-16 の main(要件74 の前)の dependencies。 */
 const BASE_DEPS = [
 	'@shikijs/rehype',
@@ -88,8 +90,9 @@ const BASE_DEPS = [
 describe('AC-74-23(第2段の分)・契約20: 依存', () => {
 	const pkg = () => JSON.parse(read('package.json')) as { dependencies: Record<string, string>; devDependencies: Record<string, string> };
 
-	test('dependencies = 2026-11-16 の一覧 − hast-util-to-mdast + 第1段・第2段・第3段(3-1 の分)の和', () => {
-		const expected = [...BASE_DEPS.filter((d) => d !== 'hast-util-to-mdast'), ...STAGE1_DEPS, ...STAGE2_DEPS, ...STAGE3_DEPS].sort();
+	test('dependencies = 2026-11-16 の一覧 − hast-util-to-mdast + 第1段・第2段・第3段(3-1 の分)の和 + 要件76 の 5 つ', () => {
+		// 要件76 で改めた(2026-12-01 由谷承認): 要件76 の依存(REQ76_DEPS)を和に足す。
+		const expected = [...BASE_DEPS.filter((d) => d !== 'hast-util-to-mdast'), ...STAGE1_DEPS, ...STAGE2_DEPS, ...STAGE3_DEPS, ...REQ76_DEPS].sort();
 		expect(Object.keys(pkg().dependencies).sort()).toEqual(expected);
 	});
 	test('hast-util-to-mdast は dependencies にも devDependencies にも無く、src/ のどこからも import されない', () => {

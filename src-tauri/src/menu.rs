@@ -148,6 +148,34 @@ pub const MENU_NEW_TAB_EVENT: &str = "menu_new_tab";
 /// literal.
 pub const NEW_TAB_ACCELERATOR: &str = "CmdOrCtrl+T";
 
+/// Stable identifier for Vellis ▸ Quit Vellis (requirements.md #76 契約7). Vellis
+/// builds its own item instead of the predefined `terminate:` one, so Command +
+/// Q can ask first while a terminal runs something ([`handle_quit_click`]).
+pub const QUIT_ITEM_ID: &str = "quit";
+
+/// Accelerator for Quit Vellis: Command + Q, as every macOS app has it.
+pub const QUIT_ACCELERATOR: &str = "CmdOrCtrl+Q";
+
+/// Event a window sends with `{ label, move_tab_to_new_window }` (see
+/// [`listen_tab_state`]). Same spelling as `TAB_STATE_EVENT` in
+/// `src/lib/layout/tab-state.ts`.
+pub const TAB_STATE_EVENT: &str = "tab_state";
+
+/// Stable identifier for the "New Terminal Tab" menu item (requirements.md
+/// #76 契約2・読み替え 3).
+pub const NEW_TERMINAL_TAB_ITEM_ID: &str = "new-terminal-tab";
+
+/// Event emitted to the focused window when "New Terminal Tab" is clicked
+/// (requirements.md #76 読み替え 3): the window makes a terminal tab in its
+/// focused group. Name must stay in sync with `MENU_NEW_TERMINAL_TAB_EVENT`
+/// in `src/lib/layout/tab-menu.ts`.
+pub const MENU_NEW_TERMINAL_TAB_EVENT: &str = "menu_new_terminal_tab";
+
+/// Accelerator for the New Terminal Tab item (requirements.md #76 (f)):
+/// Control + Shift + Backquote. A constant for the same reason as
+/// `NEW_TAB_ACCELERATOR`.
+pub const NEW_TERMINAL_TAB_ACCELERATOR: &str = "Ctrl+Shift+Backquote";
+
 /// Stable identifiers for the Window menu's "Show Previous Tab" / "Show Next
 /// Tab" items (requirements.md #62 契約7・#92 契約7 の 4).
 pub const PREVIOUS_TAB_ITEM_ID: &str = "previous-tab";
@@ -721,7 +749,10 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
     let hide = PredefinedMenuItem::hide(app, None)?;
     let hide_others = PredefinedMenuItem::hide_others(app, None)?;
     let show_all = PredefinedMenuItem::show_all(app, None)?;
-    let quit = PredefinedMenuItem::quit(app, None)?;
+    // Our own item (not `PredefinedMenuItem::quit`): the predefined one sends
+    // `terminate:`, which ends the app without any event we could hold
+    // (requirements.md #76 契約7).
+    let quit = MenuItem::with_id(app, QUIT_ITEM_ID, "Quit Vellis", true, Some(QUIT_ACCELERATOR))?;
 
     let app_menu = Submenu::with_items(
         app,
@@ -773,6 +804,15 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
         true,
         Some("CmdOrCtrl+Shift+N"),
     )?;
+    // New Terminal Tab closes the "new" group, right after Duplicate Window
+    // (requirements.md #76 契約2).
+    let new_terminal_tab_item = MenuItem::with_id(
+        app,
+        NEW_TERMINAL_TAB_ITEM_ID,
+        "New Terminal Tab",
+        true,
+        Some(NEW_TERMINAL_TAB_ACCELERATOR),
+    )?;
     let new_window_sep = PredefinedMenuItem::separator(app)?;
     let open_file_item = MenuItem::with_id(
         app,
@@ -821,6 +861,7 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
             &new_window_item,
             &new_tab_item,
             &duplicate_window_item,
+            &new_terminal_tab_item,
             &new_window_sep,
             &open_file_item,
             &open_folder_item,
@@ -1788,6 +1829,40 @@ pub fn listen_spectrum_state(app: &AppHandle<Wry>) {
     });
 }
 
+/// The payload of [`TAB_STATE_EVENT`]: whether the sending window's front tab
+/// can move to a new window (not a terminal, and the window has a root).
+#[derive(serde::Deserialize)]
+struct TabState {
+    label: String,
+    move_tab_to_new_window: bool,
+}
+
+/// Keep Window ▸ Move Tab to New Window on the front window's report
+/// (requirements.md #76 読み替え 4): grey while its front tab is a terminal.
+/// Only the front window's report applies, as with Show Audio Spectrum.
+pub fn listen_tab_state(app: &AppHandle<Wry>) {
+    let handle = app.clone();
+    app.listen(TAB_STATE_EVENT, move |event| {
+        let state: TabState = match serde_json::from_str(event.payload()) {
+            Ok(state) => state,
+            Err(e) => {
+                tracing::warn!("{}: unreadable payload: {}", TAB_STATE_EVENT, e);
+                return;
+            }
+        };
+        let front = focused_or_first_window(&handle).map(|w| w.label().to_string());
+        if !raw_check_applies(front.as_deref(), &state.label) {
+            return;
+        }
+        let Some(item) = handle.menu().and_then(|menu| find_menu_item(&menu, MOVE_TAB_TO_NEW_WINDOW_ITEM_ID)) else {
+            return;
+        };
+        if let Err(e) = item.set_enabled(state.move_tab_to_new_window) {
+            tracing::warn!("failed to set Move Tab to New Window enabled={}: {}", state.move_tab_to_new_window, e);
+        }
+    });
+}
+
 /// muda flips a `CheckMenuItem`'s check on every click before the event arrives.
 /// Undo that flip so the check of View ▸ Raw Source / Show Formatting Toolbar
 /// follows only the window's report (`raw_source_state` / `format_toolbar_state`,
@@ -1871,6 +1946,54 @@ pub fn handle_menu_open_click(app: &AppHandle<Wry>, event: &str) {
     if let Err(e) = app.emit_to(window.label(), event, ()) {
         tracing::warn!("failed to emit {} to '{}': {}", event, window.label(), e);
     }
+}
+
+/// Vellis ▸ Quit Vellis (Command + Q, requirements.md #76 契約7): quit at once,
+/// or — while a terminal of any window runs something — ask once first.
+/// `exit(0)` ends through `RunEvent::Exit` as `terminate:` did, so the
+/// terminals' and the SpaceMouse's cleanup there still runs.
+pub fn handle_quit_click(app: &AppHandle<Wry>) {
+    let busy = app
+        .try_state::<crate::terminal::session::TerminalManager>()
+        .map(|terminals| terminals.busy_count())
+        .unwrap_or(0);
+    if busy == 0 {
+        app.exit(0);
+    } else {
+        confirm_quit_with_running_terminals(app, busy);
+    }
+}
+
+/// Set while the quit confirmation is on screen, so a second Command + Q does
+/// not stack another one (requirements.md #76 契約7).
+static QUIT_CONFIRMATION_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
+
+/// Ask once whether to quit while `busy` terminals run something
+/// (requirements.md #76 契約7・AC-76-25). Quit exits with 0; Cancel keeps
+/// Vellis running. Non-blocking, like the other dialogs here: the answer
+/// arrives on the callback.
+pub fn confirm_quit_with_running_terminals(app: &AppHandle<Wry>, busy: usize) {
+    if QUIT_CONFIRMATION_IN_FLIGHT
+        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+        .is_err()
+    {
+        return;
+    }
+    let app_for_answer = app.clone();
+    app.dialog()
+        .message(crate::terminal::quit_confirmation_message(busy))
+        .title(crate::terminal::QUIT_CONFIRMATION_TITLE)
+        .kind(MessageDialogKind::Warning)
+        .buttons(MessageDialogButtons::OkCancelCustom(
+            crate::terminal::QUIT_BUTTON.to_string(),
+            crate::terminal::CANCEL_BUTTON.to_string(),
+        ))
+        .show(move |quit| {
+            QUIT_CONFIRMATION_IN_FLIGHT.store(false, Ordering::Release);
+            if quit {
+                app_for_answer.exit(0);
+            }
+        });
 }
 
 /// Handle the "New Window" menu click (requirements.md #12) — open another

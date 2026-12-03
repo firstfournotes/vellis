@@ -134,6 +134,33 @@ export function newEmptyTab(ws: Workspace): { workspace: Workspace; tabId: TabId
 	return insertAfterActive(ws, EMPTY);
 }
 
+/**
+ * 要件76 読み替え 3(File ▸ New Terminal Tab): フォーカス中のグループの今のタブの右隣に terminal のタブを作って表にする。
+ * 今のタブが空なら置き換える(openDocument の 'new-tab' と同じ=空のタブを取り残さない)。
+ */
+export function newTerminalTab(ws: Workspace): { workspace: Workspace; tabId: TabId } {
+	const current = activeTab(ws);
+	const content: TabContent = { kind: 'terminal' };
+	if (current.content.kind === 'empty') {
+		return { workspace: { ...ws, tabs: { ...ws.tabs, [current.id]: { id: current.id, content } } }, tabId: current.id };
+	}
+	return insertAfterActive(ws, content);
+}
+
+/** 窓の terminal のタブ(グループの並びの順)。tabIds を渡せばその中の terminal だけ(知らない id は無視)。 */
+export function terminalTabs(ws: Workspace, tabIds?: readonly TabId[]): TabId[] {
+	const wanted = tabIds === undefined ? null : new Set(tabIds);
+	const out: TabId[] = [];
+	for (const group of Object.values(ws.groups)) {
+		for (const id of group.tabs) {
+			if (ws.tabs[id]?.content.kind !== 'terminal') continue;
+			if (wanted !== null && !wanted.has(id)) continue;
+			out.push(id);
+		}
+	}
+	return out;
+}
+
 /** 表を移す(そのタブのグループの表にし、そのグループをフォーカスする)。知らない id → そのまま。 */
 export function activateTab(ws: Workspace, tabId: TabId): Workspace {
 	const group = groupOfTab(ws, tabId);
@@ -264,7 +291,8 @@ export function documentUris(ws: Workspace): string[] {
 
 /**
  * 契約17 の 3(Move Tab to New Window): new_window の引数と、元のタブを閉じた後の Workspace。
- * root が無い('' / null)・知らない id → null。空のタブなら path は null(root だけの新しい窓)。
+ * root が無い('' / null)・知らない id・terminal のタブ(要件76 読み替え 4=移せない)→ null。
+ * 空のタブなら path は null(root だけの新しい窓)。
  */
 export function planMoveTabToNewWindow(
 	ws: Workspace,
@@ -273,7 +301,7 @@ export function planMoveTabToNewWindow(
 ): { path: string | null; root: string; workspace: Workspace } | null {
 	if (rootUri === null || rootUri === '') return null;
 	const tab = ws.tabs[tabId];
-	if (!tab) return null;
+	if (!tab || tab.content.kind === 'terminal') return null;
 	return {
 		path: tab.content.kind === 'document' ? tab.content.uri : null,
 		root: rootUri,

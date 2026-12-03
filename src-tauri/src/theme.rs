@@ -116,7 +116,7 @@ impl TokenType {
     }
 }
 
-/// Every token a theme can set, with its type (§3.1; 65 rows). The names are
+/// Every token a theme can set, with its type (§3.1; 65 rows + 21 terminal rows). The names are
 /// the JSON keys, i.e. the CSS custom property without its `--`. Names are only
 /// ever added, never removed or renamed (§1), so an old theme keeps working.
 pub const TOKENS: &[(&str, TokenType)] = &[
@@ -193,6 +193,29 @@ pub const TOKENS: &[(&str, TokenType)] = &[
     ("color-find-match", TokenType::Color),
     ("color-find-current", TokenType::Color),
     ("color-find-current-text", TokenType::Color),
+    // Terminal (21) — 要件76 契約10: background, text, cursor, selection and
+    // the 16 ANSI colours of the built-in terminal.
+    ("color-terminal-background", TokenType::Color),
+    ("color-terminal-foreground", TokenType::Color),
+    ("color-terminal-cursor", TokenType::Color),
+    ("color-terminal-cursor-accent", TokenType::Color),
+    ("color-terminal-selection", TokenType::Color),
+    ("color-terminal-black", TokenType::Color),
+    ("color-terminal-red", TokenType::Color),
+    ("color-terminal-green", TokenType::Color),
+    ("color-terminal-yellow", TokenType::Color),
+    ("color-terminal-blue", TokenType::Color),
+    ("color-terminal-magenta", TokenType::Color),
+    ("color-terminal-cyan", TokenType::Color),
+    ("color-terminal-white", TokenType::Color),
+    ("color-terminal-bright-black", TokenType::Color),
+    ("color-terminal-bright-red", TokenType::Color),
+    ("color-terminal-bright-green", TokenType::Color),
+    ("color-terminal-bright-yellow", TokenType::Color),
+    ("color-terminal-bright-blue", TokenType::Color),
+    ("color-terminal-bright-magenta", TokenType::Color),
+    ("color-terminal-bright-cyan", TokenType::Color),
+    ("color-terminal-bright-white", TokenType::Color),
 ];
 
 /// A resolved theme, as sent to the front end (`get_theme`, `theme_changed`).
