@@ -7,7 +7,7 @@
  * 保存値が壊れている・知らない形のときは黙って既定で始める(契約19 の 3)。部分的に壊れた値は正して受け入れる。
  */
 import { normalizeTree } from './group-tree';
-import { isTabContent } from './tab-content';
+import { isTabContent, type TabContent } from './tab-content';
 import { viewOf, type TabViews } from './tab-view';
 import { WORKSPACE_VERSION, type Group, type GroupId, type GroupTree, type Tab, type TabId, type Workspace } from './tabs';
 
@@ -71,7 +71,12 @@ function parseWorkspace(value: unknown): Workspace | null {
 	const tabs: Record<TabId, Tab> = {};
 	for (const [id, raw] of Object.entries(rawTabs)) {
 		if (!isRecord(raw) || !isTabContent(raw.content)) continue;
-		const content = raw.content.kind === 'document' ? { kind: 'document' as const, uri: raw.content.uri } : { kind: 'empty' as const };
+		const content: TabContent =
+			raw.content.kind === 'document'
+				? { kind: 'document', uri: raw.content.uri }
+				: raw.content.kind === 'web'
+					? { kind: 'web', url: raw.content.url }
+					: { kind: 'empty' };
 		tabs[id] = { id, content };
 	}
 

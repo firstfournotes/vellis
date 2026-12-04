@@ -18,8 +18,12 @@ export type EmptyContent = { kind: 'empty' };
  * ページが持つ)。
  */
 export type TerminalContent = { kind: 'terminal' };
+/**
+ * 要件93 の Web のタブ(契約1 の 1)。url=今の URL(空=まだ開いていない Open URL… のタブ)・title=ページのタイトル。
+ */
+export type WebContent = { kind: 'web'; url: string; title?: string };
 /** 要件77 は union に自分の種類を足す。 */
-export type TabContent = DocumentContent | EmptyContent | TerminalContent;
+export type TabContent = DocumentContent | EmptyContent | TerminalContent | WebContent;
 export type ContentKind = TabContent['kind'];
 /** 表でないあいだ: 'keep'=描いたまま残す・'suspend'=描画の負荷を止める(3D・動画・PDF・音声=契約14 の 2・3)。 */
 export type HiddenPolicy = 'keep' | 'suspend';
@@ -124,11 +128,35 @@ const TERMINAL_KIND: ContentKindDefinition<TerminalContent> = {
 	keepMounted: true
 };
 
+/** 要件93 契約9 の 1: タイトル。空ならホスト + パス。URL も無ければ 'New Tab'。 */
+export function webTitle(content: WebContent): string {
+	if (content.title && content.title.trim().length > 0) return content.title;
+	try {
+		const u = new URL(content.url);
+		return u.host + (u.pathname === '/' ? '' : u.pathname);
+	} catch {
+		return EMPTY_TAB_TITLE;
+	}
+}
+
+/** 要件93 契約1 の 1: 置き換えてよい・確認なし・分割は同じ URL・表でないあいだは隠すだけ(部品は持ち続ける)。 */
+const WEB_KIND: ContentKindDefinition<WebContent> = {
+	kind: 'web',
+	title: webTitle,
+	tooltip: (content) => (content.url.length > 0 ? content.url : null),
+	replaceable: () => true,
+	onSplit: 'same',
+	closeConfirm: () => 'none',
+	whenHidden: () => 'keep',
+	keepMounted: true
+};
+
 /** 登録簿。キー=種類。document・empty・terminal(要件77 が足す)。 */
 export const CONTENT_KINDS: { [K in ContentKind]: ContentKindDefinition<Extract<TabContent, { kind: K }>> } = {
 	document: DOCUMENT_KIND,
 	empty: EMPTY_KIND,
-	terminal: TERMINAL_KIND
+	terminal: TERMINAL_KIND,
+	web: WEB_KIND
 };
 
 /** 表の行(知らない kind は throw=表に無いものはタブに入れない)。 */
@@ -147,6 +175,10 @@ export function isTabContent(value: unknown): value is TabContent {
 	if (kind === 'document') {
 		const uri = (value as { uri?: unknown }).uri;
 		return typeof uri === 'string' && uri.length > 0;
+	}
+	if (kind === 'web') {
+		const url = (value as { url?: unknown }).url;
+		return typeof url === 'string' && url.startsWith('https://');
 	}
 	return kind === 'empty' || kind === 'terminal';
 }
@@ -185,6 +217,6 @@ export function documentUriOf(content: TabContent): string | null {
 export function sameContent(a: TabContent, b: TabContent): boolean {
 	if (a.kind !== b.kind) return false;
 	if (a.kind === 'document' && b.kind === 'document') return a.uri === b.uri;
-	if (a.kind === 'terminal') return false;
+	if (a.kind === 'terminal' || a.kind === 'web') return false;
 	return true;
 }

@@ -30,6 +30,8 @@ import {
 	moveTab as moveTabIn,
 	newEmptyTab as newEmptyTabIn,
 	newTerminalTab as newTerminalTabIn,
+	newWebTab as newWebTabIn,
+	updateWebTab as updateWebTabIn,
 	nextTab as nextTabIn,
 	openDocument as openDocumentIn,
 	previousTab as previousTabIn,
@@ -193,6 +195,20 @@ class WorkspaceStore {
 		this.state = workspace;
 		windowState.clearDocument();
 		return tabId;
+	}
+
+	/** 要件93 契約2 の 6: Web のタブを今のタブの右隣に作って表にする(文書の表示は外す)。 */
+	newWebTab(url: string): TabId {
+		this.#leave(this.activeTabId);
+		const { workspace, tabId } = newWebTabIn(this.state, url);
+		this.state = workspace;
+		windowState.clearDocument();
+		return tabId;
+	}
+
+	/** 要件93 契約9 の 1・4: Web のタブの URL・タイトルの変化(Rust の web_tab_state)。 */
+	updateWebTab(tabId: TabId, url: string, title: string | undefined): void {
+		this.state = updateWebTabIn(this.state, tabId, url, title);
 	}
 
 	/** タブのクリック・Previous / Next(契約7 の 4)。表のタブの文書を窓の状態へ戻す。 */

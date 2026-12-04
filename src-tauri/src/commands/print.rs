@@ -8,7 +8,7 @@
 //! The work itself lives in [`crate::print`]; these are the seams that let the
 //! window ask for it.
 
-use tauri::{AppHandle, Manager, State, WebviewWindow, Window};
+use tauri::{AppHandle, Manager, State, Window};
 
 use super::AppState;
 use crate::fs::uri::Uri;
@@ -27,8 +27,9 @@ use crate::print::{
 /// `window.print()` because WKWebView does not implement the latter (issue #24)
 /// — eval'ing it is a silent no-op.
 #[tauri::command]
-pub fn print_current_window(window: WebviewWindow) -> Result<(), String> {
-    window
+pub fn print_current_window(webview: tauri::Webview) -> Result<(), String> {
+    // 要件93 契約13 の 4: Web のタブのある窓は WebviewWindow でなくなるので、呼んだ webview で印刷する。
+    webview
         .print()
         .map_err(|e| format!("cannot open the print dialog: {e}"))
 }

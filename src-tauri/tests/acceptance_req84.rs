@@ -599,6 +599,12 @@ fn ac84_4_file_and_edit_slices_are_unchanged() {
             // 要件76 段階1 で改めた(2026-12-01 由谷承認・契約2): File ▸ New Terminal Tab(Control + Shift + Backquote)を Duplicate Window の
             // 直後に(docs/requirements/req-76.md 契約2)。14 → 15。
             "new_terminal_tab_item",
+            // 要件93 段階1 で改めた(2026-12-03 由谷承認・docs/requirements/req-93.md 契約2 の 4): New Terminal Tab の直後に区切りと
+            // File ▸ Open Repository on Web / Open File on Web / Open URL…(ショートカットなし)。15 → 19。
+            "web_sep",
+            "open_repository_on_web_item",
+            "open_file_on_web_item",
+            "open_url_item",
             "new_window_sep",
             "open_file_item",
             "open_folder_item",
@@ -614,7 +620,7 @@ fn ac84_4_file_and_edit_slices_are_unchanged() {
             "save_sep",
             "print_item",
         ],
-        "the File slice must stay as built (+ save_as_item after save_item, 要件89; + close_tab_item / close_window_item / close_sep, 要件92); Save is removed after building (契約4)"
+        "the File slice must stay as built (+ save_as_item after save_item, 要件89; + close_tab_item / close_window_item / close_sep, 要件92; + web_sep / open_repository_on_web_item / open_file_on_web_item / open_url_item after new_terminal_tab_item, 要件93 段階1); Save is removed after building (契約4)"
     );
     let edit = submenu_call_with_label(&code, "Edit").expect("menu.rs must build the Edit submenu");
     assert_eq!(
@@ -930,9 +936,12 @@ fn ac84_6_require_follows_is_enabled_of_this_build() {
 ///     要件76 と要件92 のマージで改めた(2026-12-01): 両方を合わせて 51 / 50。
 ///     要件76 段階1 の追補 #908 で改めた(2026-12-03): ターミナルへのファイルのドロップの command `terminal_dropped_paths` を
 ///     terminal_kill の直後に足して 52 / 51(acceptance_req76d.rs)。
+///     要件93 段階1 で改めた(2026-12-03 由谷承認・docs/requirements/req-93.md「要件側更新の承認(案)」2): Web のタブの command 13 個
+///     (web_tab_*)を terminal_kill の直後に足して 64 / 63。
+///     main の取り込み(2026-12-04): 要件76 追補 #908 の `terminal_dropped_paths`(terminal_kill の直後)と要件93 段階1 の web_tab_* 13 個(その後ろ)の両方を足して 65 / 64。
 #[test]
 fn ac84_6_generate_handler_lists_are_unchanged() {
-    const COMMON: [&str; 51] = [
+    const COMMON: [&str; 64] = [
         "init_window",
         "open_document",
         "open_binary_document",
@@ -986,13 +995,28 @@ fn ac84_6_generate_handler_lists_are_unchanged() {
         "terminal_kill",
         // 要件76 段階1 の追補 #908 で改めた(2026-12-03): ターミナルへのファイルのドロップ(ドラッグのペーストボードを読む)
         "terminal_dropped_paths",
+        // 要件93 段階1 で改めた(2026-12-03 由谷承認): Web のタブの command 13 個(terminal_dropped_paths の直後=main の取り込み 2026-12-04。契約11 の 1 の門 `web_tab::admit` の後ろ。
+        // 一覧の正本は acceptance_req93b.rs の WEB_TAB_COMMANDS)
+        "web_tab_create",
+        "web_tab_set_bounds",
+        "web_tab_set_visible",
+        "web_tab_navigate",
+        "web_tab_go",
+        "web_tab_zoom",
+        "web_tab_find",
+        "web_tab_focus",
+        "web_tab_close",
+        "web_tab_reset_window",
+        "web_tab_repository",
+        "web_tab_page_url",
+        "web_tab_local_file",
     ];
     let lists = generate_handler_lists(&lib_rs_code());
     assert_eq!(lists.len(), 2, "lib.rs builds the invoke handler twice (webdriver / not)");
     let mut webdriver: Vec<&str> = COMMON.to_vec();
     webdriver.push("__test_list_windows");
-    assert_eq!(lists[0], webdriver, "webdriver list: 52 commands (46 - new_tab - set_tab_title + retain_documents, 要件92 + 6 terminal commands, 要件76 + terminal_dropped_paths, #908)");
-    assert_eq!(lists[1], COMMON.to_vec(), "default list: 51 commands (45 - new_tab - set_tab_title + retain_documents, 要件92 + 6 terminal commands, 要件76 + terminal_dropped_paths, #908)");
+    assert_eq!(lists[0], webdriver, "webdriver list: 65 commands (51, 要件76 + 要件92; + terminal_dropped_paths, #908; + 13 web_tab commands, 要件93 段階1)");
+    assert_eq!(lists[1], COMMON.to_vec(), "default list: 64 commands (50, 要件76 + 要件92; + terminal_dropped_paths, #908; + 13 web_tab commands, 要件93 段階1)");
 }
 
 // ---------------------------------------------------------------------------

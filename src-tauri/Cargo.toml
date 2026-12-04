@@ -1,6 +1,6 @@
 [package]
 name = "vellis"
-version = "0.7.7"
+version = "0.7.8"
 description = "A desktop viewer and text editor for AI-generated documents"
 authors = ["FirstFourNotes"]
 edition = "2021"
@@ -16,8 +16,11 @@ tauri-build = { version = "2", features = [] }
 chrono = "0.4"
 
 [dependencies]
-tauri = { version = "2", features = ["devtools"] }
+tauri = { version = "2", features = ["devtools", "unstable"] }
 tauri-plugin-opener = "2"
+# 要件93 段階1b(決定 (n)): the Web tabs' login is kept in the keychain (web_tab/vault.rs only).
+# The 3.x already in the tree (Cargo.lock adds no crate).
+security-framework = "3"
 serde = { version = "1", features = ["derive"] }
 # `preserve_order` keeps the user's key order when View ▸ Appearance rewrites
 # `appearance.theme` in settings.json (要件#56 契約 3・theme-architecture (q)). A

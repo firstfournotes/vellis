@@ -1085,8 +1085,11 @@ fn ac76_14_the_six_commands_are_registered_once_in_both_handler_lists_after_prin
     // 要件76 と要件92 のマージで改めた(2026-12-01): 要件92 第2段が new_tab / set_tab_title を撤去し retain_documents を足したので 52/51 → 51/50。
     // 要件76 段階1 の追補 #908 で改めた(2026-12-03): ターミナルへのファイルのドロップの command `terminal_dropped_paths` が
     // terminal_kill の直後に 1 つ増えて 52/51(acceptance_req76d.rs)。
-    assert_eq!(lists[0].len(), 52, "webdriver list: 45 (要件92) + 6 + terminal_dropped_paths (#908)");
-    assert_eq!(lists[1].len(), 51, "default list: 44 (要件92) + 6 + terminal_dropped_paths (#908)");
+    // 要件93 段階1 で改めた(2026-12-03 由谷承認・docs/requirements/req-93.md「要件側更新の承認(案)」2): Web のタブの command 13 個
+    // (web_tab_*。一覧は acceptance_req93b.rs の WEB_TAB_COMMANDS)が terminal_kill の後に増えて 51/50 → 64/63。
+    // main の取り込み(2026-12-04): 要件76 追補 #908 の `terminal_dropped_paths`(terminal_kill の直後)と要件93 段階1 の web_tab_* 13 個(その後ろ)の両方を足して 65 / 64。
+    assert_eq!(lists[0].len(), 65, "webdriver list: 45 (要件92) + 6 (要件76) + 13 (要件93 段階1) + terminal_dropped_paths (#908)");
+    assert_eq!(lists[1].len(), 64, "default list: 44 (要件92) + 6 (要件76) + 13 (要件93 段階1) + terminal_dropped_paths (#908)");
 }
 
 #[test]
@@ -1236,10 +1239,12 @@ const DEPENDENCIES_BEFORE_REQ76: [&str; 31] = [
     "ulid",
 ];
 
+/// 要件93 で改めた(2026-12-04 由谷承認): キーチェーンの crate `security-framework` 3.x(契約13 の 1・起案時判断 (n))。テスト名は当時のまま残す。
 #[test]
 fn ac76_17_cargo_dependencies_gain_exactly_portable_pty_0_9() {
     let mut expected = set(&DEPENDENCIES_BEFORE_REQ76);
     expected.insert("portable-pty".to_string());
+    expected.insert("security-framework".to_string());
     assert_eq!(cargo_section_keys("[dependencies]"), expected);
     let body = cargo_section_body("[dependencies]");
     let line = body.lines().find(|l| l.trim_start().starts_with("portable-pty")).expect("portable-pty line");

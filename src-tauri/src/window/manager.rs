@@ -51,6 +51,10 @@ pub struct WindowArgs {
     /// invents an expansion.  Travels verbatim: the dedupe and the
     /// first-seen ordering are the frontend's job (`planDuplicateWindow`).
     pub expanded_dirs: Vec<String>,
+    /// The URL of the Web tab the window opens first (requirements.md #93
+    /// 契約9 の 3 — Move Tab to New Window on a Web tab).  `None` for every
+    /// other route; `Default` never invents one.  Travels verbatim.
+    pub web_url: Option<String>,
 }
 
 impl WindowArgs {
@@ -258,6 +262,26 @@ impl<R: tauri::Runtime> WindowManager<R> {
                 show_marks: false,
                 show_changed: false,
                 expanded_dirs,
+                web_url: None,
+            },
+        );
+        label
+    }
+
+    /// Move Tab to New Window(Web のタブ・requirements.md #93 契約9 の 3): root だけの窓に、
+    /// `web_url` の Web のタブを 1 つ。path なし・展開なし。root と URL は**そのまま**登録する
+    /// (クエリ・fragment も。https かどうかの検査はページの側の `web_tab_create` が行う)。
+    pub fn register_new_window_for_web(&mut self, root: Option<String>, web_url: String) -> String {
+        let label = self.next_label();
+        self.register_window(
+            label.clone(),
+            WindowArgs {
+                initial_path: None,
+                root,
+                show_marks: false,
+                show_changed: false,
+                expanded_dirs: Vec::new(),
+                web_url: Some(web_url),
             },
         );
         label
@@ -468,6 +492,8 @@ mod tests {
                 // requirements.md #34 のフィールド追加に伴うリテラル追記のみ
                 // (アサーション不変=要件側判断 2026-08-29)。
                 expanded_dirs: vec![],
+                // requirements.md #93 契約9 の 3 の欄の追加に伴う追記のみ(アサーション不変)。
+                web_url: None,
             },
         );
         let state = wm.get("win-1").unwrap();

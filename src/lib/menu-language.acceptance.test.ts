@@ -156,7 +156,11 @@ describe('契約①: コンテキストメニューのラベルは英語の推�
 	// 要件#83 追補(契約 7・承認 3の要件側更新・2026-11-05 承認): Copy Path の直後に pin-to-bookmarks / 'Pin to Bookmarks' が
 	// ファイルとフォルダの行に 1 件ずつ増えた(ファイル/symlink 9項目・フォルダ6項目)。更新は項目数・順序・ラベル・ssh の enabled の列挙のみ。
 	// 要件92 第3段a で改めた(2026-11-30 由谷承認・契約8 の 3): open-to-the-side / 'Open to the Side' が 1 件増えた(ファイル/symlink 10項目)。
-	test('10項目の id → label 対応が推奨文言に一致する(local ファイル)', () => {
+	// 要件93 段階1(2026-12-03 由谷承認・docs/requirements/req-93.md 契約2 の 5・「要件側更新の承認(案)」4): Open in New Window の直後に
+	// open-on-web / 'Open on Web' がファイルとフォルダの行に 1 件ずつ増えた(ファイル/symlink 10項目・フォルダ7項目)。
+	// 更新は項目数・順序・ラベル・ssh の enabled の列挙のみ。
+	// main の取り込み(2026-12-04): 両方を足してファイル/symlink 11項目・フォルダ7項目。
+	test('11項目の id → label 対応が推奨文言に一致する(local ファイル)', () => {
 		const labelById = Object.fromEntries(
 			buildContextMenu(localFile).map((i) => [i.id, i.label])
 		);
@@ -167,6 +171,7 @@ describe('契約①: コンテキストメニューのラベルは英語の推�
 			'open-in-new-tab': 'Open in New Tab',
 			'open-to-the-side': 'Open to the Side',
 			'open-in-new-window': 'Open in New Window',
+			'open-on-web': 'Open on Web',
 			'reload-file': 'Reload File',
 			'copy-path': 'Copy Path',
 			'pin-to-bookmarks': 'Pin to Bookmarks',
@@ -174,10 +179,11 @@ describe('契約①: コンテキストメニューのラベルは英語の推�
 		});
 	});
 
-	test('フォルダも同じ対応表(reveal / open-in-new-window / reload-folder / copy-path / pin-to-bookmarks / duplicate-window の6件)', () => {
+	test('フォルダも同じ対応表(reveal / open-in-new-window / open-on-web / reload-folder / copy-path / pin-to-bookmarks / duplicate-window の7件)', () => {
 		expect(buildContextMenu(localDir).map((i) => i.label)).toEqual([
 			'Reveal in Finder',
 			'Open in New Window',
+			'Open on Web',
 			'Reload Folder',
 			'Copy Path',
 			'Pin to Bookmarks',
@@ -202,7 +208,7 @@ describe('契約①+機械判定: ラベルに日本語(CJK)が残らない・�
 		}
 	});
 
-	test('項目の出し分け・順序は従来どおり(ファイル9項目・フォルダ6項目=要件#59/#62/#80/#83 の追加を除き英語化は label のみ)', () => {
+	test('項目の出し分け・順序は従来どおり(ファイル11項目・フォルダ7項目=要件#59/#62/#80/#83/#92/#93 の追加を除き英語化は label のみ)', () => {
 		expect(buildContextMenu(localFile).map((i) => i.id)).toEqual([
 			'reveal',
 			'open',
@@ -210,6 +216,7 @@ describe('契約①+機械判定: ラベルに日本語(CJK)が残らない・�
 			'open-in-new-tab',
 			'open-to-the-side',
 			'open-in-new-window',
+			'open-on-web',
 			'reload-file',
 			'copy-path',
 			'pin-to-bookmarks',
@@ -218,6 +225,7 @@ describe('契約①+機械判定: ラベルに日本語(CJK)が残らない・�
 		expect(buildContextMenu(localDir).map((i) => i.id)).toEqual([
 			'reveal',
 			'open-in-new-window',
+			'open-on-web',
 			'reload-folder',
 			'copy-path',
 			'pin-to-bookmarks',
@@ -226,10 +234,11 @@ describe('契約①+機械判定: ラベルに日本語(CJK)が残らない・�
 		// ssh の enabled 出し分けも不変(context-menu.acceptance.test.ts が本判定を
 		// 持つが、「英語化で出し分けが動かない」ことを要件#35 の台帳にも固定する)。
 		// open-in-new-tab(4番目=要件#62 契約3)と open-in-new-window(5番目)は
-		// ssh でも有効=契約#59⑥と同じ理由。reload-file(6番目=要件#80 契約9)は
-		// 開いている URI を渡さないこの呼び方では false(ssh だからではない)。pin-to-bookmarks(8番目=要件#83 契約 7)は
-		// ssh でも有効(アプリの中で完結する)。
-		// 要件92 第3段a で改めた(2026-11-30 由谷承認・契約8 の 3): open-in-new-tab の直後に open-to-the-side(ssh でも有効)。9 → 10 項目。
+		// ssh でも有効=契約#59⑥と同じ理由。open-to-the-side(5番目=要件92 第3段a 契約8 の 3)は ssh でも有効。
+		// open-on-web(7番目=要件93 契約12 の 3)は段階1 の ssh では灰色。
+		// reload-file(8番目=要件#80 契約9)は開いている URI を渡さないこの呼び方では false(ssh だからではない)。
+		// pin-to-bookmarks(10番目=要件#83 契約 7)は ssh でも有効(アプリの中で完結する)。
+		// main の取り込み(2026-12-04): 要件92 第3段a と要件93 の両方を足して 11 項目。
 		expect(buildContextMenu(sshFile).map((i) => i.enabled)).toEqual([
 			false,
 			false,
@@ -237,6 +246,7 @@ describe('契約①+機械判定: ラベルに日本語(CJK)が残らない・�
 			true,
 			true,
 			true,
+			false,
 			false,
 			true,
 			true,

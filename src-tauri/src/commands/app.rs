@@ -34,6 +34,9 @@ pub struct InitWindowResponse {
     /// duplicating another one; `[]` — never omitted — for every other
     /// route, so the frontend can always read the field.
     pub expanded_dirs: Vec<String>,
+    /// The URL of the Web tab to open first (requirements.md #93 契約9 の 3 —
+    /// Move Tab to New Window on a Web tab).  `null` for every other window.
+    pub web_url: Option<String>,
 }
 
 /// Called once when a window mounts. Returns root URI, directory entries, and
@@ -55,6 +58,9 @@ pub async fn init_window(
     // Only a duplicated window (requirements.md #34) carries one; the
     // frontend expands these after the root and the initial document.
     let expanded_dirs = win_state.initial_args.expanded_dirs.clone();
+    // Only a window made by Move Tab to New Window on a Web tab carries one
+    // (requirements.md #93 契約9 の 3); the page opens it as a Web tab.
+    let web_url = win_state.initial_args.web_url.clone();
     let show_changed = win_state.initial_args.show_changed;
     // `--changed` implies the sidebar is open.
     let show_marks = win_state.initial_args.show_marks || show_changed;
@@ -171,6 +177,7 @@ pub async fn init_window(
         show_marks,
         show_changed,
         expanded_dirs,
+        web_url,
     })
 }
 
@@ -191,6 +198,8 @@ mod tests {
             // requirements.md #34 のフィールド追加に伴うリテラル追記のみ
             // (アサーション不変=要件側判断 2026-08-29)。
             expanded_dirs: vec![],
+            // requirements.md #93 契約9 の 3 の欄の追加に伴う追記のみ(アサーション不変)。
+            web_url: None,
         };
         let json = serde_json::to_string(&resp).unwrap();
         assert!(json.contains("win-1"));

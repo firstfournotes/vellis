@@ -75,7 +75,7 @@ pub fn front_window_position<R: Runtime>(
     app: &AppHandle<R>,
     wm: &WindowManager<R>,
 ) -> Option<(f64, f64)> {
-    let window = app.get_webview_window(wm.active_label()?)?;
+    let window = app.get_window(wm.active_label()?)?;
     let scale = window.scale_factor().ok()?;
     let position = window.outer_position().ok()?.to_logical::<f64>(scale);
     Some((position.x, position.y))

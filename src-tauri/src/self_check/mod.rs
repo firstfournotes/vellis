@@ -370,7 +370,7 @@ impl SelfCheckSession {
                 return;
             }
             // Ask the page for what it has recorded so far …
-            if let Some(window) = app_for_timeout.get_webview_window(SELF_CHECK_WINDOW_LABEL) {
+            if let Some(window) = app_for_timeout.get_webview(SELF_CHECK_WINDOW_LABEL) {
                 let _ = window.eval(
                     "window.__vellisSelfCheckReport && window.__vellisSelfCheckReport('timeout')",
                 );

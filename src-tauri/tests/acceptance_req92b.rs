@@ -400,11 +400,17 @@ fn is_ascii_english(s: &str) -> bool {
 }
 
 // 要件76 段階1 で改めた(2026-12-01 由谷承認・契約2): File ▸ New Terminal Tab(`new_terminal_tab_item`)を Duplicate Window の直後に足す。14 → 15。
-const EXPECTED_FILE: [&str; 15] = [
+// 要件93 段階1 で改めた(2026-12-03 由谷承認・docs/requirements/req-93.md 契約2 の 4・「要件側更新の承認(案)」1):
+// New Terminal Tab の直後に区切り(`web_sep`)と Open Repository on Web・Open File on Web・Open URL…。15 → 19。
+const EXPECTED_FILE: [&str; 19] = [
     "new_window_item",
     "new_tab_item",
     "duplicate_window_item",
     "new_terminal_tab_item",
+    "web_sep",
+    "open_repository_on_web_item",
+    "open_file_on_web_item",
+    "open_url_item",
     "new_window_sep",
     "open_file_item",
     "open_folder_item",
@@ -558,16 +564,18 @@ fn ac92_18_accelerators_do_not_collide_and_the_freed_keys_are_unassigned() {
 // AC-92-13・AC-92-18 — File / Window / View の並びと項目の作り(契約21・ソース走査)
 // ---------------------------------------------------------------------------
 
-/// 5. File は 15 項目: Open の組の後に Close Tab・Close Window・区切り線、その後に Save の組。New Tab は New Window と Duplicate Window の間のまま。
+/// 5. File は 19 項目: Open の組の後に Close Tab・Close Window・区切り線、その後に Save の組。New Tab は New Window と Duplicate Window の間のまま。
 ///    (要件76 段階1 で改めた=2026-12-01 由谷承認・契約2: New Terminal Tab が Duplicate Window の直後に入り 14 → 15)
+///    (要件93 段階1 で改めた=2026-12-03 由谷承認・req-93.md 契約2 の 4: New Terminal Tab の直後に `web_sep` と Web の 3 項目が入り 15 → 19。
+///    `web_sep` も区切り線の束縛)
 #[test]
 fn ac92_18_file_menu_holds_close_tab_and_close_window_after_the_open_items() {
     let code = menu_rs_code();
     let file = submenu_call_with_label(&code, "File").expect("menu.rs must build a \"File\" submenu");
     let idents = submenu_item_idents(file);
-    assert_eq!(idents, EXPECTED_FILE, "the File menu must hold exactly these 15 entries in this order: found {idents:?}");
+    assert_eq!(idents, EXPECTED_FILE, "the File menu must hold exactly these 19 entries in this order: found {idents:?}");
     let separators = separator_bindings(&code);
-    for sep in ["new_window_sep", "file_sep", "close_sep", "save_sep"] {
+    for sep in ["web_sep", "new_window_sep", "file_sep", "close_sep", "save_sep"] {
         assert!(separators.contains(sep), "`{sep}` must be a `PredefinedMenuItem::separator` binding (separators: {separators:?})");
     }
 }
@@ -857,8 +865,11 @@ fn ac92_19_generate_handler_lists_register_retain_documents_instead_of_the_tab_c
     }
     // 要件76 と要件92 のマージで改めた(2026-12-01): 要件76 がターミナルの command 6 つを足したので 45/44 → 51/50。
     // 要件76 段階1 の追補 #908 で改めた(2026-12-03): ターミナルへのファイルのドロップの command `terminal_dropped_paths` が 1 つ増えて 52/51。
-    assert_eq!(lists[0].len(), 52, "webdriver list: 46 - new_tab - set_tab_title + retain_documents + 6 terminal commands + terminal_dropped_paths (要件76・#908)");
-    assert_eq!(lists[1].len(), 51, "default list: 45 - new_tab - set_tab_title + retain_documents + 6 terminal commands + terminal_dropped_paths (要件76・#908)");
+    // 要件93 段階1 で改めた(2026-12-03 由谷承認・docs/requirements/req-93.md「要件側更新の承認(案)」2): Web のタブの command 13 個
+    // (web_tab_*。一覧は acceptance_req93b.rs の WEB_TAB_COMMANDS)を足して 51/50 → 64/63。
+    // main の取り込み(2026-12-04): 要件76 追補 #908 の `terminal_dropped_paths`(terminal_kill の直後)と要件93 段階1 の web_tab_* 13 個(その後ろ)の両方を足して 65 / 64。
+    assert_eq!(lists[0].len(), 65, "webdriver list: 51 (要件92・要件76) + 13 web_tab commands (要件93 段階1) + terminal_dropped_paths (#908)");
+    assert_eq!(lists[1].len(), 64, "default list: 50 (要件92・要件76) + 13 web_tab commands (要件93 段階1) + terminal_dropped_paths (#908)");
 }
 
 /// 17. `retain_documents` は `#[tauri::command] pub async fn retain_documents(uris: Vec<String>, window: Window, state …) -> Result<(), String>`

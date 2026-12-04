@@ -15,6 +15,20 @@
 	import Sidebar from '../components/layout/Sidebar.svelte';
 	import SideDivider from '../components/layout/SideDivider.svelte';
 	import MainArea from '../components/layout/MainArea.svelte';
+	import WebTabView from '../components/WebTabView.svelte';
+	import { webOverlay, resetWebTabsOnce } from '$lib/web-tab/overlay.svelte';
+	import {
+		MENU_OPEN_FILE_ON_WEB_EVENT,
+		MENU_OPEN_REPOSITORY_ON_WEB_EVENT,
+		MENU_OPEN_URL_EVENT,
+		announceWebMenuState,
+		currentWindowLabel,
+		webMenuState,
+		type WebLocalFile,
+		type WebPageUrl,
+		type WebRepository
+	} from '$lib/web-tab/menu';
+	import { webViewVisibility, type WebCover } from '$lib/web-tab/visibility';
 	import TabContent from '../components/layout/TabContent.svelte';
 	import TitleBar from '../components/layout/TitleBar.svelte';
 	import { invoke } from '$lib/ipc';
@@ -558,8 +572,9 @@
 	// 要件#83 契約15: Dashboard の間は画面に文書が無いので、後ろの文書もズームしない。
 	let zoomTarget = $derived(
 		!rootPicker.open &&
-			windowState.currentDocument !== null &&
-			isZoomTarget(detectFileType(windowState.currentDocument.uri))
+			((windowState.currentDocument !== null && isZoomTarget(detectFileType(windowState.currentDocument.uri))) ||
+				// 要件93 契約7 の 1: Web のタブもズームの対象(倍率はタブごとの控え)。
+				activeTab(workspace.state).content.kind === 'web')
 	);
 
 	// --- Explorer zoom (要件#63) ------------------------------------------
@@ -1159,6 +1174,12 @@
 			// 要件#54 契約①: html の閲覧中だけの回り道(上の handleMenuFind)。
 			// markdown / text の ⌘F は Viewer が自分で受ける。
 			listen(MENU_FIND_EVENT, () => {
+				// 要件93 契約7 の 2: Web のタブが表なら帯の下の検索の欄。
+				const front = workspace.activeTabId;
+				if (!rootPicker.open && workspace.state.tabs[front]?.content.kind === 'web') {
+					void webViews[front]?.openFind();
+					return;
+				}
 				handleMenuFind();
 			}),
 			// 要件#60 契約①: ⇧⌘G で Go to バーを出す。root が決まっていない窓
@@ -1411,6 +1432,8 @@
 		show_changed: boolean;
 		/** 複製元の展開ディレクトリ(要件#34)。複製で生まれた窓以外は空。 */
 		expanded_dirs: string[];
+		/** Move Tab to New Window で運ばれた Web のタブの URL(要件93 契約9 の 3)。それ以外の窓は null。 */
+		web_url: string | null;
 	};
 
 	type MarkFilterMode = 'all' | 'drift';
@@ -1817,9 +1840,171 @@
 		workspace.newTerminalTab();
 	}
 
+	// --- Web のタブ(要件93) ---------------------------------------------------------
+	/** タブの id → WebTabView の実体(検索・URL の欄へのフォーカスの口)。 */
+	let webViews = $state<Record<TabId, { openFind: () => Promise<void>; focusUrl: () => void } | null | undefined>>({});
+
+	/** 窓の root のリポジトリ(契約2・3。Rust の web_tab_repository)。null=リポジトリでない・remote が無い・ssh の root。 */
+	let webRepository = $state<WebRepository | null>(null);
+
+	/** タブの id → 帯の下の知らせ(push していないブランチを既定のブランチで開いた=契約3 の 5)。 */
+	let webNotices = $state<Record<TabId, string>>({});
+
+	/** Web のタブから手元で開いた文書の上の 1 行(契約6 の 3)。その文書が表の間だけ出す。 */
+	let localVersionNotice = $state<{ uri: string; text: string } | null>(null);
+
+	/** 窓が最小化されている(契約8 の 1)。 */
+	let windowMinimized = $state(false);
+
+	// root が変わったら、そのリポジトリを読み直す(`.git` を Rust が読む=契約3 の 1。git は起こさない)。
+	$effect(() => {
+		const root = windowState.root;
+		let stale = false;
+		if (!root) {
+			webRepository = null;
+		} else {
+			void invoke<WebRepository | null>('web_tab_repository', { root })
+				.then((repo) => {
+					if (!stale) webRepository = repo ?? null;
+				})
+				.catch(() => {
+					if (!stale) webRepository = null;
+				});
+		}
+		return () => {
+			stale = true;
+		};
+	});
+
+	// ツリーの行の Open on Web が押せるか(契約2 の 5)は、右クリックの store が開いた時点の root のリポジトリで決める。
+	$effect(() => {
+		contextMenu.webRepository = webRepository;
+	});
+
+	// Workspace から消えたタブの知らせと実体を忘れる。
+	$effect(() => {
+		const tabs = workspace.state.tabs;
+		untrack(() => {
+			for (const id of Object.keys(webNotices)) if (!tabs[id]) delete webNotices[id];
+			for (const id of Object.keys(webViews)) if (!tabs[id]) delete webViews[id];
+		});
+	});
+
+	/**
+	 * 子の Web ビューの上に出ているもの(契約8 の 1・2)。kept の snippet の外で決めて渡す(snippet の中では rootPicker を
+	 * 見ない=terminal-tabs.page-wiring)。Go to Path の欄は文書の面にだけ出る(Web のタブの面には重ならない)ので、表が
+	 * 持ち続けない種類のときだけ数える。トーストは右下の更新の知らせ(UpdateBanner)。
+	 */
+	const webCover = $derived<WebCover>({
+		dashboard: rootPicker.open,
+		minimized: windowMinimized,
+		contextMenu: contextMenu.open,
+		tabMenu: webOverlay.tabMenu,
+		goToPath: goToOpen && !keepsMounted(activeTab(workspace.state).content),
+		dialog: legacy.ai && (dialog.open || diffViewState.open),
+		toast: updateBanner !== null,
+		dragging: false
+	});
+
+	/** 各 Web のタブの見せる / 隠す(契約8)。 */
+	const webVisibility = $derived(webViewVisibility(workspace.state, webCover));
+
+	/**
+	 * 新しい Web のタブを今のタブの右隣に開いて表にする(契約2 の 6)。url='' は Open URL…(URL の欄にフォーカス)。
+	 * root の無い窓(Dashboard の間)では何もしない。`notice` は帯の下に出す 1 行。
+	 */
+	function openNewWebTab(url: string, notice: string | null = null): TabId | null {
+		if (rootPicker.open) return null;
+		const tabId = workspace.newWebTab(url);
+		if (notice) webNotices[tabId] = notice;
+		return tabId;
+	}
+
+	/** File ▸ Open Repository on Web(契約2 の 1): root の remote の最上位のページ。 */
+	function openRepositoryOnWeb() {
+		if (rootPicker.open || webRepository === null) return;
+		openNewWebTab(webRepository.webUrl);
+	}
+
+	/** File ▸ Open File on Web・ツリーの Open on Web(契約2 の 2・5・契約6 の 1): その文書 / フォルダのページ。 */
+	async function openOnWeb(uri: string, dir: boolean) {
+		if (rootPicker.open) return;
+		let page: WebPageUrl | null;
+		try {
+			page = await invoke<WebPageUrl | null>('web_tab_page_url', { uri, dir });
+		} catch {
+			page = null;
+		}
+		if (page === null) return;
+		openNewWebTab(page.url, page.notice);
+	}
+
+	function openFileOnWeb() {
+		const content = activeTab(workspace.state).content;
+		if (content.kind !== 'document') return;
+		void openOnWeb(content.uri, false);
+	}
+
+	/**
+	 * 操作の帯の Open Local File(契約6 の 2・3): ファイルは新しいタブで手元の今の中身を開き、版が今のブランチと違えば
+	 * 文書の上に 1 行出す。フォルダはツリーでそこを表示して選ぶ(Go to Path と同じ実行列)。
+	 */
+	async function openLocalFromWeb(target: WebLocalFile) {
+		if (rootPicker.open) return;
+		if (target.isDir) {
+			if (target.uri.startsWith('file://')) await runGoTo(target.uri.slice('file://'.length));
+			return;
+		}
+		await openInNewTabFromMenu(target.uri);
+		localVersionNotice = target.notice ? { uri: target.uri, text: target.notice } : null;
+	}
+
+	// 契約2・7 の 3: File の Web の項目と Find and Replace / Find in Folder の灰色を Rust に知らせる(前面の窓の報告だけが効く)。
+	const windowLabel = currentWindowLabel();
+	function reportWebMenuState() {
+		void announceWebMenuState(webMenuState(workspace.state, rootPicker.open ? null : webRepository, windowLabel));
+	}
+	$effect(() => {
+		reportWebMenuState();
+	});
+
+	// 契約9 の 4: ページの始まりに前の子の Web ビューを壊す(本体の reload でも子は残るので、作り直しで数が増えないように)。
+	// 窓が前面になったらメニューの報告を出し直し、最小化を追う(契約8 の 1)。
+	onMount(() => {
+		void resetWebTabsOnce(() => invoke<number>('web_tab_reset_window'));
+		const offs: Array<() => void> = [];
+		let disposed = false;
+		const keep = (off: () => void) => (disposed ? off() : offs.push(off));
+		try {
+			const win = getCurrentWindow();
+			void win
+				.onFocusChanged((event) => {
+					if (event.payload) untrack(() => reportWebMenuState());
+				})
+				.then(keep)
+				.catch(() => {});
+			void win
+				.onResized(() => {
+					void win
+						.isMinimized()
+						.then((minimized) => (windowMinimized = minimized))
+						.catch(() => {});
+				})
+				.then(keep)
+				.catch(() => {});
+		} catch {
+			// Outside Tauri: no window events.
+		}
+		return () => {
+			disposed = true;
+			for (const off of offs) off();
+		};
+	});
+
 	/**
 	 * Move Tab to New Window(契約17 の 3): 新しい窓を同じ root・その文書で作り(`new_window`)、作れたら元のタブを閉じる。
 	 * 新しい窓はディスクから読むので、未保存の編集があれば先に確認する(Cancel なら何もしない)。
+	 * Web のタブ(要件93 契約9 の 3)は URL を `webUrl` で渡し、新しい窓がその URL の Web のタブを開く(履歴は運ばない)。
 	 */
 	async function moveTabToNewWindow(tabId: TabId) {
 		if (rootPicker.open) return;
@@ -1827,7 +2012,7 @@
 		if (plan === null) return;
 		if (plan.path !== null && windowState.isDirty(plan.path) && !(await confirmDiscardDocumentEdits(plan.path))) return;
 		try {
-			await invoke('new_window', { path: plan.path, root: plan.root });
+			await invoke('new_window', { path: plan.path, root: plan.root, webUrl: plan.url ?? null });
 		} catch (err) {
 			alert(openInNewWindowFailedMessage(err));
 			return;
@@ -1913,6 +2098,9 @@
 			}),
 			listen(MENU_MOVE_TAB_TO_NEW_WINDOW_EVENT, () => void moveTabToNewWindow(workspace.activeTabId)),
 			listen(MENU_NEW_TERMINAL_TAB_EVENT, () => openNewTerminalTab()),
+			listen(MENU_OPEN_URL_EVENT, () => openNewWebTab('')),
+			listen(MENU_OPEN_REPOSITORY_ON_WEB_EVENT, () => openRepositoryOnWeb()),
+			listen(MENU_OPEN_FILE_ON_WEB_EVENT, () => openFileOnWeb()),
 			// 要件92 第3段a 契約11・21: View ▸ Split Right / Split Down(Dashboard の間は何もしない)。
 			listen(MENU_SPLIT_RIGHT_EVENT, () => {
 				if (!rootPicker.open) workspace.splitGroup('right');
@@ -2233,6 +2421,10 @@
 				// root と初期文書の後に渡すのは reload の復元と同じ順序 — 各ディレクトリの
 				// 子は ExplorerItem が list_dir で読み直す。複製以外の経路では空。
 				if (init.expanded_dirs.length > 0) windowState.setExpandedDirs(init.expanded_dirs);
+
+				// 要件93 契約9 の 3: Move Tab to New Window で運ばれた URL の Web のタブを開く(空のタブを置き換える)。
+				// reload の復元のときはタブの集合から戻るので、ここ(スナップショットが無い経路)だけで開く。
+				if (init.web_url) workspace.newWebTab(init.web_url);
 			}
 
 			// No CLI path or root was provided — show the history picker (要件#4).
@@ -2551,6 +2743,8 @@
 	<symbol id="i-chev-r" viewBox="0 0 24 24"><path d="M9.5 6l6 6-6 6"/></symbol>
 	<symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></symbol>
 	<symbol id="i-arrow-u" viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></symbol>
+	<symbol id="i-arrow-l" viewBox="0 0 24 24"><path d="M19 12H5M11 6l-6 6 6 6"/></symbol>
+	<symbol id="i-arrow-r" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></symbol>
 	<symbol id="i-x" viewBox="0 0 24 24"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/></symbol>
 	<symbol id="i-zoom-in" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5M8.5 11h5M11 8.5v5"/></symbol>
 	<symbol id="i-zoom-out" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5M8.5 11h5"/></symbol>
@@ -2762,8 +2956,22 @@
 				onArea={(size) => (workspace.area = size)}
 			>
 				<!-- 要件76: ターミナルのタブの中身(表でなくても描いたまま隠す)。部品は動的 import(AC-76-23)。 -->
-				{#snippet kept(tab)}
-					{#if tab.content.kind === 'terminal'}
+				{#snippet kept(tab, isFront)}
+					{#if tab.content.kind === 'web'}
+						<WebTabView
+							bind:this={webViews[tab.id]}
+							url={tab.content.url}
+							active={isFront}
+							visible={webVisibility[tab.id] ?? false}
+							zoom={tab.id === workspace.activeTabId ? zoomLevel : viewOf(workspace.views, tab.id).zoom}
+							root={windowState.root ?? ''}
+							notice={webNotices[tab.id] ?? null}
+							onDismissNotice={() => delete webNotices[tab.id]}
+							onState={(url, title) => workspace.updateWebTab(tab.id, url, title)}
+							onOpenNew={(url) => openNewWebTab(url)}
+							onOpenLocal={(target) => void openLocalFromWeb(target)}
+						/>
+					{:else if tab.content.kind === 'terminal'}
 						{#await import('../components/TerminalView.svelte') then { default: TerminalView }}
 							<TerminalView
 								bind:this={terminalViews[tab.id]}
@@ -2790,6 +2998,13 @@
 								bind:inputEl={goToInputEl}
 								onComposingChange={(composing) => (goToComposing = composing)}
 							/>
+						{/if}
+						<!-- 要件93 契約6 の 3: Web のタブの Open Local File で開いた文書が、Web で見ていた版と今のブランチで違う(閉じられる)。 -->
+						{#if localVersionNotice && focused && tab.content.kind === 'document' && tab.content.uri === localVersionNotice.uri}
+							<div class="local-version-notice" role="status">
+								<span class="local-version-notice-text">{localVersionNotice.text}</span>
+								<button type="button" class="local-version-notice-close" onclick={() => (localVersionNotice = null)}>Dismiss</button>
+							</div>
 						{/if}
 						<TabContent
 							{tab}
@@ -2860,6 +3075,7 @@
 				onOpenToTheSide={(path) => void openInNewTabFromMenu(path, 'side')}
 				onReloadFile={reloadCurrentFile}
 				onReloadFolder={(uri) => void explorer?.reloadFolder(uri)}
+				onOpenOnWeb={(uri, dir) => void openOnWeb(uri, dir)}
 			/>
 		{/if}
 	</div>
@@ -2898,6 +3114,40 @@
 	/* Dashboard の間は隠す(要件76: ターミナルを持ち続けるため DOM からは外さない)。 */
 	.viewer-stack[hidden] {
 		display: none;
+	}
+
+	/* 要件93 契約6 の 3: 手元で開いた文書の上の 1 行(色はテーマのトークン)。 */
+	.local-version-notice {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		padding: 2px 8px 2px 12px;
+		font-size: var(--text-sm);
+		color: var(--color-text-secondary);
+		background-color: var(--color-bg-raised);
+		border-bottom: 1px solid var(--color-border);
+		flex-shrink: 0;
+	}
+
+	.local-version-notice-text {
+		flex: 1 1 auto;
+		min-width: 0;
+	}
+
+	.local-version-notice-close {
+		flex-shrink: 0;
+		font: inherit;
+		padding: 2px 6px;
+		border: none;
+		border-radius: 4px;
+		background: transparent;
+		color: var(--color-text-muted);
+		cursor: pointer;
+	}
+
+	.local-version-notice-close:hover {
+		background-color: var(--color-bg-hover);
+		color: var(--color-text-primary);
 	}
 
 	/* パネルの見出しの右端の小さな文字ボタン(RECENT FILES の Clear=要件#64 契約9。モックの区画の見出しのボタン)。 */

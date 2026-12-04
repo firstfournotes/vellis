@@ -127,6 +127,9 @@ const STAGE2_COMPONENT_FILES = [
 	'UpdateBanner.svelte',
 	'VideoViewer.svelte',
 	'Viewer.svelte',
+	// 要件93 段階1 で改めた(2026-12-03 由谷承認): Web のタブの本文(操作の帯 + 子の Web ビューの下敷き)。色はトークンだけ(要件93 契約5 の 7)。
+	// AC-56-3 の部品の集合への追加=由谷の常の扱い(承認不要・記帳する)。
+	'WebTabView.svelte',
 ] as const;
 
 /** 判断 (q): 区画の見出し行の 3 トークンの Default 値(要件#64 追補b の名前・値は本要件で変える)。 */

@@ -191,6 +191,24 @@ export function newTerminalTab(ws: Workspace): { workspace: Workspace; tabId: Ta
 	return insertAfterActive(ws, content);
 }
 
+/** 要件93 契約2 の 6: Web のタブを今のタブの右隣に作って表にする(今のタブが空なら置き換える=newTerminalTab と同じ)。 */
+export function newWebTab(ws: Workspace, url: string): { workspace: Workspace; tabId: TabId } {
+	const current = activeTab(ws);
+	const content: TabContent = { kind: 'web', url };
+	if (current.content.kind === 'empty') {
+		return { workspace: { ...ws, tabs: { ...ws.tabs, [current.id]: { id: current.id, content } } }, tabId: current.id };
+	}
+	return insertAfterActive(ws, content);
+}
+
+/** 要件93 契約9 の 1・4: Web のタブの URL とタイトルを差し替える(別の種類・知らない id は同じ Workspace)。 */
+export function updateWebTab(ws: Workspace, tabId: TabId, url: string, title: string | undefined): Workspace {
+	const tab = ws.tabs[tabId];
+	if (!tab || tab.content.kind !== 'web') return ws;
+	if (tab.content.url === url && tab.content.title === title) return ws;
+	return { ...ws, tabs: { ...ws.tabs, [tabId]: { id: tabId, content: { kind: 'web', url, title } } } };
+}
+
 /** 窓の terminal のタブ(グループの並びの順)。tabIds を渡せばその中の terminal だけ(知らない id は無視)。 */
 export function terminalTabs(ws: Workspace, tabIds?: readonly TabId[]): TabId[] {
 	const wanted = tabIds === undefined ? null : new Set(tabIds);
@@ -349,15 +367,21 @@ export function documentUris(ws: Workspace): string[] {
  * 契約17 の 3(Move Tab to New Window): new_window の引数と、元のタブを閉じた後の Workspace。
  * root が無い('' / null)・知らない id・terminal のタブ(要件76 読み替え 4=移せない)→ null。
  * 空のタブなら path は null(root だけの新しい窓)。
+ * web のタブ(要件93 契約9 の 3)は path が null で `url` に今の URL を載せる(新しい窓はその URL の Web のタブを開く)。
+ * URL の無い Web のタブ(Open URL… の空のタブ)は運ぶものが無いので null。文書・空の計画は `url` のキーを持たない。
  */
 export function planMoveTabToNewWindow(
 	ws: Workspace,
 	tabId: TabId,
 	rootUri: string | null
-): { path: string | null; root: string; workspace: Workspace } | null {
+): { path: string | null; root: string; url?: string; workspace: Workspace } | null {
 	if (rootUri === null || rootUri === '') return null;
 	const tab = ws.tabs[tabId];
 	if (!tab || tab.content.kind === 'terminal') return null;
+	if (tab.content.kind === 'web') {
+		if (tab.content.url === '') return null;
+		return { path: null, root: rootUri, url: tab.content.url, workspace: closeTab(ws, tabId) };
+	}
 	return {
 		path: tab.content.kind === 'document' ? tab.content.uri : null,
 		root: rootUri,

@@ -42,6 +42,8 @@
 //!   command には要らないと判断した(返るのは利用者が自分で落としたファイルのパス)
 //! - macOS の本体の走査はファイル全体(コメントを除く)で見る。command の本体から別の関数に逃がしてもよいが、同じファイルの中に置く
 //! - navigation.rs と capabilities/default.json の無改変は SHA-256 で固定した(変えるときは要件側を直してこの値も直す)
+//! - main の取り込み(2026-12-04): 要件93 段階1 の承認された変更を反映した — command は web_tab_* 13 個で 65 / 64・tauri の
+//!   features に `unstable`(決定 (h))・navigation.rs は契約13 の 6(`web-*` を除く 1 行)の後のハッシュ。#908 の判定は変えていない
 //! - 実際に呼ぶテストは、前のドラッグが残っていれば中身が返るし、無ければ空が返る。中身は環境しだいなので「落ちない・絶対パスだけ・
 //!   file reference URL のまま返さない」だけを見る。テストは何も書かない(ペーストボードにも、ディスクにも)
 
@@ -248,8 +250,9 @@ fn issue908_command_is_registered_once_in_both_handler_lists_after_terminal_kill
         assert_eq!(list.get(kill + 1).map(String::as_str), Some(COMMAND), "{which}: {COMMAND} follows terminal_kill");
     }
     // 要件76 段階1 の追補 #908 で改めた(2026-12-03): 51 / 50 + 1
-    assert_eq!(lists[0].len(), 52, "webdriver list: 51 + {COMMAND}: {:?}", lists[0]);
-    assert_eq!(lists[1].len(), 51, "default list: 50 + {COMMAND}: {:?}", lists[1]);
+    // main の取り込み(2026-12-04): 要件93 段階1 の web_tab_* 13 個(承認(案)2・terminal_dropped_paths の直後)で 65 / 64。
+    assert_eq!(lists[0].len(), 65, "webdriver list: 51 + {COMMAND} + 13 web_tab commands: {:?}", lists[0]);
+    assert_eq!(lists[1].len(), 64, "default list: 50 + {COMMAND} + 13 web_tab commands: {:?}", lists[1]);
 }
 
 // ---------------------------------------------------------------------------
@@ -333,15 +336,18 @@ fn issue908_capability_csp_drag_drop_and_navigation_are_unchanged() {
     }
 
     let navigation = read_source("src/window/navigation.rs");
+    // main の取り込み(2026-12-04): 要件93 段階1(契約13 の 6)で `web-*` の Web ビューを網から除く 1 行(`is_web_tab_label(webview.label()) ||`)が
+    // 入った後の値(2026-12-03 の fb635fd7… から改めた。acceptance_req74_navigation.rs が同じ行を判定する)。
     assert_eq!(
         sha256_hex(navigation.as_bytes()),
-        "fb635fd710a153de48429284d09ff6ccafa74d71d7962a163b3459b4271174db",
-        "window/navigation.rs is unchanged (2026-12-03)"
+        "699c4174490e2307be79ea70b8ac632f90ec326de73f05901c817f0c6ca20ab6",
+        "window/navigation.rs is as after 要件93 契約13 の 6 (2026-12-04)"
     );
 }
 
 /// 6. 新しい crate を足さない: Cargo.toml の依存の節のキーと Cargo.lock の package の集合は要件76 のまま(feature の追加は可)。
-///    tauri-runtime-wry を patch しない・tauri の `unstable`(multiwebview)を使わない。
+///    tauri-runtime-wry を patch しない。~~tauri の `unstable`(multiwebview)を使わない~~ → main の取り込み(2026-12-04): 要件93 の
+///    決定 (h)(契約13 の 1)で `unstable` を足した。features は `devtools` と `unstable` の 2 つ。
 #[test]
 fn issue908_adds_no_crate() {
     let toml = read_source("Cargo.toml");
@@ -353,7 +359,9 @@ fn issue908_adds_no_crate() {
     assert!(!toml.contains("[patch"), "no [patch] section (tauri-runtime-wry is not patched)");
     assert!(!toml.contains("tauri-runtime-wry"), "tauri-runtime-wry is not a direct dependency");
     let tauri_line = toml.lines().find(|l| l.trim_start().starts_with("tauri = ")).expect("tauri dependency line");
-    assert!(!tauri_line.contains("unstable"), "tauri's `unstable` feature (multiwebview) is not used: {tauri_line}");
+    // main の取り込み(2026-12-04): 要件93 決定 (h)・契約13 の 1 で `unstable` を足した(acceptance_req93b.rs が同じ行を判定する)。
+    assert!(tauri_line.contains("\"unstable\""), "tauri's `unstable` feature is used for the Web tabs (要件93 決定 (h)): {tauri_line}");
+    assert!(tauri_line.contains("\"devtools\""), "devtools stays: {tauri_line}");
     let lock = read_source("Cargo.lock");
     let names: BTreeSet<&str> = lock.lines().filter_map(|l| l.strip_prefix("name = ")).map(|n| n.trim_matches('"')).collect();
     assert_eq!(names.len(), 609 + 6, "Cargo.lock has the same packages as after 要件76 (609 + portable-pty's six)");

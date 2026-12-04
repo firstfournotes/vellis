@@ -25,6 +25,12 @@ use crate::window::title::derive_window_title;
 /// (requirements.md #92 契約17), so Move Tab to New Window comes through here
 /// too, as an ordinary `new_window`.
 ///
+/// `web_url` is Move Tab to New Window on a Web tab (requirements.md #93
+/// 契約9 の 3): the window registers through
+/// `WindowManager::register_new_window_for_web` (root and the URL only — no
+/// document, no expansion) and its page opens that URL as a Web tab.
+/// `None` — every other caller — registers exactly as before.
+///
 /// Callable from the menu (which has only an `AppHandle`) as well as from
 /// the command, so `AppState` is looked up here rather than taken as an
 /// argument.
@@ -33,6 +39,7 @@ pub async fn create_window(
     path: Option<String>,
     root: Option<String>,
     expanded_dirs: Vec<String>,
+    web_url: Option<String>,
 ) -> Result<String, String> {
     let state = app.state::<AppState>();
     // The title names the root folder (requirements.md #17); `root` itself is
@@ -44,7 +51,11 @@ pub async fn create_window(
     let (label, front) = {
         let mut wm = state.window_manager.lock().await;
         let front = front_window_position(app, &wm);
-        (wm.register_new_window_with_dirs(path, root, expanded_dirs), front)
+        let label = match web_url {
+            Some(url) => wm.register_new_window_for_web(root, url),
+            None => wm.register_new_window_with_dirs(path, root, expanded_dirs),
+        };
+        (label, front)
     };
     // Build the new window at the default size (1280 × 800). It carries no
     // tab group key: AppKit's window tabs are off (requirements.md #92 契約17;
@@ -105,15 +116,21 @@ pub async fn create_window(
 /// come up showing the same thing.  Absent — every caller but the duplicate —
 /// means an empty expansion, i.e. exactly the previous behaviour.
 ///
+/// `webUrl` (requirements.md #93 契約9 の 3) is Move Tab to New Window on a
+/// Web tab: the new window opens that URL as a Web tab (`path` and
+/// `expandedDirs` are not used then).  Absent — every other caller — keeps
+/// the previous behaviour.
+///
 /// Returns the new window label.
 #[tauri::command]
 pub async fn new_window(
     path: Option<String>,
     root: Option<String>,
     expanded_dirs: Option<Vec<String>>,
+    web_url: Option<String>,
     app: AppHandle,
 ) -> Result<String, String> {
-    create_window(&app, path, root, expanded_dirs.unwrap_or_default()).await
+    create_window(&app, path, root, expanded_dirs.unwrap_or_default(), web_url).await
 }
 
 #[cfg(test)]
@@ -135,6 +152,8 @@ mod tests {
                 // requirements.md #34 のフィールド追加に伴うリテラル追記のみ
                 // (アサーション不変=要件側判断 2026-08-29)。
                 expanded_dirs: vec![],
+                // requirements.md #93 契約9 の 3 の欄の追加に伴う追記のみ(アサーション不変)。
+                web_url: None,
             },
         );
         let state = wm.get(&label).unwrap();

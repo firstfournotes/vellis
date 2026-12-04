@@ -29,6 +29,7 @@ pub mod video_sync;
 pub mod wav_spectrum;
 pub mod wav_waveform;
 pub mod watch;
+pub mod web_tab;
 pub mod window;
 
 /// Window title derivation, also reachable as `vellis_lib::window_title`
@@ -175,6 +176,7 @@ pub(crate) fn run_app(
         .manage(theme::ThemeState::load())
         // The built-in terminal's PTY sessions, owned by window label (要件76).
         .manage(terminal::session::TerminalManager::new())
+        .manage(web_tab::WebTabs::default())
         // A reloaded page has lost its terminals' state, so its sessions end
         // (要件76 契約7).
         .on_page_load(|webview, payload| {
@@ -266,6 +268,10 @@ pub(crate) fn run_app(
                 {
                     terminals.forget(window.label());
                 }
+                // ...and so are its Web tabs (要件93 契約9 の 2: the child webviews go with the window).
+                if let Some(web_tabs) = window.app_handle().try_state::<web_tab::WebTabs>() {
+                    web_tabs.forget_window(window.label());
+                }
                 // ...and so is its WindowManager entry (要件#12 追補a 契約1): this
                 // per-window event is where the unregister lives, since
                 // `tauri://destroyed` only reaches the window's own listeners.
@@ -291,7 +297,7 @@ pub(crate) fn run_app(
                         // The destroyed window may still be listed while it goes
                         // away, so it is left out of the count.
                         let print_windows = app_handle
-                            .webview_windows()
+                            .windows()
                             .keys()
                             .filter(|other| {
                                 other.as_str() != label.as_str() && print::is_print_window(other)
@@ -314,6 +320,11 @@ pub(crate) fn run_app(
         .register_asynchronous_uri_scheme_protocol(
             "vellis-asset",
             move |ctx, req, responder| {
+                // 要件93 契約11 の 4: a Web tab (`web-*`) gets a 403 before anything is looked up.
+                if let Some(denied) = web_tab::protocol_gate(ctx.webview_label()) {
+                    responder.respond(denied);
+                    return;
+                }
                 let state = ctx.app_handle().state::<AppState>();
                 let state_ref = state.inner().clone();
                 // The webview that asked — for a frame inside it too (the HTML
@@ -329,6 +340,10 @@ pub(crate) fn run_app(
         // 印刷窓が読む one-shot 文書(要件#38)。読み出しはメモリ上の
         // HashMap から1件取り出すだけなので同期ハンドラで足りる。
         .register_uri_scheme_protocol(PRINT_SCHEME, |ctx, req| {
+            // 要件93 契約11 の 4: a Web tab (`web-*`) gets a 403 before anything is looked up.
+            if let Some(denied) = web_tab::protocol_gate(ctx.webview_label()) {
+                return denied;
+            }
             let store = ctx.app_handle().state::<PrintDocumentStore>();
             handle_print_protocol(&store, &req.uri().to_string())
         });
@@ -339,7 +354,7 @@ pub(crate) fn run_app(
     // command list to keep the test surface out of release builds. If
     // you add a new production command, update **both** branches.
     #[cfg(feature = "webdriver")]
-    let builder = builder.invoke_handler(tauri::generate_handler![
+    let handler = web_tab::typed_handler(tauri::generate_handler![
         init_window,
         open_document,
         open_binary_document,
@@ -391,10 +406,29 @@ pub(crate) fn run_app(
         terminal_busy,
         terminal_kill,
         terminal_dropped_paths,
+        web_tab::web_tab_create,
+        web_tab::web_tab_set_bounds,
+        web_tab::web_tab_set_visible,
+        web_tab::web_tab_navigate,
+        web_tab::web_tab_go,
+        web_tab::web_tab_zoom,
+        web_tab::web_tab_find,
+        web_tab::web_tab_focus,
+        web_tab::web_tab_close,
+        web_tab::web_tab_reset_window,
+        web_tab::web_tab_repository,
+        web_tab::web_tab_page_url,
+        web_tab::web_tab_local_file,
         commands::test_helpers::__test_list_windows,
     ]);
+    // 要件93 契約11 の 1: Web のタブ(web-*)からの呼び出しは、どの command にも届く前に断る。
+    #[cfg(feature = "webdriver")]
+    let builder = builder.invoke_handler(move |invoke: tauri::ipc::Invoke<tauri::Wry>| match web_tab::admit(invoke) {
+        Some(invoke) => handler(invoke),
+        None => true,
+    });
     #[cfg(not(feature = "webdriver"))]
-    let builder = builder.invoke_handler(tauri::generate_handler![
+    let handler = web_tab::typed_handler(tauri::generate_handler![
         init_window,
         open_document,
         open_binary_document,
@@ -446,7 +480,26 @@ pub(crate) fn run_app(
         terminal_busy,
         terminal_kill,
         terminal_dropped_paths,
+        web_tab::web_tab_create,
+        web_tab::web_tab_set_bounds,
+        web_tab::web_tab_set_visible,
+        web_tab::web_tab_navigate,
+        web_tab::web_tab_go,
+        web_tab::web_tab_zoom,
+        web_tab::web_tab_find,
+        web_tab::web_tab_focus,
+        web_tab::web_tab_close,
+        web_tab::web_tab_reset_window,
+        web_tab::web_tab_repository,
+        web_tab::web_tab_page_url,
+        web_tab::web_tab_local_file,
     ]);
+    // 要件93 契約11 の 1: Web のタブ(web-*)からの呼び出しは、どの command にも届く前に断る。
+    #[cfg(not(feature = "webdriver"))]
+    let builder = builder.invoke_handler(move |invoke: tauri::ipc::Invoke<tauri::Wry>| match web_tab::admit(invoke) {
+        Some(invoke) => handler(invoke),
+        None => true,
+    });
 
     // `vellis --self-check` builds its own window in `setup` (below), so the
     // one the config describes is not created; its settings are the
@@ -475,6 +528,16 @@ pub(crate) fn run_app(
 
     let built = builder
         .setup(move |app| {
+            // 要件93 契約10 の 8(段階1b・決定 (p)): the Web tabs' data store of 段階1 kept the
+            // login on disk; it is removed once, here. A failure is logged and the app goes on.
+            if let Some(home) = dirs::home_dir() {
+                let base = home.join("Library/WebKit").join(&app.config().identifier).join("WebsiteDataStore");
+                match web_tab::vault::remove_legacy_store(&base) {
+                    Ok(true) => tracing::info!("web_tab: removed the data store of the previous version"),
+                    Ok(false) => {}
+                    Err(e) => tracing::warn!("web_tab: could not remove the data store of the previous version: {}", e),
+                }
+            }
             // --- Native menu bar ---
             let menu = menu::build(app.handle())?;
             // View ▸ Raw Source のチェック印は前面の窓の raw に合わせる(要件#74 契約23・判断 9)
@@ -489,6 +552,8 @@ pub(crate) fn run_app(
             menu::listen_tab_state(app.handle());
             // View ▸ Show Left / Right Sidebar と View ▸ Panels のチェック印はアプリ全体の配置に合わせる(要件92 契約21)
             menu::listen_side_layout_state(app.handle());
+            // File の Web の項目と Find and Replace / Find in Folder の灰色は前面の窓の報告に合わせる(要件93 契約2・7 の 3)
+            menu::listen_web_menu_state(app.handle());
             #[cfg(target_os = "macos")]
             let window_menu_owner = menu.clone();
             app.set_menu(menu)?;
@@ -521,6 +586,16 @@ pub(crate) fn run_app(
                 id if id == menu::QUIT_ITEM_ID => {
                     // Command + Q: 実行中のターミナルがあれば 1 回聞いてから終わる(要件76 契約7)。
                     menu::handle_quit_click(app_handle);
+                }
+                // Web のタブの入口も窓の中の部品なので、フォーカス中の窓へ投げて任せる(要件93 契約2)。
+                id if id == menu::OPEN_REPOSITORY_ON_WEB_ITEM_ID => {
+                    menu::handle_menu_open_click(app_handle, menu::MENU_OPEN_REPOSITORY_ON_WEB_EVENT);
+                }
+                id if id == menu::OPEN_FILE_ON_WEB_ITEM_ID => {
+                    menu::handle_menu_open_click(app_handle, menu::MENU_OPEN_FILE_ON_WEB_EVENT);
+                }
+                id if id == menu::OPEN_URL_ITEM_ID => {
+                    menu::handle_menu_open_click(app_handle, menu::MENU_OPEN_URL_EVENT);
                 }
                 id if id == menu::NEW_TERMINAL_TAB_ITEM_ID => {
                     // ターミナルのタブも窓の中の部品なので、フォーカス中の窓へ投げて任せる
@@ -925,6 +1000,11 @@ pub(crate) fn run_app(
                         app_handle.try_state::<terminal::session::TerminalManager>()
                     {
                         terminals.close_all(true);
+                    }
+                    // ...and the Web tabs' login waiting to be written goes to the
+                    // keychain now (要件93 契約10 の 6).
+                    if let Some(web_tabs) = app_handle.try_state::<web_tab::WebTabs>() {
+                        web_tabs.flush_login();
                     }
                 }
                 // Finder's Open With, a drop on the Dock icon, `open -a`

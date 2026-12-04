@@ -398,7 +398,8 @@ fn ac74_16_save_document_takes_expected_hash_and_checks_before_the_snapshot() {
 
 /// 2026-11-16 の main の `[dependencies]`(31 名=AC-56-11 と同じ数え方)。
 /// 要件76 で改めた(2026-12-01 由谷承認): 要件76 の `portable-pty` を足して 32 名(契約19・起案時判断 (g))。
-const CARGO_DEPENDENCIES: [&str; 32] = [
+/// 要件93 で改めた(2026-12-04 由谷承認): 要件93 の `security-framework` を足して 33 名(契約13 の 1・起案時判断 (n))。
+const CARGO_DEPENDENCIES: [&str; 33] = [
     "async-trait",
     "bytes",
     "chrono",
@@ -415,6 +416,7 @@ const CARGO_DEPENDENCIES: [&str; 32] = [
     "reqwest",
     "russh",
     "russh-sftp",
+    "security-framework",
     "serde",
     "serde_json",
     "sha2",
@@ -514,8 +516,11 @@ fn ac74_23_generate_handler_lists_keep_45_and_44_commands() {
     // 要件76 で改めた(2026-12-01 由谷承認): ターミナルの command 6 つを足した(契約19・AC-76-14)。
     // 要件76 と要件92 のマージで改めた(2026-12-01): 45/44 + 6 → 51/50。
     // 要件76 段階1 の追補 #908 で改めた(2026-12-03): ターミナルへのファイルのドロップの command `terminal_dropped_paths` が 1 つ増えて 52/51。
-    assert_eq!(lists[0].len(), 52, "webdriver list (46 - new_tab - set_tab_title + retain_documents, 要件92 + 6 terminal commands, 要件76 + terminal_dropped_paths, #908)");
-    assert_eq!(lists[1].len(), 51, "default list (45 - new_tab - set_tab_title + retain_documents, 要件92 + 6 terminal commands, 要件76 + terminal_dropped_paths, #908)");
+    // 要件93 段階1 で改めた(2026-12-03 由谷承認・docs/requirements/req-93.md「要件側更新の承認(案)」2): Web のタブの command 13 個
+    // (web_tab_*。一覧は acceptance_req93b.rs の WEB_TAB_COMMANDS)を足して 51/50 → 64/63。
+    // main の取り込み(2026-12-04): 要件76 追補 #908 の `terminal_dropped_paths`(terminal_kill の直後)と要件93 段階1 の web_tab_* 13 個(その後ろ)の両方を足して 65 / 64。
+    assert_eq!(lists[0].len(), 65, "webdriver list (51, 要件76 + 要件92; + 13 web_tab commands, 要件93 段階1) + terminal_dropped_paths (#908)");
+    assert_eq!(lists[1].len(), 64, "default list (50, 要件76 + 要件92; + 13 web_tab commands, 要件93 段階1) + terminal_dropped_paths (#908)");
     assert!(lists[0].contains(&"save_document".to_string()));
     assert!(lists[1].contains(&"save_document".to_string()));
 }

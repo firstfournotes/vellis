@@ -179,6 +179,8 @@ const CARGO_DEPENDENCIES = [
 	'reqwest',
 	'russh',
 	'russh-sftp',
+	// 要件93 で改めた(2026-12-04 由谷承認): キーチェーンの crate `security-framework` 3.x(契約13 の 1・起案時判断 (n))。
+	'security-framework',
 	'serde',
 	'serde_json',
 	'sha2',

@@ -1212,6 +1212,8 @@ fn cargo_dependencies_are_unchanged() {
             "regex",
             // 要件76 で改めた(2026-12-01 由谷承認): PTY の crate `portable-pty` 0.9(契約19・起案時判断 (g))。
             "portable-pty",
+            // 要件93 で改めた(2026-12-04 由谷承認): キーチェーンの crate `security-framework` 3.x(契約13 の 1・起案時判断 (n))。
+            "security-framework",
         ])
     );
 }

@@ -6,7 +6,7 @@ use crate::cli_install::InstallCliResult;
 use crate::print::{PrintAvailability, PrintItemState};
 use crate::update_check::ManualCheckOutcome;
 use tauri::menu::{AboutMetadataBuilder, CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
-use tauri::{AppHandle, Emitter, Listener, Manager, Runtime, WebviewWindow, Wry};
+use tauri::{AppHandle, Emitter, Listener, Manager, Runtime, Wry};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 use tauri_plugin_opener::OpenerExt;
 
@@ -170,6 +170,25 @@ pub const NEW_TERMINAL_TAB_ITEM_ID: &str = "new-terminal-tab";
 /// focused group. Name must stay in sync with `MENU_NEW_TERMINAL_TAB_EVENT`
 /// in `src/lib/layout/tab-menu.ts`.
 pub const MENU_NEW_TERMINAL_TAB_EVENT: &str = "menu_new_terminal_tab";
+
+/// File ▸ Open Repository on Web (requirements.md #93 契約2 の 1): the root's
+/// remote's top page in a new Web tab. No shortcut (契約2 の 4).
+pub const OPEN_REPOSITORY_ON_WEB_ITEM_ID: &str = "open-repository-on-web";
+/// File ▸ Open File on Web (requirements.md #93 契約2 の 2): the current
+/// document's page in a new Web tab.
+pub const OPEN_FILE_ON_WEB_ITEM_ID: &str = "open-file-on-web";
+/// File ▸ Open URL… (requirements.md #93 契約2 の 3): an empty Web tab with the
+/// focus in its URL field.
+pub const OPEN_URL_ITEM_ID: &str = "open-url";
+/// Events to the focused window for the three items (same spelling as
+/// `src/lib/web-tab/menu.ts`).
+pub const MENU_OPEN_REPOSITORY_ON_WEB_EVENT: &str = "menu_open_repository_on_web";
+pub const MENU_OPEN_FILE_ON_WEB_EVENT: &str = "menu_open_file_on_web";
+pub const MENU_OPEN_URL_EVENT: &str = "menu_open_url";
+/// Window → Rust: what the Web items and Find and Replace / Find in Folder
+/// may do for the window's front tab (see [`listen_web_menu_state`]). Same
+/// spelling as `WEB_MENU_STATE_EVENT` in `src/lib/web-tab/menu.ts`.
+pub const WEB_MENU_STATE_EVENT: &str = "web_menu_state";
 
 /// Accelerator for the New Terminal Tab item (requirements.md #76 (f)):
 /// Control + Shift + Backquote. A constant for the same reason as
@@ -767,6 +786,56 @@ pub fn panel_default_shown(panel: &str) -> bool {
 /// the menu is installed (see [`attach_windows_menu_to_nsapp`]).
 pub const WINDOW_MENU_ID: &str = "window-menu";
 
+/// The payload of [`WEB_MENU_STATE_EVENT`] (`src/lib/web-tab/menu.ts` の
+/// `WebMenuState`): whether the sending window can open its repository / its
+/// document on the web, and whether Find and Replace / Find in Folder apply
+/// (not while a Web tab is in front, requirements.md #93 契約7 の 3).
+#[derive(serde::Deserialize)]
+struct WebMenuState {
+    label: String,
+    open_repository_on_web: bool,
+    open_file_on_web: bool,
+    find_replace: bool,
+    find_in_folder: bool,
+}
+
+/// Keep File ▸ Open Repository on Web / Open File on Web and Edit ▸ Find and
+/// Replace / Find in Folder on the front window's report (requirements.md #93
+/// 契約2 の 1・2・契約7 の 3). Only the front window's report applies, as with
+/// [`listen_tab_state`]. Find…, the zoom items and Print keep their own paths.
+pub fn listen_web_menu_state(app: &AppHandle<Wry>) {
+    let handle = app.clone();
+    app.listen(WEB_MENU_STATE_EVENT, move |event| {
+        let state: WebMenuState = match serde_json::from_str(event.payload()) {
+            Ok(state) => state,
+            Err(e) => {
+                tracing::warn!("{}: unreadable payload: {}", WEB_MENU_STATE_EVENT, e);
+                return;
+            }
+        };
+        let front = focused_or_first_window(&handle).map(|w| w.label().to_string());
+        if !raw_check_applies(front.as_deref(), &state.label) {
+            return;
+        }
+        let Some(menu) = handle.menu() else {
+            return;
+        };
+        for (id, enabled) in [
+            (OPEN_REPOSITORY_ON_WEB_ITEM_ID, state.open_repository_on_web),
+            (OPEN_FILE_ON_WEB_ITEM_ID, state.open_file_on_web),
+            (FIND_REPLACE_ITEM_ID, state.find_replace),
+            (FIND_IN_FOLDER_ITEM_ID, state.find_in_folder),
+        ] {
+            let Some(item) = find_menu_item(&menu, id) else {
+                continue;
+            };
+            if let Err(e) = item.set_enabled(enabled) {
+                tracing::warn!("failed to set {} enabled={}: {}", id, enabled, e);
+            }
+        }
+    });
+}
+
 /// Build the application's native menu bar.
 pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
     // macOS の muda About ダイアログは `<version> (<short_version>)` の順で
@@ -883,6 +952,13 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
         true,
         Some(NEW_TERMINAL_TAB_ACCELERATOR),
     )?;
+    // 要件93 契約2 の 4: New Terminal Tab の直後に区切りを置いて Web の項目をまとめる(ショートカットなし)。
+    // 灰色は前面の窓の報告で決める(listen_web_menu_state)。
+    let web_sep = PredefinedMenuItem::separator(app)?;
+    let open_repository_on_web_item =
+        MenuItem::with_id(app, OPEN_REPOSITORY_ON_WEB_ITEM_ID, "Open Repository on Web", true, None::<&str>)?;
+    let open_file_on_web_item = MenuItem::with_id(app, OPEN_FILE_ON_WEB_ITEM_ID, "Open File on Web", true, None::<&str>)?;
+    let open_url_item = MenuItem::with_id(app, OPEN_URL_ITEM_ID, "Open URL…", true, None::<&str>)?;
     let new_window_sep = PredefinedMenuItem::separator(app)?;
     let open_file_item = MenuItem::with_id(
         app,
@@ -932,6 +1008,10 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
             &new_tab_item,
             &duplicate_window_item,
             &new_terminal_tab_item,
+            &web_sep,
+            &open_repository_on_web_item,
+            &open_file_on_web_item,
+            &open_url_item,
             &new_window_sep,
             &open_file_item,
             &open_folder_item,
@@ -1528,6 +1608,7 @@ pub fn handle_export_default_theme_click(app: &AppHandle<Wry>) {
             Some(document),
             Some(root),
             Vec::new(),
+            None,
         )
         .await
         {
@@ -1570,8 +1651,10 @@ pub fn attach_windows_menu_to_nsapp<R: Runtime>(menu: &Menu<R>) {
 /// click that silently does nothing.
 ///
 /// Returns `None` only when the app has no document windows at all.
-fn focused_or_first_window<R: Runtime>(app: &AppHandle<R>) -> Option<WebviewWindow<R>> {
-    let windows = app.webview_windows();
+// 要件93 契約13 の 4: 子の Web ビューを足した窓は Tauri の WebviewWindow でなくなる(is_webview_window=全 webview のラベルが窓と同じ)。
+// webview_windows() から消えるので、窓(Window)で探す。
+fn focused_or_first_window<R: Runtime>(app: &AppHandle<R>) -> Option<tauri::Window<R>> {
+    let windows = app.windows();
     let document_windows = || {
         windows
             .values()
@@ -1611,7 +1694,7 @@ fn focused_or_first_window<R: Runtime>(app: &AppHandle<R>) -> Option<WebviewWind
 /// nothing (the intended no-op of backlog #91).
 pub fn handle_print_click(app: &AppHandle<Wry>) {
     let windows: Vec<(String, bool)> = app
-        .webview_windows()
+        .windows()
         .values()
         .map(|w| (w.label().to_string(), w.is_focused().unwrap_or(false)))
         .collect();
@@ -2138,6 +2221,7 @@ pub fn handle_new_window_click(app: &AppHandle<Wry>) {
             None,
             None,
             Vec::new(),
+            None,
         )
         .await
         {
@@ -2177,6 +2261,7 @@ pub fn handle_settings_click(app: &AppHandle<Wry>) {
             Some(document),
             Some(root),
             Vec::new(),
+            None,
         )
         .await
         {
@@ -2243,7 +2328,7 @@ pub fn handle_close_window_click(app: &AppHandle<Wry>) {
 /// Every webview window as `(label, focused)`. A failed focus query counts as
 /// "not focused".
 fn webview_window_focus(app: &AppHandle<Wry>) -> Vec<(String, bool)> {
-    app.webview_windows()
+    app.windows()
         .values()
         .map(|w| (w.label().to_string(), w.is_focused().unwrap_or(false)))
         .collect()
@@ -2257,7 +2342,7 @@ fn apply_close_target(app: &AppHandle<Wry>, target: CloseTarget) {
             }
         }
         CloseTarget::Window(label) => {
-            let Some(window) = app.get_webview_window(&label) else {
+            let Some(window) = app.get_window(&label) else {
                 return;
             };
             if let Err(e) = window.close() {
@@ -2275,10 +2360,14 @@ pub fn handle_toggle_devtools_click(app: &AppHandle<Wry>) {
     let Some(window) = focused_or_first_window(app) else {
         return;
     };
-    if window.is_devtools_open() {
-        window.close_devtools();
+    // The app's own webview carries the window's label (a Web tab's is web-<n>).
+    let Some(webview) = app.get_webview(window.label()) else {
+        return;
+    };
+    if webview.is_devtools_open() {
+        webview.close_devtools();
     } else {
-        window.open_devtools();
+        webview.open_devtools();
     }
 }
 
@@ -2444,7 +2533,7 @@ pub fn handle_install_cli_click(app: &AppHandle<Wry>) {
         Ok(result) => (install_cli_success_body(&result), MessageDialogKind::Info),
         Err(e) => (install_cli_failure_body(&e), MessageDialogKind::Error),
     };
-    let windows = app.webview_windows();
+    let windows = app.windows();
     let table: Vec<(&str, bool, bool)> = windows
         .iter()
         .map(|(label, w)| {

@@ -864,6 +864,8 @@ describe('AC-60-20: 依存追加ゼロ・Tauri command 追加ゼロ・不変フ�
 				'regex',
 				// 要件76 で改めた(2026-12-01 由谷承認): PTY の crate `portable-pty` 0.9(契約19・起案時判断 (g))。
 				'portable-pty',
+				// 要件93 で改めた(2026-12-04 由谷承認): キーチェーンの crate `security-framework` 3.x(契約13 の 1・起案時判断 (n))。
+				'security-framework',
 			].sort()
 		);
 	});
@@ -946,6 +948,23 @@ describe('AC-60-20: 依存追加ゼロ・Tauri command 追加ゼロ・不変フ�
 			'terminal_kill',
 			// 要件76 段階1 の追補 #908 で改めた(2026-12-03): ターミナルへのファイルのドロップの command(terminal_kill の直後)。
 			'terminal_dropped_paths',
+			// 要件93 段階1 で改めた(2026-12-03 由谷承認・docs/requirements/req-93.md「要件側更新の承認(案)」2):
+			// Web のタブの command 13 個(作る・位置と大きさ・見せる / 隠す・移動・戻る / 進む・倍率・検索・フォーカス・閉じる・窓の戻し・
+			// root のリポジトリ・ファイルのページの URL・手元のファイル)。terminal_dropped_paths の直後(main の取り込み 2026-12-04: #908 の後ろに並べる)・両方の一覧に 1 回ずつ。
+			// 一覧の正本は src-tauri/tests/acceptance_req93b.rs の WEB_TAB_COMMANDS。
+			'web_tab_create',
+			'web_tab_set_bounds',
+			'web_tab_set_visible',
+			'web_tab_navigate',
+			'web_tab_go',
+			'web_tab_zoom',
+			'web_tab_find',
+			'web_tab_focus',
+			'web_tab_close',
+			'web_tab_reset_window',
+			'web_tab_repository',
+			'web_tab_page_url',
+			'web_tab_local_file',
 		];
 		// webdriver ブランチはテストヘルパ1つだけ多い(lib.rs のコメントどおり)。
 		expect(blocks).toHaveLength(2);

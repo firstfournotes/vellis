@@ -142,6 +142,8 @@ fn dev_of<R: Runtime>(webview: &Webview<R>) -> Option<&Url> {
 /// included.
 pub fn plugin<R: Runtime>() -> TauriPlugin<R> {
     Builder::new("vellis-navigation")
-        .on_navigation(|webview, url| allow_navigation(url, dev_of(webview)))
+        // 要件93 契約13 の 6: Web のタブ(web-*)の移動は web_tab の on_navigation が契約4 の表で決める(この網は先に
+        // そちらが true を返したものだけを見る)。
+        .on_navigation(|webview, url| crate::web_tab::is_web_tab_label(webview.label()) || allow_navigation(url, dev_of(webview)))
         .build()
 }

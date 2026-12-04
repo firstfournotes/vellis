@@ -209,6 +209,8 @@ describe('AC-83-25: Explorer のファイルの行の Pin to Bookmarks / Unpin f
 		await rightClick(rowOf(FILE_A));
 		const labels = menuLabels();
 		// 要件92 第3段a で改めた(2026-11-30 由谷承認・契約8 の 3): Open in New Tab の直後に Open to the Side。9 → 10 項目。
+		// 要件93 契約2 の 5(2026-12-03 承認(案)4 の要件側更新): Open in New Window の直後に Open on Web(灰色)。
+		// main の取り込み(2026-12-04): 両方を足して 11 項目。Pin / Unpin は 10 番目(index 9)。
 		expect(labels).toEqual([
 			'Reveal in Finder',
 			'Open with Default App',
@@ -216,6 +218,7 @@ describe('AC-83-25: Explorer のファイルの行の Pin to Bookmarks / Unpin f
 			'Open in New Tab',
 			'Open to the Side',
 			'Open in New Window',
+			'Open on Web',
 			'Reload File',
 			'Copy Path',
 			'Pin to Bookmarks',
@@ -241,7 +244,7 @@ describe('AC-83-25: Explorer のファイルの行の Pin to Bookmarks / Unpin f
 		await tick();
 
 		await rightClick(rowOf(FILE_A));
-		expect(menuLabels()[8]).toBe('Unpin from Bookmarks'); // 要件92 第3段a で改めた(2026-11-30 由谷承認・契約8 の 3): Open to the Side で 1 つ後ろ
+		expect(menuLabels()[9]).toBe('Unpin from Bookmarks'); // 要件92 第3段a(Open to the Side)・要件93(Open on Web)で 2 つ後ろ(main の取り込み 2026-12-04)
 		expect(queryMenuItem('Pin to Bookmarks')).toBeNull();
 		await clickItem('Unpin from Bookmarks');
 
@@ -251,7 +254,7 @@ describe('AC-83-25: Explorer のファイルの行の Pin to Bookmarks / Unpin f
 		expect(contextMenu.open).toBe(false);
 
 		await rightClick(rowOf(FILE_B));
-		expect(menuLabels()[8]).toBe('Pin to Bookmarks'); // 要件92 第3段a で改めた: Open to the Side で 1 つ後ろ
+		expect(menuLabels()[9]).toBe('Pin to Bookmarks'); // 要件92 第3段a・要件93 で 2 つ後ろ
 		expect(queryMenuItem('Unpin from Bookmarks')).toBeNull();
 	});
 
@@ -268,9 +271,11 @@ describe('AC-83-25: Explorer のファイルの行の Pin to Bookmarks / Unpin f
 		mountExplorer();
 
 		await rightClick(rowOf(DIR_A));
+		// 要件93 契約2 の 5(2026-12-03 承認(案)4 の要件側更新): Open in New Window の直後に Open on Web(灰色)。
 		expect(menuLabels()).toEqual([
 			'Reveal in Finder',
 			'Open in New Window',
+			'Open on Web',
 			'Reload Folder',
 			'Copy Path',
 			'Pin to Bookmarks',
@@ -283,7 +288,7 @@ describe('AC-83-25: Explorer のファイルの行の Pin to Bookmarks / Unpin f
 		emitBookmarksChanged([{ uri: DIR_A, kind: 'folder' }]);
 		await tick();
 		await rightClick(rowOf(DIR_A));
-		expect(menuLabels()[4]).toBe('Unpin from Bookmarks');
+		expect(menuLabels()[5]).toBe('Unpin from Bookmarks');
 		await clickItem('Unpin from Bookmarks');
 		expect(callsOf('remove_bookmark')).toHaveLength(1);
 		expect(argsOf('remove_bookmark')[0]).toEqual({ uri: DIR_A });

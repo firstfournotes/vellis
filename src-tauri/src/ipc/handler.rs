@@ -389,7 +389,7 @@ pub(crate) async fn handle_switch_root(
     // retitles it just like the `set_root` command does (requirements.md #17).
     // Best-effort: the root switch itself has already succeeded.
     let title = crate::window::title::derive_window_title(Some(&new_root.raw));
-    if let Some(window) = app.get_webview_window(label) {
+    if let Some(window) = app.get_window(label) {
         if let Err(e) = window.set_title(&title) {
             tracing::warn!(
                 "SwitchRoot: failed to set the title of '{}' to '{}': {}",

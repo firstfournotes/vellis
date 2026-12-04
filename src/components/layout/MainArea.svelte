@@ -22,6 +22,7 @@
 	import { leafOrder, subtrees, type Size, type TreePath } from '$lib/layout/group-tree';
 	import { keepsMounted } from '$lib/layout/tab-content';
 	import { tabLabels } from '$lib/layout/tab-label';
+	import { webOverlay } from '$lib/web-tab/overlay.svelte';
 	import { buildTabMenu, type TabMenuEntry, type TabMenuItem, type TabMenuItemId } from '$lib/layout/tab-menu';
 
 	let {
@@ -285,6 +286,11 @@
 
 	$effect(() => {
 		if (menu && !ws.tabs[menu.tabId]) closeMenu();
+	});
+
+	// 要件93 契約8 の 2: メニューが出ている間は Web のタブの子の Web ビューを隠す。
+	$effect(() => {
+		webOverlay.tabMenu = menu !== null;
 	});
 </script>
 

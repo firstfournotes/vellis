@@ -26,6 +26,8 @@ export type ContextMenuItemId =
 	| 'open-to-the-side'
 	/** 右クリックした項目のフォルダを root にした新しい窓(要件#59)。 */
 	| 'open-in-new-window'
+	/** 右クリックした項目の Web のページ(GitHub / GitLab)を新しい Web のタブで開く(要件93 契約2 の 5)。 */
+	| 'open-on-web'
 	/** 今の窓で開いている文書を読み直す(要件#80 契約 9)。ファイルの行と本文のメニュー。 */
 	| 'reload-file'
 	/** フォルダの一覧を読み直す(要件#80 契約 14)。フォルダの行とツリーの空白のメニュー。 */
@@ -102,6 +104,12 @@ export type BookmarkAction =
 	| { command: 'pin-bookmark'; uri: string; kind: 'folder' | 'file' }
 	| { command: 'unpin-bookmark'; uri: string };
 
+/**
+ * Web のページを新しい Web のタブで開く計画(要件93 契約2 の 5・契約6 の 1)。`uri` は行の URI のまま、`dir`=フォルダの行。
+ * ページの URL は Rust(`web_tab_page_url`)が `.git` を読んで作る。
+ */
+export type OpenOnWebAction = { command: 'open-on-web'; uri: string; dir: boolean };
+
 export type ContextAction =
 	| { command: 'reveal_item_in_dir'; path: string }
 	| { command: 'open_path'; path: string }
@@ -117,7 +125,8 @@ export type ContextAction =
 	| NewTabAction
 	| SideAction
 	| ReloadAction
-	| BookmarkAction;
+	| BookmarkAction
+	| OpenOnWebAction;
 
 /** ダイアログで選んだ .app で開く計画(要件#21 第2段)。 */
 export type OpenWithAction = { command: 'open_path'; path: string; with: string };
@@ -130,6 +139,7 @@ const LABELS: Record<ContextMenuItemId, string> = {
 	'open-in-new-tab': 'Open in New Tab',
 	'open-to-the-side': 'Open to the Side',
 	'open-in-new-window': 'Open in New Window',
+	'open-on-web': 'Open on Web',
 	'reload-file': RELOAD_FILE_LABEL,
 	'reload-folder': RELOAD_FOLDER_LABEL,
 	'copy-path': 'Copy Path',
@@ -199,16 +209,20 @@ function newWindowRoot(entry: ContextMenuEntry): string | null {
  * - Pin to Bookmarks(要件#83 契約 7)は Copy Path の直後(Duplicate Window の前)。ファイル・
  *   symlink・フォルダの行とも・常に有効(ssh でも=アプリの中で完結する)。`pinned`(済み)なら
  *   同じ位置が Unpin from Bookmarks。省略= false
+ * - Open on Web(要件93 契約2 の 5)は Open in New Window の直後(ファイル・symlink・フォルダの行)。有効なのは
+ *   `webOpenable`(その行のページの URL を作れる=root が GitHub / GitLab のリポジトリで行がその中。呼ぶ側が決める)の
+ *   ときだけ。省略= false。ssh の行は段階1 では常に灰色(契約12)
  */
 export function buildContextMenu(
 	entry: ContextMenuEntry,
 	openDocUri?: string | null,
-	pinned: boolean = false
+	pinned: boolean = false,
+	webOpenable: boolean = false
 ): ContextMenuItem[] {
 	const local = !isRemote(entry.uri);
 	const pin: ContextMenuItemId = pinned ? 'unpin-from-bookmarks' : 'pin-to-bookmarks';
 	const ids: ContextMenuItemId[] = isDirEntry(entry)
-		? ['reveal', 'open-in-new-window', 'reload-folder', 'copy-path', pin, 'duplicate-window']
+		? ['reveal', 'open-in-new-window', 'open-on-web', 'reload-folder', 'copy-path', pin, 'duplicate-window']
 		: [
 				'reveal',
 				'open',
@@ -216,6 +230,7 @@ export function buildContextMenu(
 				'open-in-new-tab',
 				'open-to-the-side',
 				'open-in-new-window',
+				'open-on-web',
 				'reload-file',
 				'copy-path',
 				pin,
@@ -227,6 +242,8 @@ export function buildContextMenu(
 		if (id === 'reload-folder') return true;
 		if (id === 'reload-file') return openDocUri != null && openDocUri === entry.uri;
 		if (id === 'open-in-new-window') return newWindowRoot(entry) !== null;
+		// 要件93: 作れるとき(呼ぶ側が root のリポジトリから決める)だけ。ssh の行は段階1 では灰色(契約12)。
+		if (id === 'open-on-web') return webOpenable && local;
 		return local;
 	};
 	return ids.map((id) => ({ id, label: LABELS[id], enabled: enabled(id) }));
@@ -413,6 +430,7 @@ export function planContextAction(
 	}
 	if (id === 'copy-path') return { command: 'copy', text: pathForCopy(entry.uri) };
 	if (isRemote(entry.uri)) return null;
+	if (id === 'open-on-web') return { command: 'open-on-web', uri: entry.uri, dir: isDirEntry(entry) };
 	const path = pathForReveal(entry.uri);
 	if (id === 'reveal') return { command: 'reveal_item_in_dir', path };
 	if (id === 'open-with') return { command: 'pick-app', path };

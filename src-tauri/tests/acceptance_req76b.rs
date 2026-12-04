@@ -393,11 +393,18 @@ fn wait_until(timeout: Duration, mut cond: impl FnMut() -> bool) -> bool {
 // AC-76-15 File ▸ New Terminal Tab(契約2・読み替え 3)
 // ---------------------------------------------------------------------------
 
-const EXPECTED_FILE: [&str; 15] = [
+// 要件93 段階1 で改めた(2026-12-03 由谷承認・docs/requirements/req-93.md 契約2 の 4・「要件側更新の承認(案)」1):
+// New Terminal Tab の直後に区切り(`web_sep`)と Open Repository on Web(`open_repository_on_web_item`)・
+// Open File on Web(`open_file_on_web_item`)・Open URL…(`open_url_item`)。15 → 19(値は acceptance_req93b.rs が固定)。
+const EXPECTED_FILE: [&str; 19] = [
     "new_window_item",
     "new_tab_item",
     "duplicate_window_item",
     "new_terminal_tab_item",
+    "web_sep",
+    "open_repository_on_web_item",
+    "open_file_on_web_item",
+    "open_url_item",
     "new_window_sep",
     "open_file_item",
     "open_folder_item",
@@ -462,14 +469,16 @@ fn ac76_15_menu_item_carries_the_english_label_and_the_constants() {
     assert_eq!(string_literals(&code).iter().filter(|s| s.as_str() == "New Terminal Tab").count(), 1, "one label literal");
 }
 
-/// 4. File は 15 項目で、New Terminal Tab は Duplicate Window の直後・`new_window_sep` の前(契約2)。
+/// 4. File は 19 項目で、New Terminal Tab は Duplicate Window の直後(契約2)。
 ///    New Tab は New Window と Duplicate Window の間のまま(AC-62-5 は無改変で緑)。
+///    要件93 段階1 で改めた(2026-12-03 由谷承認・req-93.md 契約2 の 4): New Terminal Tab と `new_window_sep` の間に
+///    `web_sep` と Web の 3 項目が入る(15 → 19)。
 #[test]
 fn ac76_15_file_menu_places_new_terminal_tab_right_after_duplicate_window() {
     let code = menu_rs_code();
     let file = submenu_call_with_label(&code, "File").expect("menu.rs must build a \"File\" submenu");
     let idents = submenu_item_idents(file);
-    assert_eq!(idents, EXPECTED_FILE, "the File menu must hold exactly these 15 entries in this order: found {idents:?}");
+    assert_eq!(idents, EXPECTED_FILE, "the File menu must hold exactly these 19 entries in this order: found {idents:?}");
 }
 
 /// 5. 最上位の「Terminal」メニューは無い。View・Window・Edit・Go にも New Terminal Tab は無い(契約2)。

@@ -131,8 +131,9 @@ function snapshot(ws: Workspace): string {
 // ---------------------------------------------------------------------------
 
 describe('読み替え 2・要件92 契約16: 登録簿に terminal の行がある', () => {
-	test('CONTENT_KINDS のキーは document・empty・terminal', () => {
-		expect(Object.keys(CONTENT_KINDS).sort()).toEqual(['document', 'empty', 'terminal']);
+	// 要件93 段階1 で改めた(2026-12-03 由谷承認・docs/requirements/req-93.md 契約1 の 1): 要件93 が web の行を足した(値は要件93 のテスト)。
+	test('CONTENT_KINDS のキーは document・empty・terminal・web', () => {
+		expect(Object.keys(CONTENT_KINDS).sort()).toEqual(['document', 'empty', 'terminal', 'web']);
 	});
 
 	test('terminal の行は 8 つの決めごとを持つ(kind・title・tooltip・replaceable・onSplit・closeConfirm・whenHidden・keepMounted)', () => {

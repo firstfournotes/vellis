@@ -33,6 +33,7 @@
 		onOpenToTheSide,
 		onReloadFile,
 		onReloadFolder,
+		onOpenOnWeb,
 		onDashboardItem
 	}: {
 		/**
@@ -67,6 +68,11 @@
 		 * 渡すだけで、一覧の読み直しは Explorer 側の実行列。省略時は何もしない。
 		 */
 		onReloadFolder?: (uri: string | null) => void;
+		/**
+		 * 「Open on Web」(要件93 契約2 の 5)。行の URI とフォルダか(`dir`)を渡すだけで、ページの URL を作って新しい
+		 * Web のタブで開くのはページ側の実行列。省略時は何もしない。
+		 */
+		onOpenOnWeb?: (uri: string, dir: boolean) => void;
 		/**
 		 * Dashboard のメニューの項目(要件#83 契約 14・7)。押した項目と、メニューを開いた対象
 		 * (タイル・行・Add Bookmark…)を渡すだけで、実行は Dashboard 側。省略時は何もしない。
@@ -176,6 +182,8 @@
 				onReloadFile?.(action.uri);
 			} else if (action.command === 'reload-folder') {
 				onReloadFolder?.(action.uri);
+			} else if (action.command === 'open-on-web') {
+				onOpenOnWeb?.(action.uri, action.dir);
 			} else if (action.command === 'reveal_item_in_dir') {
 				await revealItemInDir(action.path);
 			} else if (action.command === 'open_path') {

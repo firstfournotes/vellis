@@ -150,7 +150,7 @@ export function buildTabMenu(ws: Workspace, tabId: TabId, area: Size | null = nu
 		item('move-to-below-group', planMoveTab(ws, tabId, 'below', area) !== null),
 		...moveToGroups,
 		SEPARATOR,
-		item('move-tab-to-new-window', uri !== null),
+		item('move-tab-to-new-window', uri !== null || (tab.content.kind === 'web' && tab.content.url !== '')),
 		SEPARATOR,
 		item('copy-path', uri !== null),
 		item('reveal-in-finder', uri !== null && uri.startsWith('file://'))

@@ -103,7 +103,7 @@ mod native {
     /// the call. `None` when the window is gone, `ns_window()` fails or the
     /// pointer is null. Main thread only.
     fn ns_window<R: Runtime>(app: &AppHandle<R>, label: &str) -> Option<Retained<NSWindow>> {
-        let window = app.get_webview_window(label)?;
+        let window = app.get_window(label)?;
         let ptr = window.ns_window().ok()?.cast::<NSWindow>();
         // SAFETY: `ns_window()` returns tao's own `NSWindow` for this window
         // (or null, which `retain` turns into `None`). We are on the main

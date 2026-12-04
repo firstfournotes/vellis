@@ -6632,7 +6632,7 @@ checksum = "ba73ea9cf16a25df0c8caa16c51acb937d5712a8429db78a3ee29d5dcacd3a65"
 
 [[package]]
 name = "vellis"
-version = "0.7.7"
+version = "0.7.8"
 dependencies = [
  "async-trait",
  "bytes",
@@ -6654,6 +6654,7 @@ dependencies = [
  "reqwest",
  "russh",
  "russh-sftp",
+ "security-framework",
  "serde",
  "serde_json",
  "sha2 0.11.0",

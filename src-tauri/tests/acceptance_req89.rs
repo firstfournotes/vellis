@@ -371,6 +371,12 @@ fn ac89_1_file_menu_holds_save_as_right_after_save() {
             "duplicate_window_item",
             // 要件76 段階1 で改めた(2026-12-01 由谷承認・契約2): File ▸ New Terminal Tab を Duplicate Window の直後に(docs/requirements/req-76.md 契約2)。
             "new_terminal_tab_item",
+            // 要件93 段階1 で改めた(2026-12-03 由谷承認・docs/requirements/req-93.md 契約2 の 4): New Terminal Tab の直後に区切りと
+            // Open Repository on Web / Open File on Web / Open URL…。
+            "web_sep",
+            "open_repository_on_web_item",
+            "open_file_on_web_item",
+            "open_url_item",
             "new_window_sep",
             "open_file_item",
             "open_folder_item",
@@ -624,6 +630,9 @@ fn ac89_1_generate_handler_lists_register_save_document_as_after_save_document()
     // 要件76 で改めた(2026-12-01 由谷承認): ターミナルの command 6 つが増えた(契約19・AC-76-14)。
     // 要件76 と要件92 のマージで改めた(2026-12-01): 45/44 + 6 → 51 / 50。
     // 要件76 段階1 の追補 #908 で改めた(2026-12-03): ターミナルへのファイルのドロップの command `terminal_dropped_paths` が 1 つ増えて 52 / 51。
-    assert_eq!(lists[0].len(), 52, "webdriver list: 46 - new_tab - set_tab_title + retain_documents + 6 terminal commands + terminal_dropped_paths (要件92・要件76・#908)");
-    assert_eq!(lists[1].len(), 51, "default list: 45 - new_tab - set_tab_title + retain_documents + 6 terminal commands + terminal_dropped_paths (要件92・要件76・#908)");
+    // 要件93 段階1 で改めた(2026-12-03 由谷承認・docs/requirements/req-93.md「要件側更新の承認(案)」2): Web のタブの command 13 個
+    // (web_tab_*。一覧は acceptance_req93b.rs の WEB_TAB_COMMANDS)を足して 51/50 → 64 / 63。
+    // main の取り込み(2026-12-04): 要件76 追補 #908 の `terminal_dropped_paths`(terminal_kill の直後)と要件93 段階1 の web_tab_* 13 個(その後ろ)の両方を足して 65 / 64。
+    assert_eq!(lists[0].len(), 65, "webdriver list: 51 (要件92・要件76) + 13 web_tab commands (要件93 段階1) + terminal_dropped_paths (#908)");
+    assert_eq!(lists[1].len(), 64, "default list: 50 (要件92・要件76) + 13 web_tab commands (要件93 段階1) + terminal_dropped_paths (#908)");
 }

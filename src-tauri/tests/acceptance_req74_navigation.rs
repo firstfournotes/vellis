@@ -470,8 +470,33 @@ fn on_navigation_closures(code: &str) -> Vec<String> {
     out
 }
 
+/// 要件93 段階1 で改めた(2026-12-03 由谷承認・docs/requirements/req-93.md 契約13 の 6): 要件74 の網は全部の Web ビューに
+/// 効くので、Web のタブ(ラベル `web-*`)だけを除く。許す形は閉包の本体の先頭の
+/// `crate::web_tab::is_web_tab_label(<閉包の 1 番目の引数>.label()) ||` 1 つだけ(引数が違う・`&&`・順が逆・ほかの関数は不可)。
+/// この前置きを剥いだ残りを、今までどおり `allow_navigation(…)` の値そのものとして見る。
+const WEB_TAB_EXEMPTION: &str = "crate::web_tab::is_web_tab_label";
+
+fn strip_web_tab_exemption<'a>(body: &'a str, webview_param: &str) -> &'a str {
+    let Some(after) = body.strip_prefix(WEB_TAB_EXEMPTION) else {
+        return body;
+    };
+    if !after.starts_with('(') {
+        return body;
+    }
+    let close = matching_close(body, WEB_TAB_EXEMPTION.len());
+    if squeeze(&body[WEB_TAB_EXEMPTION.len() + 1..close]) != format!("{webview_param}.label()") {
+        return body;
+    }
+    match body[close + 1..].trim_start().strip_prefix("||") {
+        Some(rest) => rest.trim_start(),
+        None => body,
+    }
+}
+
 /// 閉包の本体が `allow_navigation(…)` の呼び出しの値そのもの(`{ … }` がその式 1 つだけを包むのも可・`-> bool` も可)。
 /// 閉包のどこにも `true` / `false` / `if` / `match` の字が無い。
+/// 要件93 段階1(2026-12-03 由谷承認): 先頭の `crate::web_tab::is_web_tab_label(<webview>.label()) ||` だけは剥いで見る
+/// (`strip_web_tab_exemption`)。
 fn returns_allow_navigation_as_it_is(closure: &str) -> bool {
     if tokens(closure).iter().any(|t| matches!(*t, "true" | "false" | "if" | "match")) {
         return false;
@@ -486,6 +511,8 @@ fn returns_allow_navigation_as_it_is(closure: &str) -> bool {
     let Some(bar) = rest.find('|') else {
         return false;
     };
+    // 閉包の 1 番目の引数の名前(`webview: &tauri::Webview<R>` の型は捨てる)= Web ビューを指す側。
+    let webview_param = rest[..bar].split(',').next().unwrap_or("").split(':').next().unwrap_or("").trim();
     let mut body = rest[bar + 1..].trim();
     if body.starts_with("->") {
         let Some(brace) = body.find('{') else {
@@ -500,6 +527,8 @@ fn returns_allow_navigation_as_it_is(closure: &str) -> bool {
         }
         body = body[1..close].trim();
     }
+    // 要件93 段階1(2026-12-03 由谷承認): Web のタブ(web-*)を除く前置きだけ剥ぐ。
+    body = strip_web_tab_exemption(body, webview_param);
     let Some(after) = body.strip_prefix("allow_navigation") else {
         return false;
     };
@@ -576,6 +605,15 @@ fn the_shape_scan_reads_the_closure_and_the_log() {
         ("|_, url| !allow_navigation(url, None)", false),
         ("|_, url| allow_navigation(url, if dev { None } else { None })", false),
         ("|_, url| is_app_url(url, None)", false),
+        // 要件93 段階1 で足した(2026-12-03 由谷承認・契約13 の 6): Web のタブ(web-*)を除く前置きは、この 1 つの形だけ通す。
+        ("|webview, url| crate::web_tab::is_web_tab_label(webview.label()) || allow_navigation(url, dev_of(webview))", true),
+        ("|w: &tauri::Webview<R>, url: &Url| { crate::web_tab::is_web_tab_label(w.label()) || allow_navigation(url, dev_of(w)) }", true),
+        ("|webview, url| crate::web_tab::is_web_tab_label(webview.label()) || true", false),
+        ("|webview, url| crate::web_tab::is_web_tab_label(url.host_str()) || allow_navigation(url, dev_of(webview))", false),
+        ("|webview, url| is_web_tab_label(webview.label()) || allow_navigation(url, dev_of(webview))", false),
+        ("|webview, url| crate::web_tab::is_web_tab_label(webview.label()) && allow_navigation(url, dev_of(webview))", false),
+        ("|webview, url| allow_navigation(url, dev_of(webview)) || crate::web_tab::is_web_tab_label(webview.label())", false),
+        ("|webview, url| crate::web_tab::is_web_tab_label(webview.label()) || is_app_url(url, None)", false),
     ] {
         assert_eq!(returns_allow_navigation_as_it_is(closure), expected, "{closure}");
     }
@@ -604,6 +642,9 @@ fn the_shape_scan_reads_the_closure_and_the_log() {
 
 /// 5(N10). plugin の閉包は、判定の関数 `allow_navigation` の答えをそのまま返す(常に true を返す・答えを捨てる・if で包む
 /// 形にすると網全体が黙って消える)。`allow_navigation` は navigation.rs の pub fn。
+/// 要件93 段階1 で改めた(2026-12-03 由谷承認・docs/requirements/req-93.md 契約13 の 6): Web のタブ(web-*)の移動は契約4 が
+/// 決めるので、先頭の `crate::web_tab::is_web_tab_label(webview.label()) ||` だけは許す。本体の窓の判定はそのまま
+/// `allow_navigation(…)` の値(`returns_allow_navigation_as_it_is`)。
 #[test]
 fn the_plugin_returns_the_answer_of_allow_navigation_as_it_is() {
     let nav = read_optional(NAV_MODULE).unwrap_or_else(|| panic!("{NAV_MODULE} must exist"));
