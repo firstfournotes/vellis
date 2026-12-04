@@ -6,6 +6,7 @@
  * `vellis.reload-state`(`{ rootUri, docUri, expandedDirs }`)はそのまま残す(`docUri`=今のタブの文書)。
  * 保存値が壊れている・知らない形のときは黙って既定で始める(契約19 の 3)。部分的に壊れた値は正して受け入れる。
  */
+import { normalizeTree } from './group-tree';
 import { isTabContent } from './tab-content';
 import { viewOf, type TabViews } from './tab-view';
 import { WORKSPACE_VERSION, type Group, type GroupId, type GroupTree, type Tab, type TabId, type Workspace } from './tabs';
@@ -40,16 +41,16 @@ function parseTree(value: unknown, leaves: GroupId[]): GroupTree | null {
 	}
 	if (value.type === 'split') {
 		if (value.direction !== 'row' && value.direction !== 'column') return null;
-		if (!Array.isArray(value.children) || !Array.isArray(value.sizes)) return null;
-		if (value.children.length !== value.sizes.length || value.children.length === 0) return null;
-		if (!value.sizes.every((s) => typeof s === 'number' && Number.isFinite(s) && s > 0)) return null;
+		if (!Array.isArray(value.children) || !Array.isArray(value.sizes) || value.children.length === 0) return null;
 		const children: GroupTree[] = [];
 		for (const child of value.children) {
 			const parsed = parseTree(child, leaves);
 			if (!parsed) return null;
 			children.push(parsed);
 		}
-		return { type: 'split', direction: value.direction, children, sizes: [...(value.sizes as number[])] };
+		// 契約19 の 3: 壊れた比率(和 ≠ 1・0・負・非数・長さ違い)は捨てずに正す(normalizeTree が等分・割合で 1 に)。
+		const sizes = (value.sizes as unknown[]).map((s) => (typeof s === 'number' ? s : Number.NaN));
+		return { type: 'split', direction: value.direction, children, sizes };
 	}
 	return null;
 }
@@ -60,8 +61,10 @@ function parseWorkspace(value: unknown): Workspace | null {
 	if (!isRecord(rawGroups) || !isRecord(rawTabs) || typeof focused !== 'string') return null;
 	if (typeof nextId !== 'number' || !Number.isInteger(nextId) || nextId < 1) return null;
 	const leaves: GroupId[] = [];
-	const tree = parseTree(rawTree, leaves);
-	if (!tree) return null;
+	const parsedTree = parseTree(rawTree, leaves);
+	if (!parsedTree) return null;
+	// 同じ向きの入れ子は平らに・子 1 つの split は外す・sizes を正す(group-tree の不変条件)。
+	const tree = normalizeTree(parsedTree);
 
 	// タブ: 中身が受け入れられないもの(知らない kind・uri の無い document)は捨てる。
 	// terminal は空のタブに戻す(要件76 契約7: セッションは reload で閉じる。捨てるとグループが空になり得る)。

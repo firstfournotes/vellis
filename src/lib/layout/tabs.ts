@@ -3,12 +3,25 @@
  *
  * 中央領域の形(Workspace)は JSON にできる純粋なデータで、操作は「データを受けて新しいデータを返す」純関数
  * (設計記録 docs/layout-architecture.md §1・§3.2)。部品(TabStrip / MainArea)と store はこれを描く・呼ぶだけ。
- * どの関数も入力を変えない。第2段はグループ 1 つの範囲(分割・グループ間の移動は第3段)。
+ * どの関数も入力を変えない。第3段a で複数のグループ(分割・グループ間の移動・並べ替え)を足した。木の純関数は `group-tree.ts`。
  *
  * 不変条件: 各タブはちょうど 1 つのグループに 1 回・`active` はそのグループのタブ・`focused` は存在するグループ・
  * 同じグループに同じ URI のタブは 1 つ・グループは空にならない・id(タブ・グループで 1 つの通し番号)は再利用しない。
  */
 import { isReplaceable, type ContentContext, type TabContent } from './tab-content';
+import {
+	canSplit,
+	closeGroup,
+	detachTab,
+	leafOrder,
+	moveTabToGroup,
+	neighborGroup,
+	splitGroup,
+	splitTree,
+	type Size
+} from './group-tree';
+
+export { focusGroup, moveTabToGroup } from './group-tree';
 
 export type TabId = string;
 export type GroupId = string;
@@ -35,8 +48,8 @@ export interface Workspace {
 }
 
 export const WORKSPACE_VERSION = 1;
-/** 第3段で 'side'(Option + クリック)を足す。 */
-export type OpenHow = 'replace' | 'new-tab';
+/** 'side' = Option + クリック・Open to the Side(契約8 の 3)。 */
+export type OpenHow = 'replace' | 'new-tab' | 'side';
 export type OpenAction = 'activated' | 'replaced' | 'opened';
 export interface OpenResult {
 	workspace: Workspace;
@@ -84,6 +97,20 @@ function groupOfTab(ws: Workspace, tabId: TabId): Group | undefined {
 	return Object.values(ws.groups).find((g) => g.tabs.includes(tabId));
 }
 
+/** タブを持つグループの id(無ければ undefined)。 */
+export function groupOfTabId(ws: Workspace, tabId: TabId): GroupId | undefined {
+	return groupOfTab(ws, tabId)?.id;
+}
+
+/** その URI のタブ(フォーカス中のグループを先に、次に左上から数える順)。無ければ undefined。 */
+export function findDocumentTabInWorkspace(ws: Workspace, uri: string): { groupId: GroupId; tab: Tab } | undefined {
+	for (const groupId of [ws.focused, ...leafOrder(ws.tree).filter((id) => id !== ws.focused)]) {
+		const tab = findDocumentTab(ws, groupId, uri);
+		if (tab) return { groupId, tab };
+	}
+	return undefined;
+}
+
 /** グループを差し替えた新しい Workspace。 */
 function withGroup(ws: Workspace, group: Group): Workspace {
 	return { ...ws, groups: { ...ws.groups, [group.id]: group } };
@@ -104,19 +131,36 @@ function insertAfterActive(ws: Workspace, content: TabContent): { workspace: Wor
 }
 
 /**
- * 契約8 の 1・2・6(フォーカス中のグループに開く):
- * - その URI のタブがグループにあれば表にする → 'activated'(how に関係なく)
+ * 契約8 の 1・2・3・6:
+ * - その URI のタブがフォーカス中のグループにあれば表にする → 'activated'(how に関係なく)
+ * - (v) 第3段a: 別のグループにあれば、そのタブを表にしてそのグループへフォーカス → 'activated'(how に関係なく)
  * - how='replace': 今のタブが置き換えてよい(空・未保存でない文書)なら中身を差し替える → 'replaced'(id はそのまま)。
  *   置き換えてはいけないなら今のタブの右隣に新しいタブ → 'opened'
  * - how='new-tab': 今のタブの右隣に新しいタブ → 'opened'。ただし今のタブが空なら置き換える → 'replaced'
+ * - how='side': 右隣のグループに 'new-tab' の規則で開いてフォーカス。右隣が無ければ右へ割って開く → 'opened'。
+ *   割れない(canSplit(…, area) が偽)ときはフォーカス中のグループに 'new-tab' で開く
  */
-export function openDocument(ws: Workspace, uri: string, how: OpenHow, ctx: ContentContext): OpenResult {
-	const existing = findDocumentTab(ws, ws.focused, uri);
+export function openDocument(ws: Workspace, uri: string, how: OpenHow, ctx: ContentContext, area: Size | null = null): OpenResult {
+	const existing = findDocumentTabInWorkspace(ws, uri);
 	if (existing) {
-		return { workspace: activateTab(ws, existing.id), tabId: existing.id, action: 'activated' };
+		return { workspace: activateTab(ws, existing.tab.id), tabId: existing.tab.id, action: 'activated' };
 	}
-	const current = activeTab(ws);
 	const content: TabContent = { kind: 'document', uri };
+	if (how === 'side') {
+		const right = neighborGroup(ws, ws.focused, 'right');
+		if (right !== null) return openInFocused({ ...ws, focused: right }, content, 'new-tab', ctx);
+		if (canSplit(ws, ws.focused, 'right', area)) {
+			const split = splitGroup(ws, ws.focused, 'right', content);
+			return { workspace: split.workspace, tabId: split.tabId, action: 'opened' };
+		}
+		return openInFocused(ws, content, 'new-tab', ctx);
+	}
+	return openInFocused(ws, content, how, ctx);
+}
+
+/** フォーカス中のグループに開く('replace' / 'new-tab' の規則。同じ URI のタブは無い前提)。 */
+function openInFocused(ws: Workspace, content: TabContent, how: 'replace' | 'new-tab', ctx: ContentContext): OpenResult {
+	const current = activeTab(ws);
 	const replace = how === 'replace' ? isReplaceable(current.content, ctx) : current.content.kind === 'empty';
 	if (replace) {
 		return {
@@ -220,8 +264,8 @@ export function tabsToClose(ws: Workspace, scope: CloseScope, tabId: TabId): Tab
 }
 
 /**
- * 契約10 の 1・4: 閉じる。表のタブを閉じたら右隣(無ければ左隣)が表に。グループの最後のタブを閉じたら
- * 新しい空のタブを 1 つ作って残す(第2段はグループ 1 つ=グループは閉じない)。
+ * 契約10 の 1・4: 閉じる。表のタブを閉じたら右隣(無ければ左隣)が表に。グループの最後のタブを閉じたら、グループが 2 つ以上
+ * あればそのグループも閉じる(closeGroup)。全部のグループが空になるなら、フォーカス中のグループだけ残して新しい空のタブを 1 つ。
  */
 export function closeTabs(ws: Workspace, tabIds: TabId[]): Workspace {
 	const closing = new Set(tabIds.filter((id) => ws.tabs[id] !== undefined));
@@ -229,14 +273,12 @@ export function closeTabs(ws: Workspace, tabIds: TabId[]): Workspace {
 	const tabs = { ...ws.tabs };
 	for (const id of closing) delete tabs[id];
 	const groups: Record<GroupId, Group> = {};
-	let nextId = ws.nextId;
+	const emptied: GroupId[] = [];
 	for (const group of Object.values(ws.groups)) {
 		const remaining = group.tabs.filter((id) => !closing.has(id));
 		if (remaining.length === 0) {
-			const tabId = `t${nextId}`;
-			nextId += 1;
-			tabs[tabId] = { id: tabId, content: EMPTY };
-			groups[group.id] = { ...group, tabs: [tabId], active: tabId };
+			emptied.push(group.id);
+			groups[group.id] = { ...group, tabs: [] };
 			continue;
 		}
 		let active = group.active;
@@ -251,7 +293,21 @@ export function closeTabs(ws: Workspace, tabIds: TabId[]): Workspace {
 		}
 		groups[group.id] = group.tabs.length === remaining.length && active === group.active ? group : { ...group, tabs: remaining, active };
 	}
-	return { ...ws, groups, tabs, nextId };
+	if (emptied.length === Object.keys(ws.groups).length) {
+		// 全部空: フォーカス中のグループだけ残して空のタブ 1 つ(木は葉 1 つ)。
+		const tabId = `t${ws.nextId}`;
+		const focused = ws.groups[ws.focused];
+		return {
+			...ws,
+			tree: { type: 'group', group: focused.id },
+			groups: { [focused.id]: { ...focused, tabs: [tabId], active: tabId } },
+			tabs: { ...tabs, [tabId]: { id: tabId, content: EMPTY } },
+			nextId: ws.nextId + 1
+		};
+	}
+	let next: Workspace = { ...ws, groups, tabs };
+	for (const id of emptied) next = closeGroup(next, id);
+	return next;
 }
 
 /** = closeTabs(ws, [tabId]) */
@@ -307,4 +363,46 @@ export function planMoveTabToNewWindow(
 		root: rootUri,
 		workspace: closeTab(ws, tabId)
 	};
+}
+
+/** 契約7 の 5(ドラッグ): 同じグループの toIndex へ動かす(端で止める)。表は変えない。同じ位置・知らない id → 同じ参照。 */
+export function reorderTab(ws: Workspace, tabId: TabId, toIndex: number): Workspace {
+	const group = groupOfTab(ws, tabId);
+	if (!group) return ws;
+	const at = group.tabs.indexOf(tabId);
+	const to = Math.min(Math.max(Math.trunc(toIndex), 0), group.tabs.length - 1);
+	if (to === at) return ws;
+	const tabs = group.tabs.filter((id) => id !== tabId);
+	tabs.splice(to, 0, tabId);
+	return withGroup(ws, { ...group, tabs });
+}
+
+export type MoveTabDirection = 'right' | 'below';
+
+/**
+ * 契約11 の 5 Move to Right / Below Group・(z): その向きに隣があれば moveTabToGroup、無ければその向きに割って新しいグループに
+ * そのタブ(id のまま)だけを入れる。隣が無く、そのタブがグループの唯一のタブ(動かしても形が変わらない)・割れない → null。
+ */
+export function planMoveTab(
+	ws: Workspace,
+	tabId: TabId,
+	direction: MoveTabDirection,
+	area: Size | null
+): { workspace: Workspace; groupId: GroupId } | null {
+	const source = groupOfTab(ws, tabId);
+	if (!source || !ws.tabs[tabId]) return null;
+	const neighbor = neighborGroup(ws, source.id, direction);
+	if (neighbor !== null) return { workspace: moveTabToGroup(ws, tabId, neighbor), groupId: neighbor };
+	if (source.tabs.length < 2) return null;
+	const splitDirection = direction === 'right' ? 'right' : 'down';
+	if (!canSplit(ws, source.id, splitDirection, area)) return null;
+	const groupId = `g${ws.nextId}`;
+	const workspace: Workspace = {
+		...ws,
+		tree: splitTree(ws.tree, source.id, splitDirection, groupId),
+		groups: { ...ws.groups, [source.id]: detachTab(source, tabId), [groupId]: { id: groupId, tabs: [tabId], active: tabId } },
+		focused: groupId,
+		nextId: ws.nextId + 1
+	};
+	return { workspace, groupId };
 }

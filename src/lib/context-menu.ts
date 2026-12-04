@@ -22,6 +22,8 @@ export type ContextMenuItemId =
 	| 'open-with'
 	/** 右クリックしたファイルを今の窓の新しいタブで開く(要件#62 契約3)。 */
 	| 'open-in-new-tab'
+	/** 右クリックしたファイルを右隣のグループで開く(右隣が無ければ右へ分割=要件92 契約8 の 3)。 */
+	| 'open-to-the-side'
 	/** 右クリックした項目のフォルダを root にした新しい窓(要件#59)。 */
 	| 'open-in-new-window'
 	/** 今の窓で開いている文書を読み直す(要件#80 契約 9)。ファイルの行と本文のメニュー。 */
@@ -78,6 +80,12 @@ export type NewWindowAction = { command: 'new-window'; root: string; path: strin
 export type NewTabAction = { command: 'new-tab'; path: string };
 
 /**
+ * 右隣のグループで開く計画(要件92 契約8 の 3)。`path` は開くファイルの URI のまま。開いた文書を
+ * `workspace.openDocument(doc, 'side')` に渡すのは実行側(ページ)。
+ */
+export type SideAction = { command: 'side'; path: string };
+
+/**
  * 読み直しの計画(要件#80 契約 9・14)。`uri` は行の URI のまま。null は entry の無い
  * メニューから押したとき — 本文のメニューの Reload File は「今の文書」、ツリーの空白の
  * Reload Folder は「root」。読み直しの実行列は ContextMenu の外(ページ・Explorer)。
@@ -107,6 +115,7 @@ export type ContextAction =
 	| { command: 'duplicate-window' }
 	| NewWindowAction
 	| NewTabAction
+	| SideAction
 	| ReloadAction
 	| BookmarkAction;
 
@@ -119,6 +128,7 @@ const LABELS: Record<ContextMenuItemId, string> = {
 	open: 'Open with Default App',
 	'open-with': 'Open With…',
 	'open-in-new-tab': 'Open in New Tab',
+	'open-to-the-side': 'Open to the Side',
 	'open-in-new-window': 'Open in New Window',
 	'reload-file': RELOAD_FILE_LABEL,
 	'reload-folder': RELOAD_FOLDER_LABEL,
@@ -204,6 +214,7 @@ export function buildContextMenu(
 				'open',
 				'open-with',
 				'open-in-new-tab',
+				'open-to-the-side',
 				'open-in-new-window',
 				'reload-file',
 				'copy-path',
@@ -211,7 +222,7 @@ export function buildContextMenu(
 				'duplicate-window'
 			];
 	const enabled = (id: ContextMenuItemId): boolean => {
-		if (id === 'copy-path' || id === 'duplicate-window' || id === 'open-in-new-tab') return true;
+		if (id === 'copy-path' || id === 'duplicate-window' || id === 'open-in-new-tab' || id === 'open-to-the-side') return true;
 		if (id === 'pin-to-bookmarks' || id === 'unpin-from-bookmarks') return true;
 		if (id === 'reload-folder') return true;
 		if (id === 'reload-file') return openDocUri != null && openDocUri === entry.uri;
@@ -276,6 +287,7 @@ export function openableLinkUri(href: string | null | undefined, docUri: string)
 export function buildRecentFileMenu(): ContextMenuItem[] {
 	return [
 		{ id: 'open-in-new-tab', label: LABELS['open-in-new-tab'], enabled: true },
+		{ id: 'open-to-the-side', label: LABELS['open-to-the-side'], enabled: true },
 		{ id: 'open-in-new-window', label: LABELS['open-in-new-window'], enabled: true }
 	];
 }
@@ -287,6 +299,7 @@ export function buildRecentFileMenu(): ContextMenuItem[] {
  */
 export function planRecentFileAction(id: ContextMenuItemId, uri: string, root: string): ContextAction | null {
 	if (id === 'open-in-new-tab') return { command: 'new-tab', path: uri };
+	if (id === 'open-to-the-side') return { command: 'side', path: uri };
 	if (id === 'open-in-new-window') return { command: 'new-window', root, path: uri };
 	return null;
 }
@@ -390,6 +403,7 @@ export function planContextAction(
 	}
 	if (id === 'unpin-from-bookmarks') return { command: 'unpin-bookmark', uri: entry.uri };
 	if (id === 'open-in-new-tab') return { command: 'new-tab', path: entry.uri };
+	if (id === 'open-to-the-side') return isDirEntry(entry) ? null : { command: 'side', path: entry.uri };
 	if (id === 'reload-file') return { command: 'reload-file', uri: entry.uri };
 	if (id === 'reload-folder') return { command: 'reload-folder', uri: entry.uri };
 	if (id === 'open-in-new-window') {

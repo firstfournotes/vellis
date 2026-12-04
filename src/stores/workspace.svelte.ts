@@ -1,5 +1,5 @@
 /**
- * 窓の中央領域のタブ(要件92 第2段・設計記録 docs/layout-architecture.md §3)。
+ * 窓の中央領域のタブとグループ(要件92 第2段・第3段a・設計記録 docs/layout-architecture.md §3)。
  *
  * 窓の Workspace(グループ・タブ・表のタブ=純データ)と、タブごとの表示の状態(TabViews)を runes で持つ。形を変える規則は
  * `$lib/layout/tabs` の純関数で、ここは「当てる」と「表のタブの文書を窓の状態(`windowState.currentDocument`)に合わせる」だけ。
@@ -10,10 +10,20 @@
  * - 表でないタブの文書は、最後に開いた中身をここに覚えておき(`documents`)、戻ったら窓の状態へ戻す。未保存の編集は
  *   離れる前に `windowState.stashDraft()` で下書きに残し、戻って面が置き直されたらページが面へ戻す
  * - タブを離れる直前にページの「表示の控え」(スクロール・検索・Raw Source・再生位置・倍率)を呼ぶ(`setLeaveHandler`)
+ *
+ * 第3段a(分割): 全部のグループが表のタブの中身を描く(TabContent)。`windowState.currentDocument` はフォーカス中のグループの
+ * 表のタブの文書(契約15)。フォーカス中でないグループの文書は覚え(`documentOf`)から描く。フォーカスが別のグループへ移るときは、
+ * 第2段のタブの切り替えと同じく元の表のタブを離れ(控え・下書き)、新しいフォーカスの表のタブの文書を窓の状態へ戻す。
  */
 import {
 	activeTab,
 	activateTab as activateTabIn,
+	moveTabToGroup as moveTabToGroupIn,
+	planMoveTab,
+	reorderTab as reorderTabIn,
+	groupOfTabId,
+	type GroupId,
+	type MoveTabDirection,
 	closeTabs as closeTabsIn,
 	documentUris,
 	emptyWorkspace,
@@ -27,8 +37,22 @@ import {
 	type TabId,
 	type Workspace
 } from '$lib/layout/tabs';
+import {
+	equalizeAround,
+	focusGroup as focusGroupIn,
+	focusGroupAt as focusGroupAtIn,
+	focusNeighbor as focusNeighborIn,
+	canSplit,
+	resizeSplit as resizeSplitIn,
+	splitGroup as splitGroupIn,
+	type NeighborDirection,
+	type Size,
+	type SplitDirection,
+	type TreePath
+} from '$lib/layout/group-tree';
 import { documentUriOf, type ContentContext } from '$lib/layout/tab-content';
 import { forgetViews, hideTabView, rememberView as rememberViewIn, type TabView, type TabViews } from '$lib/layout/tab-view';
+import { SvelteSet } from 'svelte/reactivity';
 import { invoke } from '$lib/ipc';
 import { openFileFailedMessage, openForDisplay } from '$lib/open-document';
 import { planExternalChange } from '../editor/file-editor';
@@ -44,11 +68,24 @@ class WorkspaceStore {
 	/** タブごとの表示の状態(契約14)。 */
 	views = $state.raw<TabViews>({});
 
-	/** URI → 最後に表示した中身(表でないタブへ戻るときに窓の状態へ戻す)。描画には使わないので runes にしない。 */
-	#documents = new Map<string, DocumentPayload>();
+	/**
+	 * 中央領域の大きさ(px。MainArea が ResizeObserver で入れる)。分割の可否(View ▸ Split …・右クリック)の判定に使う。
+	 * null = 知らない(断らない)。
+	 */
+	area = $state<Size | null>(null);
 
-	/** 外で消えた文書(契約13 の 1)。表でない間も覚えておき、戻ったら帯を出す。作り直された(file_changed)・開き直せたら消す。 */
-	#removed = new Set<string>();
+	/**
+	 * URI → 最後に表示した中身(表でないタブへ戻るときに窓の状態へ戻す・フォーカス中でないグループの TabContent が描く)。
+	 * Map は runes にしないので、変えるたびに `#documentsVersion` を進めて読み手(documentOf)に知らせる。
+	 */
+	#documents = new Map<string, DocumentPayload>();
+	#documentsVersion = $state(0);
+
+	/**
+	 * 外で消えた文書(契約13 の 1)。表でない間も覚えておき、戻ったら帯を出す。作り直された(file_changed)・開き直せたら消す。
+	 * 要件92 第3段a: フォーカス中でない pane も自分の文書の帯を出すので、読み手に変化が届く集合にする(`isRemoved`)。
+	 */
+	#removed = new SvelteSet<string>();
 
 	/** タブを離れる直前に呼ぶ(ページが DOM から表示の控えを取る)。 */
 	#onLeave: ((tabId: TabId) => void) | null = null;
@@ -71,7 +108,35 @@ class WorkspaceStore {
 		this.state = ws;
 		this.views = views;
 		this.#documents.clear();
+		this.#documentsVersion += 1;
 		this.#removed.clear();
+	}
+
+	/** 覚えた文書(フォーカス中でないグループの TabContent が描く)。無ければ undefined。 */
+	/** その文書のファイルが外で消えたか(契約13 の 1。フォーカス中でない pane の帯=要件92 第3段a)。 */
+	isRemoved(uri: string): boolean {
+		return this.#removed.has(uri);
+	}
+
+	documentOf(uri: string): DocumentPayload | undefined {
+		void this.#documentsVersion;
+		return this.#documents.get(uri);
+	}
+
+	/** 文書を覚える(TabContent が開き直した文書)。 */
+	rememberDocument(doc: DocumentPayload): void {
+		this.#setDocument(doc);
+	}
+
+	#setDocument(doc: DocumentPayload): void {
+		if (this.#documents.get(doc.uri) === doc) return;
+		this.#documents.set(doc.uri, doc);
+		this.#documentsVersion += 1;
+	}
+
+	#forgetDocument(uri: string): void {
+		if (!this.#documents.delete(uri)) return;
+		this.#documentsVersion += 1;
 	}
 
 	/** タブの表示の状態を部分更新する。 */
@@ -85,9 +150,9 @@ class WorkspaceStore {
 	 */
 	openDocument(doc: DocumentPayload, how: OpenHow): TabId {
 		const before = this.activeTabId;
-		const result = openDocumentIn(this.state, doc.uri, how, this.context);
+		const result = openDocumentIn(this.state, doc.uri, how, this.context, this.area);
 		if (result.tabId !== before) this.#leave(before);
-		this.#documents.set(doc.uri, doc);
+		this.#setDocument(doc);
 		// 読めた=ファイルはある。
 		this.#removed.delete(doc.uri);
 		this.state = result.workspace;
@@ -103,7 +168,7 @@ class WorkspaceStore {
 	 * 今のタブがその文書なら覚えた中身を差し替えるだけ。
 	 */
 	adopt(doc: DocumentPayload): void {
-		this.#documents.set(doc.uri, doc);
+		this.#setDocument(doc);
 		const tab = activeTab(this.state);
 		if (tab.content.kind === 'document' && tab.content.uri === doc.uri) return;
 		this.state = openDocumentIn(this.state, doc.uri, 'replace', { isDirty: () => false }).workspace;
@@ -169,12 +234,97 @@ class WorkspaceStore {
 			const uri = documentUriOf(this.state.tabs[id]?.content ?? { kind: 'empty' });
 			if (uri === null || remaining.has(uri)) continue;
 			windowState.dropDraft(uri);
-			this.#documents.delete(uri);
+			this.#forgetDocument(uri);
 			this.#removed.delete(uri);
 		}
 		this.views = forgetViews(this.views, Object.keys(next.tabs));
 		this.state = next;
 		if (activeTab(next).id !== before) await this.#showActive(open);
+	}
+
+	// --- 第3段a: 分割・フォーカス・グループ間の移動・並べ替え ---------------------------------
+
+	/**
+	 * 契約11 の 1・2: フォーカス中のグループを割り、新しいグループ(空のタブ)をフォーカスする。最小の大きさを割るなら
+	 * (canSplit が偽)何もせず null。新しいタブは空なので、窓の今の文書を外す。
+	 */
+	splitGroup(direction: SplitDirection): TabId | null {
+		if (!canSplit(this.state, this.state.focused, direction, this.area)) return null;
+		this.#leave(this.activeTabId);
+		const { workspace, tabId } = splitGroupIn(this.state, this.state.focused, direction);
+		this.state = workspace;
+		windowState.clearDocument();
+		return tabId;
+	}
+
+	/** 契約11 の 6: グループのクリック。そのグループの表のタブの文書を窓の状態へ。 */
+	async focusGroup(groupId: GroupId, open: OpenForTab = openForDisplay): Promise<void> {
+		await this.#transition(focusGroupIn(this.state, groupId), open);
+	}
+
+	/** 契約11 の 6: Command + N(左上から数えた N 番目)。 */
+	async focusGroupAt(n: number, open: OpenForTab = openForDisplay): Promise<void> {
+		await this.#transition(focusGroupAtIn(this.state, n), open);
+	}
+
+	/** 契約11 の 6: Option + Command + 矢印(その向きの隣)。 */
+	async focusNeighbor(direction: NeighborDirection, open: OpenForTab = openForDisplay): Promise<void> {
+		await this.#transition(focusNeighborIn(this.state, direction), open);
+	}
+
+	/** 契約11 の 5 Move to Group N(右クリック)。 */
+	async moveTabToGroup(tabId: TabId, groupId: GroupId, open: OpenForTab = openForDisplay): Promise<void> {
+		await this.#transition(moveTabToGroupIn(this.state, tabId, groupId), open);
+	}
+
+	/** 契約11 の 5 Move to Right / Below Group((z) 隣が無ければ割る)。移せないなら何もしない。 */
+	async moveTabTo(tabId: TabId, direction: MoveTabDirection, open: OpenForTab = openForDisplay): Promise<void> {
+		const plan = planMoveTab(this.state, tabId, direction, this.area);
+		if (plan === null) return;
+		await this.#transition(plan.workspace, open);
+	}
+
+	/** 契約7 の 5: タブのドラッグ(同じグループの中)。 */
+	reorderTab(tabId: TabId, toIndex: number): void {
+		this.state = reorderTabIn(this.state, tabId, toIndex);
+	}
+
+	/** 契約11 の 4: 境目のドラッグ(px の差分)。 */
+	resizeSplit(path: TreePath, index: number, deltaPx: number, nodePx: number): void {
+		this.state = resizeSplitIn(this.state, path, index, deltaPx, nodePx);
+	}
+
+	/** 契約11 の 4: 境目のダブルクリック(両隣を等分)。 */
+	equalizeSplit(path: TreePath, index: number): void {
+		this.state = equalizeAround(this.state, path, index);
+	}
+
+	/**
+	 * Workspace を差し替え、フォーカス中のグループの表のタブが変わったら、元のタブを離れて(控え・下書き)新しい表のタブの文書を
+	 * 窓の状態へ戻す。(ab) Explorer の選択はフォーカス中のグループの今のタブのファイル(フォルダの行の選択は解く)。
+	 */
+	async #transition(next: Workspace, open: OpenForTab): Promise<void> {
+		if (next === this.state) return;
+		const before = this.activeTabId;
+		const focusMoved = next.focused !== this.state.focused;
+		const changed = activeTab(next).id !== before;
+		// 今のタブが別のグループへ移る(Move to … ・(z) 割って移す)ときも、そのタブの面は作り直されるので「離れる」
+		// (表示の控え・未保存の下書き=要件92 第3段a 照合 P1-1・P3-5)。
+		const regrouped = !changed && groupOfTabId(next, before) !== groupOfTabId(this.state, before);
+		if ((changed || regrouped) && next.tabs[before] !== undefined) this.#leave(before);
+		const remaining = new Set(documentUris(next));
+		for (const id of Object.keys(this.state.tabs)) {
+			if (next.tabs[id] !== undefined) continue;
+			const uri = documentUriOf(this.state.tabs[id].content);
+			if (uri === null || remaining.has(uri)) continue;
+			windowState.dropDraft(uri);
+			this.#forgetDocument(uri);
+			this.#removed.delete(uri);
+		}
+		this.views = forgetViews(this.views, Object.keys(next.tabs));
+		this.state = next;
+		if (focusMoved) windowState.selectedTreeUri = null;
+		if (changed) await this.#showActive(open);
 	}
 
 	/**
@@ -192,7 +342,7 @@ class WorkspaceStore {
 				else windowState.putDraft(payload.uri, { ...draft, text: plan.text, base: payload.content, externalRemoved: false });
 			}
 		}
-		if (this.#documents.has(payload.uri) || draft) this.#documents.set(payload.uri, payload);
+		if (this.#documents.has(payload.uri) || draft) this.#setDocument(payload);
 		this.#removed.delete(payload.uri);
 	}
 
@@ -231,7 +381,7 @@ class WorkspaceStore {
 		windowState.stashDraft();
 		const doc = windowState.currentDocument;
 		if (doc) {
-			this.#documents.set(doc.uri, doc);
+			this.#setDocument(doc);
 			if (windowState.externalRemoved) this.#removed.add(doc.uri);
 		}
 	}
@@ -262,9 +412,9 @@ class WorkspaceStore {
 		// Rust は開けた文書を窓の集合に足すだけなので、読んでいる間にそのタブが閉じられていると監視が残る。開き終わりにも
 		// 今のタブの URI の集合を渡して合わせる(AC-92-19)。
 		this.retainDocuments();
-		// 読んでいる間に別のタブへ移った・閉じた。
+		// 読んでいる間に別のタブへ移った・閉じた(覚えておけば、そのタブを描くグループが使える)。
+		this.#setDocument(doc);
 		if (this.activeTabId !== tab.id) return;
-		this.#documents.set(uri, doc);
 		windowState.setDocument(doc);
 		this.#restoreRemovedMark(uri);
 	}

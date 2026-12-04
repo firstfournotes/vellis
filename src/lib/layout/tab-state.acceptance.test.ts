@@ -129,25 +129,27 @@ describe('canMoveTabToNewWindow: 表のタブが移せるか(planMoveTabToNewWin
 	});
 });
 
-describe('tabState: Rust へ渡す形は { label, move_tab_to_new_window } だけ', () => {
+// 要件92 第3段a で改めた(2026-11-30 由谷承認・契約11 の 3): 報告に split_right / split_down が入る(大きさを知らない=area 無しなら true)。
+// 値の判定は tab-menu.stage3.acceptance.test.ts。
+describe('tabState: Rust へ渡す形は { label, move_tab_to_new_window, split_right, split_down }', () => {
 	test('文書が表', () => {
-		expect(tabState(docAndTerminal('document'), ROOT, 'vellis-2')).toEqual({ label: 'vellis-2', move_tab_to_new_window: true });
+		expect(tabState(docAndTerminal('document'), ROOT, 'vellis-2')).toEqual({ label: 'vellis-2', move_tab_to_new_window: true, split_right: true, split_down: true });
 	});
 
 	test('terminal が表', () => {
-		expect(tabState(docAndTerminal('terminal'), ROOT, 'main')).toEqual({ label: 'main', move_tab_to_new_window: false });
+		expect(tabState(docAndTerminal('terminal'), ROOT, 'main')).toEqual({ label: 'main', move_tab_to_new_window: false, split_right: true, split_down: true });
 	});
 });
 
-describe('announceTabState: getCurrentWindow().emit(TAB_STATE_EVENT, { label, move_tab_to_new_window })', () => {
+describe('announceTabState: getCurrentWindow().emit(TAB_STATE_EVENT, { label, move_tab_to_new_window, split_right, split_down })', () => {
 	test('窓の label を付けて 1 回 emit する', async () => {
 		await announceTabState(docAndTerminal('terminal'), ROOT);
-		expect(emitted).toEqual([{ event: 'tab_state', payload: { label: 'vellis-1', move_tab_to_new_window: false } }]);
+		expect(emitted).toEqual([{ event: 'tab_state', payload: { label: 'vellis-1', move_tab_to_new_window: false, split_right: true, split_down: true } }]);
 	});
 
 	test('表が文書なら true を報告する', async () => {
 		await announceTabState(docAndTerminal('document'), ROOT);
-		expect(emitted).toEqual([{ event: 'tab_state', payload: { label: 'vellis-1', move_tab_to_new_window: true } }]);
+		expect(emitted).toEqual([{ event: 'tab_state', payload: { label: 'vellis-1', move_tab_to_new_window: true, split_right: true, split_down: true } }]);
 	});
 
 	test('Tauri の外(getCurrentWindow が投げる)では黙る(投げない・emit しない)', async () => {
@@ -161,7 +163,7 @@ describe('registerTabStateReporter: 登録の直後に 1 回、前面になる�
 	test('登録で 1 回報告し、onFocusChanged を 1 つ購読する', async () => {
 		const off = await registerTabStateReporter(() => ({ ws: docAndTerminal('terminal'), rootUri: ROOT }));
 		await settle();
-		expect(emitted).toEqual([{ event: 'tab_state', payload: { label: 'vellis-1', move_tab_to_new_window: false } }]);
+		expect(emitted).toEqual([{ event: 'tab_state', payload: { label: 'vellis-1', move_tab_to_new_window: false, split_right: true, split_down: true } }]);
 		expect(focusHandlers).toHaveLength(1);
 		off();
 	});
@@ -174,7 +176,7 @@ describe('registerTabStateReporter: 登録の直後に 1 回、前面になる�
 		state = docAndTerminal('document');
 		focusHandlers[0]({ payload: true });
 		await settle();
-		expect(emitted).toEqual([{ event: 'tab_state', payload: { label: 'vellis-1', move_tab_to_new_window: true } }]);
+		expect(emitted).toEqual([{ event: 'tab_state', payload: { label: 'vellis-1', move_tab_to_new_window: true, split_right: true, split_down: true } }]);
 		emitted.length = 0;
 		focusHandlers[0]({ payload: false });
 		await settle();

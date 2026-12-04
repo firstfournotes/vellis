@@ -467,20 +467,23 @@
 		return rootUri.endsWith('/') ? `${rootUri}${path}` : `${rootUri}/${path}`;
 	}
 
-	async function openHit(hit: SearchHit) {
+	async function openHit(hit: SearchHit, event?: MouseEvent) {
 		const uri = uriOf(hit.path);
 		// .* ON は式ではなくその行で当たった文字列を渡す(要件#66 契約10)。トグルは渡さない。
 		const value = hit.matched ?? resultsQuery;
 		// 番目は ordinal から(無ければ表示中の結果と、それを出した語で数える=追補a/b)。
 		const index = matchIndex(shownHits, hit, value);
+		// 要件92 契約8 の 3: Option + クリックは右隣のグループ(無ければ右へ分割)に開く。別のグループに開くのが目的なので、
+		// 下の「同じ文書なら開き直さない」の近道は通らない。
+		const side = event?.altKey === true;
 		// 追補b-2: いま開いている文書なら開き直さない(再描画で番目が先頭に戻るのを避ける)。
-		if (windowState.currentDocument?.uri === uri) {
+		if (!side && windowState.currentDocument?.uri === uri) {
 			onOpen(uri, value, index);
 			return;
 		}
 		try {
 			// 要件92 契約8 の 1: 今のタブを置き換える(未保存なら置き換えず新しいタブ=編集は失われない)。
-			workspace.openDocument(await openForDisplay(uri), 'replace');
+			workspace.openDocument(await openForDisplay(uri), side ? 'side' : 'replace');
 		} catch (err) {
 			// 開けなかった(消えた・読めない)。知らせて(要件#71 契約2)、パネルと
 			// 表示中の文書はそのまま残す。
@@ -689,7 +692,7 @@
 						data-testid="find-in-folder-hit"
 						data-path={group.path}
 						data-line={hit.line}
-						onclick={() => void openHit(hit)}
+						onclick={(event) => void openHit(hit, event)}
 					>
 						<span class="find-in-folder-hit-line" data-testid="find-in-folder-hit-line"
 							>{hit.line}</span

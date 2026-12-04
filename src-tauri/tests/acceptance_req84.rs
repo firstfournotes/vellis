@@ -928,9 +928,11 @@ fn ac84_6_require_follows_is_enabled_of_this_build() {
 ///     を撤去し、窓の文書セッションを URI の集合にする `retain_documents` を new_window の直後に足して 45 / 44。
 ///     要件76 で改めた(2026-12-01 由谷承認): ターミナルの command 6 つを print_pdf の直後に足して 52 / 51(契約19・AC-76-14)。
 ///     要件76 と要件92 のマージで改めた(2026-12-01): 両方を合わせて 51 / 50。
+///     要件76 段階1 の追補 #908 で改めた(2026-12-03): ターミナルへのファイルのドロップの command `terminal_dropped_paths` を
+///     terminal_kill の直後に足して 52 / 51(acceptance_req76d.rs)。
 #[test]
 fn ac84_6_generate_handler_lists_are_unchanged() {
-    const COMMON: [&str; 50] = [
+    const COMMON: [&str; 51] = [
         "init_window",
         "open_document",
         "open_binary_document",
@@ -982,13 +984,15 @@ fn ac84_6_generate_handler_lists_are_unchanged() {
         "terminal_ack",
         "terminal_busy",
         "terminal_kill",
+        // 要件76 段階1 の追補 #908 で改めた(2026-12-03): ターミナルへのファイルのドロップ(ドラッグのペーストボードを読む)
+        "terminal_dropped_paths",
     ];
     let lists = generate_handler_lists(&lib_rs_code());
     assert_eq!(lists.len(), 2, "lib.rs builds the invoke handler twice (webdriver / not)");
     let mut webdriver: Vec<&str> = COMMON.to_vec();
     webdriver.push("__test_list_windows");
-    assert_eq!(lists[0], webdriver, "webdriver list: 51 commands (46 - new_tab - set_tab_title + retain_documents, 要件92 + 6 terminal commands, 要件76)");
-    assert_eq!(lists[1], COMMON.to_vec(), "default list: 50 commands (45 - new_tab - set_tab_title + retain_documents, 要件92 + 6 terminal commands, 要件76)");
+    assert_eq!(lists[0], webdriver, "webdriver list: 52 commands (46 - new_tab - set_tab_title + retain_documents, 要件92 + 6 terminal commands, 要件76 + terminal_dropped_paths, #908)");
+    assert_eq!(lists[1], COMMON.to_vec(), "default list: 51 commands (45 - new_tab - set_tab_title + retain_documents, 要件92 + 6 terminal commands, 要件76 + terminal_dropped_paths, #908)");
 }
 
 // ---------------------------------------------------------------------------

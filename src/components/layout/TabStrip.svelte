@@ -8,6 +8,8 @@
 	  印と同じ位置)。ポインタを載せるとフルパス(契約9)
 	- ターミナルのベルの印(要件76 契約10): 表でないターミナルのタブが BEL を受けたら、見出しの前に小さな点を出す
 	- 右クリックのメニューの中身は外(MainArea)が描く。ここは位置と id を返すだけ
+	- 要件92 第3段a: フォーカス中のグループのリストは下線(アクセント色)で示す(`focused`。グループが 1 つのときは外が渡さない
+	  =契約15 の 2)。タブはドラッグで同じリストの中を並べ替えられる(契約7 の 5。HTML5 のドラッグ・掴んだ id は自分で控える)
 	- 印刷では描かない(<style> の印刷用の規則で隠す。print.css は触らない)
 -->
 <script lang="ts" module>
@@ -33,7 +35,9 @@
 		activeId,
 		onActivate,
 		onClose,
-		onContextMenu
+		onContextMenu,
+		onReorder,
+		focused = false
 	}: {
 		/** 並びの順。 */
 		tabs: TabStripTab[];
@@ -42,7 +46,43 @@
 		onActivate: (id: TabId) => void;
 		onClose: (id: TabId) => void;
 		onContextMenu?: (id: TabId, event: MouseEvent) => void;
+		/** 契約7 の 5: タブのドラッグで並べ替えた(掴んだタブ・落とした先のタブの並びの番号)。 */
+		onReorder?: (id: TabId, toIndex: number) => void;
+		/** 契約15 の 2: フォーカス中のグループのリスト(下線)。 */
+		focused?: boolean;
 	} = $props();
+
+	/** 掴んでいるタブ(dataTransfer は Web ビューの外へ出さないので自分で控える)。 */
+	let draggingId: TabId | null = null;
+
+	function handleDragStart(event: DragEvent, id: TabId) {
+		draggingId = id;
+		if (event.dataTransfer) {
+			event.dataTransfer.effectAllowed = 'move';
+			try {
+				event.dataTransfer.setData('text/plain', id);
+			} catch {
+				// 控えた id で足りる。
+			}
+		}
+	}
+
+	function handleDragOver(event: DragEvent) {
+		if (draggingId === null) return;
+		event.preventDefault();
+		if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
+	}
+
+	function handleDrop(event: DragEvent, id: TabId) {
+		const from = draggingId;
+		draggingId = null;
+		if (from === null) return;
+		event.preventDefault();
+		const toIndex = tabs.findIndex((tab) => tab.id === id);
+		const fromIndex = tabs.findIndex((tab) => tab.id === from);
+		if (toIndex < 0 || fromIndex < 0 || toIndex === fromIndex) return;
+		onReorder?.(from, toIndex);
+	}
 
 	let stripEl = $state<HTMLDivElement | undefined>(undefined);
 
@@ -79,6 +119,7 @@
 
 <div
 	class="tab-strip"
+	class:focused
 	role="tablist"
 	aria-label="Tabs"
 	data-testid="tab-strip"
@@ -96,6 +137,11 @@
 			aria-selected={tab.id === activeId ? 'true' : 'false'}
 			tabindex={tab.id === activeId ? 0 : -1}
 			title={tab.tooltip ?? undefined}
+			draggable="true"
+			ondragstart={(event) => handleDragStart(event, tab.id)}
+			ondragover={handleDragOver}
+			ondrop={(event) => handleDrop(event, tab.id)}
+			ondragend={() => (draggingId = null)}
 			onclick={() => onActivate(tab.id)}
 			onkeydown={(event) => handleKeyDown(event, tab.id)}
 			oncontextmenu={(event) => handleContextMenu(event, tab.id)}
@@ -139,6 +185,11 @@
 		scrollbar-width: none;
 		background-color: var(--color-bg-surface);
 		border-bottom: 1px solid var(--color-border);
+	}
+
+	/* 契約15 の 2: フォーカス中のグループ(グループが 2 つ以上のときだけ)。下端の線をアクセント色に。 */
+	.tab-strip.focused {
+		box-shadow: inset 0 -2px 0 var(--color-accent);
 	}
 
 	.tab-strip::-webkit-scrollbar {

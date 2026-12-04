@@ -418,16 +418,22 @@ const EXPECTED_FILE: [&str; 15] = [
     "print_item",
 ];
 
-const EXPECTED_WINDOW: [&str; 5] = ["minimize", "tab_sep", "previous_tab_item", "next_tab_item", "move_tab_to_new_window_item"];
+// 要件92 第3段a で改めた(2026-11-30 由谷承認・契約21): Move Tab to New Window の後に区切り線(`group_sep`)。Focus Group 1〜9 と向きの 4 項目は
+// その後に append する(slice には無い=acceptance_req92d.rs が見る)。5 → 6。
+const EXPECTED_WINDOW: [&str; 6] = ["minimize", "tab_sep", "previous_tab_item", "next_tab_item", "move_tab_to_new_window_item", "group_sep"];
 
 // 要件92 第2段: OS のタブの 3 項目(show_tab_bar_item・show_all_tabs_item・view_tab_sep)を外す。21 → 18・区切り線 5 → 4。
-const EXPECTED_VIEW: [&str; 18] = [
+// 要件92 第3段a で改めた(2026-11-30 由谷承認・契約21): サイドバーの組の直後に Split Right / Split Down / 区切り線(`view_split_sep`)。18 → 21・区切り線 4 → 5。
+const EXPECTED_VIEW: [&str; 21] = [
     "reload_file_item",
     "view_reload_sep",
     "show_left_sidebar_item",
     "show_right_sidebar_item",
     "panels_menu",
     "view_sidebar_sep",
+    "split_right_item",
+    "split_down_item",
+    "view_split_sep",
     "appearance_menu",
     "toggle_full_width_item",
     "raw_source_item",
@@ -539,7 +545,8 @@ fn ac92_18_accelerators_do_not_collide_and_the_freed_keys_are_unassigned() {
     assert_eq!(count_of(CLOSE_TAB_ACCELERATOR), 1, "Command + W exactly once in menu.rs");
     assert_eq!(count_of(CLOSE_WINDOW_ACCELERATOR), 1, "Shift + Command + W exactly once in menu.rs");
     assert_eq!(count_of("CmdOrCtrl+Shift+T"), 0, "Shift + Command + T (Show Tab Bar) is unassigned");
-    assert_eq!(count_of("CmdOrCtrl+Shift+Backslash"), 0, "Shift + Command + \\ (Show All Tabs) is freed for Split Down (第3段)");
+    // 要件92 第3段a で改めた(2026-11-30 由谷承認・契約21): Shift + Command + \ は Split Down が使う(0 → 1。acceptance_req92d.rs が同じ鍵を見る)。
+    assert_eq!(count_of("CmdOrCtrl+Shift+Backslash"), 1, "Shift + Command + \\ (once Show All Tabs) now belongs to Split Down (第3段a)");
     for (i, (raw_a, acc_a)) in all.iter().enumerate() {
         for (raw_b, acc_b) in all.iter().skip(i + 1) {
             assert!(acc_a != acc_b, "duplicate accelerator in menu.rs: '{raw_a}' collides with '{raw_b}'");
@@ -585,14 +592,14 @@ fn ac92_18_close_items_are_menu_items_with_their_accelerator_constants() {
     }
 }
 
-/// 7. Window は 5 項目: Minimize・区切り線・Show Previous Tab・Show Next Tab・Move Tab to New Window(Close と Merge All Windows は無い)。
-///    Move Tab to New Window はアクセラレータ無し(契約21 の表= —)。
+/// 7. Window の slice は 6 項目: Minimize・区切り線・Show Previous Tab・Show Next Tab・Move Tab to New Window・区切り線(Close と Merge All Windows は無い)。
+///    Move Tab to New Window はアクセラレータ無し(契約21 の表= —)。(要件92 第3段a で改めた=2026-11-30 由谷承認・契約21: `group_sep` が最後に付く)
 #[test]
 fn ac92_18_window_menu_holds_the_tab_items_without_close_and_merge() {
     let code = menu_rs_code();
     let window = submenu_call_with_label(&code, "Window").expect("menu.rs must build a \"Window\" submenu");
     let idents = submenu_item_idents(window);
-    assert_eq!(idents, EXPECTED_WINDOW, "the Window menu must hold exactly these 5 entries in this order: found {idents:?}");
+    assert_eq!(idents, EXPECTED_WINDOW, "the Window slice must hold exactly these 6 entries in this order: found {idents:?}");
     assert!(separator_bindings(&code).contains("tab_sep"));
     assert_eq!(item_binding(&code, "MenuItem", "PREVIOUS_TAB_ITEM_ID"), "previous_tab_item");
     assert_eq!(item_binding(&code, "MenuItem", "NEXT_TAB_ITEM_ID"), "next_tab_item");
@@ -602,19 +609,20 @@ fn ac92_18_window_menu_holds_the_tab_items_without_close_and_merge() {
     assert!(last_argument(move_tab).starts_with("None"), "no accelerator on Move Tab to New Window: {move_tab}");
 }
 
-/// 8. View は 18 項目で Reload File から始まる(Show Tab Bar / Show All Tabs / その区切り線は無い)。区切り線は 4 つ。
+/// 8. View は 21 項目で Reload File から始まる(Show Tab Bar / Show All Tabs / その区切り線は無い)。区切り線は 5 つ。
+///    (要件92 第3段a で改めた=2026-11-30 由谷承認・契約21: Split Right / Split Down / view_split_sep が入る。18 → 21・4 → 5)
 #[test]
 fn ac92_13_view_menu_starts_with_reload_file_and_has_no_os_tab_items() {
     let code = menu_rs_code();
     let view = submenu_call_with_label(&code, "View").expect("menu.rs must build a \"View\" submenu");
     let idents = submenu_item_idents(view);
-    assert_eq!(idents, EXPECTED_VIEW, "the View menu must hold exactly these 18 entries in this order: found {idents:?}");
+    assert_eq!(idents, EXPECTED_VIEW, "the View menu must hold exactly these 21 entries in this order: found {idents:?}");
     let separators = separator_bindings(&code);
-    for sep in ["view_reload_sep", "view_sidebar_sep", "view_chrome_sep", "view_sep"] {
+    for sep in ["view_reload_sep", "view_sidebar_sep", "view_split_sep", "view_chrome_sep", "view_sep"] {
         assert!(separators.contains(sep), "`{sep}` must be a `PredefinedMenuItem::separator` binding (separators: {separators:?})");
     }
     assert!(!separators.contains("view_tab_sep"), "the tab items' separator is gone");
-    assert_eq!(idents.iter().filter(|i| separators.contains(**i)).count(), 4, "View has 4 separators");
+    assert_eq!(idents.iter().filter(|i| separators.contains(**i)).count(), 5, "View has 5 separators");
 }
 
 // ---------------------------------------------------------------------------
@@ -848,8 +856,9 @@ fn ac92_19_generate_handler_lists_register_retain_documents_instead_of_the_tab_c
         assert!(!list.iter().any(|n| n == "set_tab_title"), "{which}: set_tab_title is gone");
     }
     // 要件76 と要件92 のマージで改めた(2026-12-01): 要件76 がターミナルの command 6 つを足したので 45/44 → 51/50。
-    assert_eq!(lists[0].len(), 51, "webdriver list: 46 - new_tab - set_tab_title + retain_documents + 6 terminal commands (要件76)");
-    assert_eq!(lists[1].len(), 50, "default list: 45 - new_tab - set_tab_title + retain_documents + 6 terminal commands (要件76)");
+    // 要件76 段階1 の追補 #908 で改めた(2026-12-03): ターミナルへのファイルのドロップの command `terminal_dropped_paths` が 1 つ増えて 52/51。
+    assert_eq!(lists[0].len(), 52, "webdriver list: 46 - new_tab - set_tab_title + retain_documents + 6 terminal commands + terminal_dropped_paths (要件76・#908)");
+    assert_eq!(lists[1].len(), 51, "default list: 45 - new_tab - set_tab_title + retain_documents + 6 terminal commands + terminal_dropped_paths (要件76・#908)");
 }
 
 /// 17. `retain_documents` は `#[tauri::command] pub async fn retain_documents(uris: Vec<String>, window: Window, state …) -> Result<(), String>`

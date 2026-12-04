@@ -31,8 +31,11 @@ export async function switchRootConfirmed(uri: string): Promise<void> {
 }
 
 export type RootSwitchRequestDeps = {
-	/** 編集の始末を聞く関門(+page は `confirmDiscardEdits`)。false なら何もしない。 */
-	confirmDiscard: () => Promise<boolean>;
+	/**
+	 * 編集の始末を聞く関門。false なら何もしない。省略すると聞かずに切り替える(要件92 (aa): root の切り替えはタブと
+	 * 未保存の編集を持ち越すので、+page は渡さない)。
+	 */
+	confirmDiscard?: () => Promise<boolean>;
 	/** 切り替えの実体を頼む(+page は `switchRootConfirmed`)。 */
 	switchRoot: (uri: string) => Promise<unknown>;
 	/** `switchRoot` の失敗の通知先。省略しても例外は外へ出さない。 */
@@ -58,7 +61,7 @@ export async function handleRootSwitchRequest(
 ): Promise<RootSwitchRequestOutcome> {
 	let proceed: boolean;
 	try {
-		proceed = await deps.confirmDiscard();
+		proceed = deps.confirmDiscard ? await deps.confirmDiscard() : true;
 	} catch (err) {
 		console.error('Unsaved Changes check failed; not switching the root', err);
 		return 'cancelled';

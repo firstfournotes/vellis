@@ -30,6 +30,7 @@
 		onDuplicateWindow,
 		onOpenInNewWindow,
 		onOpenInNewTab,
+		onOpenToTheSide,
 		onReloadFile,
 		onReloadFolder,
 		onDashboardItem
@@ -51,6 +52,11 @@
 		 * 同じ関数を通る。省略時は何もしない(メニュー単体のマウント用)。
 		 */
 		onOpenInNewTab?: (path: string) => void;
+		/**
+		 * 「Open to the Side」(要件92 契約8 の 3)。受け取るのはファイルの URI だけで、開いて右隣のグループ
+		 * (無ければ右へ分割)に置くのはページ側。省略時は何もしない。
+		 */
+		onOpenToTheSide?: (path: string) => void;
 		/**
 		 * 「Reload File」(要件#80 契約 8・9)。行の URI(本文のメニューは null=今の文書)を
 		 * 渡すだけで、確認・読み直し・ツリーの読み直しはページ側の実行列。省略時は何もしない。
@@ -164,6 +170,8 @@
 				onOpenInNewWindow(action);
 			} else if (action.command === 'new-tab') {
 				onOpenInNewTab?.(action.path);
+			} else if (action.command === 'side') {
+				onOpenToTheSide?.(action.path);
 			} else if (action.command === 'reload-file') {
 				onReloadFile?.(action.uri);
 			} else if (action.command === 'reload-folder') {

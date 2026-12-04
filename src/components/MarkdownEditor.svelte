@@ -107,6 +107,7 @@
 		rawOnly = false,
 		zoom = DEFAULT_ZOOM,
 		codeTheme = 'github-light',
+		focused = true,
 		findQuery = '',
 		findCurrent = 0,
 		onFindResults,
@@ -128,6 +129,11 @@
 		zoom?: number;
 		/** raw の配色(Shiki の同梱テーマの名前)。 */
 		codeTheme?: string;
+		/**
+		 * 要件92 第3段a 契約15 の 1: この面がフォーカス中のグループの pane か(既定=真)。偽の間は View ▸ Raw Source を
+		 * 受けず、チェック印を知らせず、窓の handle(`windowState.fileEditor`)に置かない。
+		 */
+		focused?: boolean;
 		/** raw の間の検索(文書全体を数える=契約17)。rendered の検索は Viewer が見えている文字で数える。 */
 		findQuery?: string;
 		findCurrent?: number;
@@ -1103,35 +1109,62 @@
 		untrack(() => applyCodeTheme(nodeViewContext, name));
 	});
 
+	// 要件92 第3段a: 窓が前面になったら、その窓の raw を知らせ直す(チェック印は前面の窓の値=判断 9)。フォーカス中の
+	// グループの面だけ。
+	$effect(() => {
+		if (!focused) return;
+		let off: (() => void) | null = null;
+		let disposed = false;
+		void watchFocusForRawSource(() => raw).then((unlisten) => {
+			if (disposed) unlisten();
+			else off = unlisten;
+		});
+		return () => {
+			disposed = true;
+			off?.();
+		};
+	});
+
+	// 要件92 第3段a: フォーカスがこの pane へ戻ったら窓の handle に置き直し(窓の今の文書がこの面の文書のとき)、
+	// 外れたら外す。面は作り直さない(未保存の編集・取り消しの履歴・raw はこの面に残る)。
+	let attached = $state(false);
+	$effect(() => {
+		if (!attached) return;
+		const current = windowState.fileEditor;
+		if (focused) {
+			if (current === null && windowState.currentDocument?.uri === uri) windowState.fileEditor = handle;
+		} else if (current === handle) {
+			windowState.fileEditor = null;
+		}
+	});
+
 	onMount(() => {
 		currentText = untrack(() => content);
 		let unlistenRaw: (() => void) | null = null;
-		let unlistenFocus: (() => void) | null = null;
 		let disposed = false;
-		// View ▸ Raw Source(lib.rs → 前面の窓)。Tauri の外では購読そのものが失敗してよい。
-		void listen(MENU_RAW_SOURCE_EVENT, () => toggleRaw())
+		// View ▸ Raw Source(lib.rs → 前面の窓)。Tauri の外では購読そのものが失敗してよい。要件92 第3段a: フォーカス中の
+		// グループの面だけが受ける。
+		void listen(MENU_RAW_SOURCE_EVENT, () => {
+			if (focused) toggleRaw();
+		})
 			.then((off) => {
 				if (disposed) off();
 				else unlistenRaw = off;
 			})
 			.catch(() => {});
-		// 窓が前面になったら、その窓の raw を知らせ直す(チェック印は前面の窓の値=判断 9)
-		void watchFocusForRawSource(() => raw).then((off) => {
-			if (disposed) off();
-			else unlistenFocus = off;
-		});
-		void announceRawSource(untrack(() => rawOnly));
+		if (untrack(() => focused)) void announceRawSource(untrack(() => rawOnly));
 		// 面の種類(rendered・閾値超えの raw だけ)に依らない登録と後始末: 窓の handle と印刷の受け手
 		const attach = () => {
-			windowState.fileEditor = handle;
+			if (untrack(() => focused)) windowState.fileEditor = handle;
+			attached = true;
 			window.addEventListener('beforeprint', onBeforePrint);
 			window.addEventListener('afterprint', onAfterPrint);
 		};
 		const cleanup = () => {
 			disposed = true;
+			attached = false;
 			unlistenRaw?.();
-			unlistenFocus?.();
-			void announceRawSource(false);
+			if (untrack(() => focused)) void announceRawSource(false);
 			window.removeEventListener('beforeprint', onBeforePrint);
 			window.removeEventListener('afterprint', onAfterPrint);
 			if (noticeTimer) clearTimeout(noticeTimer);

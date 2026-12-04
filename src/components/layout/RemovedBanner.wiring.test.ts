@@ -84,12 +84,38 @@ describe('契約13 の 1: 共通の帯(RemovedBanner)— Viewer の帯と同じ 
 	});
 });
 
-describe('契約13 の 1: +page.svelte は Viewer を通らないビューアの上に共通の帯を置く(ソース走査)', () => {
-	const page = () =>
-		readFileSync(resolve(__dirname, '../../routes/+page.svelte'), 'utf-8')
+// 要件92 第3段a で改めた(2026-11-30 由谷承認・契約15 の 1): ビューアを選ぶ連なり(`.viewer-main` の中身)は +page.svelte から
+// TabContent.svelte へ移った(設計記録 §2)。帯の置き場は `.viewer-main` を持つ方(+page か TabContent のどちらか)を走査する
+// (find-in-folder.acceptance の AC-55-22 と同じ形)。見ている契約(帯は externalRemoved の条件の中・Viewer の分岐より前・onClose はタブを閉じる)は変えない。
+describe('契約13 の 1: ビューアの持ち場(+page.svelte か TabContent.svelte)は Viewer を通らないビューアの上に共通の帯を置く(ソース走査)', () => {
+	const strip = (src: string) =>
+		src
 			.replace(/<!--[\s\S]*?-->/g, '')
 			.replace(/\/\*[\s\S]*?\*\//g, '')
 			.replace(/(^|[^:'"`])\/\/[^\n]*/gm, '$1');
+	const pageSrc = () => strip(readFileSync(resolve(__dirname, '../../routes/+page.svelte'), 'utf-8'));
+	const tabContentSrc = () => strip(readFileSync(resolve(__dirname, 'TabContent.svelte'), 'utf-8'));
+	/** `.viewer-main` を持つ方=ビューアの持ち場。+page.svelte に残っていればそちら、無ければ TabContent.svelte。 */
+	const page = () => {
+		const p = pageSrc();
+		return p.includes('class="viewer-main"') ? p : tabContentSrc();
+	};
+	/** `{#if cond}` の cond が識別子なら、その `$derived(…)` の本文まで含めた文字列(条件が別名に括られていても見る)。 */
+	const conditionText = (src: string, before: string): string => {
+		const m = /\{#if\s+([^}]*)\}\s*$/.exec(before);
+		if (!m) return before;
+		const cond = m[1].trim();
+		if (!/^[A-Za-z_$][\w$]*$/.test(cond)) return before;
+		const decl = src.indexOf(`const ${cond} = $derived(`);
+		if (decl < 0) return before;
+		const open = src.indexOf('(', decl);
+		let depth = 0;
+		for (let i = open; i < src.length; i++) {
+			if (src[i] === '(') depth++;
+			else if (src[i] === ')' && --depth === 0) return before + src.slice(open, i + 1);
+		}
+		return before;
+	};
 
 	/** `<Name …>` の開始タグ(属性の {…} の中の > で切らない)。 */
 	function openingTags(src: string, name: string): string[] {
@@ -112,16 +138,16 @@ describe('契約13 の 1: +page.svelte は Viewer を通らないビューアの
 
 	it('RemovedBanner を import し、.viewer-main の中の文書の分岐で externalRemoved を条件に置く', () => {
 		const src = page();
-		expect(src).toMatch(/import RemovedBanner from '\.\.\/components\/layout\/RemovedBanner\.svelte'/);
+		expect(src).toMatch(/import RemovedBanner from '(\.\.\/components\/layout|\.)\/RemovedBanner\.svelte'/);
 		const main = src.indexOf('class="viewer-main"');
 		expect(main).toBeGreaterThanOrEqual(0);
 		const tags = openingTags(src, 'RemovedBanner');
-		expect(tags.length, 'at least one <RemovedBanner …> in +page.svelte').toBeGreaterThanOrEqual(1);
+		expect(tags.length, 'at least one <RemovedBanner …> in the viewer host').toBeGreaterThanOrEqual(1);
 		for (const tag of tags) {
 			const at = src.indexOf(tag);
 			expect(at, 'the banner sits inside .viewer-main (after its opening tag)').toBeGreaterThan(main);
-			// 直前 400 文字以内に externalRemoved の条件がある({#if windowState.externalRemoved} の中)。
-			expect(src.slice(Math.max(0, at - 400), at)).toContain('windowState.externalRemoved');
+			// 直前 400 文字以内に externalRemoved の条件がある({#if windowState.externalRemoved} の中。条件が $derived の別名でもその本文を見る)。
+			expect(conditionText(src, src.slice(Math.max(0, at - 400), at))).toContain('windowState.externalRemoved');
 			expect(tag).toMatch(/\bonClose=/);
 			expect(tag).toMatch(/\bdirty=/);
 		}

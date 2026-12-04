@@ -9,7 +9,8 @@
 	 *   文書が変わったとき・開くのに失敗したとき・`clear()` の後・ページの `refresh()` / `reveal()`。畳んだパネルでは
 	 *   部品が描かれないので読まない(契約10)
 	 * - 行のクリック=この窓の今のタブで開く(`openForDisplay` → `workspace.openDocument(…, 'replace')` → `onOpened`)。
-	 *   Command + クリック=新しいタブ(同じ列を 'new-tab' で)・Shift + クリック=新しい窓(ツリーと同じ線引き)。
+	 *   Command + クリック=新しいタブ(同じ列を 'new-tab' で)・Option + クリック=右隣のグループ('side')・Shift + クリック=
+	 *   新しい窓(ツリーと同じ線引き。Shift > Option > Command)。
 	 *   要件92 契約8: 今のタブの未保存の編集は失われない(未保存なら置き換えず新しいタブ)ので、未保存確認は聞かない
 	 * - 要件#63: 区画は Explorer の領域(`data-zoom-region="explorer"`)に属し、一覧にツリーと同じ倍率を当てる
 	 * - 文言は英語(要件#51)
@@ -150,8 +151,9 @@
 			reloadNonce += 1;
 			return;
 		}
-		// 要件92 契約8 の 1・2: クリックは今のタブを置き換える(未保存なら新しいタブ)・Command + クリックは新しいタブ。
-		workspace.openDocument(opened, event.metaKey ? 'new-tab' : 'replace');
+		// 要件92 契約8 の 1・2・3: クリックは今のタブを置き換える(未保存なら新しいタブ)・Command + クリックは新しいタブ・
+		// Option + クリックは右隣のグループ(無ければ右へ分割。Command より Option が勝つ)。
+		workspace.openDocument(opened, event.altKey ? 'side' : event.metaKey ? 'new-tab' : 'replace');
 		onOpened(uri);
 	}
 

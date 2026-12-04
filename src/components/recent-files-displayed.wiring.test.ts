@@ -705,24 +705,29 @@ function tagsOf(src: string, name: string): string[] {
 describe('AC-64-追f(e) +page.svelte の配線(ソース走査・契約4・5)', () => {
 	const page = readFileSync(PAGE_SVELTE, 'utf-8');
 	const recentFilesSvelte = readFileSync(RECENT_FILES_SVELTE, 'utf-8');
+	// 要件92 第3段a で改めた(2026-11-30 由谷承認・契約15 の 1): ビューアを選ぶ連なりは +page.svelte から TabContent.svelte へ移った
+	// (設計記録 §2)。5 つのビューアは `.viewer-main` を持つ方(+page か TabContent のどちらか)で走査する(AC-55-22 と同じ形)。
+	const TAB_CONTENT_SVELTE = resolve(REPO_ROOT, 'src/components/layout/TabContent.svelte');
+	const viewerHost = page.includes('class="viewer-main"') ? page : readFileSync(TAB_CONTENT_SVELTE, 'utf-8');
+	const viewerHostName = viewerHost === page ? '+page.svelte' : 'TabContent.svelte';
 
 	it('5 つのビューアの全部に onDisplayed を渡す(Image・Pdf・Video・Audio・Model)', () => {
 		const viewers: Record<string, string[]> = {
-			ImageViewer: tagsOf(page, 'ImageViewer'),
-			PdfViewer: tagsOf(page, 'PdfViewer'),
-			VideoViewer: tagsOf(page, 'VideoViewer'),
-			AudioViewer: tagsOf(page, 'AudioViewer'),
-			// 3D は動的 import(`{#await import('../components/ModelViewer.svelte') then module}` の
+			ImageViewer: tagsOf(viewerHost, 'ImageViewer'),
+			PdfViewer: tagsOf(viewerHost, 'PdfViewer'),
+			VideoViewer: tagsOf(viewerHost, 'VideoViewer'),
+			AudioViewer: tagsOf(viewerHost, 'AudioViewer'),
+			// 3D は動的 import(`{#await import('…/ModelViewer.svelte') then module}` の
 			// `<module.default …>`)。静的 import に変えた場合も `<ModelViewer …>` で拾う。
-			ModelViewer: [...tagsOf(page, 'module.default'), ...tagsOf(page, 'ModelViewer')],
+			ModelViewer: [...tagsOf(viewerHost, 'module.default'), ...tagsOf(viewerHost, 'ModelViewer')],
 		};
 		for (const [name, tags] of Object.entries(viewers)) {
-			expect(tags.length, `${name} must be rendered by +page.svelte`).toBeGreaterThanOrEqual(1);
+			expect(tags.length, `${name} must be rendered by ${viewerHostName}`).toBeGreaterThanOrEqual(1);
 			for (const tag of tags) {
 				expect(tag, `${name} must receive onDisplayed: ${tag}`).toMatch(/\bonDisplayed=/);
 			}
 		}
-		expect(page).toContain("import('../components/ModelViewer.svelte')");
+		expect(viewerHost).toMatch(/import\('(\.\.\/components|\.\.)\/ModelViewer\.svelte'\)/);
 	});
 
 	it('$lib/recent-files の shouldRecordDisplayedOnce と recordDisplayedFile を使う(command 名の文字列は持たない)', () => {

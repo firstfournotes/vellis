@@ -163,7 +163,7 @@ describe('追補b 契約 1 (#897): RECENT FILES の行の右クリック → Ope
 		expect(contextMenu.x).toBe(30);
 		expect(contextMenu.y).toBe(40);
 		expect(menus()).toHaveLength(1);
-		expect(labels()).toEqual(['Open in New Tab', 'Open in New Window']);
+		expect(labels()).toEqual(['Open in New Tab', 'Open to the Side', 'Open in New Window']); // 要件92 第3段a で改めた(2026-11-30 由谷承認・契約8 の 3): Open to the Side が増えて 3 つ
 		expect(menuItems().every((b) => !b.disabled)).toBe(true);
 		expect(document.querySelectorAll('.context-menu [role="separator"]')).toHaveLength(0);
 	});
@@ -221,7 +221,7 @@ describe('追補b 契約 1 (#897): RECENT FILES の行の右クリック → Ope
 
 		expect(menus()).toHaveLength(1);
 		expect(contextMenu.recentFile).toEqual({ uri: TOP, root: ROOT });
-		expect(labels()).toEqual(['Open in New Tab', 'Open in New Window']);
+		expect(labels()).toEqual(['Open in New Tab', 'Open to the Side', 'Open in New Window']); // 要件92 第3段a で改めた(2026-11-30 由谷承認・契約8 の 3): Open to the Side が増えて 3 つ
 
 		await fireEvent.click(itemByLabel('Open in New Tab'));
 		await settle();
@@ -249,7 +249,7 @@ describe('追補b 契約 1 (#897): RECENT FILES の行の右クリック → Ope
 		const h = await mountPageLike(SSH_ROOT);
 
 		await rightClick(row(SSH_MD));
-		expect(labels()).toEqual(['Open in New Tab', 'Open in New Window']);
+		expect(labels()).toEqual(['Open in New Tab', 'Open to the Side', 'Open in New Window']); // 要件92 第3段a で改めた(2026-11-30 由谷承認・契約8 の 3): Open to the Side が増えて 3 つ
 		expect(menuItems().every((b) => !b.disabled)).toBe(true);
 
 		await fireEvent.click(itemByLabel('Open in New Window'));

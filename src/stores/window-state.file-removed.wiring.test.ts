@@ -145,7 +145,22 @@ describe('契約13 の 1: 配線(ソース走査)', () => {
 
 	it('Viewer.svelte の帯は externalRemoved で出て、Close はタブを閉じる(workspace.close)。clearDocument() を直に呼ばない', () => {
 		const src = withoutComments(read('components/Viewer.svelte'));
-		expect(src).toMatch(/\{#if windowState\.externalRemoved\}/);
+		// 要件92 第3段a で改めた(2026-11-30 由谷承認・契約13 の 1・照合 P2-1): 帯の条件は字面 `{#if windowState.externalRemoved}` ではなく
+		// 「帯を描く `{#if` の条件が `windowState.externalRemoved` を含む(`$derived` の別名ならその本文)」で見る。フォーカス中でない
+		// pane の条件(`paneRemoved`)と 1 つの枝にまとめる形(`{#if focused ? windowState.externalRemoved : paneRemoved}`)を許す。
+		const render = src.indexOf('{@render removedBanner()}');
+		const bannerAt = render >= 0 ? render : src.indexOf('data-testid="external-removed-banner"');
+		expect(bannerAt, 'Viewer.svelte renders the removed banner').toBeGreaterThanOrEqual(0);
+		const ifAt = src.lastIndexOf('{#if ', bannerAt);
+		expect(ifAt).toBeGreaterThanOrEqual(0);
+		let condition = src.slice(ifAt + '{#if '.length, src.indexOf('}', ifAt)).trim();
+		if (!condition.includes('windowState.externalRemoved')) {
+			// `{#if removedShown}` のような別名: `let|const removedShown = $derived(...)` の本文を見る。
+			const alias = condition.match(/^[A-Za-z_$][\w$]*$/)?.[0];
+			const decl = alias && src.match(new RegExp(`(?:let|const)\\s+${alias}\\s*=\\s*\\$derived\\(([^;]*)\\);`));
+			if (decl) condition = decl[1];
+		}
+		expect(condition, `the banner's {#if} condition reads the window mark (${condition})`).toContain('windowState.externalRemoved');
 		const at = src.indexOf('data-testid="external-removed-close"');
 		expect(at).toBeGreaterThanOrEqual(0);
 		const button = src.slice(at, src.indexOf('</button>', at));

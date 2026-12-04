@@ -79,8 +79,11 @@ export function openFolderFailedMessage(err: unknown): string {
 
 /** What `pickFolderAndSetRoot` needs from the page (dialog, edit guard, `set_root`). */
 export type PickFolderDeps<Root = unknown> = {
-	/** Ask before dropping unsaved edits (requirements.md #48 契約④). */
-	confirmDiscard: () => Promise<boolean>;
+	/**
+	 * Ask before dropping unsaved edits (requirements.md #48 契約④). Optional: since 要件92 (aa) switching the
+	 * root keeps the tabs and their unsaved edits, so the page passes none and the folder dialog opens directly.
+	 */
+	confirmDiscard?: () => Promise<boolean>;
 	/** The OS folder dialog: the chosen **path** (not a URI), or `null` when cancelled. */
 	pickFolder: () => Promise<string | null>;
 	/** Open `uri` as the new root (`set_root`). */
@@ -102,7 +105,7 @@ export type PickFolderOutcome<Root = unknown> =
 export async function pickFolderAndSetRoot<Root = unknown>(
 	deps: PickFolderDeps<Root>
 ): Promise<PickFolderOutcome<Root>> {
-	if (!(await deps.confirmDiscard())) return { kind: 'cancelled' };
+	if (deps.confirmDiscard && !(await deps.confirmDiscard())) return { kind: 'cancelled' };
 	const selected = await deps.pickFolder();
 	if (selected === null) return { kind: 'cancelled' };
 	try {

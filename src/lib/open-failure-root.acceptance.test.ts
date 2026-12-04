@@ -434,7 +434,10 @@ describe('AC-71-10(ソース走査): +page.svelte の registerMenuOpenListeners 
 		throw new Error(`unbalanced call starting at ${start}`);
 	}
 
-	test('onOpened は applyRoot(opened.root) を呼び、document は truthy のときだけ setDocument。onError は alert(openFailedMessage(err))', () => {
+	// 要件92 第3段a で改めた(2026-11-30 由谷承認・(aa) 由谷の確定): File ▸ Open… / Open Folder… は root だけ切り替え、開いた文書はフォーカス中の
+	// グループの今のタブへ(`workspace.openDocument(opened.document, 'replace')`)。`windowState.setDocument(` へ直接入れない(タブと未保存の
+	// 編集を持ち越す)。「document が truthy のときだけ」「onError は alert(openFailedMessage(err))」は変えない。
+	test('onOpened は applyRoot(opened.root) を呼び、document は truthy のときだけ workspace.openDocument(…, \'replace\')。onError は alert(openFailedMessage(err))', () => {
 		const src = page();
 		expect(src).toMatch(/import\s*\{[^}]*\bregisterMenuOpenListeners\b[^}]*\}\s*from\s*'\$lib\/menu-open'/);
 		expect(src).toMatch(/import\s*\{[^}]*\bopenFailedMessage\b[^}]*\}\s*from\s*'\$lib\/menu-open'/);
@@ -444,8 +447,9 @@ describe('AC-71-10(ソース走査): +page.svelte の registerMenuOpenListeners 
 		const call = balancedCall(src, at);
 		expect(call).toMatch(/\bonOpened\b/);
 		expect(call).toMatch(/\bapplyRoot\(\s*opened\.root\s*\)/);
-		// document が null(folder・追補b(2) の文書失敗)のときは setDocument しない。
-		expect(call).toMatch(/if\s*\(\s*opened\.document\s*\)\s*windowState\.setDocument\(\s*opened\.document\s*\)/);
+		// document が null(folder・追補b(2) の文書失敗)のときは開かない。開くときは今のタブへ((aa))。
+		expect(call).toMatch(/if\s*\(\s*opened\.document\s*\)\s*workspace\.openDocument\(\s*opened\.document\s*,\s*'replace'\s*\)/);
+		expect(call).not.toContain('windowState.setDocument(');
 		expect(call).toMatch(/\bonError\b/);
 		expect(call).toMatch(/alert\(\s*openFailedMessage\(\s*err\s*\)\s*\)/);
 	});

@@ -316,13 +316,17 @@ fn is_ascii_english(s: &str) -> bool {
 
 // 要件92 第1段で改めた(2026-11-30 由谷承認): Reload File の区切りの直後に Show Left Sidebar・Show Right Sidebar・Panels ▸・区切り線。17 → 21。
 // 要件92 第2段で改めた(2026-11-30 由谷承認): OS のタブをやめ、先頭の show_tab_bar_item・show_all_tabs_item・view_tab_sep を外した(契約17)。21 → 18。
-const EXPECTED_VIEW: [&str; 18] = [
+// 要件92 第3段a で改めた(2026-11-30 由谷承認・契約21): サイドバーの組の直後に Split Right / Split Down / 区切り線(`view_split_sep`)。18 → 21・区切り線 4 → 5。
+const EXPECTED_VIEW: [&str; 21] = [
     "reload_file_item",
     "view_reload_sep",
     "show_left_sidebar_item",
     "show_right_sidebar_item",
     "panels_menu",
     "view_sidebar_sep",
+    "split_right_item",
+    "split_down_item",
+    "view_split_sep",
     "appearance_menu",
     "toggle_full_width_item",
     "raw_source_item",
@@ -481,25 +485,26 @@ fn ac92_18_panels_items_have_no_shortcut() {
 // AC-92-18 — View の並びと項目の作り(契約21・ソース走査)
 // ---------------------------------------------------------------------------
 
-/// 7. View は 18 項目で、Reload File の区切りの直後に Show Left Sidebar / Show Right Sidebar / Panels ▸ / 区切り線。
+/// 7. View は 21 項目で、Reload File の区切りの直後に Show Left Sidebar / Show Right Sidebar / Panels ▸ / 区切り線。
 ///    (要件92 第2段で改めた: 先頭の OS のタブの 3 項目は無い。21 → 18・区切り線 5 → 4)
+///    (要件92 第3段a で改めた=2026-11-30 由谷承認・契約21: サイドバーの組の直後に Split Right / Split Down / 区切り線。18 → 21・区切り線 4 → 5。Appearance は +9)
 #[test]
 fn ac92_18_view_menu_holds_the_sidebar_items_right_after_reload_file() {
     let code = menu_rs_code();
     let view = submenu_call_with_label(&code, "View").expect("menu.rs must build a \"View\" submenu");
     let idents = submenu_item_idents(view);
-    assert_eq!(idents, EXPECTED_VIEW, "the View menu must hold exactly these 18 entries in this order: found {idents:?}");
+    assert_eq!(idents, EXPECTED_VIEW, "the View menu must hold exactly these 21 entries in this order: found {idents:?}");
     let separators = separator_bindings(&code);
-    for sep in ["view_reload_sep", "view_sidebar_sep", "view_chrome_sep", "view_sep"] {
+    for sep in ["view_reload_sep", "view_sidebar_sep", "view_split_sep", "view_chrome_sep", "view_sep"] {
         assert!(separators.contains(sep), "`{sep}` must be a `PredefinedMenuItem::separator` binding (separators: {separators:?})");
     }
-    assert_eq!(idents.iter().filter(|i| separators.contains(**i)).count(), 4, "View has 4 separators");
+    assert_eq!(idents.iter().filter(|i| separators.contains(**i)).count(), 5, "View has 5 separators");
     let reload_at = idents.iter().position(|i| *i == "reload_file_item").expect("Reload File in View");
     assert_eq!(idents.get(reload_at + 2), Some(&"show_left_sidebar_item"), "right after Reload File's separator");
     assert_eq!(idents.get(reload_at + 3), Some(&"show_right_sidebar_item"));
     assert_eq!(idents.get(reload_at + 4), Some(&"panels_menu"));
     assert!(separators.contains(idents[reload_at + 5]), "a separator closes the sidebar group");
-    assert_eq!(idents.get(reload_at + 6), Some(&"appearance_menu"), "Appearance follows (the look items stay together)");
+    assert_eq!(idents.get(reload_at + 9), Some(&"appearance_menu"), "Appearance follows the split group (the look items stay together)");
 }
 
 /// 8. Show Left Sidebar = `CheckMenuItem::with_id(app, SHOW_LEFT_SIDEBAR_ITEM_ID, "Show Left Sidebar", true, true, Some(SHOW_LEFT_SIDEBAR_ACCELERATOR))`

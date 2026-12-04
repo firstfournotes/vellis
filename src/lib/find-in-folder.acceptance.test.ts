@@ -582,11 +582,17 @@ describe('要件#55 追補b・AC-55-22(ソース走査): +page.svelte が onOpen
 		expect(body).toMatch(new RegExp(`pendingFolderFind\\s*=\\s*\\{[^}]*\\b${indexParam}\\b`));
 	});
 
-	test('findInitialIndex を状態に持ち、pendingFolderFind から入れて <Viewer> へ渡す', () => {
+	// 要件92 第3段a で改めた(2026-11-30 由谷承認・契約15 の 1): <Viewer> は +page.svelte から TabContent.svelte へ移る(設計記録 §2)。
+	// +page.svelte は <TabContent …> へ findInitialIndex を渡し、TabContent が <Viewer> へ渡す(どちらの経路でも「Viewer まで運ぶ」ことを見る)。
+	test('findInitialIndex を状態に持ち、pendingFolderFind から入れて <Viewer> まで運ぶ(+page → TabContent → Viewer)', () => {
 		const src = page();
 		expect(src).toMatch(/let findInitialIndex = \$state/);
 		expect(src).toMatch(/findInitialIndex = pending\.\w+/);
-		expect(src).toMatch(/<Viewer[\s\S]*?findInitialIndex/);
+		const direct = /<Viewer[\s\S]*?findInitialIndex/.test(src);
+		const viaTabContent =
+			/<TabContent[\s\S]*?findInitialIndex/.test(src) &&
+			/<Viewer[\s\S]*?findInitialIndex/.test(readFileSync(resolve(REPO_ROOT, 'src/components/layout/TabContent.svelte'), 'utf-8'));
+		expect(direct || viaTabContent, 'findInitialIndex reaches <Viewer> directly or through <TabContent>').toBe(true);
 	});
 
 	test('handleMenuFind と文書切替の経路では findInitialIndex = 0 に戻す(Command + F の意味論は不変)', () => {

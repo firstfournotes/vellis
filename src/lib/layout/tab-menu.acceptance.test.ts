@@ -92,6 +92,8 @@ describe('AC-92-13・AC-92-18: メニューのイベント名は Rust と同じ�
 });
 
 describe('契約21(第2段)・契約10 の 3・契約7 の 5: タブの右クリックの項目と並び', () => {
+	// 要件92 第3段a で改めた(2026-11-30 由谷承認・契約21): Split Right / Split Down・Move to Right Group / Move to Below Group の
+	// 4 つの文言が足された(tab-menu.stage3.acceptance.test.ts が同じ値を固定する。Move to Group N は番号付きなので別関数)。9 → 13。
 	test('英語の文言は値固定(要件51)', () => {
 		expect(TAB_MENU_LABELS).toEqual({
 			close: 'Close',
@@ -100,6 +102,10 @@ describe('契約21(第2段)・契約10 の 3・契約7 の 5: タブの右クリ
 			'close-all': 'Close All',
 			'move-left': 'Move Left',
 			'move-right': 'Move Right',
+			'split-right': 'Split Right',
+			'split-down': 'Split Down',
+			'move-to-right-group': 'Move to Right Group',
+			'move-to-below-group': 'Move to Below Group',
 			'move-tab-to-new-window': 'Move Tab to New Window',
 			'copy-path': 'Copy Path',
 			'reveal-in-finder': 'Reveal in Finder',
@@ -107,7 +113,9 @@ describe('契約21(第2段)・契約10 の 3・契約7 の 5: タブの右クリ
 		for (const label of Object.values(TAB_MENU_LABELS)) expect(CJK.test(label)).toBe(false);
 	});
 
-	test('並び: Close 系 4 つ・─・Move Left / Right・─・Move Tab to New Window・─・Copy Path・Reveal in Finder', () => {
+	// 要件92 第3段a で改めた(2026-11-30 由谷承認・契約21): Move Left / Right の後に Split Right / Split Down・Move to Right / Below Group の組が入る
+	// (グループが 1 つなので Move to Group N は無い)。並びの全体は tab-menu.stage3.acceptance.test.ts が固定する。
+	test('並び: Close 系 4 つ・─・Move Left / Right・─・Split Right / Down・─・Move to Right / Below Group・─・Move Tab to New Window・─・Copy Path・Reveal in Finder', () => {
 		const ws = threeDocs();
 		const entries = buildTabMenu(ws, tabsOf(ws)[1].id);
 		expect(ids(entries)).toEqual([
@@ -119,22 +127,31 @@ describe('契約21(第2段)・契約10 の 3・契約7 の 5: タブの右クリ
 			'move-left',
 			'move-right',
 			'─',
+			'split-right',
+			'split-down',
+			'─',
+			'move-to-right-group',
+			'move-to-below-group',
+			'─',
 			'move-tab-to-new-window',
 			'─',
 			'copy-path',
 			'reveal-in-finder',
 		]);
 		for (const e of entries) {
-			if (isItem(e)) expect(e.label).toBe(TAB_MENU_LABELS[e.id]);
+			if (isItem(e)) expect(e.label).toBe(TAB_MENU_LABELS[e.id as keyof typeof TAB_MENU_LABELS]);
 		}
 	});
 
-	test('第3段の項目(Split Right / Split Down / Move to …)はまだ無い', () => {
+	// 要件92 第3段a で改めた(2026-11-30 由谷承認・契約11 の 5): 「第3段の項目はまだ無い」→ グループが 1 つなら Move to Group N だけが無い。
+	test('グループが 1 つなら Move to Group N は無い(Split と Move to Right / Below Group はある)', () => {
 		const ws = threeDocs();
 		const labels = buildTabMenu(ws, tabsOf(ws)[0].id)
 			.filter(isItem)
 			.map((e) => e.label);
-		expect(labels.some((l) => /Split|Move to (Right|Below) Group|Move to Group/.test(l))).toBe(false);
+		expect(labels.some((l) => /^Move to Group \d/.test(l))).toBe(false);
+		expect(labels).toContain('Split Right');
+		expect(labels).toContain('Move to Right Group');
 	});
 
 	test('知らない id → []', () => {

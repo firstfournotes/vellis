@@ -148,11 +148,13 @@ describe('契約7 の 1・契約14 の 3: +page.svelte は MainArea を 1 つ置
 		expect(openingTags(withoutComments(src), 'MainArea')).toHaveLength(1);
 	});
 
+	// 要件92 第3段a で改めた(2026-11-30 由谷承認・契約11 の 1): グループごとに TabStrip を描くので「ちょうど 1 つ」→「1 つ以上」
+	// (再帰の snippet なら 1 つ・グループの部品に分けても MainArea か、その部品のどこかに置く)。
 	test('MainArea.svelte は TabStrip を置き、タブを {#each で描いて表でないものを hidden で残す', () => {
 		expect(exists('components/layout/MainArea.svelte'), 'src/components/layout/MainArea.svelte').toBe(true);
 		const src = withoutComments(read('components/layout/MainArea.svelte'));
 		expect(src).toMatch(/import TabStrip from '\.\/TabStrip\.svelte'/);
-		expect(openingTags(src, 'TabStrip')).toHaveLength(1);
+		expect(openingTags(src, 'TabStrip').length).toBeGreaterThanOrEqual(1);
 		expect(src).toContain('{#each');
 		expect(src).toMatch(/\bhidden\b/);
 	});

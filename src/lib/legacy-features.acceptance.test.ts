@@ -107,26 +107,43 @@ describe('AC-84-11(2-5 の後): +page.svelte の配線(ソース走査)', () => 
 		expect(callArgs(src, 'legacyUi(', 'legacyUi(…)')).toContain('featureFlags.isEnabled');
 		legacyBinding(src);
 	});
-	test('2. <Viewer に aiTools= があり ai を渡す。editable= と fileEditor= は無い(撤去)', () => {
-		const src = page();
-		const name = legacyBinding(src);
-		const at = src.indexOf('<Viewer');
-		expect(at).toBeGreaterThanOrEqual(0);
+	/** `<Name` の開始タグ(属性の {…} の中の > で切らない)。無ければ null。 */
+	function openingTag(src: string, name: string): string | null {
+		const at = src.search(new RegExp(`<${name}(?=[\\s/>])`));
+		if (at < 0) return null;
 		let depth = 0;
-		let end = -1;
 		for (let i = at; i < src.length; i++) {
 			const c = src[i]!;
 			if (c === '{') depth++;
 			else if (c === '}') depth--;
-			else if (c === '>' && depth === 0) {
-				end = i;
-				break;
-			}
+			else if (c === '>' && depth === 0) return src.slice(at, i + 1);
 		}
-		const tag = src.slice(at, end + 1);
-		expect(tag).toMatch(new RegExp(`\\baiTools=\\{\\s*${name}\\.ai\\s*\\}`));
-		expect(tag).not.toMatch(/\beditable=/);
-		expect(tag).not.toMatch(/\bfileEditor=/);
+		return null;
+	}
+	// 要件92 第3段a で改めた(2026-11-30 由谷承認・契約15 の 1): <Viewer> は +page.svelte から TabContent.svelte へ移った(設計記録 §2)。
+	// +page.svelte は <TabContent aiTools={legacy.ai}> で渡し、TabContent が <Viewer> へ渡す(AC-55-22 と同じく「Viewer まで運ぶ」ことを見る)。
+	// 撤去した editable= / fileEditor= は、どちらのタグにも無い。
+	test('2. <Viewer に aiTools= があり ai を渡す(+page から直接か、TabContent を経由して)。editable= と fileEditor= は無い(撤去)', () => {
+		const src = page();
+		const name = legacyBinding(src);
+		const direct = openingTag(src, 'Viewer');
+		if (direct !== null) {
+			expect(direct).toMatch(new RegExp(`\\baiTools=\\{\\s*${name}\\.ai\\s*\\}`));
+			expect(direct).not.toMatch(/\beditable=/);
+			expect(direct).not.toMatch(/\bfileEditor=/);
+			return;
+		}
+		const host = openingTag(src, 'TabContent');
+		expect(host, '+page.svelte renders <TabContent …> when it has no <Viewer>').not.toBeNull();
+		expect(host!).toMatch(new RegExp(`\\baiTools=\\{\\s*${name}\\.ai\\s*\\}`));
+		expect(host!).not.toMatch(/\beditable=/);
+		expect(host!).not.toMatch(/\bfileEditor=/);
+		const tabContent = stripComments(readFileSync(resolve(REPO_ROOT, 'src/components/layout/TabContent.svelte'), 'utf8'));
+		const viewer = openingTag(tabContent, 'Viewer');
+		expect(viewer, 'TabContent.svelte renders <Viewer …>').not.toBeNull();
+		expect(viewer!).toMatch(/\{aiTools\}|\baiTools=\{\s*aiTools\s*\}/);
+		expect(viewer!).not.toMatch(/\beditable=/);
+		expect(viewer!).not.toMatch(/\bfileEditor=/);
 	});
 	test('3. MENU_EDIT_EVENT の受け手が無く、MENU_SAVE_EVENT の受け手は edit を見ずに saveCurrentEdits( を呼ぶ', () => {
 		const src = page();

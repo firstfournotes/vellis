@@ -329,8 +329,11 @@ describe('AC-48-追m (c): 編集が無ければ確認なしで切り替えを頼
 // reviewer の照合(2026-11-17・P2 の穴 F11)— root を変えて文書が残る(documentRetained)ときの面の reset
 // ---------------------------------------------------------------------------
 
-describe('F11・契約16・(ak): Don\'t Save の後に root が変わり文書が残る(applyRoot の documentRetained=true)と、dirty の面は読み直した中身で reset される', () => {
-	it('documentRetained=true: 文書は残り、面は currentDocument の中身に戻って dirty でない(root の外へ出た編集を書き戻す先は無い)', async () => {
+// 要件92 第3段a で改めた(2026-11-30 由谷承認・(aa) 由谷の確定・契約18): root の切り替えはタブも文書も**未保存の編集も持ち越す**。
+// applyRoot は面を reset しない(以前の F11「読み直した中身で reset」は (aa) と正面から矛盾するので改めた)。関数(handleRootSwitchRequest)の
+// 単体の契約(確認が false なら進まない・Don't Save で保存しない)は変えない。
+describe('F11・契約16・(ak)→要件92 (aa): Don\'t Save の後に root が変わっても文書は残り、dirty の面はそのまま(applyRoot は編集に触れない)', () => {
+	it('documentRetained=true: 文書は残り、面の編集も dirty もそのまま(root の外へ出ても保存できる=URI で持つ)', async () => {
 		makeDirty();
 		messageMock.mockResolvedValueOnce("Don't Save");
 		await expect(requestSwitch()).resolves.toBe('switched');
@@ -338,14 +341,16 @@ describe('F11・契約16・(ak): Don\'t Save の後に root が変わり文書�
 		expect(face?.dirty, '切り替えを頼んだ時点では面はまだ dirty(Rust の root_changed を待つ)').toBe(true);
 
 		// Rust からの root_changed(文書が残る形)を store に当てる。
+		const spy = vi.spyOn(face!, 'reset');
 		windowState.applyRoot(NEW_ROOT, [], true);
 
 		expect(windowState.root).toBe(NEW_ROOT);
 		expect(windowState.currentDocument?.uri).toBe(TXT_URI);
 		expect(windowState.fileEditor).toBe(face);
-		expect(face?.text(), '面は文書の中身(読み直した版)に戻る').toBe(TXT_CONTENT);
-		expect(face?.dirty).toBe(false);
-		expect(windowState.dirty).toBe(false);
+		expect(spy, 'applyRoot は面を reset しない((aa))').not.toHaveBeenCalled();
+		expect(face?.text(), '面の編集はそのまま').toBe(EDITED);
+		expect(face?.dirty).toBe(true);
+		expect(windowState.dirty).toBe(true);
 		expect(windowState.externalRemoved).toBe(false);
 	});
 

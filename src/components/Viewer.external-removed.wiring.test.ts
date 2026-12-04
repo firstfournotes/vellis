@@ -225,18 +225,30 @@ describe('AC-48-追g (c)(d)(e): 印が消えるとき', () => {
 		expect(windowState.externalRemoved).toBe(false);
 		expect(windowState.currentDocument?.uri).toBe(TXT_URI);
 	});
-	it('(e) 別の文書を開く(setDocument)・clearDocument・applyRoot で印が消える', async () => {
-		for (const step of ['setDocument', 'clearDocument', 'applyRoot'] as const) {
+	// 要件92 第3段a で改めた(2026-11-30 由谷承認・(aa) 由谷の確定・契約13 の 1・契約18): root の切り替え(applyRoot)はタブも文書も未保存の編集も
+	// 持ち越し、編集の印に触れない。消えたファイルの印も文書と一緒に残る(文書が替わる setDocument / clearDocument では今までどおり消える)。
+	it('(e) 別の文書を開く(setDocument)・clearDocument で印が消える', async () => {
+		for (const step of ['setDocument', 'clearDocument'] as const) {
 			cleanup();
 			await mountDirty();
 			windowState.applyFileRemoved(TXT_URI);
 			expect(windowState.externalRemoved).toBe(true);
 			if (step === 'setDocument') windowState.setDocument(doc('file:///Users/a/notes/other.txt', 'other\n'));
-			else if (step === 'clearDocument') windowState.clearDocument();
-			else windowState.applyRoot('file:///Users/b', [], false);
+			else windowState.clearDocument();
 			await settle();
 			expect(windowState.externalRemoved, step).toBe(false);
 		}
+	});
+	it('(e′) root の切り替え(applyRoot)では文書が残るので印も残る(要件92 (aa)・契約13 の 1)', async () => {
+		await mountDirty();
+		windowState.applyFileRemoved(TXT_URI);
+		expect(windowState.externalRemoved).toBe(true);
+		windowState.applyRoot('file:///Users/b', [], false);
+		await settle();
+		expect(windowState.root).toBe('file:///Users/b');
+		expect(windowState.currentDocument?.uri).toBe(TXT_URI);
+		expect(windowState.externalRemoved).toBe(true);
+		expect(windowState.dirty).toBe(true);
 	});
 });
 

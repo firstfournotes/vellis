@@ -207,6 +207,76 @@ pub const MOVE_TAB_TO_NEW_WINDOW_ITEM_ID: &str = "move-tab-to-new-window";
 /// `MENU_MOVE_TAB_TO_NEW_WINDOW_EVENT` in `src/lib/layout/tab-menu.ts`.
 pub const MENU_MOVE_TAB_TO_NEW_WINDOW_EVENT: &str = "menu_move_tab_to_new_window";
 
+/// Stable identifier for View ▸ Split Right (requirements.md #92 契約11 の 1・
+/// 契約21 段 3): split the front window's focused group to the right.
+pub const SPLIT_RIGHT_ITEM_ID: &str = "split-right";
+/// Command + \, VS Code's key for the same command.
+pub const SPLIT_RIGHT_ACCELERATOR: &str = "CmdOrCtrl+Backslash";
+/// Event emitted to the focused window when Split Right is clicked (no payload).
+/// Same spelling as `MENU_SPLIT_RIGHT_EVENT` in `src/lib/layout/tab-menu.ts`.
+pub const MENU_SPLIT_RIGHT_EVENT: &str = "menu_split_right";
+/// Stable identifier for View ▸ Split Down (requirements.md #92 契約11 の 1).
+pub const SPLIT_DOWN_ITEM_ID: &str = "split-down";
+/// Shift + Command + \ (freed when Show All Tabs went away with the OS tabs).
+pub const SPLIT_DOWN_ACCELERATOR: &str = "CmdOrCtrl+Shift+Backslash";
+/// Event emitted to the focused window when Split Down is clicked (no payload).
+pub const MENU_SPLIT_DOWN_EVENT: &str = "menu_split_down";
+
+/// Head of the id of Window ▸ Focus Group N (requirements.md #92 契約11 の 6):
+/// `focus-group:1` … `focus-group:9`, the way View ▸ Panels builds `panel:…`.
+pub const FOCUS_GROUP_ITEM_ID_PREFIX: &str = "focus-group:";
+/// Event emitted to the focused window with N (counted from the top left) as
+/// payload. Same spelling as `MENU_FOCUS_GROUP_EVENT` in `src/lib/layout/tab-menu.ts`.
+pub const MENU_FOCUS_GROUP_EVENT: &str = "menu_focus_group";
+/// Window ▸ Focus Group Left / Right / Above / Below (契約11 の 6): the
+/// neighbour of the focused group in that direction.
+pub const FOCUS_GROUP_LEFT_ITEM_ID: &str = "focus-group-left";
+pub const FOCUS_GROUP_RIGHT_ITEM_ID: &str = "focus-group-right";
+pub const FOCUS_GROUP_ABOVE_ITEM_ID: &str = "focus-group-above";
+pub const FOCUS_GROUP_BELOW_ITEM_ID: &str = "focus-group-below";
+/// Option + Command + arrow.
+pub const FOCUS_GROUP_LEFT_ACCELERATOR: &str = "CmdOrCtrl+Alt+Left";
+pub const FOCUS_GROUP_RIGHT_ACCELERATOR: &str = "CmdOrCtrl+Alt+Right";
+pub const FOCUS_GROUP_ABOVE_ACCELERATOR: &str = "CmdOrCtrl+Alt+Up";
+pub const FOCUS_GROUP_BELOW_ACCELERATOR: &str = "CmdOrCtrl+Alt+Down";
+/// The payloads of [`MENU_FOCUS_GROUP_DIRECTION_EVENT`] (the TS
+/// `NeighborDirection`).
+pub const FOCUS_GROUP_DIRECTIONS: [&str; 4] = ["left", "right", "above", "below"];
+/// Event emitted to the focused window with the direction as payload.
+pub const MENU_FOCUS_GROUP_DIRECTION_EVENT: &str = "menu_focus_group_direction";
+
+/// The id of Window ▸ Focus Group `n`.
+pub fn focus_group_item_id(n: u8) -> String {
+    format!("{FOCUS_GROUP_ITEM_ID_PREFIX}{n}")
+}
+
+/// N of a Window ▸ Focus Group N item id (1 to 9); `None` for any other id.
+pub fn focus_group_of_item_id(id: &str) -> Option<u8> {
+    let rest = id.strip_prefix(FOCUS_GROUP_ITEM_ID_PREFIX)?;
+    if rest.len() != 1 {
+        return None;
+    }
+    let n: u8 = rest.parse().ok()?;
+    (1..=9).contains(&n).then_some(n)
+}
+
+/// Command + N for Focus Group N.
+pub fn focus_group_accelerator(n: u8) -> String {
+    format!("CmdOrCtrl+{n}")
+}
+
+/// The direction of a Window ▸ Focus Group Left / Right / Above / Below item id;
+/// `None` for any other id.
+pub fn focus_group_direction_of_item_id(id: &str) -> Option<&'static str> {
+    match id {
+        FOCUS_GROUP_LEFT_ITEM_ID => Some(FOCUS_GROUP_DIRECTIONS[0]),
+        FOCUS_GROUP_RIGHT_ITEM_ID => Some(FOCUS_GROUP_DIRECTIONS[1]),
+        FOCUS_GROUP_ABOVE_ITEM_ID => Some(FOCUS_GROUP_DIRECTIONS[2]),
+        FOCUS_GROUP_BELOW_ITEM_ID => Some(FOCUS_GROUP_DIRECTIONS[3]),
+        _ => None,
+    }
+}
+
 /// Stable identifier for File ▸ Close Tab (requirements.md #92 契約10 の 1・
 /// 契約21).
 pub const CLOSE_TAB_ITEM_ID: &str = "close-tab";
@@ -1043,6 +1113,16 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
         true,
         None::<&str>,
     )?;
+    // The groups of the Main Area (requirements.md #92 契約11 の 6・契約21 段 3):
+    // Focus Group 1 to 9 (Command + N, counted from the top left) and the
+    // neighbour in each direction (Option + Command + arrow). Always enabled: a
+    // window with fewer groups simply ignores the event.
+    let group_sep = PredefinedMenuItem::separator(app)?;
+    let direction_sep = PredefinedMenuItem::separator(app)?;
+    let focus_group_left_item = MenuItem::with_id(app, FOCUS_GROUP_LEFT_ITEM_ID, "Focus Group Left", true, Some(FOCUS_GROUP_LEFT_ACCELERATOR))?;
+    let focus_group_right_item = MenuItem::with_id(app, FOCUS_GROUP_RIGHT_ITEM_ID, "Focus Group Right", true, Some(FOCUS_GROUP_RIGHT_ACCELERATOR))?;
+    let focus_group_above_item = MenuItem::with_id(app, FOCUS_GROUP_ABOVE_ITEM_ID, "Focus Group Above", true, Some(FOCUS_GROUP_ABOVE_ACCELERATOR))?;
+    let focus_group_below_item = MenuItem::with_id(app, FOCUS_GROUP_BELOW_ITEM_ID, "Focus Group Below", true, Some(FOCUS_GROUP_BELOW_ACCELERATOR))?;
     let window_menu = Submenu::with_id_and_items(
         app,
         WINDOW_MENU_ID,
@@ -1054,8 +1134,13 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
             &previous_tab_item,
             &next_tab_item,
             &move_tab_to_new_window_item,
+            &group_sep,
         ],
     )?;
+    for n in 1..=9 {
+        window_menu.append(&focus_group_item(app, n)?)?;
+    }
+    window_menu.append_items(&[&direction_sep, &focus_group_left_item, &focus_group_right_item, &focus_group_above_item, &focus_group_below_item])?;
 
     // View menu — the zoom items (requirements.md #36) sit at the top, the way
     // macOS browsers arrange them, with Toggle Developer Tools kept at the
@@ -1087,6 +1172,11 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
     let panels_menu = Submenu::with_id_and_items(app, PANELS_MENU_ID, "Panels", true, &[&panel_explorer_item, &panel_recent_files_item, &panel_search_item, &panels_sep, &reset_panel_layout_item])?;
     insert_marks_panel_item(app, &panels_menu)?;
     let view_sidebar_sep = PredefinedMenuItem::separator(app)?;
+    // Requirement #92 stage 3a: split the focused group of the Main Area (契約11 の 1). Greyed out by the window's
+    // `tab_state` report while the group is too small to split (契約11 の 3).
+    let split_right_item = MenuItem::with_id(app, SPLIT_RIGHT_ITEM_ID, "Split Right", true, Some(SPLIT_RIGHT_ACCELERATOR))?;
+    let split_down_item = MenuItem::with_id(app, SPLIT_DOWN_ITEM_ID, "Split Down", true, Some(SPLIT_DOWN_ACCELERATOR))?;
+    let view_split_sep = PredefinedMenuItem::separator(app)?;
     // Appearance and Toggle Full Width sit under the sidebar items, above the zoom
     // ones, so the items about the look stay together (requirements.md #56
     // 契約 3・4, 2026-11-02 由谷決定). Appearance holds the mode (Light / Dark /
@@ -1217,6 +1307,9 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
             &show_right_sidebar_item,
             &panels_menu,
             &view_sidebar_sep,
+            &split_right_item,
+            &split_down_item,
+            &view_split_sep,
             &appearance_menu,
             &toggle_full_width_item,
             &raw_source_item,
@@ -1302,6 +1395,11 @@ fn alert_kind_item<R: Runtime>(app: &AppHandle<R>, kind: &str) -> tauri::Result<
 
 /// The View ▸ Panels check item of `panel`: enabled, checked when the panel is shown by default, no
 /// accelerator. The single place the panel items are made.
+/// Window ▸ Focus Group `n` (requirements.md #92 契約11 の 6): Command + N.
+fn focus_group_item<R: Runtime>(app: &AppHandle<R>, n: u8) -> tauri::Result<MenuItem<R>> {
+    MenuItem::with_id(app, focus_group_item_id(n), format!("Focus Group {n}"), true, Some(focus_group_accelerator(n)))
+}
+
 fn panel_item<R: Runtime>(app: &AppHandle<R>, panel: &str) -> tauri::Result<CheckMenuItem<R>> {
     CheckMenuItem::with_id(app, panel_item_id(panel), panel_menu_label(panel).unwrap_or(panel), true, panel_default_shown(panel), None::<&str>)
 }
@@ -1830,11 +1928,15 @@ pub fn listen_spectrum_state(app: &AppHandle<Wry>) {
 }
 
 /// The payload of [`TAB_STATE_EVENT`]: whether the sending window's front tab
-/// can move to a new window (not a terminal, and the window has a root).
+/// can move to a new window (not a terminal, and the window has a root), and
+/// whether its focused group can split right / down (requirements.md #92
+/// 契約11 の 3: not below the minimum size).
 #[derive(serde::Deserialize)]
 struct TabState {
     label: String,
     move_tab_to_new_window: bool,
+    split_right: bool,
+    split_down: bool,
 }
 
 /// Keep Window ▸ Move Tab to New Window on the front window's report
@@ -1854,11 +1956,24 @@ pub fn listen_tab_state(app: &AppHandle<Wry>) {
         if !raw_check_applies(front.as_deref(), &state.label) {
             return;
         }
-        let Some(item) = handle.menu().and_then(|menu| find_menu_item(&menu, MOVE_TAB_TO_NEW_WINDOW_ITEM_ID)) else {
+        let Some(menu) = handle.menu() else {
             return;
         };
-        if let Err(e) = item.set_enabled(state.move_tab_to_new_window) {
-            tracing::warn!("failed to set Move Tab to New Window enabled={}: {}", state.move_tab_to_new_window, e);
+        if let Some(item) = find_menu_item(&menu, MOVE_TAB_TO_NEW_WINDOW_ITEM_ID) {
+            if let Err(e) = item.set_enabled(state.move_tab_to_new_window) {
+                tracing::warn!("failed to set Move Tab to New Window enabled={}: {}", state.move_tab_to_new_window, e);
+            }
+        }
+        // Requirement #92 契約11 の 3: grey while the focused group is too small to split that way.
+        if let Some(item) = find_menu_item(&menu, SPLIT_RIGHT_ITEM_ID) {
+            if let Err(e) = item.set_enabled(state.split_right) {
+                tracing::warn!("failed to set Split Right enabled={}: {}", state.split_right, e);
+            }
+        }
+        if let Some(item) = find_menu_item(&menu, SPLIT_DOWN_ITEM_ID) {
+            if let Err(e) = item.set_enabled(state.split_down) {
+                tracing::warn!("failed to set Split Down enabled={}: {}", state.split_down, e);
+            }
         }
     });
 }

@@ -23,17 +23,20 @@ export interface XtermModules {
 	Unicode11Addon: typeof XtermUnicode11Addon;
 }
 
-/** Monospace stack (契約10): Japanese falls back to the system (Hiragino). */
-export const TERMINAL_FONT_FAMILY = 'ui-monospace, "SF Mono", Menlo, monospace';
+/**
+ * Monospace stack (契約10): HackGen35 Console first, as in the iTerm2 profile.
+ * It carries Japanese glyphs too; without it, Japanese falls back to the system.
+ */
+export const TERMINAL_FONT_FAMILY = '"HackGen35 Console", ui-monospace, "SF Mono", Menlo, monospace';
 /** Base font size in px at zoom 1.0 (契約10). */
-export const TERMINAL_FONT_SIZE = 13;
+export const TERMINAL_FONT_SIZE = 14;
 /** Lines kept above the screen (契約8・(m)). */
 export const TERMINAL_SCROLLBACK = 10_000;
 /** The start of the line written into the terminal when it cannot start (契約3). */
 export const TERMINAL_START_FAILURE_PREFIX = 'Could not start a terminal: ';
 
 /**
- * The font size for the body zoom (契約11): 13px × zoom, the zoom in percent
+ * The font size for the body zoom (契約11): 14px × zoom, the zoom in percent
  * as the viewer keeps it (要件#36, 100 = 1.0).
  */
 export function terminalFontSize(zoomPercent: number): number {
@@ -160,4 +163,57 @@ export function isCommandKeyAlone(event: Pick<KeyboardEvent, 'type' | 'key'>): b
 /** The line shown when the shell exits with a non-zero code (契約7). */
 export function exitLine(code: number): string {
 	return `[Process exited with code ${code}]`;
+}
+
+// --- Files dropped onto the terminal (段階1 の追補・Issue #908) ---------------
+
+/** Control characters: a backslash cannot carry them through the shell's line editor. */
+const CONTROL_CHAR = /[\u0000-\u001f\u007f]/;
+
+/**
+ * One dropped path written the way Terminal.app writes it: `[A-Za-z0-9_\-.,/:@%+]` and
+ * everything from U+0080 up stay as they are, any other character gets a `\` in front.
+ * A path holding a control character is quoted whole as `$'…'` instead (TAB → `\t`,
+ * LF → `\n`, the others → `\xNN`, with `\` and `'` escaped), since a tab would start
+ * completion and a newline would end the line.
+ */
+export function shellEscapePath(path: string): string {
+	if (CONTROL_CHAR.test(path)) {
+		const body = path.replace(/[\u0000-\u001f\u007f\\']/g, (c) => {
+			if (c === '\t') return '\\t';
+			if (c === '\n') return '\\n';
+			if (c === '\\' || c === "'") return `\\${c}`;
+			return `\\x${c.charCodeAt(0).toString(16).padStart(2, '0')}`;
+		});
+		return `$'${body}'`;
+	}
+	return path.replace(/[^A-Za-z0-9_\-.,/:@%+\u0080-￿]/g, (c) => `\\${c}`);
+}
+
+/**
+ * The text a drop puts into the terminal: the escaped paths separated by one space, with
+ * one space after the last (as Terminal.app does). No line break, so nothing runs before
+ * Return. Empty when there are no paths.
+ */
+export function droppedPathsText(paths: readonly string[]): string {
+	return paths.length ? paths.map(shellEscapePath).join(' ') + ' ' : '';
+}
+
+/** The last component of a path, a trailing `/` (a folder) ignored. */
+function baseName(path: string): string {
+	const trimmed = path.replace(/\/+$/, '');
+	return trimmed.slice(trimmed.lastIndexOf('/') + 1);
+}
+
+/**
+ * Whether the drag pasteboard's paths belong to this drop: the set of the dropped files'
+ * names equals the set of the paths' last components, both in NFC. The drag pasteboard
+ * keeps the previous drag after it ends, so a mismatch means its paths are not this
+ * drop's. False when either side is empty (nothing to put in).
+ */
+export function matchesDroppedNames(names: readonly string[], paths: readonly string[]): boolean {
+	if (!names.length || !paths.length) return false;
+	const dropped = new Set(names.map((name) => name.normalize('NFC')));
+	const onPasteboard = new Set(paths.map((path) => baseName(path).normalize('NFC')));
+	return dropped.size === onPasteboard.size && [...dropped].every((name) => onPasteboard.has(name));
 }

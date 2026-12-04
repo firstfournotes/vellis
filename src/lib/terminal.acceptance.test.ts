@@ -13,11 +13,11 @@
  *
  * ```ts
  * // --- src/lib/terminal.ts(新規)
- * export const TERMINAL_FONT_FAMILY = 'ui-monospace, "SF Mono", Menlo, monospace';   // 契約10
- * export const TERMINAL_FONT_SIZE = 13;            // 倍率 1.0 のときの px(契約10)
+ * export const TERMINAL_FONT_FAMILY = '"HackGen35 Console", ui-monospace, "SF Mono", Menlo, monospace';   // 契約10(2026-12-03 改定)
+ * export const TERMINAL_FONT_SIZE = 14;            // 倍率 1.0 のときの px(契約10。2026-12-03 に 13 から改めた)
  * export const TERMINAL_SCROLLBACK = 10_000;       // 契約8・(m)
  * export const TERMINAL_START_FAILURE_PREFIX = 'Could not start a terminal: ';   // 契約3(欄の中の 1 行)
- * export function terminalFontSize(zoomPercent: number): number;   // 13 × 倍率(要件#36 の % 表記: 100 = 1.0)。契約11
+ * export function terminalFontSize(zoomPercent: number): number;   // 14 × 倍率(要件#36 の % 表記: 100 = 1.0)。契約11
  * export interface XtermModules { Terminal; FitAddon; SearchAddon; WebglAddon; Unicode11Addon }
  * export async function loadXterm(): Promise<XtermModules>;   // 動的 import(契約8)。版の別名(xterm-beta*)は無い
  * export const TERMINAL_TOKEN_NAMES: readonly string[];       // 21 名の `--color-terminal-*`
@@ -38,6 +38,14 @@
  *   `||=` を変換させて `||=` が残ることを見る(ES2020 では `void 0||(i={})` に崩れる=周回0 の見つかったこと)
  * - 色のリテラルの検出は要件#7 の `theme.acceptance.test.ts` と同じ(hex・色関数・<style> の名前色)。script 側は hex と色関数だけ
  *   (`'red'` はトークン名の対応表に出るので名前色は見ない)
+ *
+ * ## 判断の記録(test-writer 2026-12-03)— 要件76 契約10 を改めた(2026-12-03 由谷指示「ターミナルのフォントを iTerm に合わせて」)
+ * - フォントのスタックの先頭に `"HackGen35 Console"` を足し、基準の文字の大きさを 13px → 14px に改めた。`terminalFontSize` の期待値も 14 × 倍率に直した
+ *   (契約10・契約11 の定数の値だけの改定。関数の形と名前は変えていない)
+ * - フォント名は由谷の iTerm2 のプロファイルの表示名(PostScript 名 HackGen35Console-Regular ではなく family 名)で固定した。
+ *   CSS の font-family は family 名で引くため。入っていない Mac では次の ui-monospace / SF Mono に落ちる(契約10 の文言どおり)
+ * - 行間と文字の間隔(lineHeight 1.0・letterSpacing 0=xterm.js の既定)は定数を新設せず、部品の Terminal のオプションで固定する
+ *   (`TerminalView.wiring.test.ts` の契約10 のケース)。ここでは定数の値だけを見る
  */
 import { readFileSync, readdirSync, statSync, existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -339,10 +347,22 @@ describe('AC-76-18 テーマ(契約10): 色は --color-terminal-* のトーク�
 		}
 	});
 
-	test('契約10 の定数: 等幅のスタック・13px・スクロールバック 10,000', () => {
-		expect(TERMINAL_FONT_FAMILY).toBe('ui-monospace, "SF Mono", Menlo, monospace');
-		expect(TERMINAL_FONT_SIZE).toBe(13);
+	// 要件76 契約10 を改めた(2026-12-03 由谷指示): HackGen35 Console を先頭に・13px → 14px
+	test('契約10 の定数: 等幅のスタック(先頭は HackGen35 Console)・14px・スクロールバック 10,000', () => {
+		expect(TERMINAL_FONT_FAMILY).toBe('"HackGen35 Console", ui-monospace, "SF Mono", Menlo, monospace');
+		expect(TERMINAL_FONT_SIZE).toBe(14);
 		expect(TERMINAL_SCROLLBACK).toBe(10_000);
+	});
+
+	// 要件76 契約10 を改めた(2026-12-03 由谷指示): Web フォントは足さない(Mac に入っているフォントを名前で呼ぶだけ)
+	test('契約10: HackGen35 Console は名前で呼ぶだけで、Web フォント(@font-face の規則・フォントのファイル)を足さない', () => {
+		const all = walk(resolve(REPO_ROOT, 'src')).map((p) => p.slice(REPO_ROOT.length + 1));
+		const fontFiles = all.filter((p) => /\.(woff2?|ttf|otf)$/i.test(p));
+		const fontFaces = all
+			.filter((p) => /\.(css|svelte|ts|js)$/.test(p) && !/\.(test|spec)\.ts$/.test(p))
+			.filter((p) => /@font-face\s*\{/.test(stripCssComments(stripJsComments(read(p)))));
+		expect(fontFiles, 'フォントのファイルを src/ に置かない').toEqual([]);
+		expect(fontFaces, '@font-face の規則で HackGen を定義しない').toEqual([]);
 	});
 });
 
@@ -350,13 +370,18 @@ describe('AC-76-18 テーマ(契約10): 色は --color-terminal-* のトーク�
 // AC-76-22 拡大縮小(契約11)— 純関数の分
 // ---------------------------------------------------------------------------
 
-describe('AC-76-22 拡大縮小(契約11): 文字の大きさ = 13 × 本文の倍率', () => {
-	test('terminalFontSize(100) = 13・(150) = 19.5・(50) = 6.5・(300) = 39', () => {
-		expect(terminalFontSize(100)).toBe(13);
-		expect(terminalFontSize(150)).toBeCloseTo(19.5, 5);
-		expect(terminalFontSize(50)).toBeCloseTo(6.5, 5);
-		expect(terminalFontSize(300)).toBe(39);
-		expect(terminalFontSize(110)).toBeCloseTo(14.3, 5);
+// 要件76 契約10 を改めた(2026-12-03 由谷指示): 基準が 13px → 14px になったので期待値は 14 × 倍率
+describe('AC-76-22 拡大縮小(契約11): 文字の大きさ = 14 × 本文の倍率', () => {
+	test('terminalFontSize(100) = 14・(150) = 21・(50) = 7・(300) = 42・(110) = 15.4', () => {
+		expect(terminalFontSize(100)).toBe(14);
+		expect(terminalFontSize(150)).toBe(21);
+		expect(terminalFontSize(50)).toBe(7);
+		expect(terminalFontSize(300)).toBe(42);
+		expect(terminalFontSize(110)).toBeCloseTo(15.4, 5);
+	});
+
+	test('terminalFontSize(100) は TERMINAL_FONT_SIZE そのもの(基準の定数と関数がずれない)', () => {
+		expect(terminalFontSize(100)).toBe(TERMINAL_FONT_SIZE);
 	});
 });
 

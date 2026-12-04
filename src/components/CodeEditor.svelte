@@ -52,6 +52,7 @@
 		content,
 		readOnly = false,
 		codeTheme = 'github-light',
+		focused = true,
 		zoom = DEFAULT_ZOOM,
 		findQuery = '',
 		findCurrent = 0,
@@ -64,6 +65,11 @@
 		readOnly?: boolean;
 		/** Shiki の同梱テーマの名前(今のモードのもの)。 */
 		codeTheme?: string;
+		/**
+		 * 要件92 第3段a 契約15 の 1: この面がフォーカス中のグループの pane か(既定=真)。窓の handle
+		 * (`windowState.fileEditor`=保存・外部変更・未保存の確認の宛先)に置くのはフォーカス中の面だけ。
+		 */
+		focused?: boolean;
 		/** 表示倍率(パーセント)。 */
 		zoom?: number;
 		/** FindBar の語(閉じていれば空)。 */
@@ -398,6 +404,19 @@
 
 	// --- 組み立て ----------------------------------------------------------
 
+	// 要件92 第3段a: フォーカスがこの pane へ戻ったら窓の handle に置き直し(窓の今の文書がこの面の文書のとき)、
+	// 外れたら外す。面は作り直さない(未保存の編集・取り消しの履歴はこの面に残る)。
+	let mounted = $state(false);
+	$effect(() => {
+		if (!mounted) return;
+		const current = windowState.fileEditor;
+		if (focused) {
+			if (current === null && windowState.currentDocument?.uri === uri) windowState.fileEditor = handle;
+		} else if (current === handle) {
+			windowState.fileEditor = null;
+		}
+	});
+
 	onMount(() => {
 		model = createTextDocument(untrack(() => content), { uri, readOnly });
 		currentText = untrack(() => content);
@@ -405,14 +424,16 @@
 			parent: host!,
 			state: model.state.update({ effects: StateEffect.appendConfig.of(faceExtensions()) }).state,
 		});
-		windowState.fileEditor = handle;
+		if (untrack(() => focused)) windowState.fileEditor = handle;
 		void loadLanguage();
 		void loadTheme(untrack(() => codeTheme));
 		const initialQuery = untrack(() => findQuery);
 		if (initialQuery) finder.run(initialQuery, true);
 		window.addEventListener('beforeprint', onBeforePrint);
 		window.addEventListener('afterprint', onAfterPrint);
+		mounted = true;
 		return () => {
+			mounted = false;
 			window.removeEventListener('beforeprint', onBeforePrint);
 			window.removeEventListener('afterprint', onAfterPrint);
 			if (noticeTimer) clearTimeout(noticeTimer);

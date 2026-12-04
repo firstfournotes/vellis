@@ -260,13 +260,17 @@ fn squash(s: &str) -> String {
 // Requirement-side update (2026-11-27, requirement #91 contract 11): `show_spectrum_item` right after `alerts_menu`. 16 → 17.
 // 要件92 第1段で改めた(2026-11-30 由谷承認): Show Left Sidebar / Show Right Sidebar / Panels ▸ / separator right after Reload File's separator. 17 → 21.
 // 要件92 第2段で改めた(2026-11-30 由谷承認): the OS tab items (show_tab_bar_item, show_all_tabs_item, view_tab_sep) are gone (要件92 契約17). 21 → 18.
-const EXPECTED_VIEW: [&str; 18] = [
+// 要件92 第3段a で改めた(2026-11-30 由谷承認・契約21): サイドバーの組の直後に Split Right / Split Down / 区切り線(`view_split_sep`)。18 → 21・区切り線 4 → 5。
+const EXPECTED_VIEW: [&str; 21] = [
     "reload_file_item",
     "view_reload_sep",
     "show_left_sidebar_item",
     "show_right_sidebar_item",
     "panels_menu",
     "view_sidebar_sep",
+    "split_right_item",
+    "split_down_item",
+    "view_split_sep",
     "appearance_menu",
     "toggle_full_width_item",
     "raw_source_item",
@@ -347,14 +351,15 @@ fn ac91_8_view_menu_holds_show_audio_spectrum_right_after_alerts() {
     let code = menu_rs_code();
     let view = submenu_call_with_label(&code, "View").expect("menu.rs must build a \"View\" submenu");
     let idents = submenu_item_idents(view);
-    assert_eq!(idents, EXPECTED_VIEW, "the View menu must hold exactly these 18 entries in this order (要件92 第1段 adds the sidebar items; 要件92 第2段 drops the OS tab items): found {idents:?}");
+    assert_eq!(idents, EXPECTED_VIEW, "the View menu must hold exactly these 21 entries in this order (要件92 第1段 adds the sidebar items; 要件92 第2段 drops the OS tab items; 要件92 第3段a adds the split items): found {idents:?}");
     let alerts_at = idents.iter().position(|i| *i == "alerts_menu").expect("Alerts in View");
     assert_eq!(idents.get(alerts_at + 1), Some(&"show_spectrum_item"), "right after Alerts");
     let separators = separator_bindings(&code);
     assert!(separators.contains(idents[alerts_at + 2]), "the Zoom separator follows the spectrum item ({idents:?})");
     // 要件92 第1段で改めた(2026-11-30 由谷承認): the sidebar group adds `view_sidebar_sep`. 4 → 5.
     // 要件92 第2段で改めた(2026-11-30 由谷承認): the OS tab items' `view_tab_sep` is gone. 5 → 4.
-    assert_eq!(idents.iter().filter(|i| separators.contains(**i)).count(), 4, "View keeps its 4 separators");
+    // 要件92 第3段a で改めた(2026-11-30 由谷承認・契約21): the split group adds `view_split_sep`. 4 → 5.
+    assert_eq!(idents.iter().filter(|i| separators.contains(**i)).count(), 5, "View keeps its 5 separators");
 }
 
 /// 5. Four CheckMenuItems in menu.rs: Raw Source, Show Formatting Toolbar, the alert kinds' helper and Show Audio Spectrum.

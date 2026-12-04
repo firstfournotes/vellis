@@ -788,10 +788,18 @@ describe('AC-55-14(ソース走査): +page.svelte が ⌘⇧F を受けて SEARC
 		expect(src).not.toMatch(/class="find-in-folder-pane"/);
 	});
 
-	it('+page.svelte は Viewer へ findInitialQuery を渡す(結果クリックの語で #54 を起動する口)', () => {
+	// 要件92 第3段a で改めた(2026-11-30 由谷承認・契約15 の 1): <Viewer> は +page.svelte から TabContent.svelte へ移った(設計記録 §2)。
+	// +page.svelte は <TabContent …> へ findInitialQuery を渡し、TabContent が <Viewer> へ渡す(AC-55-22 と同じく「Viewer まで運ぶ」ことを見る)。
+	it('+page.svelte は Viewer まで findInitialQuery を運ぶ(直接か、TabContent を経由して。結果クリックの語で #54 を起動する口)', () => {
 		const src = page();
 		expect(src).toMatch(/findInitialQuery/);
-		expect(src).toMatch(/<Viewer[\s\S]*?findInitialQuery/);
+		if (/<Viewer[\s/>]/.test(src)) {
+			expect(src).toMatch(/<Viewer[\s\S]*?findInitialQuery/);
+			return;
+		}
+		expect(src).toMatch(/<TabContent[\s\S]*?findInitialQuery/);
+		const tabContent = readFileSync(resolve(__dirname, 'layout/TabContent.svelte'), 'utf-8');
+		expect(tabContent).toMatch(/<Viewer[\s\S]*?findInitialQuery/);
 	});
 
 	it('Explorer.svelte は検索パネルを知らない(DOM を変えない=契約⑨)', () => {

@@ -17,6 +17,12 @@
 	events, which xterm.js handles, bracketed paste included). Option is not
 	Meta; Option + drag selects even over a program that takes the mouse.
 	Selecting does not copy.
+
+	Files dropped onto the terminal (段階1 の追補・Issue #908) go in as their
+	paths, escaped as Terminal.app does: the page sees only the names, so the
+	paths come from the drag pasteboard (`terminal_dropped_paths`), checked
+	against the dropped names first. The window-wide file-drop guard still
+	cancels the drop's default; this listener only adds the paste.
 -->
 <script lang="ts">
 	import { onMount, tick } from 'svelte';
@@ -27,10 +33,13 @@
 		TERMINAL_FONT_FAMILY,
 		TERMINAL_SCROLLBACK,
 		TERMINAL_START_FAILURE_PREFIX,
+		droppedPathsText,
 		exitLine,
 		findTerminalLinks,
 		isCommandKeyAlone,
 		loadXterm,
+		matchesDroppedNames,
+		pasteToTerminal,
 		terminalFontSize,
 		terminalTheme,
 		type XtermModules
@@ -40,7 +49,7 @@
 	import type { SearchAddon } from '@xterm/addon-search';
 
 	interface Props {
-		/** The body zoom in percent (要件#36, 100 = 1.0): the font is 13px × zoom (契約11). */
+		/** The body zoom in percent (要件#36, 100 = 1.0): the font is 14px × zoom (契約11). */
 		zoom?: number;
 		/** The shell ended with 0 (契約7): the parent closes the terminal. */
 		onClose?: () => void;
@@ -221,6 +230,9 @@
 				// would send it again (isCommandKeyAlone).
 				if (isCommandKeyAlone(event)) return false;
 				if (event.type !== 'keydown' || !event.metaKey) return true;
+				// Option + Command + 矢印は隣のグループへ(Issue #911)。window の keydown(capture)が受けるので、
+				// xterm.js には渡さない(シェルへ送らない)。
+				if (event.altKey && !event.shiftKey && !event.ctrlKey && /^Arrow(Left|Right|Up|Down)$/.test(event.key)) return false;
 				const plain = !event.shiftKey && !event.altKey && !event.ctrlKey;
 				const key = event.key.toLowerCase();
 				if (key === 'k' && plain) {
@@ -255,6 +267,26 @@
 				}
 			});
 			cleanups.push(() => linkProvider.dispose());
+
+			// Files dropped onto the terminal go in as their paths (Issue #908).
+			// Only a real drop of files reads the drag pasteboard, and only paths
+			// whose names match the dropped files go in: the pasteboard keeps the
+			// previous drag after it ends.
+			const host = container;
+			const onDrop = (event: DragEvent) => {
+				const transfer = event.dataTransfer;
+				if (!event.isTrusted || !transfer || !Array.from(transfer.types).includes('Files')) return;
+				const names = Array.from(transfer.files, (f) => f.name);
+				void invoke<string[]>('terminal_dropped_paths')
+					.then((paths) => {
+						if (disposed || !matchesDroppedNames(names, paths)) return;
+						pasteToTerminal(t, droppedPathsText(paths));
+						t.focus();
+					})
+					.catch(() => {});
+			};
+			host.addEventListener('drop', onDrop);
+			cleanups.push(() => host.removeEventListener('drop', onDrop));
 
 			// Acknowledgements that arrive before the session id is known.
 			let pendingAck = 0;

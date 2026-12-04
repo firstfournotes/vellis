@@ -82,11 +82,14 @@ const SSH_FILE = `${SSH_ROOT}/a.md`;
 
 const CJK = /[　-〿぀-ヿ一-鿿＀-￯]/;
 
-describe('追補b 契約 1 (#897): buildRecentFileMenu — Open in New Tab・Open in New Window の 2 つ', () => {
-	test('項目列は [open-in-new-tab, open-in-new-window]・ラベルは Explorer の行と同じ英語・どちらも有効・区切り線の印は無い', () => {
+// 要件92 第3段a で改めた(2026-11-30 由谷承認・契約8 の 3): Open in New Tab の直後に Open to the Side。2 → 3 項目
+// (context-menu.req92-side.acceptance.test.ts が同じ列を固定する)。
+describe('追補b 契約 1 (#897): buildRecentFileMenu — Open in New Tab・Open to the Side・Open in New Window の 3 つ', () => {
+	test('項目列は [open-in-new-tab, open-to-the-side, open-in-new-window]・ラベルは Explorer の行と同じ英語・全部有効・区切り線の印は無い', () => {
 		const items = buildRecentFileMenu();
 		expect(items).toEqual([
 			{ id: 'open-in-new-tab', label: 'Open in New Tab', enabled: true },
+			{ id: 'open-to-the-side', label: 'Open to the Side', enabled: true },
 			{ id: 'open-in-new-window', label: 'Open in New Window', enabled: true },
 		]);
 		for (const item of items) {
@@ -154,8 +157,9 @@ describe('追補b 契約 1 (#897): planRecentFileAction(id, uri, root) — 新�
 	});
 });
 
+// 要件92 第3段a で改めた(2026-11-30 由谷承認・契約8 の 3): ファイルの行は Open to the Side が増えて 9 → 10 項目。ほかは変わらない。
 describe('追補b 契約 1 (#897): 既存の項目の表は変わらない(守り)', () => {
-	test('buildContextMenu(ファイル)は 9 項目・フォルダは 6 項目・空白は 2 項目・本文は 2 項目のまま', () => {
+	test('buildContextMenu(ファイル)は 10 項目・フォルダは 6 項目・空白は 2 項目・本文は 2 項目のまま', () => {
 		const file: ContextMenuEntry = { uri: FILE, name: 'a.md', kind: 'file' };
 		const dir: ContextMenuEntry = { uri: `${ROOT}/docs`, name: 'docs', kind: 'dir' };
 		expect(buildContextMenu(file, file.uri).map((i) => i.id)).toEqual([
@@ -163,6 +167,7 @@ describe('追補b 契約 1 (#897): 既存の項目の表は変わらない(守�
 			'open',
 			'open-with',
 			'open-in-new-tab',
+			'open-to-the-side',
 			'open-in-new-window',
 			'reload-file',
 			'copy-path',

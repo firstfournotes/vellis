@@ -77,10 +77,20 @@ describe('契約14 の 1: ビューアは表示の状態を外から入れられ
 		expect(src).toMatch(/\bcameraState\s*=\s*\$bindable\(/);
 	});
 
-	test('+page.svelte は ImageViewer / ModelViewer に bind: で渡す', () => {
-		const src = withoutComments(read('routes/+page.svelte'));
+	// 要件92 第3段a で改めた(2026-11-30 由谷承認・契約15 の 1): ImageViewer / ModelViewer は +page.svelte から TabContent.svelte へ移った
+	// (設計記録 §2)。bind: は `.viewer-main` を持つ方(+page か TabContent のどちらか)で見る(AC-55-22 と同じ形)。TabContent にあるときは、
+	// ページが <TabContent bind:…> でフォーカス中の pane の値と結ぶ(名前は TabContent の prop の名前でよい。契約14 の 1 は「外から入れられる」こと)。
+	test('ビューアの持ち場(+page.svelte か TabContent.svelte)は ImageViewer / ModelViewer に bind: で渡す', () => {
+		const page = withoutComments(read('routes/+page.svelte'));
+		const src = page.includes('class="viewer-main"') ? page : withoutComments(read('components/layout/TabContent.svelte'));
 		expect(src).toMatch(/bind:sizeMode/);
 		expect(src).toMatch(/bind:svgViewMode/);
 		expect(src).toMatch(/bind:cameraState/);
+		if (src !== page) {
+			const tag = /<TabContent[\s\S]*?>/.exec(page)?.[0] ?? '';
+			expect(tag, '+page.svelte binds the focused pane\'s view state into <TabContent …>').toMatch(/\bbind:\w*[Ss]izeMode\b/);
+			expect(tag).toMatch(/\bbind:\w*[Ss]vgViewMode\b/);
+			expect(tag).toMatch(/\bbind:\w*[Cc]amera\w*\b/);
+		}
 	});
 });

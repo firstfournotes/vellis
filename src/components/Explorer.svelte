@@ -79,7 +79,7 @@
 			alert(openFolderFailedMessage(err));
 			return;
 		}
-		windowState.applyRoot(res.root_uri, res.entries, res.document_retained, { keepEdits: true });
+		windowState.applyRoot(res.root_uri, res.entries, res.document_retained);
 	}
 
 	/**
@@ -125,8 +125,9 @@
 			}
 			return;
 		}
-		// 要件92 契約8 の 1・2: クリックは今のタブを置き換える・Command + クリックは新しいタブ。
-		await openInTab(entry.uri, e.metaKey ? 'new-tab' : 'replace');
+		// 要件92 契約8 の 1・2・3: クリックは今のタブを置き換える・Command + クリックは新しいタブ・Option + クリックは右隣の
+		// グループ(無ければ右へ分割)。Option と Command が一緒なら Option が勝つ。
+		await openInTab(entry.uri, e.altKey ? 'side' : e.metaKey ? 'new-tab' : 'replace');
 	}
 
 	/**

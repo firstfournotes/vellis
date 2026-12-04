@@ -211,8 +211,11 @@ describe('契約21: HTML は要件79 が入るまで読むだけ', () => {
 		expect(src).not.toContain('html-edit-surface');
 		expect(src).not.toContain('edit-source');
 	});
-	test('+page.svelte は html を HtmlViewer に渡す経路を保つ(AC-56-14=HtmlViewer.svelte は無改変)', () => {
-		const src = stripComments(read('src/routes/+page.svelte'));
+	// 要件92 第3段a で改めた(2026-11-30 由谷承認・契約15 の 1): ビューアを選ぶ連なりは +page.svelte から TabContent.svelte へ移った
+	// (設計記録 §2)。HtmlViewer の経路は `.viewer-main` を持つ方(+page か TabContent のどちらか)で見る(AC-55-22 と同じ形)。
+	test('ビューアの持ち場(+page.svelte か TabContent.svelte)は html を HtmlViewer に渡す経路を保つ(AC-56-14=HtmlViewer.svelte は無改変)', () => {
+		const page = stripComments(read('src/routes/+page.svelte'));
+		const src = page.includes('class="viewer-main"') ? page : stripComments(read('src/components/layout/TabContent.svelte'));
 		expect(src).toContain('<HtmlViewer');
 	});
 });

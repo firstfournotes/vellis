@@ -61,7 +61,9 @@ const kept = createRawSnippet<[Tab, boolean]>((tab) => ({
 	},
 }));
 
-const children = createRawSnippet(() => ({ render: () => '<div data-testid="doc-body"></div>' }));
+// 要件92 第3段a で改めた(2026-11-30 由谷承認・契約15 の 1): ページの中身は暗黙の `children` ではなく `content(tab, focused)` の snippet で受ける
+// (グループごとの表のタブに描く=MainArea.groups.wiring.test.ts)。印は同じ `doc-body`。
+const content = createRawSnippet<[Tab, boolean]>(() => ({ render: () => '<div data-testid="doc-body"></div>' }));
 
 function mountMainArea(ws: Workspace, bells: ReadonlySet<string> = new Set()) {
 	const onActivate = vi.fn();
@@ -69,7 +71,7 @@ function mountMainArea(ws: Workspace, bells: ReadonlySet<string> = new Set()) {
 	const onMenu = vi.fn();
 	// props の型は実装(bells の追加)に依るので、ここでは緩める(rerender に部分の props を渡すため)。
 	const utils = render(MainArea as unknown as Component<Record<string, unknown>>, {
-		props: { ws, isDirty: () => false, onActivate, onClose, onMenu, children, kept, bells },
+		props: { ws, isDirty: () => false, onActivate, onClose, onMenu, content, kept, bells },
 	});
 	return { ...utils, onActivate, onClose, onMenu };
 }
@@ -89,7 +91,7 @@ afterEach(() => {
 // ---------------------------------------------------------------------------
 
 describe('読み替え 2・(p) 確定: terminal のタブの中身は表でなくても置いたまま hidden で隠す', () => {
-	it('表でない terminal の枠にも kept の中身がある(hidden)。表の文書の枠には children がある', () => {
+	it('表でない terminal の枠にも kept の中身がある(hidden)。表の文書の枠には content がある', () => {
 		const { ws, a, t } = docAndTerminal();
 		mountMainArea(ws);
 		const terminalPanel = screen.getByTestId(`tab-panel-${t}`);
@@ -116,7 +118,7 @@ describe('読み替え 2・(p) 確定: terminal のタブの中身は表でな�
 		expect(unmounted).toEqual([]);
 	});
 
-	it('文書のタブは持ち続けない(表でない文書の枠に children は無い=第2段の由谷決定のまま)', async () => {
+	it('文書のタブは持ち続けない(表でない文書の枠に content は無い=第2段の由谷決定のまま。描いたまま残すのは第3段b)', async () => {
 		const { ws, a, t } = docAndTerminal();
 		const { rerender } = mountMainArea(ws);
 		await rerender({ ws: withActive(ws, t) });

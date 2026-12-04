@@ -43,7 +43,7 @@
 	import MarkdownEditor from './MarkdownEditor.svelte';
 	import { markdownTooLarge } from '../editor/markdown-limits';
 	import { CONFLICT_MESSAGE, saveFileEditor, type MarkdownEditorHandle } from '../editor/file-editor';
-	import { MENU_RAW_SOURCE_EVENT, watchFocusForRawSource } from '../editor/raw-sync';
+	import { MENU_RAW_SOURCE_EVENT, announceRawSource, watchFocusForRawSource } from '../editor/raw-sync';
 	import { buildEditSurface } from '../html/edit';
 	import { windowState, type DocumentPayload } from '../stores/window-state.svelte';
 	import { workspace } from '../stores/workspace.svelte';
@@ -63,6 +63,8 @@
 		onFindOpenChange,
 		aiTools = true,
 		codeTheme = 'github-light',
+		focused = true,
+		tabId,
 	}: {
 		document: DocumentPayload;
 		html: string;
@@ -106,7 +108,32 @@
 		aiTools?: boolean;
 		/** 要件#74 契約5: 面の配色= Shiki の同梱テーマの名前(+page.svelte が今のモードのテーマを渡す)。 */
 		codeTheme?: string;
+		/**
+		 * 要件92 第3段a 契約15 の 1: この Viewer がフォーカス中のグループの pane か(既定=真)。偽の間はメニューのイベント
+		 * (Find・Find and Replace・Raw Source・Show Formatting Toolbar)を受けず、窓の編集の handle(`windowState.fileEditor`)・
+		 * 削除の帯・メニューのチェック印には触らない(それはフォーカス中の pane の持ち場)。
+		 */
+		focused?: boolean;
+		/** この pane のタブ(削除の帯の Close が閉じるタブ。無ければ窓の今のタブ)。 */
+		tabId?: string;
 	} = $props();
+
+	/** この pane の編集の handle(フォーカス中の pane だけが窓の handle を見る)。 */
+	let paneEditor = $derived(focused ? windowState.fileEditor : null);
+
+	/**
+	 * 要件92 第3段a(照合 P3-2・P3-4): フォーカス中でない pane も自分の文書の「消えた」と「未保存」を出す。源は store の
+	 * `isRemoved` と下書き(フォーカス中でない面に新しい編集は入らない=DOM のフォーカスはフォーカス中のグループへ移る)。
+	 */
+	/**
+	 * 削除の帯を出すか。窓の印は窓の今の文書のものなので、フォーカス中で、かつ窓の今の文書がこの pane の文書のときだけ窓の印を見る。
+	 * それ以外(フォーカス中でない・フォーカスの移り変わりの途中で窓の文書がまだ/もう別)は store の印(再照合 P2-1: 枝を 1 つにし、
+	 * 移り変わりの途中でも帯の DOM を作り直さない=最初の押下で Save / Close が効く)。
+	 */
+	let removedShown = $derived(
+		focused && windowState.currentDocument?.uri === document.uri ? windowState.externalRemoved : workspace.isRemoved(document.uri)
+	);
+	let paneDirty = $derived(focused ? windowState.dirty : windowState.isDirty(document.uri));
 
 	/** 要件#74: コードのファイルと plain text を CodeMirror の面で出しているか。 */
 	let faceActive = $derived(detectFileType(document.uri) === 'text');
@@ -139,6 +166,7 @@
 		let off: (() => void) | null = null;
 		let disposed = false;
 		void listen(MENU_RAW_SOURCE_EVENT, () => {
+			if (!focused) return;
 			bigRaw = true;
 		})
 			.then((unlisten) => {
@@ -154,7 +182,7 @@
 	/** Markdown の面(rendered か raw)を出しているか。 */
 	let mdSurface = $derived(mdFaceActive || (markdownTooBig && bigRaw));
 	/** Markdown の面が raw を出しているか(raw の間は `.markdown-body` に zoom を掛けない=項目 16)。 */
-	let mdRaw = $derived(mdSurface && (windowState.fileEditor as MarkdownEditorHandle | null)?.raw === true);
+	let mdRaw = $derived(mdSurface && (paneEditor as MarkdownEditorHandle | null)?.raw === true);
 	/** どちらかの新しい面(札・帯の出し分け)。 */
 	let anyFace = $derived(faceActive || mdSurface);
 	/** CodeMirror の面(コード・plain text・raw)の検索=面が文書全体を数える(契約17)。 */
@@ -162,8 +190,13 @@
 
 	// 要件#74 項目 1 (a)(b): Markdown を読み取り専用の描画(SSH・閾値超え)で出している間の印。
 	$effect(() => {
+		if (!focused) return;
+		const owner = {};
+		editBlockedOwner = owner;
 		windowState.editBlocked = markdownFile && !mdFaceActive;
 		return () => {
+			if (editBlockedOwner !== owner) return;
+			editBlockedOwner = null;
 			windowState.editBlocked = false;
 		};
 	});
@@ -201,11 +234,11 @@
 	let formatToolbarShown = $state(readFormatToolbarShown(typeof localStorage === 'undefined' ? null : localStorage));
 	/** ツールバーを出せる面か(Markdown の編集面=rendered・書ける)。 */
 	let formatToolbarAvailable = $derived(
-		mdFaceActive && !mdRaw && windowState.fileEditor?.kind === 'markdown' && !windowState.fileEditor.readOnly,
+		mdFaceActive && !mdRaw && paneEditor?.kind === 'markdown' && !paneEditor.readOnly,
 	);
 	/** いま出している面の handle(出せないときは null)。 */
 	let formatToolbarHandle = $derived(
-		formatToolbarAvailable && formatToolbarShown ? (windowState.fileEditor as MarkdownEditorHandle) : null,
+		formatToolbarAvailable && formatToolbarShown ? (paneEditor as MarkdownEditorHandle) : null,
 	);
 
 	function toggleFormatToolbar() {
@@ -216,14 +249,31 @@
 
 	// View ▸ Show Formatting Toolbar のチェック印=この窓で見えているか(mount・面の切り替え・出し入れで知らせる)
 	$effect(() => {
+		if (!focused) return;
 		const visible = formatToolbarAvailable && formatToolbarShown;
 		untrack(() => void announceFormatToolbar(visible));
+	});
+
+	// 要件92 第3段a: フォーカスがこの pane へ移ったら、この pane の Raw Source を知らせ直す(面は作り直されないので、
+	// 前の pane の印が残らないように)。Markdown の面は窓の handle に置き直されるのを待ってから。最初に置かれたときは
+	// 面が自分で知らせる。
+	let rawAnnounced = untrack(() => focused);
+	$effect(() => {
+		if (!focused) {
+			rawAnnounced = false;
+			return;
+		}
+		if (rawAnnounced || (mdSurface && paneEditor === null)) return;
+		const raw = mdRaw;
+		rawAnnounced = true;
+		untrack(() => void announceRawSource(raw));
 	});
 
 	// 窓が前面に戻るたびに、この窓の値を知らせ直す(チェック印は前面の窓の報告でしか動かない=要件#74 /code-review C)。
 	// Markdown の面が無い窓(コード・テキスト・画像など)では誰も Raw Source を知らせないので、Viewer が両方を送る。
 	// raw は面(MarkdownEditor の watchFocusForRawSource)と同じ値=`mdRaw`(面が無ければ false)。
-	onMount(() => {
+	$effect(() => {
+		if (!focused) return;
 		const offs: Array<() => void> = [];
 		let disposed = false;
 		const keep = (off: () => void) => {
@@ -242,7 +292,9 @@
 	onMount(() => {
 		let off: (() => void) | null = null;
 		let disposed = false;
-		void listen(MENU_SHOW_FORMAT_TOOLBAR_EVENT, () => toggleFormatToolbar())
+		void listen(MENU_SHOW_FORMAT_TOOLBAR_EVENT, () => {
+			if (focused) toggleFormatToolbar();
+		})
 			.then((unlisten) => {
 				if (disposed) unlisten();
 				else off = unlisten;
@@ -261,17 +313,17 @@
 
 	/** 重なりの帯の Show Differences: 今の文字列 ↔ 届いた内容(保存の照合の衝突ならディスクを読み直した内容)。 */
 	async function showConflictDiff() {
-		const face = windowState.fileEditor;
+		const face = paneEditor;
 		if (!face) return;
 		const theirs = await face.conflictText?.();
-		if (theirs === null || theirs === undefined || windowState.fileEditor !== face) return;
+		if (theirs === null || theirs === undefined || paneEditor !== face) return;
 		mergeView = null;
 		diffView = { kind: 'conflict', left: face.text(), right: theirs };
 	}
 
 	/** Unsaved の札: 基準の版 ↔ 今の文字列。 */
 	function showUnsavedDiff() {
-		const face = windowState.fileEditor;
+		const face = paneEditor;
 		if (!face?.baseText) return;
 		diffView = { kind: 'unsaved', left: face.baseText(), right: face.text() };
 	}
@@ -282,7 +334,7 @@
 
 	// 開いている間に文字列(か基準の版)が変わったら作り直す(handle.version)。衝突が解けた・未保存が無くなったら閉じる。
 	$effect(() => {
-		const face = windowState.fileEditor;
+		const face = paneEditor;
 		const dirtyNow = face?.dirty;
 		const conflictNow = face?.conflict;
 		void face?.version;
@@ -323,12 +375,12 @@
 	/** Merge…: 届いた内容(保存の照合の衝突ならディスクを読み直した内容=契約13)で塊を作る。差分の画面は閉じる。 */
 	async function openMerge() {
 		diffView = null;
-		const face = windowState.fileEditor;
+		const face = paneEditor;
 		if (!face?.applyMerge || !face.conflict) return;
 		const seq = ++mergeFetch;
 		const theirs = await face.conflictText?.();
 		if (theirs === null || theirs === undefined || seq !== mergeFetch) return;
-		if (windowState.fileEditor !== face || !face.conflict) return;
+		if (paneEditor !== face || !face.conflict) return;
 		mergeView = { base: face.baseText?.() ?? '', mine: face.text(), theirs, rebuilt: false };
 	}
 
@@ -340,7 +392,7 @@
 	/** Apply(契約11): マージした文字列を面に入れ、基準の版をマージに使ったディスクの版にする(帯は下りる・Unsaved のまま)。 */
 	function applyMerge(merged: string) {
 		const open = mergeView;
-		const face = windowState.fileEditor;
+		const face = paneEditor;
 		closeMerge();
 		if (!open || !face) return;
 		face.applyMerge?.(merged, open.theirs);
@@ -349,7 +401,7 @@
 	// 開いている間(契約12): 重なりが解けた・面が替わったら閉じる。今の文字列か基準の版が変わったら塊を作り直し、
 	// それ以外で面が進んだ(外部変更がまた届いた)ら届いた内容を取り直し、変わっていれば作り直して知らせる。
 	$effect(() => {
-		const face = windowState.fileEditor;
+		const face = paneEditor;
 		const conflictNow = face?.conflict;
 		void face?.version;
 		untrack(() => {
@@ -368,7 +420,7 @@
 			const seq = ++mergeFetch;
 			void face.conflictText?.().then((theirs) => {
 				const now = mergeView;
-				if (seq !== mergeFetch || !now || windowState.fileEditor !== face) return;
+				if (seq !== mergeFetch || !now || paneEditor !== face) return;
 				if (theirs === null || theirs === undefined || theirs === now.theirs) return;
 				mergeView = { ...now, theirs, rebuilt: true };
 			});
@@ -384,16 +436,16 @@
 	/** 置換の入力欄(Find and Replace… でフォーカスを置く)。 */
 	let replaceInputEl: HTMLInputElement | undefined = $state();
 	/** 置換を出せる面か(コード・plain text・raw で、読み取り専用でない=handle が replaceCurrent を持つ)。 */
-	let canReplace = $derived(cmFind && typeof windowState.fileEditor?.replaceCurrent === 'function');
+	let canReplace = $derived(cmFind && typeof paneEditor?.replaceCurrent === 'function');
 
 	function handleReplace() {
 		if (!canReplace) return;
-		windowState.fileEditor?.replaceCurrent?.(replaceQuery);
+		paneEditor?.replaceCurrent?.(replaceQuery);
 	}
 
 	function handleReplaceAll() {
 		if (!canReplace) return;
-		windowState.fileEditor?.replaceAll?.(replaceQuery);
+		paneEditor?.replaceAll?.(replaceQuery);
 	}
 
 	let copyLabel = $state('Copy Markdown');
@@ -448,7 +500,7 @@
 	 * 削除の帯の「保存」(要件#48 追補g・要件#74 契約13)。面の保存の経路(削除の印が立っているので照合しない)。
 	 */
 	async function saveRemovedFile() {
-		if (windowState.fileEditor) await saveFileEditor(windowState.fileEditor);
+		if (paneEditor) await saveFileEditor(paneEditor);
 	}
 
 	// --- 文書内検索(要件#54) ------------------------------------------
@@ -471,9 +523,9 @@
 	 * 重なりの帯と削除の帯は同時に出ない(要件#48 追補h 契約1)。
 	 */
 	let conflictShown = $derived(
-		Boolean(anyFace && windowState.fileEditor?.conflict && !windowState.externalRemoved),
+		Boolean(anyFace && paneEditor?.conflict && !windowState.externalRemoved),
 	);
-	let noticeShown = $derived(Boolean(anyFace && windowState.fileEditor?.notice));
+	let noticeShown = $derived(Boolean(anyFace && paneEditor?.notice));
 	let conflictBannerEl: HTMLElement | null | undefined = $state();
 	let mergedNoticeEl: HTMLElement | null | undefined = $state();
 	let removedBannerEl: HTMLElement | null | undefined = $state();
@@ -593,7 +645,7 @@
 		// ツールバーのボタンが増減する(=高さが変わりうる)契機。
 		void document.uri;
 		void anyFace;
-		void windowState.fileEditor?.dirty;
+		void paneEditor?.dirty;
 		void formatToolbarHandle;
 		const measure = () => {
 			toolbarHeight = header.offsetHeight;
@@ -630,7 +682,7 @@
 	$effect(() => {
 		const conflictEl = conflictBannerEl;
 		const noticeEl = mergedNoticeEl;
-		void windowState.fileEditor?.notice;
+		void paneEditor?.notice;
 		const measure = () => {
 			conflictBannerHeight = conflictEl?.offsetHeight ?? 0;
 			mergedNoticeHeight = noticeEl?.offsetHeight ?? 0;
@@ -919,6 +971,8 @@
 		let disposed = false;
 		try {
 			void listen(MENU_FIND_REPLACE_EVENT, () => {
+				// 要件92 第3段a 契約15 の 1: フォーカス中のグループの pane だけが受ける。
+				if (!focused) return;
 				pendingFindIndex = null;
 				openFindReplace();
 			})
@@ -928,6 +982,8 @@
 				})
 				.catch(() => {});
 			void listen(MENU_FIND_EVENT, () => {
+				// 要件92 第3段a 契約15 の 1: フォーカス中のグループの pane だけが受ける。
+				if (!focused) return;
 				// Command + F は番目を持たない(先頭=従来どおり)。
 				pendingFindIndex = null;
 				openFind();
@@ -968,7 +1024,8 @@
 		const request = findRequest;
 		const advanced = request > seenFindRequest;
 		seenFindRequest = request;
-		if (!advanced) return;
+		// 要件92 第3段a: ページの ⌘F の回り道はフォーカス中の pane 宛て。
+		if (!advanced || !untrack(() => focused)) return;
 		// 要件#55 契約⑦: 語つきの要求なら、その語にしてから開く。
 		const initial = untrack(() => findInitialQuery);
 		if (initial) findQuery = initial;
@@ -1020,7 +1077,7 @@
 	async function copyAllAsMarkdown() {
 		// 要件#74: 新しい面ではバッファ(今の文字列)全体。
 		await navigator.clipboard.writeText(
-			anyFace && windowState.fileEditor ? windowState.fileEditor.text() : document.content,
+			anyFace && paneEditor ? paneEditor.text() : document.content,
 		);
 		copyLabel = 'Copied';
 		if (copyTimer) clearTimeout(copyTimer);
@@ -1165,6 +1222,52 @@
 	}
 </script>
 
+{#snippet removedBanner()}
+	<!--
+		要件#48 追補g: 編集中(dirty)の文書のファイルが外部で削除された。文書と
+		編集は保ったまま、同じパスに書き直すか、編集を捨てて閉じるかを選ばせる。
+		見た目は外部変更の帯と同じ(同じ場所・同じ class)。
+		要件#48 追補h 契約2: 編集を原文に戻した(dirty が偽)あとも印は下ろさず、
+		文言と title を dirty に合わせる(守る編集が無いのに「未保存」と言わない)。
+	-->
+	<div
+		class="external-change"
+		data-testid="external-removed-banner"
+		role="alert"
+		bind:this={removedBannerEl}
+		style:--vellis-banner-offset="{removedBannerOffset}px"
+	>
+		<span class="external-change-text">
+			{paneDirty
+				? 'This file was deleted outside the app. Your edits have not been saved.'
+				: 'This file was deleted outside the app.'}
+		</span>
+		<button
+			type="button"
+			class="toolbar-button"
+			data-testid="external-removed-save"
+			title={paneDirty ? 'Save your edits to the file again' : 'Save the file again'}
+			onclick={saveRemovedFile}
+		>
+			Save
+		</button>
+		<button
+			type="button"
+			class="toolbar-button"
+			data-testid="external-removed-close"
+			title={paneDirty ? 'Close the file (your edits are discarded)' : 'Close the file'}
+			onclick={() => void workspace.close([tabId ?? workspace.activeTabId])}
+		>
+			Close
+		</button>
+	</div>
+{/snippet}
+
+<script lang="ts" module>
+	/** 要件92 第3段a: `windowState.editBlocked` を今立てている Viewer(フォーカス中の pane。後片付けで他の pane の印を消さない)。 */
+	let editBlockedOwner: object | null = null;
+</script>
+
 <!--
 	要件#54 追補c(1): 検索バーはツールバーの直下に貼り付く(sticky)。その `top` は
 	ツールバーの実寸なので、ここで測って CSS カスタムプロパティに渡す。
@@ -1207,7 +1310,7 @@
 				Marks
 			</button>
 		{/if}
-		{#if anyFace && windowState.fileEditor?.dirty}
+		{#if anyFace && (paneEditor?.dirty || (!focused && windowState.isDirty(document.uri)))}
 			<!-- 要件#74 (aj): 開いた時点から編集できる面の未保存の印。 -->
 			<!-- 第4段 4-1: 押すと未保存の変更の差分(基準の版 ↔ 今)。 -->
 			<button
@@ -1281,7 +1384,7 @@
 				class="toolbar-button"
 				data-testid="external-conflict-keep"
 				title="Keep your edits (the next save overwrites the file on disk)"
-				onclick={() => windowState.fileEditor?.keepMyEdits()}
+				onclick={() => paneEditor?.keepMyEdits()}
 			>
 				Keep My Edits
 			</button>
@@ -1290,7 +1393,7 @@
 				class="toolbar-button"
 				data-testid="external-conflict-disk"
 				title="Reload the file on disk (your edits are discarded)"
-				onclick={() => windowState.fileEditor?.useFileOnDisk()}
+				onclick={() => paneEditor?.useFileOnDisk()}
 			>
 				Use the File on Disk
 			</button>
@@ -1331,7 +1434,7 @@
 			bind:this={mergedNoticeEl}
 			style:--vellis-banner-offset="{mergedNoticeOffset}px"
 		>
-			{windowState.fileEditor?.notice}
+			{paneEditor?.notice}
 		</div>
 	{/if}
 	{#if diffView && anyFace}
@@ -1345,13 +1448,13 @@
 			onClose={closeDiff}
 			onKeep={diffView.kind === 'conflict'
 				? () => {
-						windowState.fileEditor?.keepMyEdits();
+						paneEditor?.keepMyEdits();
 						closeDiff();
 					}
 				: undefined}
 			onUseDisk={diffView.kind === 'conflict'
 				? () => {
-						windowState.fileEditor?.useFileOnDisk();
+						paneEditor?.useFileOnDisk();
 						closeDiff();
 					}
 				: undefined}
@@ -1380,45 +1483,12 @@
 			This file is too large to edit in Vellis. Use View ▸ Raw Source to edit it.
 		</div>
 	{/if}
-	{#if windowState.externalRemoved}
-		<!--
-			要件#48 追補g: 編集中(dirty)の文書のファイルが外部で削除された。文書と
-			編集は保ったまま、同じパスに書き直すか、編集を捨てて閉じるかを選ばせる。
-			見た目は外部変更の帯と同じ(同じ場所・同じ class)。
-			要件#48 追補h 契約2: 編集を原文に戻した(dirty が偽)あとも印は下ろさず、
-			文言と title を dirty に合わせる(守る編集が無いのに「未保存」と言わない)。
-		-->
-		<div
-			class="external-change"
-			data-testid="external-removed-banner"
-			role="alert"
-			bind:this={removedBannerEl}
-			style:--vellis-banner-offset="{removedBannerOffset}px"
-		>
-			<span class="external-change-text">
-				{windowState.dirty
-					? 'This file was deleted outside the app. Your edits have not been saved.'
-					: 'This file was deleted outside the app.'}
-			</span>
-			<button
-				type="button"
-				class="toolbar-button"
-				data-testid="external-removed-save"
-				title={windowState.dirty ? 'Save your edits to the file again' : 'Save the file again'}
-				onclick={saveRemovedFile}
-			>
-				Save
-			</button>
-			<button
-				type="button"
-				class="toolbar-button"
-				data-testid="external-removed-close"
-				title={windowState.dirty ? 'Close the file (your edits are discarded)' : 'Close the file'}
-				onclick={() => void workspace.close([workspace.activeTabId])}
-			>
-				Close
-			</button>
-		</div>
+	<!--
+		要件92 第3段a: フォーカス中の pane は窓の印、フォーカス中でない pane は自分の文書の store の印(`workspace.isRemoved`)で
+		帯を出す(照合 P3-2)。枝は 1 つ(pointerdown でフォーカスが移っても帯の DOM を作り直さない=再照合 P2-1)。
+	-->
+	{#if removedShown}
+		{@render removedBanner()}
 	{/if}
 	<!--
 		要件#36: ズームは本文コンテナだけに掛ける。`zoom` は `transform: scale` と
@@ -1445,6 +1515,7 @@
 			-->
 			{#key document.uri}
 				<CodeEditor
+					{focused}
 					uri={document.uri}
 					content={document.content}
 					readOnly={!canEnterEdit('text', document.uri)}
@@ -1463,6 +1534,7 @@
 			-->
 			{#key `${document.uri}\n${markdownTooBig}`}
 				<MarkdownEditor
+					{focused}
 					uri={document.uri}
 					content={document.content}
 					rawOnly={markdownTooBig}

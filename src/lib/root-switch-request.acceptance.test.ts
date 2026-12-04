@@ -430,12 +430,15 @@ describe('AC-48-追m: +page.svelte の配線(ソース走査)', () => {
 		expect(names).toContain('switchRootConfirmed');
 	});
 
-	test('registerRootSwitchRequestListener を 1 回呼び、confirmDiscard: confirmDiscardEdits を渡す', () => {
+	// 要件92 第3段a で改めた(2026-11-30 由谷承認・契約18・起案時判断 (aa)): CLI の root の切り替えも Explorer の ↑ と同じく、タブと未保存の
+	// 編集を持ち越して root だけ切り替える(確認は出さない)。`confirmDiscard` は「常に true」(group-tree.page-wiring.acceptance.test.ts が
+	// `confirmDiscardEdits` を渡さないことを見る)。
+	test('registerRootSwitchRequestListener を 1 回呼び、confirmDiscard に confirmDiscardEdits を渡さない(常に切り替える)', () => {
 		const script = pageScript();
 		const calls = callsOf(script, 'registerRootSwitchRequestListener');
 		expect(calls, 'exactly one registerRootSwitchRequestListener(...) in +page.svelte').toHaveLength(1);
 		const compact = calls[0].replace(/\s+/g, '');
-		expect(compact).toContain('confirmDiscard:confirmDiscardEdits');
+		expect(compact).not.toContain('confirmDiscardEdits');
 	});
 
 	test('同じ呼び出しで switchRoot に switchRootConfirmed(または switch_root_confirmed の invoke)を渡す', () => {

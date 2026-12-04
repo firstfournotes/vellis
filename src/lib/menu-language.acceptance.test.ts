@@ -155,7 +155,8 @@ describe('契約①: コンテキストメニューのラベルは英語の推�
 	// 更新は項目数・順序・ラベル・ssh の enabled の列挙のみ。
 	// 要件#83 追補(契約 7・承認 3の要件側更新・2026-11-05 承認): Copy Path の直後に pin-to-bookmarks / 'Pin to Bookmarks' が
 	// ファイルとフォルダの行に 1 件ずつ増えた(ファイル/symlink 9項目・フォルダ6項目)。更新は項目数・順序・ラベル・ssh の enabled の列挙のみ。
-	test('9項目の id → label 対応が推奨文言に一致する(local ファイル)', () => {
+	// 要件92 第3段a で改めた(2026-11-30 由谷承認・契約8 の 3): open-to-the-side / 'Open to the Side' が 1 件増えた(ファイル/symlink 10項目)。
+	test('10項目の id → label 対応が推奨文言に一致する(local ファイル)', () => {
 		const labelById = Object.fromEntries(
 			buildContextMenu(localFile).map((i) => [i.id, i.label])
 		);
@@ -164,6 +165,7 @@ describe('契約①: コンテキストメニューのラベルは英語の推�
 			open: 'Open with Default App',
 			'open-with': 'Open With…',
 			'open-in-new-tab': 'Open in New Tab',
+			'open-to-the-side': 'Open to the Side',
 			'open-in-new-window': 'Open in New Window',
 			'reload-file': 'Reload File',
 			'copy-path': 'Copy Path',
@@ -206,6 +208,7 @@ describe('契約①+機械判定: ラベルに日本語(CJK)が残らない・�
 			'open',
 			'open-with',
 			'open-in-new-tab',
+			'open-to-the-side',
 			'open-in-new-window',
 			'reload-file',
 			'copy-path',
@@ -226,10 +229,12 @@ describe('契約①+機械判定: ラベルに日本語(CJK)が残らない・�
 		// ssh でも有効=契約#59⑥と同じ理由。reload-file(6番目=要件#80 契約9)は
 		// 開いている URI を渡さないこの呼び方では false(ssh だからではない)。pin-to-bookmarks(8番目=要件#83 契約 7)は
 		// ssh でも有効(アプリの中で完結する)。
+		// 要件92 第3段a で改めた(2026-11-30 由谷承認・契約8 の 3): open-in-new-tab の直後に open-to-the-side(ssh でも有効)。9 → 10 項目。
 		expect(buildContextMenu(sshFile).map((i) => i.enabled)).toEqual([
 			false,
 			false,
 			false,
+			true,
 			true,
 			true,
 			false,

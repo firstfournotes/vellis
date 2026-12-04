@@ -1083,8 +1083,10 @@ fn ac76_14_the_six_commands_are_registered_once_in_both_handler_lists_after_prin
         assert!(!list.iter().any(|n| n == "terminal_window_variant"), "{which}: no spike command");
     }
     // 要件76 と要件92 のマージで改めた(2026-12-01): 要件92 第2段が new_tab / set_tab_title を撤去し retain_documents を足したので 52/51 → 51/50。
-    assert_eq!(lists[0].len(), 51, "webdriver list: 45 (要件92) + 6");
-    assert_eq!(lists[1].len(), 50, "default list: 44 (要件92) + 6");
+    // 要件76 段階1 の追補 #908 で改めた(2026-12-03): ターミナルへのファイルのドロップの command `terminal_dropped_paths` が
+    // terminal_kill の直後に 1 つ増えて 52/51(acceptance_req76d.rs)。
+    assert_eq!(lists[0].len(), 52, "webdriver list: 45 (要件92) + 6 + terminal_dropped_paths (#908)");
+    assert_eq!(lists[1].len(), 51, "default list: 44 (要件92) + 6 + terminal_dropped_paths (#908)");
 }
 
 #[test]

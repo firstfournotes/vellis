@@ -63,6 +63,7 @@ use commands::search::{search_in_folder, search_in_folder_page, search_in_folder
 use commands::terminal::{
     terminal_ack, terminal_busy, terminal_kill, terminal_resize, terminal_spawn, terminal_write,
 };
+use commands::terminal_drop::terminal_dropped_paths;
 use commands::theme::get_theme;
 use commands::video::get_video_frame_index;
 use commands::wav_waveform::analyze_wav_waveform;
@@ -389,6 +390,7 @@ pub(crate) fn run_app(
         terminal_ack,
         terminal_busy,
         terminal_kill,
+        terminal_dropped_paths,
         commands::test_helpers::__test_list_windows,
     ]);
     #[cfg(not(feature = "webdriver"))]
@@ -443,6 +445,7 @@ pub(crate) fn run_app(
         terminal_ack,
         terminal_busy,
         terminal_kill,
+        terminal_dropped_paths,
     ]);
 
     // `vellis --self-check` builds its own window in `setup` (below), so the
@@ -540,6 +543,20 @@ pub(crate) fn run_app(
                 }
                 id if id == menu::NEXT_TAB_ITEM_ID => {
                     menu::handle_menu_open_click(app_handle, menu::MENU_NEXT_TAB_EVENT);
+                }
+                id if id == menu::SPLIT_RIGHT_ITEM_ID => {
+                    // 中央領域のグループを割るのは窓の側(要件92 契約11 の 1)。
+                    menu::handle_menu_open_click(app_handle, menu::MENU_SPLIT_RIGHT_EVENT);
+                }
+                id if id == menu::SPLIT_DOWN_ITEM_ID => {
+                    menu::handle_menu_open_click(app_handle, menu::MENU_SPLIT_DOWN_EVENT);
+                }
+                id if let Some(n) = menu::focus_group_of_item_id(id) => {
+                    // Window ▸ Focus Group N は N を payload に前面の窓へ(要件92 契約11 の 6)。
+                    menu::emit_to_focused(app_handle, menu::MENU_FOCUS_GROUP_EVENT, n);
+                }
+                id if let Some(direction) = menu::focus_group_direction_of_item_id(id) => {
+                    menu::emit_to_focused(app_handle, menu::MENU_FOCUS_GROUP_DIRECTION_EVENT, direction);
                 }
                 id if id == menu::MOVE_TAB_TO_NEW_WINDOW_ITEM_ID => {
                     // 新しい窓(new_window)を開き、元のタブを閉じるのは窓の側(要件92 契約17 の 3)。

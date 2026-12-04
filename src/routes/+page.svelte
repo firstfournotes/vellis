@@ -5,13 +5,6 @@
 	import FindInFolder from '../components/FindInFolder.svelte';
 	import RecentFiles from '../components/RecentFiles.svelte';
 	import GoToBar from '../components/GoToBar.svelte';
-	import Viewer from '../components/Viewer.svelte';
-	import HtmlViewer from '../components/HtmlViewer.svelte';
-	import ImageViewer from '../components/ImageViewer.svelte';
-	import VideoViewer from '../components/VideoViewer.svelte';
-	import AudioViewer from '../components/AudioViewer.svelte';
-	import PdfViewer from '../components/PdfViewer.svelte';
-	import EmptyState from '../components/EmptyState.svelte';
 	import StatusBar from '../components/StatusBar.svelte';
 	import InstructionDialog from '../components/InstructionDialog.svelte';
 	import MarkList from '../components/MarkList.svelte';
@@ -22,8 +15,8 @@
 	import Sidebar from '../components/layout/Sidebar.svelte';
 	import SideDivider from '../components/layout/SideDivider.svelte';
 	import MainArea from '../components/layout/MainArea.svelte';
+	import TabContent from '../components/layout/TabContent.svelte';
 	import TitleBar from '../components/layout/TitleBar.svelte';
-	import RemovedBanner from '../components/layout/RemovedBanner.svelte';
 	import { invoke } from '$lib/ipc';
 	import { listen } from '$lib/events';
 	import { installFileDropGuard } from '$lib/file-drop-guard';
@@ -42,6 +35,7 @@
 		tabsToClose,
 		terminalTabs,
 		type CloseScope,
+		type GroupId,
 		type TabId
 	} from '$lib/layout/tabs';
 	import {
@@ -50,8 +44,14 @@
 		MENU_NEW_TERMINAL_TAB_EVENT,
 		MENU_NEXT_TAB_EVENT,
 		MENU_PREVIOUS_TAB_EVENT,
+		MENU_SPLIT_RIGHT_EVENT,
+		MENU_SPLIT_DOWN_EVENT,
+		MENU_FOCUS_GROUP_EVENT,
+		MENU_FOCUS_GROUP_DIRECTION_EVENT,
+		installFocusNeighborKey,
 		type TabMenuItemId
 	} from '$lib/layout/tab-menu';
+	import { canSplit, leafOrder, type NeighborDirection } from '$lib/layout/group-tree';
 	import { clearBell, ringBell, type BellMarks } from '$lib/layout/terminal-tabs';
 	import { announceTabState, registerTabStateReporter } from '$lib/layout/tab-state';
 	import { keepsMounted } from '$lib/layout/tab-content';
@@ -316,7 +316,7 @@
 		// Requirement #91 contract 11: View ▸ Show Audio Spectrum (a receiver even without media), other windows, the focus
 		void registerSpectrumVisibilityListeners().then(keep);
 		// 要件76 読み替え 4: Window ▸ Move Tab to New Window は前面の窓の表のタブに従う(前面になるたびに報告し直す)
-		void registerTabStateReporter(() => ({ ws: workspace.state, rootUri: windowState.root })).then(keep);
+		void registerTabStateReporter(() => ({ ws: workspace.state, rootUri: windowState.root, area: workspace.area })).then(keep);
 		return () => {
 			disposed = true;
 			for (const off of unlisteners) off();
@@ -617,14 +617,13 @@
 	});
 
 	// --- 文書内検索(要件#54) ----------------------------------------------
-	// 検索そのものは Viewer の中で完結する(バー・一致・ハイライト)。ここが持つのは
-	// **html の閲覧中だけの回り道**: そのときの画面は `HtmlViewer` の sandbox された
-	// iframe で、Viewer はまだマウントされていない ―― ⌘F を受ける相手が居ない。
-	// そこで ⌘F をここでも受け、複製面を持つ Viewer へ切り替えてから、その ⌘F を
-	// `findRequest` で渡す(要件#54 契約①②)。閲覧の iframe・sandbox・CSP には
-	// 触れない(要件#8・#53 契約①の継承)。
+	// 検索そのものは Viewer の中で完結する(バー・一致・ハイライト)。html の閲覧中(`HtmlViewer` の sandbox された
+	// iframe)の ⌘F は、要件92 第3段a からその pane(TabContent)が自分で受けて複製面を持つ Viewer へ切り替える
+	// (判断 23=検索の面は pane ごと。フォーカスが移っても面はその pane に残る)。ここが持つのは、⌘F 以外の経路で
+	// フォーカス中の pane に「複製面で探して」と頼む口(`htmlFindOpen`)と、Viewer へ渡す `findRequest` と語・番目。
+	// 閲覧の iframe・sandbox・CSP には触れない(要件#8・#53 契約①の継承)。
 
-	/** html の閲覧中に ⌘F が来て、複製面(Viewer)へ切り替えているか。 */
+	/** フォーカス中の pane の html を複製面(Viewer)で探す頼み(フォルダ横断検索の結果・バーを開いたままの文書の切り替え)。 */
 	let htmlFindOpen = $state(false);
 
 	/** Viewer 側で検索バーが開いているか(閉じる操作は向こうにしかない)。 */
@@ -654,10 +653,9 @@
 		if (rootPicker.open) return;
 		const doc = windowState.currentDocument;
 		if (!doc || detectFileType(doc.uri) !== 'html') return;
-		htmlFindOpen = true;
+		// 複製面への切り替えと ⌘F はその pane(TabContent)が受ける。ここは語と番目を Command + F の意味(先頭・語に触らない)へ戻すだけ。
 		findInitialQuery = '';
 		findInitialIndex = 0;
-		findRequest += 1;
 	}
 
 	/** 検索バーが閉じたら html は閲覧の iframe へ戻す。 */
@@ -671,9 +669,21 @@
 	// 要件#54 契約⑤: 別の文書を開いても検索バーは開いたまま。html へ移ったときは
 	// 複製面の側で続ける(iframe には探せる文字が無い)ので、回り道を張り直す。
 	// バーが閉じているなら回り道も畳んで、閲覧は素の iframe へ戻す。
+	// 要件92 第3段a: フォーカスが別のグループへ移っただけ(文書の切り替えではない)なら、検索の状態は前の pane のもの
+	// なので持ち越さない(面はその pane に残る)。
+	let findFocusedGroup: string | null = null;
 	$effect(() => {
 		const uri = windowState.currentDocument?.uri;
+		const group = workspace.state.focused;
 		untrack(() => {
+			const focusMoved = findFocusedGroup !== null && findFocusedGroup !== group;
+			findFocusedGroup = group;
+			if (focusMoved) {
+				viewerFindOpen = false;
+				htmlFindOpen = false;
+				findRequest = 0;
+				return;
+			}
 			if (uri && viewerFindOpen && detectFileType(uri) === 'html') {
 				htmlFindOpen = true;
 				findInitialQuery = '';
@@ -908,8 +918,9 @@
 	 * 右クリックのメニューの Open in New Tab(ツリーの行=要件92 契約8 の 2・RECENT FILES の行=追補b 契約 1・本文のリンク=
 	 * 追補b 契約 3)。ページが持ち、Explorer の bind を通らない(EXPLORER を隠していても RECENT FILES・本文から開ける=#897)。
 	 * 開いてから今のタブの右隣の新しいタブへ。バイナリは開かない(ツリーのクリックと同じ)。失敗は 1 回知らせて今のタブはそのまま。
+	 * 要件92 契約8 の 3: Open to the Side も同じ列を `'side'`(右隣のグループ・無ければ右へ分割)で通る。
 	 */
-	async function openInNewTabFromMenu(uri: string) {
+	async function openInNewTabFromMenu(uri: string, how: 'new-tab' | 'side' = 'new-tab') {
 		if (detectFileType(uri) === 'binary') return;
 		let doc: DocumentPayload;
 		try {
@@ -918,7 +929,7 @@
 			alert(openFileFailedMessage(err));
 			return;
 		}
-		workspace.openDocument(doc, 'new-tab');
+		workspace.openDocument(doc, how);
 	}
 
 	/**
@@ -1459,8 +1470,7 @@
 	 */
 	async function selectFolderFromPicker() {
 		const outcome = await pickFolderAndSetRoot({
-			// 要件#48 契約④: root を変えると編集は持ち越せない。選ばせる前に聞く。
-			confirmDiscard: confirmDiscardEdits,
+			// 要件92 (aa): root を変えてもタブと未保存の編集は持ち越す(聞かない)。
 			pickFolder: async () => {
 				const selected = await open({
 					directory: true,
@@ -1537,10 +1547,10 @@
 	 */
 	function openFileFromDashboard() {
 		void runMenuOpen<RootPayload, DocumentPayload>('file', {
-			canProceed: confirmDiscardEdits,
+			// 要件92 (aa): root だけ切り替え、開いた文書は今のタブへ(タブと未保存の編集は持ち越す)。
 			onOpened: (opened) => {
 				applyRoot(opened.root);
-				if (opened.document) windowState.setDocument(opened.document);
+				if (opened.document) workspace.openDocument(opened.document, 'replace');
 			},
 			onError: (err) => alert(openFailedMessage(err))
 		});
@@ -1563,20 +1573,18 @@
 		let unlisten: (() => void) | null = null;
 		let disposed = false;
 		void registerMenuOpenListeners<RootPayload, DocumentPayload>({
-			// 要件#48 契約④: Open… / Open Folder… は root も文書も差し替えるので、
-			// ダイアログを出す前に編集の始末を聞く。
-			canProceed: confirmDiscardEdits,
+			// 要件92 (aa): Open… / Open Folder… は root だけ切り替え、タブと未保存の編集は持ち越す(聞かない)。
 			onOpened: (opened) => {
 				// applyRoot が Dashboard(要件#83・旧 履歴選択画面=要件#4)も閉じるので、
 				// 出ている間にメニューから開いた場合もそのまま本体へ移る。文書は root 切替の
-				// 後に入れる(applyRoot は切替時に現在の文書を落とすため)。
+				// 後に入れる。今のタブへ置く(要件92 (aa)。windowState へ直接入れない)。
 				// スナップショット(要件#10)は windowState を見ている $effect が拾う。
 				applyRoot(opened.root);
 				// ラスタ画像も文書コマンドを通る(要件#22)ので、ファイルを選んで
 				// 開けたときは document が返る。root は切り替わったのに文書が開け
 				// なかったときは null で届き、root だけを画面に移す(要件#71 追補b(2)。
 				// 続けて onError が呼ばれる)。
-				if (opened.document) windowState.setDocument(opened.document);
+				if (opened.document) workspace.openDocument(opened.document, 'replace');
 			},
 			onError: (err) => {
 				alert(openFailedMessage(err));
@@ -1600,7 +1608,7 @@
 		let unlisten: (() => void) | null = null;
 		let disposed = false;
 		void registerRootSwitchRequestListener({
-			confirmDiscard: confirmDiscardEdits,
+			// 要件92 (aa): タブと未保存の編集を持ち越して root だけ切り替える(聞かない)。
 			switchRoot: switchRootConfirmed,
 			// 要件#71 契約3: 開けなかったら知らせて、root はそのまま(Explorer の ↑ と同じ)。
 			onError: (err) => alert(openFolderFailedMessage(err))
@@ -1778,9 +1786,19 @@
 		terminalViews[id]?.focus();
 	});
 
-	// 要件76 読み替え 4: 表のタブ・root が変わったら、Window ▸ Move Tab to New Window の有効を Rust に知らせる。
+	/**
+	 * 要件92 第3段a: View ▸ Split Right / Down の有効(中央領域の大きさで変わる)。窓の大きさを変えている間に毎回は知らせない
+	 * よう、有効が変わったときだけ下の effect を動かす。
+	 */
+	const splitAvailability = $derived(
+		`${canSplit(workspace.state, workspace.state.focused, 'right', workspace.area)}|${canSplit(workspace.state, workspace.state.focused, 'down', workspace.area)}`
+	);
+
+	// 要件76 読み替え 4・要件92 第3段a: 表のタブ・root・分割の可否が変わったら、Window ▸ Move Tab to New Window・View ▸ Split
+	// Right / Down の有効を Rust に知らせる。
 	$effect(() => {
-		void announceTabState(workspace.state, windowState.root);
+		void splitAvailability;
+		void announceTabState(workspace.state, windowState.root, untrack(() => workspace.area));
 	});
 
 	/** そのターミナルで実行中のプロセスがあるか(契約7)。セッションが無い・聞けなければ実行中でない。 */
@@ -1836,11 +1854,28 @@
 				return workspace.moveTab(tabId, 1);
 			case 'move-tab-to-new-window':
 				return moveTabToNewWindow(tabId);
+			// 要件92 第3段a 契約11 の 1・5: そのタブのグループを割る(先にそのタブを表にしてフォーカスする)・別のグループへ移す。
+			case 'split-right':
+			case 'split-down':
+				await workspace.activate(tabId);
+				workspace.splitGroup(item === 'split-right' ? 'right' : 'down');
+				return;
+			case 'move-to-right-group':
+				return workspace.moveTabTo(tabId, 'right');
+			case 'move-to-below-group':
+				return workspace.moveTabTo(tabId, 'below');
 			case 'copy-path':
 				if (uri) await navigator.clipboard.writeText(pathForCopy(uri)).catch(() => {});
 				return;
 			case 'reveal-in-finder':
 				if (uri?.startsWith('file://')) await revealItemInDir(pathForReveal(uri)).catch(() => {});
+				return;
+			default:
+				// Move to Group N(左上から数えた N 番目=Command + N と同じ数え方)。
+				if (item.startsWith('move-to-group:')) {
+					const target = leafOrder(workspace.state.tree)[Number(item.slice('move-to-group:'.length)) - 1];
+					if (target !== undefined) await workspace.moveTabToGroup(tabId, target);
+				}
 				return;
 		}
 	}
@@ -1877,7 +1912,21 @@
 				if (!rootPicker.open) void workspace.nextTab();
 			}),
 			listen(MENU_MOVE_TAB_TO_NEW_WINDOW_EVENT, () => void moveTabToNewWindow(workspace.activeTabId)),
-			listen(MENU_NEW_TERMINAL_TAB_EVENT, () => openNewTerminalTab())
+			listen(MENU_NEW_TERMINAL_TAB_EVENT, () => openNewTerminalTab()),
+			// 要件92 第3段a 契約11・21: View ▸ Split Right / Split Down(Dashboard の間は何もしない)。
+			listen(MENU_SPLIT_RIGHT_EVENT, () => {
+				if (!rootPicker.open) workspace.splitGroup('right');
+			}),
+			listen(MENU_SPLIT_DOWN_EVENT, () => {
+				if (!rootPicker.open) workspace.splitGroup('down');
+			}),
+			// Window ▸ Focus Group N(Command + 1〜9)と、隣のグループへ(Option + Command + 矢印)。
+			listen<number>(MENU_FOCUS_GROUP_EVENT, (e) => {
+				if (!rootPicker.open) void workspace.focusGroupAt(e.payload);
+			}),
+			listen<NeighborDirection>(MENU_FOCUS_GROUP_DIRECTION_EVENT, (e) => {
+				if (!rootPicker.open) void workspace.focusNeighbor(e.payload);
+			})
 		]).then((offs) => {
 			const off = () => offs.forEach((f) => f());
 			if (disposed) off();
@@ -1902,6 +1951,15 @@
 		return () => document.removeEventListener('keydown', onKeyDown, true);
 	});
 
+	// Issue #911・契約21 段 3: Option + Command + 矢印(隣のグループ)を webview の keydown でも受ける。本物のキーでは
+	// メニューの accelerator に届かないことがあった。ここで preventDefault するのでメニューとは二重に動かない。
+	onMount(() => {
+		return installFocusNeighborKey({
+			focusNeighbor: (dir) => void workspace.focusNeighbor(dir),
+			blocked: () => rootPicker.open
+		});
+	});
+
 	// --- タブごとの表示の状態(契約14) ----------------------------------------------
 	// 描く面は今のタブの 1 つなので、離れる直前に DOM から控え(スクロール・検索の語・Raw Source・再生位置・倍率)、
 	// 戻って中身が描けたら当て直す。表でないあいだの動画・音声は面ごと外れるので止まり、戻っても自動では再生しない
@@ -1922,14 +1980,14 @@
 		});
 	});
 
-	/** 今のタブの中身の枠(MainArea の表のタブの枠)。 */
-	function activePanel(): HTMLElement | null {
-		return document.querySelector<HTMLElement>('.main-area .tab-panel:not([hidden])');
+	/** そのタブの中身の枠(MainArea のタブの枠。要件92 第3段a=グループごとに表のタブの枠がある)。 */
+	function panelOf(tabId: TabId): HTMLElement | null {
+		return document.querySelector<HTMLElement>(`.main-area .tab-panel[data-tab-id="${tabId}"]`);
 	}
 
 	/** 離れる直前の控え(store が呼ぶ)。 */
 	function rememberTabView(tabId: TabId) {
-		const panel = activePanel();
+		const panel = panelOf(tabId);
 		const scroller = panel?.querySelector<HTMLElement>('article.viewer') ?? null;
 		const media = panel?.querySelector<HTMLMediaElement>('video, audio') ?? null;
 		const findInput = panel?.querySelector<HTMLInputElement>('[data-testid="find-input"]') ?? null;
@@ -1953,27 +2011,43 @@
 		return () => workspace.setLeaveHandler(null);
 	});
 
-	/** 当て直しを待っている今のタブ(切り替えた直後だけ)。 */
-	let pendingTabRestore = $state<TabId | null>(null);
+	/**
+	 * 当て直しを待っている今のタブ(切り替えた直後だけ)。`shown`=そのタブは別のグループで表のまま描かれていた(フォーカスが
+	 * グループを移っただけ=要件92 第3段a)。そのときは中身(スクロール・検索・Raw Source・再生位置)はその pane に残っているので、
+	 * ページが持つ値(倍率・画像の Fit・SVG・3D のカメラ)だけ当て直す。
+	 */
+	let pendingTabRestore = $state<{ id: TabId; shown: boolean } | null>(null);
 	let previousActiveTab: TabId | null = null;
+	/** 前に見た今のタブの所属グループ(=フォーカス中のグループ)。 */
+	let previousActiveGroup: GroupId | null = null;
+	/** 前の Workspace で表だったタブと、その所属グループ(全部のグループ)。 */
+	let previousShownTabs = new Map<TabId, GroupId>();
 
-	// 今のタブが変わったら(クリック・Previous / Next・閉じた後・新しいタブ)、倍率を戻し、中身が描けたら残りを当て直す。
+	// 今のタブが変わったら(クリック・Previous / Next・閉じた後・新しいタブ・グループのフォーカス)、または今のタブが別のグループへ
+	// 移ったら(Move to …=枠が作り直される・照合 P3-5)、倍率を戻し、中身が描けたら残りを当て直す。
 	$effect(() => {
 		const id = workspace.activeTabId;
+		const group = workspace.state.focused;
+		const groups = workspace.state.groups;
 		untrack(() => {
-			if (previousActiveTab === id) return;
+			const shownBefore = previousShownTabs;
+			previousShownTabs = new Map(Object.values(groups).map((g) => [g.active, g.id]));
+			if (previousActiveTab === id && previousActiveGroup === group) return;
 			const first = previousActiveTab === null;
 			previousActiveTab = id;
+			previousActiveGroup = group;
 			if (first) return;
 			const view = workspace.views[id];
 			zoomLevel = view ? view.zoom : loadZoom();
-			pendingTabRestore = view ? id : null;
+			// 同じグループで表のまま描かれていたタブだけ中身が残っている(別のグループへ移ったタブの枠は作り直し)。
+			pendingTabRestore = view ? { id, shown: shownBefore.get(id) === group } : null;
 		});
 	});
 
 	$effect(() => {
-		const id = pendingTabRestore;
-		if (id === null) return;
+		const pending = pendingTabRestore;
+		if (pending === null) return;
+		const id = pending.id;
 		const doc = windowState.currentDocument;
 		const rendered = windowState.renderedUri;
 		untrack(() => {
@@ -1984,13 +2058,19 @@
 			if (!doc || rendered !== doc.uri) return;
 			pendingTabRestore = null;
 			const view = viewOf(workspace.views, id);
-			void tick().then(() => restoreTabView(id, doc.uri, view));
+			void tick().then(() => restoreTabView(id, doc.uri, view, pending.shown));
 		});
 	});
 
 	/** 控えた表示を当て直す(中身が描けた後)。 */
-	async function restoreTabView(tabId: TabId, uri: string, view: ReturnType<typeof viewOf>) {
+	async function restoreTabView(tabId: TabId, uri: string, view: ReturnType<typeof viewOf>, shown = false) {
 		if (workspace.activeTabId !== tabId || windowState.currentDocument?.uri !== uri) return;
+		if (shown) {
+			imageSizeMode = view.imageFit;
+			imageSvgViewMode = view.svgSource ? 'source' : 'image';
+			if (view.camera) modelCamera = view.camera;
+			return;
+		}
 		const face = windowState.fileEditor as (typeof windowState.fileEditor & { raw?: boolean; toggleRaw?: () => void }) | null;
 		if (view.rawSource && face && face.uri === uri && face.raw === false) face.toggleRaw?.();
 		if (view.findOpen) pendingFolderFind = { uri, query: view.findQuery, index: 0 };
@@ -1999,7 +2079,7 @@
 		imageSvgViewMode = view.svgSource ? 'source' : 'image';
 		if (view.camera) modelCamera = view.camera;
 		await tick();
-		const panel = activePanel();
+		const panel = panelOf(tabId);
 		const scroller = panel?.querySelector<HTMLElement>('article.viewer');
 		if (scroller && view.scrollTop > 0) scroller.scrollTop = view.scrollTop;
 		const media = panel?.querySelector<HTMLMediaElement>('video, audio');
@@ -2021,7 +2101,11 @@
 			if (!Object.hasOwn(windowState.drafts, face.uri) || !face.applyMerge || face.readOnly) return;
 			const draft = windowState.takeDraft(face.uri);
 			if (!draft) return;
-			if (face.text() !== draft.text || face.baseText?.() !== draft.base) face.applyMerge(draft.text, draft.base);
+			// 面が dirty なら、面は作り直されずに生きていて、下書きと同じか下書きより新しい編集を持つ(グループのフォーカスを移した後の
+			// pane など=照合 P1-2 (b))。古い下書きで上書きせず、取って捨てる(消えた印だけ戻す)。
+			if (!face.dirty && (face.text() !== draft.text || face.baseText?.() !== draft.base)) {
+				face.applyMerge(draft.text, draft.base);
+			}
 			if (draft.externalRemoved) windowState.externalRemoved = true;
 		});
 	});
@@ -2363,23 +2447,6 @@
 		return { uri: doc.uri, src: imageSrcWithVersion(windowState.renderedVideoSrc, version) };
 	});
 
-	/**
-	 * 今の文書を Viewer を通らないビューア(HTML の表示・画像・3D・動画・音声・PDF)で描いているか(下の `{#if}` の連なりと
-	 * 同じ条件)。そのときだけページが「file was removed」の帯を出す(要件92 契約13 の 1。Viewer は自分の帯を持つ)。
-	 */
-	let binaryRemovedBanner = $derived.by(() => {
-		const doc = windowState.currentDocument;
-		if (!windowState.externalRemoved || !doc || windowState.renderedUri !== doc.uri) return false;
-		return (
-			(windowState.renderedSrcdoc !== null && !htmlFindOpen) ||
-			windowState.renderedImageSrc !== null ||
-			windowState.renderedModelSrc !== null ||
-			windowState.renderedVideoSrc !== null ||
-			windowState.renderedAudioSrc !== null ||
-			windowState.renderedPdfSrc !== null
-		);
-	});
-
 	// 素材パネルの対象はインライン再生する動画だけ(契約①)。mkv/avi・ssh の
 	// プレースホルダにはボタンもパネルも出さない。
 	let provenanceTarget = $derived(
@@ -2433,7 +2500,7 @@
 		workspace.load(saved.workspace, views);
 		// 今のタブのスクロール位置は、中身が描けたら当て直す(切り替えの当て直しと同じ口)。
 		previousActiveTab = workspace.activeTabId;
-		pendingTabRestore = workspace.activeTabId;
+		pendingTabRestore = { id: workspace.activeTabId, shown: false };
 	}
 
 	// 要件92 契約19: タブの集合・表のタブ・スクロール位置を sessionStorage(vellis.workspace)へ。要件10 のスナップショットと
@@ -2656,12 +2723,29 @@
 		<!-- data-zoom-region=要件#63 契約3の領域の目印(Go to バーの上も本文側とみなす)。 -->
 		<!--
 			要件76(2026-12-02): Main Area は Dashboard の間も DOM に残して隠す(ターミナルの部品とセッションを持ち続ける=(p))。
-			文書の面(MainArea の children)は今までどおり Dashboard の間は描かない。
+			文書の面(MainArea の content)は今までどおり Dashboard の間は描かない。
 		-->
+		<!--
+			要件#40 追補1(Q31): 素材パネル本体(契約②)。動画ペインの**下**に敷く横帯。`provenanceTarget` は
+			フォーカス中の pane の動画の絞り込みなので、真になり得るのはその pane の動画の枝の中だけ。
+		-->
+		{#snippet provenancePanel()}
+			{#if showProvenance && provenanceTarget}
+				<ProvenancePanel
+					videoUri={provenanceTarget.uri}
+					load={provenanceLoad}
+					position={videoPosition}
+					actualDurationSec={videoDurationSec}
+					onSeekSegment={seekToSegment}
+					onClose={() => (showProvenance = false)}
+				/>
+			{/if}
+		{/snippet}
 		<div class="viewer-stack" data-zoom-region="viewer" hidden={rootPicker.open}>
 			<!--
-				要件92 第2段: 中央領域(契約7)。上端にタブのリスト、その下に今のタブの中身(Go to バーとビューア)。
-				描く面は今のタブの 1 つで、`windowState.currentDocument` は今のタブの文書(契約15)。
+				要件92 第2段・第3段a: 中央領域(契約7・11)。グループの木を描き、各グループの上端にタブのリスト、その下に表のタブの
+				中身(TabContent)。全部のグループが同時に読める。`windowState.currentDocument` はフォーカス中のグループの表のタブの
+				文書(契約15)で、保存・印刷・Reload File・ズーム・StatusBar の宛先。
 			-->
 			<MainArea
 				ws={workspace.state}
@@ -2670,6 +2754,12 @@
 				onClose={(tabId) => closeTabsInScope('this', tabId)}
 				onMenu={(item, tabId) => void handleTabMenu(item, tabId)}
 				bells={terminalBells}
+				onFocusGroup={(groupId) => void workspace.focusGroup(groupId)}
+				onResizeSplit={(path, index, deltaPx, nodePx) => workspace.resizeSplit(path, index, deltaPx, nodePx)}
+				onEqualizeSplit={(path, index) => workspace.equalizeSplit(path, index)}
+				onReorder={(tabId, toIndex) => workspace.reorderTab(tabId, toIndex)}
+				area={workspace.area}
+				onArea={(size) => (workspace.area = size)}
 			>
 				<!-- 要件76: ターミナルのタブの中身(表でなくても描いたまま隠す)。部品は動的 import(AC-76-23)。 -->
 				{#snippet kept(tab)}
@@ -2685,171 +2775,56 @@
 						{/await}
 					{/if}
 				{/snippet}
-				{#if !rootPicker.open}
-					{#if goToOpen}
-						<GoToBar
-							onGo={(input) => void runGoTo(input)}
-							onClose={closeGoTo}
-							notFound={goToNotFound}
-							brokenLink={goToBrokenLink}
-							bind:inputEl={goToInputEl}
-							onComposingChange={(composing) => (goToComposing = composing)}
+				<!--
+					要件92 第3段a: 各グループの表のタブの中身。Go to バーはフォーカス中のグループの上だけ(文書が無いときも出る)。
+					ビューアを選ぶのは TabContent(この pane の文書)。
+				-->
+				{#snippet content(tab, focused)}
+					{#if !rootPicker.open}
+						{#if goToOpen && focused}
+							<GoToBar
+								onGo={(input) => void runGoTo(input)}
+								onClose={closeGoTo}
+								notFound={goToNotFound}
+								brokenLink={goToBrokenLink}
+								bind:inputEl={goToInputEl}
+								onComposingChange={(composing) => (goToComposing = composing)}
+							/>
+						{/if}
+						<TabContent
+							{tab}
+							{focused}
+							zoom={zoomTarget ? zoomLevel : DEFAULT_ZOOM}
+							{codeTheme}
+							aiTools={legacy.ai}
+							marksOpen={marksShown}
+							onRequestAddMark={handleRequestAddMark}
+							onToggleMarks={toggleMarks}
+							{findRequest}
+							{findInitialQuery}
+							{findInitialIndex}
+							onFindOpenChange={handleFindOpenChange}
+							{htmlFindOpen}
+							{htmlLinks}
+							{binaryVersion}
+							{onDisplayedFor}
+							bind:imageSizeMode
+							bind:imageSvgViewMode
+							bind:modelCamera
+							bind:videoViewer
+							video={{
+								provenanceOpen: showProvenance,
+								onToggleProvenance: provenanceTarget ? () => (showProvenance = !showProvenance) : undefined,
+								onPositionChange: showProvenance ? handleVideoPosition : undefined,
+								onDurationChange: handleVideoDuration
+							}}
+							{provenancePanel}
+							onViewerPointerDown={rememberSelectionAtPress}
+							onViewerPointerUp={() => (selectionAtPress = null)}
+							onViewerContextMenu={handleViewerContextMenu}
 						/>
 					{/if}
-					<!--
-						要件#80 契約 8: 閲覧面の右クリック(文書があれば Reload File の自前メニュー)。
-						マウスの近道でしかなく、キーボードでは View ▸ Reload File(Command + R)が同じものを呼ぶ。
-					-->
-					<!-- svelte-ignore a11y_no_static_element_interactions -->
-					<div
-						class="viewer-main"
-						class:with-banner={binaryRemovedBanner}
-						onpointerdowncapture={rememberSelectionAtPress}
-						onpointerupcapture={() => (selectionAtPress = null)}
-						oncontextmenu={handleViewerContextMenu}
-					>
-						{#if windowState.currentDocument}
-							<!--
-								要件92 契約13 の 1: 開いているファイルが外で消えてもタブは閉じず、帯で知らせる。Viewer を通らないビューア
-								(HTML の表示・画像・3D・動画・音声・PDF)の上に置く(Viewer は自分の帯を持つ)。Close はそのタブを閉じる。
-							-->
-							{#if windowState.externalRemoved && binaryRemovedBanner}
-								<RemovedBanner dirty={windowState.dirty} onClose={() => void workspace.close([workspace.activeTabId])} />
-							{/if}
-							<!--
-								srcdoc がある=HTML ファイル(要件#8)。生の content は {@html} 経路に載せない。
-								要件#74 契約21: HTML は要件79 が入るまで読むだけ(検索の間だけ Viewer の複製面)。
-							-->
-							{#if windowState.renderedUri === windowState.currentDocument.uri && windowState.renderedSrcdoc !== null && !htmlFindOpen}
-								<HtmlViewer srcdoc={windowState.renderedSrcdoc} />
-								<!-- imageSrc がある=画像ファイル(要件#16)。srcdoc と同じ形の分岐 -->
-							{:else if windowState.renderedUri === windowState.currentDocument.uri && windowState.renderedImageSrc !== null}
-								<ImageViewer
-									uri={windowState.currentDocument.uri}
-									src={imageSrcWithVersion(
-										windowState.renderedImageSrc,
-										binaryVersion.uri === windowState.currentDocument.uri ? binaryVersion.version : 0
-									)}
-									source={windowState.currentDocument.content}
-									onDisplayed={onDisplayedFor(windowState.currentDocument.uri)}
-									bind:sizeMode={imageSizeMode}
-									bind:svgViewMode={imageSvgViewMode}
-								/>
-								<!-- modelSrc がある=3D モデル(要件#23)。imageSrc と同じ形の分岐で、
-								     版数も同じ `binary_file_changed` の機構に乗る -->
-							{:else if windowState.renderedUri === windowState.currentDocument.uri && windowState.renderedModelSrc !== null}
-								<!--
-									three.js は重い(数百 KB)ので、3D モデルを開いたときだけ読み込む
-									(mermaid を図が出たときだけ `import()` するのと同じ整理)。
-								-->
-								{#await import('../components/ModelViewer.svelte') then module}
-									<module.default
-										uri={windowState.currentDocument.uri}
-										src={imageSrcWithVersion(
-											windowState.renderedModelSrc,
-											binaryVersion.uri === windowState.currentDocument.uri ? binaryVersion.version : 0
-										)}
-										onDisplayed={onDisplayedFor(windowState.currentDocument.uri)}
-										bind:cameraState={modelCamera}
-									/>
-								{/await}
-								<!-- videoSrc がある=動画(要件#28)。imageSrc と同じ形の分岐で、版数も
-								     同じ `binary_file_changed` の機構に乗る。プレースホルダになる
-								     mkv/avi・ssh もこの経路を通る(出し分けは VideoViewer の中) -->
-							{:else if videoDisplay}
-								<!--
-									要件#40 追補1(Q31): 素材パネルは動画ペインの**下**に敷く横帯。右に置くと
-									動画の表示幅が削られるので、ビューアとパネルを縦に積む。内側の `.video-main` は
-									VideoViewer を今までどおり「行方向 flex の子」のまま置くための一枚 —— 縦積みの
-									直下だと min-height:auto が効いて動画が縮まず、帯が下へ押し出される。
-								-->
-								<div class="video-stack">
-									<div class="video-main">
-										<!--
-											要件#40: 素材パネルのトグルと、パネルが要る材料(再生位置・実尺)の
-											受け口を足す。位置は**パネルが開いているときだけ**上げる(契約⑪)。
-											区間クリックのシークはインスタンス経由で呼ぶ — 吸着に使うフレーム索引を
-											持っているのは VideoViewer の側。
-										-->
-										<VideoViewer
-											bind:this={videoViewer}
-											uri={videoDisplay.uri}
-											src={videoDisplay.src}
-											provenanceOpen={showProvenance}
-											onToggleProvenance={provenanceTarget
-												? () => (showProvenance = !showProvenance)
-												: undefined}
-											onPositionChange={showProvenance ? handleVideoPosition : undefined}
-											onDurationChange={handleVideoDuration}
-											onDisplayed={onDisplayedFor(videoDisplay.uri)}
-										/>
-									</div>
-									<!--
-										素材パネル本体(契約②・追補1)。`provenanceTarget` は `videoDisplay` の絞り込み
-										なので、真になり得るのはこの枝の中だけ。マーク一覧とは排他にしない —— 並びは
-										左からビューア(下に素材)・マーク一覧。
-									-->
-									{#if showProvenance && provenanceTarget}
-										<ProvenancePanel
-											videoUri={provenanceTarget.uri}
-											load={provenanceLoad}
-											position={videoPosition}
-											actualDurationSec={videoDurationSec}
-											onSeekSegment={seekToSegment}
-											onClose={() => (showProvenance = false)}
-										/>
-									{/if}
-								</div>
-								<!-- audioSrc がある=音声(要件#50)。videoSrc と同じ形の分岐で、版数も
-								     同じ `binary_file_changed` の機構に乗る。プレースホルダになる
-								     ssh もこの経路を通る(出し分けは AudioViewer の中) -->
-							{:else if windowState.renderedUri === windowState.currentDocument.uri && windowState.renderedAudioSrc !== null}
-								<AudioViewer
-									uri={windowState.currentDocument.uri}
-									src={imageSrcWithVersion(
-										windowState.renderedAudioSrc,
-										binaryVersion.uri === windowState.currentDocument.uri ? binaryVersion.version : 0
-									)}
-									onDisplayed={onDisplayedFor(windowState.currentDocument.uri)}
-								/>
-								<!-- pdfSrc がある=PDF(要件#29)。videoSrc と同じ形の分岐で、版数も
-								     同じ `binary_file_changed` の機構に乗る。プレースホルダになる
-								     ssh もこの経路を通る(出し分けは PdfViewer の中) -->
-							{:else if windowState.renderedUri === windowState.currentDocument.uri && windowState.renderedPdfSrc !== null}
-								<PdfViewer
-									uri={windowState.currentDocument.uri}
-									src={imageSrcWithVersion(
-										windowState.renderedPdfSrc,
-										binaryVersion.uri === windowState.currentDocument.uri ? binaryVersion.version : 0
-									)}
-									onDisplayed={onDisplayedFor(windowState.currentDocument.uri)}
-								/>
-							{:else}
-								<Viewer
-									document={windowState.currentDocument}
-									html={windowState.renderedUri === windowState.currentDocument.uri
-										? windowState.renderedHtml
-										: ''}
-									index={windowState.renderedUri === windowState.currentDocument.uri
-										? windowState.sourceIndex
-										: null}
-									onRequestAddMark={handleRequestAddMark}
-									onToggleMarks={toggleMarks}
-									marksOpen={marksShown}
-									zoom={zoomTarget ? zoomLevel : DEFAULT_ZOOM}
-									{findRequest}
-									{findInitialQuery}
-									{findInitialIndex}
-									onFindOpenChange={handleFindOpenChange}
-									aiTools={legacy.ai}
-									{codeTheme}
-								/>
-							{/if}
-						{:else}
-							<EmptyState />
-						{/if}
-					</div>
-				{/if}
+				{/snippet}
 			</MainArea>
 		</div>
 		{#if !rootPicker.open}
@@ -2882,6 +2857,7 @@
 				onDuplicateWindow={duplicateCurrentWindow}
 				onOpenInNewWindow={openPlanInNewWindow}
 				onOpenInNewTab={(path) => void openInNewTabFromMenu(path)}
+				onOpenToTheSide={(path) => void openInNewTabFromMenu(path, 'side')}
 				onReloadFile={reloadCurrentFile}
 				onReloadFolder={(uri) => void explorer?.reloadFolder(uri)}
 			/>
@@ -2909,9 +2885,8 @@
 
 <style>
 	/*
-	 * Go to バー(要件#60 契約①)とビューアの縦積み。行の中では今までのビューアと
-	 * 同じ場所を占め(`flex: 1`)、その中を上下に割る —— 素材パネルの縦積み
-	 * (`.video-stack`)と同じ形。バーが出ていないときは中身が1枚だけになる。
+	 * 中央領域(MainArea)の置き場。行の中では今までのビューアと同じ場所を占める(`flex: 1`)。Go to バーとビューアの
+	 * 縦積みはグループのタブの枠(MainArea)と TabContent の持ち場(要件92 第3段a)。
 	 */
 	.viewer-stack {
 		flex: 1;
@@ -2923,56 +2898,6 @@
 	/* Dashboard の間は隠す(要件76: ターミナルを持ち続けるため DOM からは外さない)。 */
 	.viewer-stack[hidden] {
 		display: none;
-	}
-
-	/*
-	 * ビューア側。行方向のままなので各ビューアの `flex: 1` / `min-width: 0` は
-	 * これまでどおり効き、高さはバーを引いた残りに収まる(min-height: 0 = 縮める許可)。
-	 */
-	.viewer-main {
-		flex: 1;
-		min-height: 0;
-		min-width: 0;
-		display: flex;
-	}
-
-	/*
-	 * 要件92 契約13 の 1: Viewer を通らないビューアの上に「file was removed」の帯を出している間だけ、縦に積む
-	 * (帯は 1 行・ビューアは残りの高さ)。
-	 */
-	.viewer-main.with-banner {
-		flex-direction: column;
-	}
-
-	.viewer-main.with-banner > :global(*) {
-		flex: 1;
-		min-height: 0;
-		min-width: 0;
-	}
-
-	.viewer-main.with-banner > :global(.external-change) {
-		flex: none;
-	}
-
-	/*
-	 * 動画ビューアと素材パネルの縦積み(要件#40 追補1)。行の中では今までの
-	 * VideoViewer と同じ場所を占め(`flex: 1`)、その中を上下に割る。
-	 */
-	.video-stack {
-		flex: 1;
-		min-width: 0;
-		display: flex;
-		flex-direction: column;
-	}
-
-	/*
-	 * 動画側。行方向のままなので VideoViewer の `flex: 1` / `min-width: 0` は
-	 * これまでどおり効き、高さは帯を引いた残りに収まる(min-height: 0 = 縮める許可)。
-	 */
-	.video-main {
-		flex: 1;
-		min-height: 0;
-		display: flex;
 	}
 
 	/* パネルの見出しの右端の小さな文字ボタン(RECENT FILES の Clear=要件#64 契約9。モックの区画の見出しのボタン)。 */

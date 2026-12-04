@@ -463,7 +463,9 @@ fn view_menu_holds_appearance_and_full_width_between_the_tab_items_and_zoom() {
     // 要件91(2026-11-27)で改めた(docs/requirements/req-91.md「要件側の更新」): Alerts の直後に `show_spectrum_item`(View ▸ Show Audio Spectrum)。16 → 17。
     // 要件92 第1段で改めた(2026-11-30 由谷承認): Reload File の区切りの直後に Show Left Sidebar / Show Right Sidebar / Panels ▸ / 区切り線。17 → 21(Appearance 以降は 4 つずれる)。
     // 要件92 第2段で改めた(2026-11-30 由谷承認): OS のタブをやめ、先頭の Show Tab Bar・Show All Tabs・区切り線を外した(要件92 契約17)。21 → 18(全部 3 つずれる)。
-    assert_eq!(idents.len(), 18, "View must hold exactly 18 entries ({idents:?})");
+    // 要件92 第3段a で改めた(2026-11-30 由谷承認・契約21): Panels ▸ の区切りの直後に `split_right_item`・`split_down_item`・区切り線(View ▸ Split Right / Split Down)。
+    // 18 → 21(Appearance 以降は 3 つずれる。acceptance_req92d.rs が同じ列を固定する)。
+    assert_eq!(idents.len(), 21, "View must hold exactly 21 entries ({idents:?})");
 
     let reload_file = menu_item_binding(&code, "RELOAD_FILE_ITEM_ID");
     let appearance = submenu_binding(&code, "Appearance");
@@ -480,20 +482,24 @@ fn view_menu_holds_appearance_and_full_width_between_the_tab_items_and_zoom() {
     assert_eq!(idents[3], "show_right_sidebar_item", "View[3] must be Show Right Sidebar (requirement #92 契約21) ({idents:?})");
     assert_eq!(idents[4], "panels_menu", "View[4] must be the Panels submenu (requirement #92 契約21) ({idents:?})");
     assert!(separators.contains(idents[5]), "View[5] must be a separator (requirement #92) ({idents:?})");
-    assert_eq!(idents[6], appearance, "View[6] must be the Appearance submenu ({idents:?})");
-    assert_eq!(idents[7], full_width, "View[7] must be Toggle Full Width ({idents:?})");
-    assert_eq!(idents[8], "raw_source_item", "View[8] must be Raw Source (requirement #74 (ao)) ({idents:?})");
-    assert_eq!(idents[9], "show_format_toolbar_item", "View[9] must be Show Formatting Toolbar (requirement #74 4-2) ({idents:?})");
+    // 要件92 第3段a で改めた(2026-11-30 由谷承認・契約21): Split Right・Split Down・区切り線。
+    assert_eq!(idents[6], "split_right_item", "View[6] must be Split Right (requirement #92 契約21 段 3) ({idents:?})");
+    assert_eq!(idents[7], "split_down_item", "View[7] must be Split Down (requirement #92 契約21 段 3) ({idents:?})");
+    assert!(separators.contains(idents[8]), "View[8] must be a separator (requirement #92 stage 3) ({idents:?})");
+    assert_eq!(idents[9], appearance, "View[9] must be the Appearance submenu ({idents:?})");
+    assert_eq!(idents[10], full_width, "View[10] must be Toggle Full Width ({idents:?})");
+    assert_eq!(idents[11], "raw_source_item", "View[11] must be Raw Source (requirement #74 (ao)) ({idents:?})");
+    assert_eq!(idents[12], "show_format_toolbar_item", "View[12] must be Show Formatting Toolbar (requirement #74 4-2) ({idents:?})");
     // 要件90(2026-11-26)で改めた(docs/requirements/req-90.md「要件側の更新」): Alerts ▸。
-    assert_eq!(idents[10], "alerts_menu", "View[10] must be the Alerts submenu (requirement #90 契約1) ({idents:?})");
+    assert_eq!(idents[13], "alerts_menu", "View[13] must be the Alerts submenu (requirement #90 契約1) ({idents:?})");
     // 要件91(2026-11-27)で改めた(docs/requirements/req-91.md「要件側の更新」): Show Audio Spectrum。
-    assert_eq!(idents[11], "show_spectrum_item", "View[11] must be Show Audio Spectrum (requirement #91 契約11) ({idents:?})");
-    assert!(separators.contains(idents[12]), "View[12] must be a separator ({idents:?})");
-    assert_eq!(idents[13], zoom_in, "View[13] ({idents:?})");
-    assert_eq!(idents[14], zoom_out, "View[14] ({idents:?})");
-    assert_eq!(idents[15], actual_size, "View[15] ({idents:?})");
-    assert!(separators.contains(idents[16]), "View[16] must be a separator ({idents:?})");
-    assert_eq!(idents[17], devtools, "View[17] ({idents:?})");
+    assert_eq!(idents[14], "show_spectrum_item", "View[14] must be Show Audio Spectrum (requirement #91 契約11) ({idents:?})");
+    assert!(separators.contains(idents[15]), "View[15] must be a separator ({idents:?})");
+    assert_eq!(idents[16], zoom_in, "View[16] ({idents:?})");
+    assert_eq!(idents[17], zoom_out, "View[17] ({idents:?})");
+    assert_eq!(idents[18], actual_size, "View[18] ({idents:?})");
+    assert!(separators.contains(idents[19]), "View[19] must be a separator ({idents:?})");
+    assert_eq!(idents[20], devtools, "View[20] ({idents:?})");
 }
 
 // ---------------------------------------------------------------------------

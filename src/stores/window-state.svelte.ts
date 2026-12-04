@@ -291,26 +291,18 @@ class WindowState {
 	 * 個別に消し忘れる余地を残さないため、root と entries の差し替えと同じ場所に置く。
 	 * reload からの復元だけは、この呼び出しの直後に `setExpandedDirs` で戻す。
 	 *
-	 * `keepEdits`(要件92 契約18): 未保存の確認を聞かずに root だけを移す経路(Explorer の ↑)。タブは閉じず、
-	 * 編集も持ち越す(タブは URI で持つので、root の外でも表示・保存できる)。
+	 * 要件92 契約18・(aa): root が変わってもタブは閉じず、文書も未保存の編集も持ち越す(タブは URI で持つので、root の
+	 * 外でも表示・保存できる)。Open Folder…・File ▸ Open…・CLI・Dashboard の Open…・Explorer の ↑ のどの経路でも同じ。
+	 * `documentRetained`(backend の判定)は今は使わない(文書は判定によらず残す)。
 	 */
-	applyRoot(rootUri: string, entries: Entry[], documentRetained: boolean, options: { keepEdits?: boolean } = {}): void {
+	applyRoot(rootUri: string, entries: Entry[], documentRetained: boolean): void {
+		void documentRetained;
 		this.root = rootUri;
 		this.entries = entries;
 		this.expandedDirs = [];
 		this.childEntries = {};
 		// 選択も root ごとにしか意味を持たない(要件#60)。
 		this.selectedTreeUri = null;
-		if (options.keepEdits) return;
-		// root が変われば編集は持ち越さない(要件#48 契約④)。文書が残る切替
-		// (documentRetained)でも同じ — root の外へ出た編集を書き戻す先が無い。
-		this.resetEditState();
-		// 要件#74: 文書が残る切替でも、新しい面の未保存の編集は持ち越さない(保存済みの版に戻す)。
-		if (documentRetained && this.fileEditor?.dirty && this.currentDocument) {
-			this.fileEditor.reset(this.currentDocument.content);
-		}
-		// 要件92 契約18: root が変わってもタブは閉じない(新しい root の外のファイルのタブもそのまま表示する)。
-		// 文書は documentRetained によらず残す。
 	}
 
 	/** 取得した子一覧を覚える(`ExplorerItem` の `list_dir` 応答)。 */

@@ -18,6 +18,7 @@
  * // 根: <div class="terminal-view"> 中に <div class="terminal-host">(xterm の open 先)。検索バーは <div class="terminal-search" role="search"> に <input aria-label="Find in terminal">
  * // mount: loadXterm() → new Terminal({ fontFamily: TERMINAL_FONT_FAMILY, fontSize: terminalFontSize(zoom), scrollback: TERMINAL_SCROLLBACK,
  * //        cursorBlink: true, cursorStyle: 'block', macOptionIsMeta: false, macOptionClickForcesSelection: true, allowProposedApi: true, theme: terminalTheme(readVar) })
+ * //        lineHeight と letterSpacing は xterm.js の既定のまま(書かない。書くなら 1 と 0)=契約10(2026-12-03 改定)。fontSize は 14 × 倍率
  * //        loadAddon(FitAddon・SearchAddon・Unicode11Addon → term.unicode.activeVersion = '11'・WebglAddon(失敗したら DOM 描画のまま))
  * //        attachCustomKeyEventHandler: isCommandKeyAlone → false / Command + K → term.clear()・false / Command + F → 検索バー・false / ほかの Command → true
  * //        registerLinkProvider(findTerminalLinks → activate は event.metaKey のときだけ openUrl(text))
@@ -41,6 +42,11 @@
  *   値で固定する: 変換中の keydown Meta(91・metaKey・isComposing)→ false(xterm に渡さない)、keyup Meta → true、keydown 'a' → true
  * - fit のモックは fontSize から桁を出す(1040 / fontSize)。倍率が変わると桁が変わり onResize → terminal_resize が呼ばれることを見る
  * - Command + V は xterm.js に任せる(WKWebView の paste イベント → xterm の paste → ブラケットペースト)ので、handler が true を返すことだけ見る
+ *
+ * ## 判断の記録(test-writer 2026-12-03)— 要件76 契約10 を改めた(2026-12-03 由谷指示「ターミナルのフォントを iTerm に合わせて」)
+ * - 基準の文字の大きさ 13px → 14px に合わせ、fontSize の期待値を 14(倍率 150 で 21)に直した。fit のモックの既定値も 14 に
+ * - 行間と文字の間隔は「xterm.js の既定のまま」が契約。実装に寄せすぎないよう、Terminal のオプションに `lineHeight` / `letterSpacing` が
+ *   無い(既定に任せる)か、あるなら 1 / 0 である、のどちらでも通る形で固定した(`?? 既定値` で読む)。倍率を変えたあとも同じ
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render } from '@testing-library/svelte';
@@ -139,7 +145,7 @@ class MockFitAddon {
 	term: MockTerminal | null = null;
 	fit = vi.fn(() => {
 		if (!this.term) return;
-		const size = Number(this.term.options.fontSize) || 13;
+		const size = Number(this.term.options.fontSize) || 14; // 要件76 契約10 を改めた(2026-12-03 由谷指示): 既定 13 → 14
 		this.term.resize(Math.max(2, Math.round(1040 / size)), 24);
 	});
 	proposeDimensions = vi.fn(() => ({ cols: this.term?.cols ?? 80, rows: 24 }));
@@ -466,10 +472,12 @@ describe('AC-76-20 部品の配線: terminal_spawn が 1 回(行と桁つき)、
 // ---------------------------------------------------------------------------
 
 describe('契約8・9・10・(m): xterm の設定', () => {
-	it('fontFamily・13px・scrollback 10,000・ブロックカーソル点滅・Option はメタにしない・Option + ドラッグで選択・テーマはトークンから', async () => {
+	// 要件76 契約10 を改めた(2026-12-03 由谷指示): 13px → 14px・フォントの先頭は HackGen35 Console
+	it('fontFamily(先頭は HackGen35 Console)・14px・scrollback 10,000・ブロックカーソル点滅・Option はメタにしない・Option + ドラッグで選択・テーマはトークンから', async () => {
 		const { term } = await mountTerminal();
 		expect(term.options.fontFamily).toBe(TERMINAL_FONT_FAMILY);
-		expect(term.options.fontSize).toBe(13);
+		expect(String(term.options.fontFamily).startsWith('"HackGen35 Console",')).toBe(true);
+		expect(term.options.fontSize).toBe(14);
 		expect(term.options.scrollback).toBe(TERMINAL_SCROLLBACK);
 		expect(term.options.scrollback).toBe(10_000);
 		expect(term.options.cursorBlink).toBe(true);
@@ -486,6 +494,22 @@ describe('契約8・9・10・(m): xterm の設定', () => {
 		expect(theme.red).toBe('rgb(11, 0, 0)');
 		expect(theme.brightWhite).toBe('rgb(27, 0, 0)');
 		expect(Object.keys(theme)).toHaveLength(21);
+	});
+
+	// 要件76 契約10 を改めた(2026-12-03 由谷指示): 行間と文字の間隔は xterm.js の既定(lineHeight 1.0・letterSpacing 0)のまま
+	it('行間と文字の間隔は xterm.js の既定のまま(lineHeight を書かないか 1・letterSpacing を書かないか 0)', async () => {
+		const { term } = await mountTerminal();
+		expect(term.options.lineHeight ?? 1, 'lineHeight は既定(1.0)のまま').toBe(1);
+		expect(term.options.letterSpacing ?? 0, 'letterSpacing は既定(0)のまま').toBe(0);
+	});
+
+	it('倍率を変えても行間と文字の間隔は既定のまま(文字の大きさだけが変わる)', async () => {
+		const { term, rerender } = await mountTerminal({ zoom: 100 });
+		await settle();
+		await rerender({ zoom: 150 } as never);
+		await vi.waitFor(() => expect(term.options.fontSize).toBe(21));
+		expect(term.options.lineHeight ?? 1).toBe(1);
+		expect(term.options.letterSpacing ?? 0).toBe(0);
 	});
 
 	it('addon: fit・search・unicode11(activeVersion = 11)・webgl が読まれる', async () => {
@@ -640,25 +664,26 @@ describe('AC-76-24・契約9・契約12: attachCustomKeyEventHandler', () => {
 // AC-76-22 拡大縮小(契約11)の配線
 // ---------------------------------------------------------------------------
 
-describe('AC-76-22 拡大縮小(契約11): 文字 = 13 × 倍率、変わったら行と桁を計算し直して terminal_resize', () => {
-	it('zoom 150 で始めると fontSize 19.5', async () => {
+// 要件76 契約10 を改めた(2026-12-03 由谷指示): 基準が 13px → 14px になったので 150% は 19.5 → 21
+describe('AC-76-22 拡大縮小(契約11): 文字 = 14 × 倍率、変わったら行と桁を計算し直して terminal_resize', () => {
+	it('zoom 150 で始めると fontSize 21', async () => {
 		const { term } = await mountTerminal({ zoom: 150 });
-		expect(term.options.fontSize).toBeCloseTo(19.5, 5);
+		expect(term.options.fontSize).toBe(21);
 	});
 
-	it('倍率が 100 → 150 に変わると fontSize が 19.5 になり、fit し直して terminal_resize(新しい桁)が呼ばれる', async () => {
+	it('倍率が 100 → 150 に変わると fontSize が 21 になり、fit し直して terminal_resize(新しい桁)が呼ばれる', async () => {
 		const { term, rerender } = await mountTerminal({ zoom: 100 });
 		await settle();
 		const fit = MockFitAddon.instances[0];
 		const fits = fit.fit.mock.calls.length;
 		const resizes = calls('terminal_resize').length;
 		await rerender({ zoom: 150 } as never);
-		await vi.waitFor(() => expect(term.options.fontSize).toBeCloseTo(19.5, 5));
+		await vi.waitFor(() => expect(term.options.fontSize).toBe(21));
 		await vi.waitFor(() => expect(fit.fit.mock.calls.length).toBeGreaterThan(fits));
 		await vi.waitFor(() => expect(calls('terminal_resize').length).toBeGreaterThan(resizes));
 		const last = calls('terminal_resize').at(-1)!;
 		expect(last.id).toBe(7);
-		expect(last.cols).toBe(Math.round(1040 / 19.5));
+		expect(last.cols).toBe(Math.round(1040 / 21));
 		expect(last.rows).toBe(24);
 	});
 });

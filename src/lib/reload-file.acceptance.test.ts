@@ -990,10 +990,21 @@ describe('AC-80-14(ソース走査): +page.svelte が実行列を 1 つ作り、
 		expect(call).toMatch(/\breloadTree\(/);
 	});
 
-	test(".viewer-main の要素に oncontextmenu がある(契約 8 の範囲=閲覧面)", () => {
-		const tag = openingTagContaining(page(), /class="viewer-main"/);
-		expect(tag, 'a <div class="viewer-main"> must exist in +page.svelte').not.toBeNull();
+	// 要件92 第3段a で改めた(2026-11-30 由谷承認・契約15 の 1): `.viewer-main` は +page.svelte から TabContent.svelte へ移った(設計記録 §2)。
+	// 閲覧面の右クリックは `.viewer-main` を持つ方(+page か TabContent のどちらか)で走査する(AC-55-22 と同じ形)。TabContent に
+	// あるときは、ページが <TabContent onViewerContextMenu=…> で自前メニューの受け口を渡す(実行列はページに 1 つ=契約 8)。
+	test(".viewer-main の要素に oncontextmenu がある(契約 8 の範囲=閲覧面。+page か TabContent のどちらか)", () => {
+		const src = page();
+		const direct = openingTagContaining(src, /class="viewer-main"/);
+		if (direct !== null) {
+			expect(direct).toMatch(/\boncontextmenu\b/);
+			return;
+		}
+		const tabContent = read('components/layout/TabContent.svelte');
+		const tag = openingTagContaining(tabContent, /class="viewer-main"/);
+		expect(tag, 'a <div class="viewer-main"> must exist in +page.svelte or TabContent.svelte').not.toBeNull();
 		expect(tag).toMatch(/\boncontextmenu\b/);
+		expect(src).toMatch(/<TabContent[\s\S]*?\bonViewerContextMenu=/);
 	});
 
 	// 要件92 第1段で改めた(2026-11-30 由谷承認): Find in Folder は Explorer と入れ替わらない(要件92 契約3)ので

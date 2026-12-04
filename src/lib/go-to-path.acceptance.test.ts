@@ -944,6 +944,8 @@ describe('AC-60-20: 依存追加ゼロ・Tauri command 追加ゼロ・不変フ�
 			'terminal_ack',
 			'terminal_busy',
 			'terminal_kill',
+			// 要件76 段階1 の追補 #908 で改めた(2026-12-03): ターミナルへのファイルのドロップの command(terminal_kill の直後)。
+			'terminal_dropped_paths',
 		];
 		// webdriver ブランチはテストヘルパ1つだけ多い(lib.rs のコメントどおり)。
 		expect(blocks).toHaveLength(2);

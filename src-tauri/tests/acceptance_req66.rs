@@ -1205,8 +1205,9 @@ fn tauri_commands_are_not_added() {
     // 要件76 で改めた(2026-12-01 由谷承認): ターミナルの command 6 つ(terminal_spawn / terminal_write / terminal_resize /
     // terminal_ack / terminal_busy / terminal_kill)が増えて 52・51(契約19・AC-76-14)。
     // 要件76 と要件92 のマージで改めた(2026-12-01): 両方を合わせて 51・50。
-    assert_eq!(blocks[0].len(), 51, "{:?}", blocks[0]);
-    assert_eq!(blocks[1].len(), 50, "{:?}", blocks[1]);
+    // 要件76 段階1 の追補 #908 で改めた(2026-12-03): ターミナルへのファイルのドロップの command `terminal_dropped_paths` が 1 つ増えて 52・51。
+    assert_eq!(blocks[0].len(), 52, "{:?}", blocks[0]);
+    assert_eq!(blocks[1].len(), 51, "{:?}", blocks[1]);
 }
 
 /// 42. Rust の `INVALID_PATTERN_MESSAGE` と TS の `FIND_IN_FOLDER_INVALID_REGEX` が同じ値。

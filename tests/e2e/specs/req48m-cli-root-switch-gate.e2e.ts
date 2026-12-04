@@ -17,7 +17,6 @@ import {
 	readGateRecord,
 	report,
 	restoreGateRecorder,
-	setIpcBlock,
 	shot,
 	waitForAppMounted,
 	waitForExplorerRow,
@@ -27,29 +26,37 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 /**
  * Requirement #48 追補m human gate (Issue #750, PR #755), driven on the webdriver
- * build (docs/requirements/req-48.md「追補m の人間ゲート」):
+ * build (docs/requirements/req-48.md「追補m の人間ゲート」), as amended by requirement
+ * #92 (aa):
  *
- *   With unsaved edits in the window, `vellis -r <folder>` (the CLI's IPC
- *   `SwitchRoot`, what Claude Code's `/vellis` runs) shows the same single
- *   confirmation as a root switch from the UI, in the window that received
- *   the request. Cancel keeps the root and the edits; Don't Save switches;
- *   Save saves first, then switches. Without edits the root switches at once,
- *   as before.
+ *   `vellis -r <folder>` (the CLI's IPC `SwitchRoot`, what Claude Code's `/vellis`
+ *   runs) switches the root of the window that received the request. The CLI is
+ *   answered as soon as the URI and the listing check out (契約4) and does not
+ *   wait for anything in the window.
  *
- * Requirement #48 追補o (Issue #766, 2026-10-28, rewrite approved by the
- * founder): the two `ask()` sheets (Continue / Cancel, then Save / Don't Save)
- * became one `message()` sheet with three buttons (Save / Don't Save / Cancel).
- * Only the confirmation part of this spec changed (one scripted answer, one
- * expected message, `YesNoCancelCustom` buttons); what is expected after the
- * answer (switch / stay / save first / no switch on a failed save) did not.
+ * 要件92 第3段a で改めた(2026-11-30 由谷承認の全段の書き換え・(aa) 由谷の確定・契約18。
+ * docs/requirements/req-92.md「(aa) 確定」と「実装の要点 ▸ 第3段a ▸ (aa) の範囲」): root の
+ * 切り替えは、Open Folder…・File ▸ Open…・CLI(`vellis -r`)・Dashboard の Open… のどれでも、
+ * **確認を出さずに**タブと未保存の編集を持ち越して root だけを切り替える。追補m の「未保存の
+ * 編集があれば UI と同じ確認(Save / Don't Save / Cancel)を出し、答えどおりに動く」は、
+ * この契約で成り立たなくなった(v0.7.7 のリリース前の e2e、run 47236416074 で m-1・m-2・m-3・
+ * m-3b が「the window never asked about the unsaved edits」で赤になった)。
+ *
+ * 書き換えの内容(判断の記録・2026-12-04):
+ *   - m-1(Cancel)・m-2(Don't Save)・m-3(Save)・m-3b(保存の失敗)は、もう出ない確認への
+ *     答えの枝なので 4 つを 1 つ(新しい m-1)にまとめた: 未保存の編集があっても確認は出ず、
+ *     root は切り替わり、タブと編集(dirty)は残り、ディスクは変わらず、CLI は終わる。
+ *     保存は走らない(`save_document` が無い)ので「Save の枝」の期待(ディスクに書く・
+ *     保存の失敗で止まる)は観点ごと消えた。
+ *   - m-4(編集が無ければそのまま切り替わる・何も聞かない)は契約が変わらないので残した。
+ *   - 確認の IPC(`plugin:dialog|message`)を答える stub は、台本ではなく**番人**として残した:
+ *     確認が復活したら、その 1 枚を取り消しの札で答えて記録する(native のシートで run が
+ *     止まらない)。root が切り替わらないこと・`asks` が空でないことが赤の理由として出る。
+ *   - 契約4(CLI は確認を待たない)は確認が無くなったので「exit 0・5 秒以内」に縮む(m-4 と同じ)。
  *
  * The CLI is the real binary spawned with `['-r', dir]` (the harness's launch
  * wrapper passes explicit args through, as `single-instance-ipc.e2e.ts` relies
- * on). The confirmation is `message()` of @tauri-apps/plugin-dialog, i.e. the
- * IPC command `plugin:dialog|message` answered with the label of the button
- * clicked; the gate recorder can only block IPC, so this spec layers a small
- * reply stub on its fetch wrapper that answers each `plugin:dialog|message`
- * with the scripted label and keeps the messages in order.
+ * on).
  *
  * The request goes to the backend's *front* window (`WindowManager::active_label`,
  * the most recently focused). The harness starts a fresh app per spec file (CI
@@ -65,8 +72,6 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
  *
  * 要件92 第2段で改めた(2026-11-30 由谷承認・docs/requirements/req-92.md「要件側更新の承認」): 契約18 の 1
  * — root を変えても開いているタブは閉じない(新しい root の外のファイルのタブもそのまま表示する)。
- * m-2・m-3・m-4 の「切り替えたら文書は閉じる(emptyState)」の期待を「文書は残り、面はディスクの中身
- * (Don't Save は編集を捨てた版・Save は保存した版)」に替えた。確認の出方・答えどおりの切り替えは不変。
  */
 
 const fixtureBase = path.join(__dirname, '..', 'fixtures');
@@ -75,20 +80,12 @@ const gateDir = path.join(startRoot, 'req48m-gate');
 const editFile = path.join(gateDir, 'edit-me.txt');
 const REPORT = 'req48m-report.jsonl';
 const RELOAD_STATE_KEY = 'vellis.reload-state';
-const BODY = 'article.viewer .markdown-body';
 
-const ORIGINAL = 'The original text.\nSecond line, unchanged on disk unless Save is chosen.\n';
+const ORIGINAL = 'The original text.\nSecond line, unchanged on disk: nothing saves it behind a root switch.\n';
 const EDIT = 'An edit the gate check typed and did not save.\n';
 
-// The one confirmation (`src/lib/edit-guard.ts`): "save, drop or stop" —
-// Save / Don't Save / Cancel on a single sheet (requirement #48 追補o).
-const SAVE_MESSAGE = 'Do you want to save your changes before continuing?';
-const SAVE_TITLE = 'Unsaved Changes';
-const CANCEL = 'Cancel';
-const SAVE = 'Save';
-const DONT_SAVE = "Don't Save";
-/** What plugin-dialog's `message()` sends for `buttons: { yes, no, cancel }`. */
-const SAVE_BUTTONS = { YesNoCancelCustom: [SAVE, DONT_SAVE, CANCEL] };
+/** The IPC command plugin-dialog's `message()` (and `ask()`) invoke — the only shape the unsaved confirmation has. */
+const DIALOG_MESSAGE_IPC = 'plugin:dialog|message';
 
 const binary =
 	process.env.VELLIS_E2E_BINARY ??
@@ -115,26 +112,19 @@ interface WindowSnapshot {
 	showMarks: boolean;
 }
 
+/** One `plugin:dialog|message` the page asked (none is expected since 要件92 (aa)). */
 interface AskSeen {
 	message: string;
 	title: string | null;
 	buttons: unknown;
+	/** The label the sentinel answered with — always the dialog's own cancel label. */
 	answer: string;
-	scripted: boolean;
-	/** The reply was held back (`holdFirst`) and had to be released. */
-	held: boolean;
-	/** The reply has been delivered to the page (always true for an unheld ask). */
-	released: boolean;
-	/** The held reply was delivered by the safety timer, not by the spec. */
-	autoReleased: boolean;
 }
 
-/** Ask stub state kept on the page. */
+/** Sentinel state kept on the page. */
 interface AskStubState {
 	previousFetch: typeof window.fetch;
 	seen: AskSeen[];
-	/** Delivers the held first reply; null when nothing is held. */
-	release: (() => void) | null;
 }
 
 /**
@@ -162,7 +152,7 @@ async function cliSwitchRoot(dir: string): Promise<{ code: number; durationMs: n
 		const cap = setTimeout(() => {
 			if (!child.killed) {
 				child.kill('SIGKILL');
-				reject(new Error('vellis -r did not exit within 10s (契約4: the CLI must not wait for the dialog)'));
+				reject(new Error('vellis -r did not exit within 10s (契約4: the CLI must not wait for the window)'));
 			}
 		}, 10_000);
 		child.once('exit', (code) => {
@@ -216,7 +206,7 @@ async function waitForRoot(expected: string | ((root: string | null) => boolean)
 	const matches = typeof expected === 'string' ? (root: string | null) => root === expected : expected;
 	await browser.waitUntil(async () => matches(await snapshotRoot()), {
 		timeout: 15_000,
-		timeoutMsg: `${timeoutMsg} (snapshot root: ${await snapshotRoot()}, rows: ${JSON.stringify(await explorerNames())})`,
+		timeoutMsg: `${timeoutMsg} (snapshot root: ${await snapshotRoot()}, rows: ${JSON.stringify(await explorerNames())}, asks: ${JSON.stringify(await readAskStub())})`,
 	});
 }
 
@@ -241,91 +231,58 @@ async function editorView(): Promise<EditorView> {
 }
 
 /**
- * Answer `plugin:dialog|message` (what plugin-dialog's `message()` — and `ask()` —
- * invokes) from the page: the n-th call gets `answers[n]` as the label that was
- * "clicked"; `message()` resolves to that label and edit-guard reads it. Calls
- * beyond the script are answered with the dialog's own cancel label (never a
- * proceeding one) and marked `scripted: false`. Layered on the gate recorder's
- * fetch wrapper so the call is still in its IPC log.
- *
- * `holdFirst`: the first reply is not delivered until `releaseHeldAsk()` (or a
- * 20 s safety timer, recorded as `autoReleased`) — the dialog stays "open",
- * which is what lets the spec check that the CLI has already exited meanwhile
- * (契約4). `removeAskStub` releases a held reply before it restores `fetch`,
- * so no `ask()` is left pending on the page.
+ * Sentinel for the unsaved confirmation. Since 要件92 (aa) a root switch asks
+ * nothing, so no `plugin:dialog|message` is expected while this is installed.
+ * Should one come anyway (the confirmation came back), it is answered from the
+ * page with the dialog's own cancel label — never a proceeding one — and kept
+ * with its message / title / buttons, so the run does not hang on a native
+ * sheet and the assertion on `asks` names what was asked. Layered on the gate
+ * recorder's fetch wrapper so the call is still in its IPC log too.
  */
-async function installAskStub(answers: string[], opts: { holdFirst?: boolean } = {}): Promise<void> {
-	await browser.execute(
-		(script, holdFirst) => {
-			const w = window as unknown as { __req48mAsk?: AskStubState };
-			if (w.__req48mAsk) throw new Error('ask stub is already installed');
-			const previousFetch = window.fetch;
-			const stub: AskStubState = { previousFetch, seen: [], release: null };
-			w.__req48mAsk = stub;
-			window.fetch = function (this: typeof window, input: RequestInfo | URL, init?: RequestInit) {
-				const url = typeof input === 'string' ? input : input instanceof Request ? input.url : String(input);
-				const prefix = 'ipc://localhost/';
-				if (url.startsWith(prefix)) {
-					const cmd = decodeURIComponent(url.slice(prefix.length).split('?')[0] ?? '');
-					if (cmd === 'plugin:dialog|message') {
-						let args: { message?: unknown; title?: unknown; buttons?: unknown } = {};
-						try {
-							args = typeof init?.body === 'string' ? (JSON.parse(init.body) as typeof args) : {};
-						} catch {
-							args = {};
-						}
-						const n = stub.seen.length;
-						const scripted = n < script.length;
-						let answer: string;
-						if (scripted) {
-							answer = script[n]!;
-						} else {
-							const buttons = args.buttons as
-								| { OkCancelCustom?: [string, string]; YesNoCancelCustom?: [string, string, string] }
-								| undefined;
-							answer = buttons?.YesNoCancelCustom
-								? buttons.YesNoCancelCustom[2]
-								: buttons?.OkCancelCustom
-									? buttons.OkCancelCustom[1]
-									: 'Cancel';
-						}
-						const held = holdFirst && n === 0;
-						const entry: AskSeen = {
-							message: String(args.message ?? ''),
-							title: typeof args.title === 'string' ? args.title : null,
-							buttons: args.buttons ?? null,
-							answer,
-							scripted,
-							held,
-							released: !held,
-							autoReleased: false,
-						};
-						stub.seen.push(entry);
-						const reply = () =>
-							new Response(JSON.stringify(answer), {
-								status: 200,
-								headers: { 'Content-Type': 'application/json', 'Tauri-Response': 'ok' },
-							});
-						if (!held) return Promise.resolve(reply());
-						return new Promise<Response>((resolve) => {
-							const deliver = (auto: boolean) => {
-								if (entry.released) return;
-								entry.released = true;
-								entry.autoReleased = auto;
-								stub.release = null;
-								resolve(reply());
-							};
-							stub.release = () => deliver(false);
-							setTimeout(() => deliver(true), 20_000);
-						});
+async function installAskStub(): Promise<void> {
+	await browser.execute((messageIpc) => {
+		const w = window as unknown as { __req48mAsk?: AskStubState };
+		if (w.__req48mAsk) throw new Error('ask stub is already installed');
+		const previousFetch = window.fetch;
+		const stub: AskStubState = { previousFetch, seen: [] };
+		w.__req48mAsk = stub;
+		window.fetch = function (this: typeof window, input: RequestInfo | URL, init?: RequestInit) {
+			const url = typeof input === 'string' ? input : input instanceof Request ? input.url : String(input);
+			const prefix = 'ipc://localhost/';
+			if (url.startsWith(prefix)) {
+				const cmd = decodeURIComponent(url.slice(prefix.length).split('?')[0] ?? '');
+				if (cmd === messageIpc) {
+					let args: { message?: unknown; title?: unknown; buttons?: unknown } = {};
+					try {
+						args = typeof init?.body === 'string' ? (JSON.parse(init.body) as typeof args) : {};
+					} catch {
+						args = {};
 					}
+					const buttons = args.buttons as
+						| { OkCancelCustom?: [string, string]; YesNoCancelCustom?: [string, string, string] }
+						| undefined;
+					const answer = buttons?.YesNoCancelCustom
+						? buttons.YesNoCancelCustom[2]
+						: buttons?.OkCancelCustom
+							? buttons.OkCancelCustom[1]
+							: 'Cancel';
+					stub.seen.push({
+						message: String(args.message ?? ''),
+						title: typeof args.title === 'string' ? args.title : null,
+						buttons: args.buttons ?? null,
+						answer,
+					});
+					return Promise.resolve(
+						new Response(JSON.stringify(answer), {
+							status: 200,
+							headers: { 'Content-Type': 'application/json', 'Tauri-Response': 'ok' },
+						}),
+					);
 				}
-				return previousFetch.call(this, input, init);
-			} as typeof window.fetch;
-		},
-		answers,
-		opts.holdFirst === true,
-	);
+			}
+			return previousFetch.call(this, input, init);
+		} as typeof window.fetch;
+	}, DIALOG_MESSAGE_IPC);
 }
 
 async function readAskStub(): Promise<AskSeen[]> {
@@ -335,33 +292,14 @@ async function readAskStub(): Promise<AskSeen[]> {
 	});
 }
 
-/** Deliver the held first reply; true when something was pending. */
-async function releaseHeldAsk(): Promise<boolean> {
-	return browser.execute(() => {
-		const w = window as unknown as { __req48mAsk?: AskStubState };
-		const release = w.__req48mAsk?.release ?? null;
-		if (!release) return false;
-		release();
-		return true;
-	});
-}
-
 async function removeAskStub(): Promise<AskSeen[]> {
 	return browser.execute(() => {
 		const w = window as unknown as { __req48mAsk?: AskStubState };
 		const stub = w.__req48mAsk;
 		if (!stub) return [];
-		stub.release?.();
 		window.fetch = stub.previousFetch;
 		delete w.__req48mAsk;
 		return JSON.parse(JSON.stringify(stub.seen)) as AskSeen[];
-	});
-}
-
-async function waitForAsks(count: number, timeoutMsg: string): Promise<void> {
-	await browser.waitUntil(async () => (await readAskStub()).length >= count, {
-		timeout: 15_000,
-		timeoutMsg: `${timeoutMsg} (asks so far: ${JSON.stringify(await readAskStub())})`,
 	});
 }
 
@@ -447,7 +385,8 @@ async function openFileForViewing(): Promise<void> {
 
 /**
  * 要件74 2-5: nothing to leave — the face is the view. Put the text back to what is on disk so the
- * face is not dirty (the badge goes); no dialog is involved.
+ * face is not dirty (the badge goes); no dialog is involved. Works on whichever root the window is
+ * on: the tab stays open across a switch (契約18) and the face is addressed by the file's URI.
  */
 async function revertEditAndLeaveEditor(): Promise<void> {
 	const v = await editorView();
@@ -455,7 +394,7 @@ async function revertEditAndLeaveEditor(): Promise<void> {
 	await revertFace(fs.readFileSync(editFile, 'utf8'));
 }
 
-/** Back on start-root through the same CLI (no edits → immediate), for the next test / spec. */
+/** Back on start-root through the same CLI (immediate: nothing is asked), for the next test / spec. */
 async function restoreStartRoot(): Promise<void> {
 	if (isStartRoot(await snapshotRoot())) return;
 	const r = await cliSwitchRoot(startRoot);
@@ -501,7 +440,7 @@ async function restoreStartRootViaOpenFolder(): Promise<void> {
 	}
 }
 
-describe('Requirement #48 追補m human gate (vellis -r with unsaved edits asks like the UI does)', () => {
+describe('Requirement #48 追補m human gate, as amended by requirement #92 (aa) (vellis -r switches the root without asking; tabs and unsaved edits are carried over)', () => {
 	before(async () => {
 		await waitForAppMounted();
 		await installGateRecorder();
@@ -523,20 +462,18 @@ describe('Requirement #48 追補m human gate (vellis -r with unsaved edits asks 
 	});
 
 	/**
-	 * Every test ends on start-root with no stub, no editor and the fixture file
+	 * Every test ends on start-root with no stub, no dirty face and the fixture file
 	 * back to ORIGINAL — also when an assertion failed half-way, so one failure
 	 * cannot cascade into the next test (CI run 40350186306: m-2's failure left
 	 * the window on the other root and m-3 / m-4 could not even start).
+	 *
+	 * Order matters: the face is reverted first (the tab is still open after a switch,
+	 * 契約18), then the root; the CLI route asks nothing either way ((aa)).
 	 */
 	afterEach(async () => {
 		const problems: Record<string, string> = {};
 		try {
-			await setIpcBlock([]);
-		} catch (err) {
-			problems.clearIpcBlock = String(err);
-		}
-		try {
-			await removeAskStub(); // releases a held reply first
+			await removeAskStub();
 		} catch (err) {
 			problems.removeAskStub = String(err);
 		}
@@ -568,202 +505,84 @@ describe('Requirement #48 追補m human gate (vellis -r with unsaved edits asks 
 		}
 	});
 
-	it('gate m-1: Cancel at the single ask → root, edits and the file on disk unchanged; the CLI exited while the ask was still open', async () => {
+	/**
+	 * 要件92 (aa)・契約18: with unsaved edits in the window, `vellis -r` asks nothing —
+	 * the root switches, the tab stays open with its edit still unsaved (the face is
+	 * dirty and shows ORIGINAL + EDIT), nothing is written to disk, and the CLI has
+	 * exited with 0. Replaces the former m-1 (Cancel) / m-2 (Don't Save) / m-3 (Save) /
+	 * m-3b (failing Save): those were answers to a confirmation that no longer exists.
+	 */
+	it('gate m-1: with unsaved edits the root switches without asking; the tab and its unsaved edit are carried over; the disk is unchanged; the CLI exited', async () => {
 		await openFileAndEdit();
 		await clearGateLogs();
-		// The ask is held open until the spec releases it (holdFirst).
-		await installAskStub([CANCEL], { holdFirst: true });
+		// Sentinel: a confirmation that wrongly appears is answered Cancel, recorded,
+		// and the root stays — which the assertions below turn into a failure.
+		await installAskStub();
 		try {
 			const cli = await cliSwitchRoot(otherDir);
-			await waitForAsks(1, 'the window never asked about the unsaved edits');
-			// 契約4: the CLI is answered once the URI and the listing check out, not
-			// after the dialog — it has already exited while the ask is still
-			// unanswered (held by the stub; nothing has released it yet).
-			const whileOpen = await readAskStub();
-			const rootWhileOpen = await snapshotRoot();
-			report(REPORT, { gate: '48m-1-while-open', cli, asks: whileOpen, root: rootWhileOpen });
-			expect(cli.code).toBe(0);
-			expect(whileOpen.length).toBe(1);
-			expect(whileOpen[0]!.held).toBe(true);
-			expect(whileOpen[0]!.released).toBe(false);
-			expect(isStartRoot(rootWhileOpen)).toBe(true);
-
-			// Now "click" Cancel.
-			expect(await releaseHeldAsk()).toBe(true);
-			// Give a wrongly continuing flow time to show (a switch would land here).
-			await browser.pause(1_500);
-			const asks = await readAskStub();
-			const rec = await readGateRecord();
-			const view = await editorView();
-			const root = await snapshotRoot();
-			const onDisk = fs.readFileSync(editFile, 'utf8');
-			await shot('req48m-gate1-after-cancel');
-			report(REPORT, { gate: '48m-1-cancel', cli, asks, ipc: rec.ipc, dialogs: rec.dialogs, root, editing: view.editing, textKept: view.text === ORIGINAL + EDIT, onDiskUnchanged: onDisk === ORIGINAL });
-
-			expect(asks.map((a) => a.message)).toEqual([SAVE_MESSAGE]);
-			expect(asks[0]!.title).toBe(SAVE_TITLE);
-			expect(asks[0]!.buttons).toEqual(SAVE_BUTTONS);
-			expect(asks[0]!.released).toBe(true);
-			expect(asks[0]!.autoReleased).toBe(false);
-			expect(isStartRoot(root)).toBe(true);
-			expect(view.editing).toBe(true);
-			expect(view.text).toBe(ORIGINAL + EDIT); // 追補r: + sentinel
-			expect(onDisk).toBe(ORIGINAL);
-			// Nothing was switched or saved behind the dialog (契約1・3).
-			expect(rec.ipc).not.toContain('switch_root_confirmed');
-			expect(rec.ipc).not.toContain('save_document');
-			expect(rec.ipc).not.toContain('set_root');
-			expect(rec.dialogs).toEqual([]);
-
-			// 契約3 observed from outside: the backend still watches start-root — a
-			// file added there shows up in this tree (it would not if the watch had
-			// moved to the other folder).
-			const probe = path.join(startRoot, 'req48m-after-cancel-probe.md');
-			fs.writeFileSync(probe, '# probe\n');
-			try {
-				await waitForExplorerRow(uri(probe), { timeout: 15_000 });
-			} finally {
-				fs.rmSync(probe, { force: true });
-			}
-			expect((await rowUris()).every((u) => [...START_ROOT_URIS].some((r) => u.startsWith(`${r}/`)))).toBe(true);
-		} finally {
-			await removeAskStub();
-		}
-		await revertEditAndLeaveEditor();
-		expect(fs.readFileSync(editFile, 'utf8')).toBe(ORIGINAL);
-	});
-
-	it("gate m-2: Don't Save → the root switches, the edit is dropped, the file on disk unchanged", async () => {
-		await openFileAndEdit();
-		await clearGateLogs();
-		await installAskStub([DONT_SAVE]);
-		try {
-			const cli = await cliSwitchRoot(otherDir);
-			await waitForAsks(1, 'the ask (Save / Don’t Save / Cancel) never came');
-			await waitForRoot(uri(otherDir), 'the root did not switch after Don’t Save');
+			await waitForRoot(uri(otherDir), 'the root did not switch with unsaved edits in the window (要件92 (aa): no confirmation, the edit is carried over)');
 			await waitForExplorerRow(uri(path.join(otherDir, 'other-root.md')), { timeout: 15_000 });
-			const asks = await readAskStub();
-			const rec = await readGateRecord();
-			const view = await editorView();
-			const onDisk = fs.readFileSync(editFile, 'utf8');
-			await shot('req48m-gate2-after-dont-save');
-			report(REPORT, { gate: '48m-2-dont-save', cli, asks, ipc: rec.ipc, dialogs: rec.dialogs, root: await snapshotRoot(), emptyState: view.emptyState, text: view.text, onDiskUnchanged: onDisk === ORIGINAL });
-
-			expect(cli.code).toBe(0);
-			expect(asks.map((a) => a.message)).toEqual([SAVE_MESSAGE]);
-			expect(asks[0]!.title).toBe(SAVE_TITLE);
-			expect(asks[0]!.buttons).toEqual(SAVE_BUTTONS);
-			expect(asks.every((a) => a.scripted)).toBe(true);
-			expect(onDisk).toBe(ORIGINAL);
-			expect(rec.ipc).not.toContain('save_document');
-			expect(rec.ipc).toContain('switch_root_confirmed');
-			// 要件92 第2段で改めた(2026-11-30 由谷承認・契約18 の 1): the document was under the old root, but the tab
-			// stays open; the edit is dropped (要件#48 契約④ / 要件74: the face goes back to the file's content).
-			expect(view.editing).toBe(false);
-			expect(view.emptyState).toBe(false);
-			expect(view.text).toBe(ORIGINAL);
-			expect((await rowUris()).every((u) => u.startsWith(`${uri(otherDir)}/`))).toBe(true);
-			expect(rec.dialogs).toEqual([]);
-		} finally {
-			await removeAskStub();
-		}
-	});
-
-	it('gate m-3: Save → the file is saved first, then the root switches', async () => {
-		await openFileAndEdit();
-		await clearGateLogs();
-		await installAskStub([SAVE]);
-		try {
-			const cli = await cliSwitchRoot(otherDir);
-			await waitForAsks(1, 'the ask (Save / Don’t Save / Cancel) never came');
-			await waitForRoot(uri(otherDir), 'the root did not switch after Save');
-			await browser.waitUntil(async () => fs.readFileSync(editFile, 'utf8') === ORIGINAL + EDIT, {
-				timeout: 10_000,
-				timeoutMsg: `Save did not write the edit (on disk now: ${JSON.stringify(fs.readFileSync(editFile, 'utf8'))})`,
-			});
-			const asks = await readAskStub();
-			const rec = await readGateRecord();
-			const view = await editorView();
-			const saveAt = rec.ipc.indexOf('save_document');
-			const switchAt = rec.ipc.indexOf('switch_root_confirmed');
-			await shot('req48m-gate3-after-save');
-			report(REPORT, { gate: '48m-3-save', cli, asks, ipc: rec.ipc, dialogs: rec.dialogs, root: await snapshotRoot(), saveAt, switchAt, emptyState: view.emptyState, text: view.text, onDisk: fs.readFileSync(editFile, 'utf8') });
-
-			expect(cli.code).toBe(0);
-			expect(asks.map((a) => a.message)).toEqual([SAVE_MESSAGE]);
-			expect(asks[0]!.buttons).toEqual(SAVE_BUTTONS);
-			expect(asks.every((a) => a.scripted)).toBe(true);
-			expect(fs.readFileSync(editFile, 'utf8')).toBe(ORIGINAL + EDIT);
-			// Save succeeded before the switch was asked for (契約1: 保存が成功してから切り替える).
-			expect(saveAt).toBeGreaterThanOrEqual(0);
-			expect(switchAt).toBeGreaterThan(saveAt);
-			// 要件92 第2段で改めた(2026-11-30 由谷承認・契約18 の 1): the tab stays open across the switch, clean, showing
-			// what Save wrote.
-			expect(view.editing).toBe(false);
-			expect(view.emptyState).toBe(false);
-			expect(view.text).toBe(ORIGINAL + EDIT);
-			expect((await rowUris()).every((u) => u.startsWith(`${uri(otherDir)}/`))).toBe(true);
-			expect(rec.dialogs).toEqual([]);
-		} finally {
-			await removeAskStub();
-		}
-		// afterEach brings the window back to start-root and the fixture back to ORIGINAL.
-	});
-
-	it('gate m-3b: Save with a failing save → one "Could not save" notice, no switch, edits and file kept', async () => {
-		await openFileAndEdit();
-		await clearGateLogs();
-		// The save is refused at the IPC layer (the recorder answers `save_document`
-		// with an error before it reaches Rust), so `saveDocument` rejects.
-		await setIpcBlock(['save_document']);
-		await installAskStub([SAVE]);
-		try {
-			const cli = await cliSwitchRoot(otherDir);
-			await waitForAsks(1, 'the ask (Save / Don’t Save / Cancel) never came');
-			// The failure notice is `alert('Could not save: …')` (src/lib/edit-guard.ts),
-			// which on this page is the gate recorder's `window.alert` stub — so it
-			// lands in `dialogs`, not in the ask stub (`plugin:dialog|message`).
-			await browser.waitUntil(async () => (await readGateRecord()).dialogs.length > 0, {
-				timeout: 10_000,
-				timeoutMsg: `no "Could not save" notice after the failed save (asks: ${JSON.stringify(await readAskStub())})`,
-			});
-			// Give a wrongly continuing flow time to show (a switch would land here).
+			// Give a late confirmation or a late save time to show before judging.
 			await browser.pause(1_500);
 			const asks = await readAskStub();
 			const rec = await readGateRecord();
 			const view = await editorView();
 			const root = await snapshotRoot();
 			const onDisk = fs.readFileSync(editFile, 'utf8');
-			await shot('req48m-gate3b-save-failed');
-			report(REPORT, { gate: '48m-3b-save-failed', cli, asks, ipc: rec.ipc, dialogs: rec.dialogs, root, editing: view.editing, textKept: view.text === ORIGINAL + EDIT, onDiskUnchanged: onDisk === ORIGINAL });
+			await shot('req48m-gate1-switched-with-edits');
+			report(REPORT, {
+				gate: '48m-1-switch-with-edits',
+				cli,
+				asks,
+				ipc: rec.ipc,
+				dialogs: rec.dialogs,
+				root,
+				editing: view.editing,
+				textKept: view.text === ORIGINAL + EDIT,
+				emptyState: view.emptyState,
+				onDiskUnchanged: onDisk === ORIGINAL,
+			});
 
+			// 契約4: the CLI is answered once the URI and the listing check out; nothing
+			// in the window holds it up.
 			expect(cli.code).toBe(0);
-			expect(asks.map((a) => a.message)).toEqual([SAVE_MESSAGE]);
-			expect(asks.every((a) => a.scripted)).toBe(true);
-			// Exactly one notice, worded as the product does; it is not one of the asks.
-			expect(rec.dialogs.length).toBe(1);
-			expect(rec.dialogs[0]!.startsWith('alert:Could not save: ')).toBe(true);
-			expect(asks.some((a) => a.message.startsWith('Could not save'))).toBe(false);
-			// The save was attempted and refused; the switch was never asked for (契約1).
-			expect(rec.ipc).toContain('save_document');
-			expect(rec.ipc).not.toContain('switch_root_confirmed');
-			expect(rec.ipc).not.toContain('set_root');
-			expect(isStartRoot(root)).toBe(true);
+			expect(cli.durationMs).toBeLessThan(5_000);
+			// (aa): no confirmation of any kind — neither through plugin-dialog (the
+			// sentinel saw nothing, the IPC log has no `plugin:dialog|message`) nor
+			// through window.alert / confirm (the recorder's `dialogs`).
+			expect(asks).toEqual([]);
+			expect(rec.ipc.filter((c) => c === DIALOG_MESSAGE_IPC)).toEqual([]);
+			expect(rec.dialogs).toEqual([]);
+			// The switch went through the CLI's own command, and nothing was saved behind it.
+			expect(rec.ipc).toContain('switch_root_confirmed');
+			expect(rec.ipc).not.toContain('save_document');
+			// The root is the other folder (snapshot and tree agree).
+			expect(root).toBe(uri(otherDir));
+			expect((await rowUris()).every((u) => u.startsWith(`${uri(otherDir)}/`))).toBe(true);
+			// 契約18: the tab is still open, the face is still dirty and still shows the edit
+			// (the file is now outside the root; it is held by URI).
+			expect(view.emptyState).toBe(false);
 			expect(view.editing).toBe(true);
 			expect(view.text).toBe(ORIGINAL + EDIT); // 追補r: + sentinel
+			// The disk is untouched: nothing saved, nothing dropped.
 			expect(onDisk).toBe(ORIGINAL);
 		} finally {
-			await setIpcBlock([]);
 			await removeAskStub();
 		}
+		// The edit is still there to be reverted by hand (no dialog on the way); the
+		// disk is what it was.
+		await revertEditAndLeaveEditor();
+		expect((await editorView()).editing).toBe(false);
+		expect(fs.readFileSync(editFile, 'utf8')).toBe(ORIGINAL);
+		// afterEach brings the window back to start-root.
 	});
 
 	it('gate m-4: without unsaved edits the root switches at once and nothing is asked', async () => {
 		await openFileForViewing();
 		await clearGateLogs();
-		// Scripted to Cancel: if an ask wrongly appears it is answered, recorded,
+		// Sentinel: if an ask wrongly appears it is answered Cancel, recorded,
 		// and the root stays — which the assertions below turn into a failure.
-		await installAskStub([CANCEL]);
+		await installAskStub();
 		try {
 			const cli = await cliSwitchRoot(otherDir);
 			await waitForRoot(uri(otherDir), 'the root did not switch without edits');
@@ -777,6 +596,7 @@ describe('Requirement #48 追補m human gate (vellis -r with unsaved edits asks 
 			expect(cli.code).toBe(0);
 			expect(cli.durationMs).toBeLessThan(5_000);
 			expect(asks).toEqual([]);
+			expect(rec.ipc.filter((c) => c === DIALOG_MESSAGE_IPC)).toEqual([]);
 			expect(rec.ipc).toContain('switch_root_confirmed');
 			expect(rec.ipc).not.toContain('save_document');
 			// 要件92 第2段で改めた(2026-11-30 由谷承認・契約18 の 1): the tab stays open across the switch, unchanged.

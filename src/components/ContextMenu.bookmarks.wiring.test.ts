@@ -208,11 +208,13 @@ describe('AC-83-25: Explorer のファイルの行の Pin to Bookmarks / Unpin f
 
 		await rightClick(rowOf(FILE_A));
 		const labels = menuLabels();
+		// 要件92 第3段a で改めた(2026-11-30 由谷承認・契約8 の 3): Open in New Tab の直後に Open to the Side。9 → 10 項目。
 		expect(labels).toEqual([
 			'Reveal in Finder',
 			'Open with Default App',
 			'Open With…',
 			'Open in New Tab',
+			'Open to the Side',
 			'Open in New Window',
 			'Reload File',
 			'Copy Path',
@@ -239,7 +241,7 @@ describe('AC-83-25: Explorer のファイルの行の Pin to Bookmarks / Unpin f
 		await tick();
 
 		await rightClick(rowOf(FILE_A));
-		expect(menuLabels()[7]).toBe('Unpin from Bookmarks');
+		expect(menuLabels()[8]).toBe('Unpin from Bookmarks'); // 要件92 第3段a で改めた(2026-11-30 由谷承認・契約8 の 3): Open to the Side で 1 つ後ろ
 		expect(queryMenuItem('Pin to Bookmarks')).toBeNull();
 		await clickItem('Unpin from Bookmarks');
 
@@ -249,7 +251,7 @@ describe('AC-83-25: Explorer のファイルの行の Pin to Bookmarks / Unpin f
 		expect(contextMenu.open).toBe(false);
 
 		await rightClick(rowOf(FILE_B));
-		expect(menuLabels()[7]).toBe('Pin to Bookmarks');
+		expect(menuLabels()[8]).toBe('Pin to Bookmarks'); // 要件92 第3段a で改めた: Open to the Side で 1 つ後ろ
 		expect(queryMenuItem('Unpin from Bookmarks')).toBeNull();
 	});
 
