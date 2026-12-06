@@ -41,6 +41,7 @@
 	import { tmuxWheelAction } from '$lib/tmux-panel';
 	import {
 		TERMINAL_FONT_FAMILY,
+		TERMINAL_MINIMUM_CONTRAST_RATIO,
 		TERMINAL_SCROLLBACK,
 		TERMINAL_START_FAILURE_PREFIX,
 		droppedPathsText,
@@ -226,6 +227,7 @@
 				macOptionIsMeta: false,
 				macOptionClickForcesSelection: true,
 				allowProposedApi: true,
+				minimumContrastRatio: TERMINAL_MINIMUM_CONTRAST_RATIO,
 				theme: terminalTheme(readVar)
 			});
 			term = t;

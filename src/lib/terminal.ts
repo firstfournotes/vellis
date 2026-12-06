@@ -32,6 +32,13 @@ export const TERMINAL_FONT_FAMILY = '"HackGen35 Console", ui-monospace, "SF Mono
 export const TERMINAL_FONT_SIZE = 14;
 /** Lines kept above the screen (契約8・(m)). */
 export const TERMINAL_SCROLLBACK = 10_000;
+/**
+ * xterm.js `minimumContrastRatio` (契約10・#939): coloured text too faint
+ * against its background is darkened or lightened at render time to keep 4.5.
+ * The ANSI palette itself is unchanged; applies to both light and dark
+ * (iTerm2's Minimum Contrast).
+ */
+export const TERMINAL_MINIMUM_CONTRAST_RATIO = 4.5;
 /** The start of the line written into the terminal when it cannot start (契約3). */
 export const TERMINAL_START_FAILURE_PREFIX = 'Could not start a terminal: ';
 
