@@ -23,6 +23,7 @@ pub mod settings;
 pub mod spacemouse;
 pub mod terminal;
 pub mod theme;
+pub mod tmux;
 pub mod update_check;
 pub mod video_frames;
 pub mod video_sync;
@@ -177,6 +178,8 @@ pub(crate) fn run_app(
         // The built-in terminal's PTY sessions, owned by window label (要件76).
         .manage(terminal::session::TerminalManager::new())
         .manage(web_tab::WebTabs::default())
+        // tmux's path and the terminals attached to tmux sessions (要件95).
+        .manage(tmux::TmuxState::default())
         // A reloaded page has lost its terminals' state, so its sessions end
         // (要件76 契約7).
         .on_page_load(|webview, payload| {
@@ -185,6 +188,9 @@ pub(crate) fn run_app(
                     webview.app_handle().try_state::<terminal::session::TerminalManager>()
                 {
                     terminals.forget(webview.label());
+                }
+                if let Some(tmux) = webview.app_handle().try_state::<tmux::TmuxState>() {
+                    tmux.forget_owner(webview.label());
                 }
             }
         });
@@ -267,6 +273,10 @@ pub(crate) fn run_app(
                     window.app_handle().try_state::<terminal::session::TerminalManager>()
                 {
                     terminals.forget(window.label());
+                }
+                // ...and so is what it attached to tmux (要件95).
+                if let Some(tmux) = window.app_handle().try_state::<tmux::TmuxState>() {
+                    tmux.forget_owner(window.label());
                 }
                 // ...and so are its Web tabs (要件93 契約9 の 2: the child webviews go with the window).
                 if let Some(web_tabs) = window.app_handle().try_state::<web_tab::WebTabs>() {
@@ -419,6 +429,13 @@ pub(crate) fn run_app(
         web_tab::web_tab_repository,
         web_tab::web_tab_page_url,
         web_tab::web_tab_local_file,
+        commands::tmux::tmux_list,
+        commands::tmux::tmux_new_session,
+        commands::tmux::tmux_open,
+        commands::tmux::tmux_kill_session,
+        commands::tmux::tmux_scroll,
+        commands::tmux::tmux_reveal,
+        commands::tmux::tmux_rename_session,
         commands::test_helpers::__test_list_windows,
     ]);
     // 要件93 契約11 の 1: Web のタブ(web-*)からの呼び出しは、どの command にも届く前に断る。
@@ -493,6 +510,13 @@ pub(crate) fn run_app(
         web_tab::web_tab_repository,
         web_tab::web_tab_page_url,
         web_tab::web_tab_local_file,
+        commands::tmux::tmux_list,
+        commands::tmux::tmux_new_session,
+        commands::tmux::tmux_open,
+        commands::tmux::tmux_kill_session,
+        commands::tmux::tmux_scroll,
+        commands::tmux::tmux_reveal,
+        commands::tmux::tmux_rename_session,
     ]);
     // 要件93 契約11 の 1: Web のタブ(web-*)からの呼び出しは、どの command にも届く前に断る。
     #[cfg(not(feature = "webdriver"))]
@@ -601,6 +625,10 @@ pub(crate) fn run_app(
                     // ターミナルのタブも窓の中の部品なので、フォーカス中の窓へ投げて任せる
                     // (要件76 読み替え 3)。
                     menu::handle_menu_open_click(app_handle, menu::MENU_NEW_TERMINAL_TAB_EVENT);
+                }
+                id if id == menu::NEW_TMUX_SESSION_ITEM_ID => {
+                    // tmux のパネルも窓の中の部品なので、フォーカス中の窓へ投げて任せる(要件95 契約2)。
+                    menu::handle_menu_open_click(app_handle, menu::MENU_NEW_TMUX_SESSION_EVENT);
                 }
                 id if id == menu::CLOSE_TAB_ITEM_ID => {
                     // どのタブが今のタブか・未保存の確認は窓の側にしかないので、フォーカス中の

@@ -4,6 +4,7 @@
 	import ContextMenu from '../components/ContextMenu.svelte';
 	import FindInFolder from '../components/FindInFolder.svelte';
 	import RecentFiles from '../components/RecentFiles.svelte';
+	import TmuxPanel from '../components/TmuxPanel.svelte';
 	import GoToBar from '../components/GoToBar.svelte';
 	import StatusBar from '../components/StatusBar.svelte';
 	import InstructionDialog from '../components/InstructionDialog.svelte';
@@ -56,6 +57,7 @@
 		MENU_CLOSE_TAB_EVENT,
 		MENU_MOVE_TAB_TO_NEW_WINDOW_EVENT,
 		MENU_NEW_TERMINAL_TAB_EVENT,
+		MENU_NEW_TMUX_SESSION_EVENT,
 		MENU_NEXT_TAB_EVENT,
 		MENU_PREVIOUS_TAB_EVENT,
 		MENU_SPLIT_RIGHT_EVENT,
@@ -67,6 +69,8 @@
 	} from '$lib/layout/tab-menu';
 	import { canSplit, leafOrder, type NeighborDirection } from '$lib/layout/group-tree';
 	import { clearBell, ringBell, type BellMarks } from '$lib/layout/terminal-tabs';
+	import { findTmuxTab, renameTmuxTabs, resetTmuxTab, tabOfTerminal } from '$lib/layout/tmux-tabs';
+	import { TMUX_REVEAL_TAB_EVENT, TMUX_SESSION_RENAMED_EVENT, shouldPollTmux, type TmuxSessionRenamed } from '$lib/tmux-panel';
 	import { announceTabState, registerTabStateReporter } from '$lib/layout/tab-state';
 	import { keepsMounted } from '$lib/layout/tab-content';
 	import { confirmClosingTerminals, handleCloseRequestedWithTerminals } from '$lib/terminal-close';
@@ -1840,6 +1844,87 @@
 		workspace.newTerminalTab();
 	}
 
+	// --- tmux のタブとパネル(要件95) -------------------------------------------------
+	// 中身の部品は terminal と同じ TerminalView(tmux の口で attach する)。閉じるときの確認と Command + Q の「実行中」は
+	// terminal だけ(terminalTabs は tmux を含まない=契約7 の 3)。
+
+	/** TMUX パネルの実体(File ▸ New tmux Session の名前の入力欄の口)。 */
+	let tmuxPanel = $state<ReturnType<typeof TmuxPanel> | undefined>(undefined);
+
+	/** 窓が前面か(契約4 の 5: 前面でないあいだは一覧を取り直さない)。onFocusChanged が更新する。 */
+	let windowFocused = $state(true);
+
+	/** タブの id → Open and Detach Others で開いたか(attach-session -d)。 */
+	let tmuxDetach = $state<Record<TabId, boolean>>({});
+
+	/** タブの id → 付け直せなかった知らせ(空のタブに戻したタブの上に 1 行=契約8 の 2・3)。 */
+	let tmuxNotices = $state<Record<TabId, string>>({});
+
+	// Workspace から消えたタブ・中身の変わったタブの控えを忘れる。
+	$effect(() => {
+		const tabs = workspace.state.tabs;
+		untrack(() => {
+			for (const id of Object.keys(tmuxDetach)) if (tabs[id]?.content.kind !== 'tmux') delete tmuxDetach[id];
+			for (const id of Object.keys(tmuxNotices)) if (tabs[id]?.content.kind !== 'empty') delete tmuxNotices[id];
+		});
+	});
+
+	/**
+	 * 契約6 の 1: そのセッションをこの窓のタブで開いていればそのタブを表にし(新しい PTY を作らない)、ほかの窓のタブで開いて
+	 * いれば Rust がその窓を前に出してそのタブを表にする(`tmux_reveal`)。どこでも開いていなければ今のタブの右隣に tmux の
+	 * タブを作る。
+	 */
+	async function openTmuxTab(session: string, detachOthers: boolean) {
+		if (rootPicker.open || !windowState.root) return;
+		const existing = findTmuxTab(workspace.state, session);
+		if (existing !== null) {
+			void workspace.activate(existing);
+			return;
+		}
+		// 同じセッションの開き方を問い合わせている間の 2 回目のクリックは弾く(同じセッションのタブを 2 つ作らない)。
+		if (pendingTmuxOpen.has(session)) return;
+		pendingTmuxOpen.add(session);
+		try {
+			let revealed = false;
+			try {
+				revealed = await invoke<boolean>('tmux_reveal', { session });
+			} catch (err) {
+				console.warn('tmux_reveal failed; opening a new tab', err);
+			}
+			if (revealed) return;
+			// 待つ間にこの窓でタブができていれば(File ▸ New tmux Session など)そちらを表にする。
+			const opened = findTmuxTab(workspace.state, session);
+			if (opened !== null) {
+				void workspace.activate(opened);
+				return;
+			}
+			const tabId = workspace.newTmuxTab(session);
+			tmuxDetach[tabId] = detachOthers;
+		} finally {
+			pendingTmuxOpen.delete(session);
+		}
+	}
+
+	/** openTmuxTab が tmux_reveal の答えを待っているセッション名。 */
+	const pendingTmuxOpen = new Set<string>();
+
+	/** 契約8 の 2・3: 付け直せなかった(セッションが無い・tmux が無い)tmux のタブを空のタブに戻し、1 行で知らせる。 */
+	function tmuxAttachFailed(tabId: TabId, message: string) {
+		workspace.state = resetTmuxTab(workspace.state, tabId);
+		tmuxNotices[tabId] = message;
+	}
+
+	/**
+	 * File ▸ New tmux Session(Control + Shift + T=契約2 の 2): TMUX パネルを出し(隠していれば出す・畳んでいれば開く)、名前の
+	 * 入力欄を開く。root の無い窓(Dashboard の間)では何もしない。
+	 */
+	async function openNewTmuxSession() {
+		if (rootPicker.open || !windowState.root) return;
+		revealPanel('tmux');
+		await tick();
+		tmuxPanel?.openNameInput();
+	}
+
 	// --- Web のタブ(要件93) ---------------------------------------------------------
 	/** タブの id → WebTabView の実体(検索・URL の欄へのフォーカスの口)。 */
 	let webViews = $state<Record<TabId, { openFind: () => Promise<void>; focusUrl: () => void } | null | undefined>>({});
@@ -1979,6 +2064,7 @@
 			const win = getCurrentWindow();
 			void win
 				.onFocusChanged((event) => {
+					windowFocused = event.payload;
 					if (event.payload) untrack(() => reportWebMenuState());
 				})
 				.then(keep)
@@ -2098,6 +2184,17 @@
 			}),
 			listen(MENU_MOVE_TAB_TO_NEW_WINDOW_EVENT, () => void moveTabToNewWindow(workspace.activeTabId)),
 			listen(MENU_NEW_TERMINAL_TAB_EVENT, () => openNewTerminalTab()),
+			listen(MENU_NEW_TMUX_SESSION_EVENT, () => void openNewTmuxSession()),
+			// 契約6 の 1: ほかの窓のクリックで、この窓のそのタブを表にする(Rust が窓を前に出した後に届く)。
+			listen<{ terminalId: number }>(TMUX_REVEAL_TAB_EVENT, (event) => {
+				const tab = tabOfTerminal(terminalSessions, event.payload.terminalId);
+				if (tab) void workspace.activate(tab);
+			}),
+			// 契約14 の 5: セッションの名前が変わった(どの窓で変えても・この窓も Rust が知らせる)。タブの session だけを付け替え、
+			// PTY はそのまま(TerminalView は初めて表になったときの 1 回だけ attach する)。
+			listen<TmuxSessionRenamed>(TMUX_SESSION_RENAMED_EVENT, (event) => {
+				workspace.state = renameTmuxTabs(workspace.state, event.payload.from, event.payload.to);
+			}),
 			listen(MENU_OPEN_URL_EVENT, () => openNewWebTab('')),
 			listen(MENU_OPEN_REPOSITORY_ON_WEB_EVENT, () => openRepositoryOnWeb()),
 			listen(MENU_OPEN_FILE_ON_WEB_EVENT, () => openFileOnWeb()),
@@ -2832,6 +2929,14 @@
 				onClose={() => applySideLayout(hidePanel(sideLayout, 'marks'))}
 			/>
 		{/if}
+	{:else if id === 'tmux'}
+		<!-- 要件95: root の下の tmux のセッション。一覧を取り直すのは表に出ていて窓が前面のときだけ(契約4 の 5)。 -->
+		<TmuxPanel
+			bind:this={tmuxPanel}
+			rootUri={windowState.root}
+			active={shouldPollTmux({ shown: isPanelShown(sideLayout, 'tmux'), windowFocused })}
+			onOpen={openTmuxTab}
+		/>
 	{/if}
 {/snippet}
 
@@ -2981,6 +3086,20 @@
 								onStarted={(id) => terminalSessions.set(tab.id, id)}
 							/>
 						{/await}
+					{:else if tab.content.kind === 'tmux'}
+						<!-- 要件95 契約7: tmux のタブ。同じ部品で tmux_open の attach。付け直しは表になったとき(契約8 の 1)。 -->
+						{#await import('../components/TerminalView.svelte') then { default: TerminalView }}
+							<TerminalView
+								bind:this={terminalViews[tab.id]}
+								zoom={zoomLevel}
+								tmux={{ session: tab.content.session, detachOthers: tmuxDetach[tab.id] ?? false }}
+								front={isFront}
+								onClose={() => void workspace.close([tab.id])}
+								onBell={() => (terminalBells = ringBell(terminalBells, tab.id, workspace.activeTabId))}
+								onStarted={(id) => terminalSessions.set(tab.id, id)}
+								onTmuxFailed={(message) => tmuxAttachFailed(tab.id, message)}
+							/>
+						{/await}
 					{/if}
 				{/snippet}
 				<!--
@@ -3004,6 +3123,13 @@
 							<div class="local-version-notice" role="status">
 								<span class="local-version-notice-text">{localVersionNotice.text}</span>
 								<button type="button" class="local-version-notice-close" onclick={() => (localVersionNotice = null)}>Dismiss</button>
+							</div>
+						{/if}
+						<!-- 要件95 契約8 の 2・3: tmux のタブを付け直せず空のタブに戻したときの 1 行。 -->
+						{#if tab.content.kind === 'empty' && tmuxNotices[tab.id]}
+							<div class="local-version-notice" role="status">
+								<span class="local-version-notice-text">{tmuxNotices[tab.id]}</span>
+								<button type="button" class="local-version-notice-close" onclick={() => delete tmuxNotices[tab.id]}>Dismiss</button>
 							</div>
 						{/if}
 						<TabContent

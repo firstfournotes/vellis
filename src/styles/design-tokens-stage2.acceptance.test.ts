@@ -124,6 +124,8 @@ const STAGE2_COMPONENT_FILES = [
 	'StatusBar.svelte',
 	// 要件76 で改めた(2026-12-01 由谷承認): 要件76 段階1a のターミナルの部品(xterm.js)。色は --color-terminal-* のトークンだけ(要件76 契約10)。AC-56-3 の部品の集合への追加=由谷の常の扱い(承認不要・記帳する)。
 	'TerminalView.svelte',
+	// 要件95 段階1(2026-12-05): tmux のセッションのパネル。色はトークンだけ。AC-56-3 の部品の集合への追加=由谷の常の扱い(承認不要・記帳する)。
+	'TmuxPanel.svelte',
 	'UpdateBanner.svelte',
 	'VideoViewer.svelte',
 	'Viewer.svelte',

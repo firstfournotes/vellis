@@ -23,12 +23,22 @@
 	paths come from the drag pasteboard (`terminal_dropped_paths`), checked
 	against the dropped names first. The window-wide file-drop guard still
 	cancels the drop's default; this listener only adds the paste.
+
+	A tmux tab (requirements.md #95) is the same component with `tmux`: the
+	session comes from `tmux_open` (the login shell attaching to the named
+	tmux session, built in Rust) instead of `terminal_spawn`, and only once the
+	tab has come to the front (`front`, 契約8 の 1). When the session is gone or
+	tmux is missing, the message is written and the parent is told
+	(`onTmuxFailed`). The wheel goes to tmux's copy-mode (`tmux_scroll`) while
+	the terminal does not ask for mouse reports (契約6 の 6): xterm.js would
+	turn it into arrow keys inside tmux's alternate screen.
 -->
 <script lang="ts">
 	import { onMount, tick } from 'svelte';
 	import { openUrl } from '@tauri-apps/plugin-opener';
 	import { invoke } from '$lib/ipc';
 	import Icon from './Icon.svelte';
+	import { tmuxWheelAction } from '$lib/tmux-panel';
 	import {
 		TERMINAL_FONT_FAMILY,
 		TERMINAL_SCROLLBACK,
@@ -57,9 +67,15 @@
 		onBell?: () => void;
 		/** The session started; its id is what `terminal_busy` takes. */
 		onStarted?: (sessionId: number) => void;
+		/** A tmux tab (要件95): attach to this session (`tmux_open`) instead of starting a shell. */
+		tmux?: { session: string; detachOthers: boolean };
+		/** Whether the tab is in front. A tmux tab attaches the first time it is (契約8 の 1). */
+		front?: boolean;
+		/** `tmux_open` failed (the session is gone, tmux is missing): the message, for the parent. */
+		onTmuxFailed?: (message: string) => void;
 	}
 
-	let { zoom = 100, onClose, onBell, onStarted }: Props = $props();
+	let { zoom = 100, onClose, onBell, onStarted, tmux, front = true, onTmuxFailed }: Props = $props();
 
 	let container: HTMLDivElement | undefined = $state();
 	let searchInput: HTMLInputElement | undefined = $state();
@@ -68,6 +84,10 @@
 	let search: SearchAddon | null = null;
 	let sessionId: number | null = null;
 	let exited = false;
+	/** Starts the session once xterm.js is ready (set in onMount). */
+	let startSession: (() => Promise<void>) | null = null;
+	let ready = $state(false);
+	let startRequested = false;
 	let failure = $state<string | null>(null);
 
 	let searchOpen = $state(false);
@@ -171,6 +191,14 @@
 			term.options.fontSize = size;
 			scheduleFit();
 		}
+	});
+
+	// A tmux tab attaches when it first comes to the front (契約8 の 1); a plain terminal starts at once.
+	$effect(() => {
+		const wanted = ready && (tmux === undefined || front);
+		if (!wanted || startRequested || !startSession) return;
+		startRequested = true;
+		void startSession();
 	});
 
 	onMount(() => {
@@ -323,17 +351,20 @@
 			});
 			t.onBell(() => onBell?.());
 
-			const observer = new ResizeObserver(() => scheduleFit());
-			observer.observe(container);
-			cleanups.push(() => observer.disconnect());
+			// Both exist in the app's WebKit; a bare test DOM may lack them, and the terminal still starts.
+			if (typeof ResizeObserver !== 'undefined') {
+				const observer = new ResizeObserver(() => scheduleFit());
+				observer.observe(container);
+				cleanups.push(() => observer.disconnect());
+			}
 
 			// Re-read the colours when the appearance changes (契約10).
 			const applyTheme = () => {
 				t.options.theme = terminalTheme(readVar);
 			};
-			const media = window.matchMedia('(prefers-color-scheme: dark)');
-			media.addEventListener('change', applyTheme);
-			cleanups.push(() => media.removeEventListener('change', applyTheme));
+			const media = typeof window.matchMedia === 'function' ? window.matchMedia('(prefers-color-scheme: dark)') : null;
+			media?.addEventListener('change', applyTheme);
+			cleanups.push(() => media?.removeEventListener('change', applyTheme));
 			const themeObserver = new MutationObserver(() => requestAnimationFrame(applyTheme));
 			themeObserver.observe(document.documentElement, {
 				attributes: true,
@@ -342,32 +373,69 @@
 			themeObserver.observe(document.head, { childList: true, subtree: true, characterData: true });
 			cleanups.push(() => themeObserver.disconnect());
 
-			try {
-				const started = await invoke<{ id: number; notice: string | null }>('terminal_spawn', {
-					cols: t.cols,
-					rows: t.rows,
-					onOutput,
-					onExit
-				});
-				if (disposed) {
-					void invoke('terminal_kill', { id: started.id }).catch(() => {});
+			// The wheel of a tmux tab scrolls tmux's copy-mode while nothing asks for mouse reports
+			// (契約6 の 6). Caught before xterm.js sees it, so it never becomes arrow keys.
+			if (tmux) {
+				const onWheel = (event: WheelEvent) => {
+					if (sessionId === null || exited) return;
+					const rowHeight = (t.element ?? host).clientHeight / Math.max(t.rows, 1);
+					const action = tmuxWheelAction(event, rowHeight, t.modes.mouseTrackingMode);
+					if (!action) return;
+					event.preventDefault();
+					event.stopPropagation();
+					void invoke('tmux_scroll', { id: sessionId, direction: action.direction, lines: action.lines }).catch(
+						() => {}
+					);
+				};
+				host.addEventListener('wheel', onWheel, { capture: true, passive: false });
+				cleanups.push(() => host.removeEventListener('wheel', onWheel, { capture: true }));
+			}
+
+			startSession = async () => {
+				const attach = tmux;
+				try {
+					const started = attach
+						? await invoke<{ id: number; notice: string | null }>('tmux_open', {
+								session: attach.session,
+								detachOthers: attach.detachOthers,
+								cols: t.cols,
+								rows: t.rows,
+								onOutput,
+								onExit
+							})
+						: await invoke<{ id: number; notice: string | null }>('terminal_spawn', {
+								cols: t.cols,
+								rows: t.rows,
+								onOutput,
+								onExit
+							});
+					if (disposed) {
+						void invoke('terminal_kill', { id: started.id }).catch(() => {});
+						return;
+					}
+					sessionId = started.id;
+					if (started.notice) t.write(`${started.notice}\r\n`);
+					if (pendingAck > 0) {
+						const n = pendingAck;
+						pendingAck = 0;
+						ack(n);
+					}
+					onStarted?.(started.id);
+				} catch (err) {
+					const reason = err instanceof Error ? err.message : String(err);
+					exited = true;
+					if (attach) {
+						// 契約8 の 2・3: the session is gone or tmux is missing. One line, and the parent empties the tab.
+						t.write(`${reason}\r\n`);
+						onTmuxFailed?.(reason);
+					} else {
+						t.write(`${TERMINAL_START_FAILURE_PREFIX}${reason}\r\n`);
+					}
 					return;
 				}
-				sessionId = started.id;
-				if (started.notice) t.write(`${started.notice}\r\n`);
-				if (pendingAck > 0) {
-					const n = pendingAck;
-					pendingAck = 0;
-					ack(n);
-				}
-				onStarted?.(started.id);
-			} catch (err) {
-				const reason = err instanceof Error ? err.message : String(err);
-				t.write(`${TERMINAL_START_FAILURE_PREFIX}${reason}\r\n`);
-				exited = true;
-				return;
-			}
-			t.focus();
+				t.focus();
+			};
+			ready = true;
 		})();
 
 		return () => {

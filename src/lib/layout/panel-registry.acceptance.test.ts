@@ -53,18 +53,20 @@ const EXPECTED_TABLE: Omit<PanelDefinition, 'flag'>[] = [
 	{ id: 'recent-files', title: 'RECENT FILES', defaultSide: 'left', defaultVisible: true },
 	{ id: 'find-in-folder', title: 'SEARCH', defaultSide: 'left', defaultVisible: false },
 	{ id: 'marks', title: 'MARKS', defaultSide: 'right', defaultVisible: false },
+	// 要件95 段階1 で改めた(2026-12-05 由谷承認・docs/requirements/req-95.md 契約1): 5 行目 tmux(フラグなし・右・既定で表示)。
+	{ id: 'tmux', title: 'TMUX', defaultSide: 'right', defaultVisible: true },
 ];
 
-describe('AC-92-1: 登録簿は契約3 の 4 行と一致する(識別子・見出し・既定の置き場・既定の表示)', () => {
-	test('PANEL_TABLE は 4 行で、この順・この値', () => {
-		expect(PANEL_TABLE).toHaveLength(4);
+describe('AC-92-1: 登録簿は契約3 の 4 行 + 要件95 の tmux の 5 行と一致する(識別子・見出し・既定の置き場・既定の表示)', () => {
+	test('PANEL_TABLE は 5 行で、この順・この値', () => {
+		expect(PANEL_TABLE).toHaveLength(5);
 		expect(PANEL_TABLE.map(({ id, title, defaultSide, defaultVisible }) => ({ id, title, defaultSide, defaultVisible }))).toEqual(
 			EXPECTED_TABLE
 		);
 	});
 
 	test('PANEL_IDS は表の id の列', () => {
-		expect([...PANEL_IDS]).toEqual(['explorer', 'recent-files', 'find-in-folder', 'marks']);
+		expect([...PANEL_IDS]).toEqual(['explorer', 'recent-files', 'find-in-folder', 'marks', 'tmux']);
 	});
 
 	test('識別子は英小文字とハイフンだけ(契約2)', () => {
@@ -93,12 +95,12 @@ describe('AC-92-1: 登録簿は契約3 の 4 行と一致する(識別子・見�
 });
 
 describe('AC-92-1: panelRegistry(isEnabled) — ai_marks が無効なら marks が除かれる', () => {
-	test('全部有効 → 4 行(表と同じ順)', () => {
-		expect(panelRegistry(allOn).map((r) => r.id)).toEqual(['explorer', 'recent-files', 'find-in-folder', 'marks']);
+	test('全部有効 → 5 行(表と同じ順)', () => {
+		expect(panelRegistry(allOn).map((r) => r.id)).toEqual(['explorer', 'recent-files', 'find-in-folder', 'marks', 'tmux']);
 	});
 
-	test('全部無効 → marks を除く 3 行', () => {
-		expect(panelRegistry(allOff).map((r) => r.id)).toEqual(['explorer', 'recent-files', 'find-in-folder']);
+	test('全部無効 → marks を除く 4 行', () => {
+		expect(panelRegistry(allOff).map((r) => r.id)).toEqual(['explorer', 'recent-files', 'find-in-folder', 'tmux']);
 	});
 
 	test('isEnabled には ai_marks だけを聞く(他のフラグ名は聞かない)', () => {
@@ -110,9 +112,9 @@ describe('AC-92-1: panelRegistry(isEnabled) — ai_marks が無効なら marks �
 		expect(new Set(asked)).toEqual(new Set([AI_MARKS_FLAG]));
 	});
 
-	test('ai_marks だけ真 → 4 行・ai_marks だけ偽 → 3 行(他のフラグの真偽は関係ない)', () => {
-		expect(panelRegistry((n) => n === AI_MARKS_FLAG)).toHaveLength(4);
-		expect(panelRegistry((n) => n !== AI_MARKS_FLAG)).toHaveLength(3);
+	test('ai_marks だけ真 → 5 行・ai_marks だけ偽 → 4 行(他のフラグの真偽は関係ない)', () => {
+		expect(panelRegistry((n) => n === AI_MARKS_FLAG)).toHaveLength(5);
+		expect(panelRegistry((n) => n !== AI_MARKS_FLAG)).toHaveLength(4);
 	});
 
 	test('返る行は表の行と同じ値(見出し・置き場・表示)で、呼ぶたびに新しい配列(表を書き換えない)', () => {
@@ -124,13 +126,13 @@ describe('AC-92-1: panelRegistry(isEnabled) — ai_marks が無効なら marks �
 			EXPECTED_TABLE
 		);
 		a.pop();
-		expect(PANEL_TABLE).toHaveLength(4);
+		expect(PANEL_TABLE).toHaveLength(5);
 	});
 });
 
 describe('AC-92-1: isPanelId — 登録簿の識別子だけを通す(契約2「登録簿に無い識別子は捨てる」の材料)', () => {
-	test('4 つの識別子は真', () => {
-		for (const id of ['explorer', 'recent-files', 'find-in-folder', 'marks']) expect(isPanelId(id)).toBe(true);
+	test('5 つの識別子は真', () => {
+		for (const id of ['explorer', 'recent-files', 'find-in-folder', 'marks', 'tmux']) expect(isPanelId(id)).toBe(true);
 	});
 
 	test('知らない綴り・大文字・空・非文字列は偽', () => {

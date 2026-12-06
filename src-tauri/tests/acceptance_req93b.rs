@@ -442,8 +442,11 @@ fn commands_the_thirteen_web_tab_commands_follow_terminal_dropped_paths_in_both_
         }
     }
     // main の取り込み(2026-12-04): + terminal_dropped_paths(#908)で 65 / 64。
-    assert_eq!(lists[0].len(), 65, "webdriver list: 51 + terminal_dropped_paths (#908) + 13");
-    assert_eq!(lists[1].len(), 64, "default list: 50 + terminal_dropped_paths (#908) + 13");
+    // 要件95 段階1 で改めた(2026-12-05 由谷承認・docs/requirements/req-95.md「要件側更新の承認」3): tmux の command 5 個(web_tab_local_file の直後)で 70 / 69。
+    // reviewer P2(2026-12-05・承認 3 の範囲): `tmux_reveal` を足して 6 個 → 71 / 70。
+    // 要件95 契約14(#934・2026-12-06): `tmux_rename_session` を足して 7 個 → 72 / 71。
+    assert_eq!(lists[0].len(), 72, "webdriver list: 51 + terminal_dropped_paths (#908) + 13 + 7 tmux commands (要件95)");
+    assert_eq!(lists[1].len(), 71, "default list: 50 + terminal_dropped_paths (#908) + 13 + 7 tmux commands (要件95)");
 }
 
 #[test]
@@ -833,11 +836,13 @@ fn ac93_15_web_tab_create_requires_the_frame_probe_before_adding_the_child() {
 // AC-93-10 メニュー(契約2 の 4・契約7 の 3)
 // ---------------------------------------------------------------------------
 
-const EXPECTED_FILE: [&str; 19] = [
+// 要件95 段階1 で改めた(2026-12-05 由谷承認・docs/requirements/req-95.md 契約2 の 1): New Terminal Tab の直後に New tmux Session。19 → 20。
+const EXPECTED_FILE: [&str; 20] = [
     "new_window_item",
     "new_tab_item",
     "duplicate_window_item",
     "new_terminal_tab_item",
+    "new_tmux_session_item",
     "web_sep",
     "open_repository_on_web_item",
     "open_file_on_web_item",
@@ -917,7 +922,7 @@ fn ac93_10_file_menu_groups_the_web_items_after_new_terminal_tab_behind_a_separa
     let code = menu_rs_code();
     let file = submenu_call_with_label(&code, "File").expect("menu.rs must build a \"File\" submenu");
     let idents = submenu_item_idents(file);
-    assert_eq!(idents, EXPECTED_FILE, "the File menu must hold exactly these 19 entries in this order: found {idents:?}");
+    assert_eq!(idents, EXPECTED_FILE, "the File menu must hold exactly these 20 entries in this order: found {idents:?}");
     let separators = separator_bindings(&code);
     assert!(separators.contains("web_sep"), "`web_sep` must be a `PredefinedMenuItem::separator` binding (separators: {separators:?})");
     for label in ["View", "Window", "Edit", "Go", "Format"] {

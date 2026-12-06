@@ -10,7 +10,9 @@ import {
 	readGateRecord,
 	report,
 	restoreGateRecorder,
+	setSidebarShown,
 	shot,
+	sidebarShown,
 	waitForAppMounted,
 	waitForExplorerRow,
 } from '../gate-helpers';
@@ -54,6 +56,15 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
  * same event is dispatched synthetically and `synthetic: true` is recorded,
  * so the product's reaction is still checked while the stall is visible in
  * the report. Layout reads work with the display off.
+ *
+ * Premise (要件95・2026-12): the TMUX panel sits on the right and is shown by
+ * default, so a fresh profile opens the Right Sidebar as well. Gate 9a is about
+ * the Left Sidebar alone against the window (`clampSideWidth`: 200 px〜40 %);
+ * with both sidebars open `fitSideWidths` also keeps the main area at 400 px
+ * by squeezing the side resized last (the left one here) to 200 — which is not
+ * what 9a measures. `before()` therefore closes the Right Sidebar through
+ * View ▸ Show Right Sidebar (the product's own toggle) and `after()` reopens it
+ * when it was open; the stored layout (`vellis.side-layout`) is restored too.
  *
  * Fixture: `start-root/bundle736-gate/` with 60 Markdown files (tall tree),
  * one empty folder (Go to selects the folder row itself when it has no
@@ -398,6 +409,7 @@ async function safeShot(name: string): Promise<string | null> {
 describe('PR #736 left pane human gates (req 9 追補a / 19 追補b / 60 追補e / 64 追補g)', () => {
 	let stalledAtStart = false;
 	let savedStorage: Record<string, string | null> = {};
+	let rightSidebarWasShown = false;
 
 	before(async () => {
 		await waitForAppMounted();
@@ -410,6 +422,10 @@ describe('PR #736 left pane human gates (req 9 追補a / 19 追補b / 60 追補e
 			{ timeout: 30_000, timeoutMsg: 'explorer never showed the initial listing' },
 		);
 		await ensureExplorerVisible();
+		// 要件95: the Right Sidebar (TMUX panel) is open on a fresh profile; these gates are about the Left
+		// Sidebar alone, so close it for the whole spec (see the header) and put it back in `after()`.
+		rightSidebarWasShown = await sidebarShown('right');
+		await setSidebarShown('right', false);
 		buildFixture();
 		await waitForExplorerRow(uri(gateDir), { timeout: 30_000, nudgeDir: startRoot, nudgePrefix: 'bundle736' });
 		await ensureGateDirExpanded();
@@ -420,12 +436,13 @@ describe('PR #736 left pane human gates (req 9 追補a / 19 追補b / 60 追補e
 			innerHeight: window.innerHeight,
 			visibility: document.visibilityState,
 		}));
-		report(REPORT, { gate: 'env', framesStalled: stalledAtStart, ...env, savedStorage });
+		report(REPORT, { gate: 'env', framesStalled: stalledAtStart, ...env, savedStorage, rightSidebarWasShown });
 	});
 
 	after(async () => {
 		await closeGoToIfOpen();
 		await ensureExplorerVisible().catch(() => undefined);
+		if (rightSidebarWasShown) await setSidebarShown('right', true).catch(() => undefined);
 		await storageRestore(savedStorage);
 		const threw = await removeProbe();
 		const rec = await readGateRecord();

@@ -1,6 +1,6 @@
 [package]
 name = "vellis"
-version = "0.7.8"
+version = "0.7.9"
 description = "A desktop viewer and text editor for AI-generated documents"
 authors = ["FirstFourNotes"]
 edition = "2021"

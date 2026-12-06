@@ -113,8 +113,9 @@ import {
 	type SideLayout,
 } from './side-layout';
 
-const REGISTRY_DEV = panelRegistry(() => true); // 4 行
-const REGISTRY_RELEASE = panelRegistry(() => false); // 3 行(marks 無し)
+// 要件95 段階1(2026-12-05): 登録簿に tmux(右・既定で表示)が増えたが、このテストは要件92 の 4 行の配置の振る舞いを固定しているので除いて導く。tmux の既定の配置は panel-registry.req95.acceptance.test.ts が見る。
+const REGISTRY_DEV = panelRegistry(() => true).filter((r) => r.id !== 'tmux'); // 4 行
+const REGISTRY_RELEASE = panelRegistry(() => false).filter((r) => r.id !== 'tmux'); // 3 行(marks 無し)
 const SIDES: Side[] = ['left', 'right'];
 
 function clone<T>(v: T): T {
@@ -435,7 +436,7 @@ describe('revealPanel — 出して・畳みを解き・その側を開く(契�
 		let l = base;
 		for (let i = 0; i < 100; i++) {
 			l = ops[Math.floor(rnd() * ops.length)]!(l);
-			const id = IDS_DEV[Math.floor(rnd() * IDS_DEV.length)]!;
+			const id = IDS_FIXTURE[Math.floor(rnd() * IDS_FIXTURE.length)]!;
 			const next = revealPanel(l, id);
 			expectInvariants(next, REGISTRY_DEV, `reveal ${id} at step ${i}`);
 			expect(isPanelShown(next, id), `${id} shown after reveal (step ${i})`).toBe(true);
@@ -480,7 +481,10 @@ describe('isSideShown — その側が描かれているか(collapsed でなく�
 
 type Op = (layout: SideLayout) => SideLayout;
 
-const IDS_DEV: PanelId[] = ['explorer', 'recent-files', 'find-in-folder', 'marks'];
+// 要件95 段階1(2026-12-05 由谷承認 1): 登録簿の id の列そのものなので tmux を足す(上のフィクスチャ REGISTRY_* は要件92 の 4 行の振る舞いを見るので除いたまま)。
+const IDS_DEV: PanelId[] = ['explorer', 'recent-files', 'find-in-folder', 'marks', 'tmux'];
+/** フィクスチャ REGISTRY_DEV が持つ id(tmux を除いた 4 つ)。REGISTRY_DEV から作った配置に対する操作はこちらで回す。 */
+const IDS_FIXTURE: PanelId[] = REGISTRY_DEV.map((r) => r.id);
 
 function opsFor(registry: PanelDefinition[], options: { withSideToggle: boolean } = { withSideToggle: true }): Op[] {
 	const ids = registry.map((r) => r.id);
@@ -535,12 +539,12 @@ describe('AC-92-2: どの操作列のあとも「各パネルがちょうど一�
 
 	test('右へ全部移してから左へ全部戻す → 全部が左に・右は空で collapsed', () => {
 		let l = defaultSideLayout(REGISTRY_DEV);
-		for (const id of IDS_DEV) l = movePanel(l, id, 'right');
+		for (const id of IDS_FIXTURE) l = movePanel(l, id, 'right');
 		expectInvariants(l, REGISTRY_DEV, 'all right');
 		expect(l.sides.left.panels).toEqual([]);
 		expect(l.sides.left.collapsed).toBe(true);
-		expect(l.sides.right.panels).toEqual(IDS_DEV);
-		for (const id of IDS_DEV) l = movePanel(l, id, 'left');
+		expect(l.sides.right.panels).toEqual(IDS_FIXTURE);
+		for (const id of IDS_FIXTURE) l = movePanel(l, id, 'left');
 		expectInvariants(l, REGISTRY_DEV, 'all left');
 		expect(l.sides.right.panels).toEqual([]);
 		expect(l.sides.right.collapsed).toBe(true);
@@ -1003,7 +1007,7 @@ describe('AC-92-5: resizePanelBoundary — 境目のドラッグは和を変え�
 });
 
 // 登録簿の表はここでも読む(登録簿の変更がこのテストの前提を壊したときに気づくため)。
-describe('前提: 登録簿は 4 行', () => {
+describe('前提: 登録簿は 5 行(要件92 の 4 行 + 要件95 の tmux)', () => {
 	test('PANEL_TABLE の id は IDS_DEV', () => {
 		expect(PANEL_TABLE.map((r) => r.id)).toEqual(IDS_DEV);
 	});

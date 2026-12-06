@@ -14,8 +14,13 @@ import {
 	readGateRecord,
 	report,
 	restoreGateRecorder,
+	restoreStorage,
 	restoreZoomStorage,
+	setSidebarShown,
 	shot,
+	sidebarShown,
+	SIDE_LAYOUT_STORAGE_KEY,
+	snapshotStorage,
 	snapshotZoomStorage,
 	waitForAppMounted,
 	waitForExplorerRow,
@@ -567,6 +572,8 @@ async function closeFind(): Promise<void> {
 
 describe('Requirement #69 human gates 1-4 (code files are highlighted)', () => {
 	let savedZoom: Record<string, string | null> = {};
+	let savedSideLayout: Record<string, string | null> = {};
+	let rightSidebarWasShown = false;
 	const heavy = heavyFixtures();
 
 	before(async () => {
@@ -574,11 +581,20 @@ describe('Requirement #69 human gates 1-4 (code files are highlighted)', () => {
 		await installGateRecorder();
 		await assertIpcInterceptionWorks();
 		savedZoom = await snapshotZoomStorage();
+		savedSideLayout = await snapshotStorage([SIDE_LAYOUT_STORAGE_KEY]);
 		await browser.setTimeout({ script: 120_000 });
 		await browser.waitUntil(
 			async () => browser.execute(() => document.querySelectorAll('.explorer-item').length > 0),
 			{ timeout: 30_000, timeoutMsg: 'explorer never showed the initial listing' },
 		);
+		// Premise (要件95・2026-12): the TMUX panel is on the right and shown by default, so a fresh profile opens
+		// the Right Sidebar and the face is narrower than when these gates were written (Left Sidebar only).
+		// Gate 4 (zoom) compares the face's height at 100 % and 120 %: with a narrower face long lines wrap at
+		// 120 % and the ratio drifts above 1.2. State the premise: close the Right Sidebar through View ▸ Show
+		// Right Sidebar for the whole spec; `after()` reopens it when it was open and restores the stored layout.
+		rightSidebarWasShown = await sidebarShown('right');
+		await setSidebarShown('right', false);
+		report(REPORT, { gate: 'env', rightSidebarWasShown, innerWidth: await browser.execute(() => window.innerWidth) });
 		fs.rmSync(gateDir, { recursive: true, force: true });
 		fs.mkdirSync(heavyDir, { recursive: true });
 		for (const s of Object.values(samples)) fs.writeFileSync(path.join(gateDir, s.file), s.code);
@@ -594,6 +610,8 @@ describe('Requirement #69 human gates 1-4 (code files are highlighted)', () => {
 		await pointAtRegion('.viewer-stack');
 		await emitMenu('menu_zoom_reset');
 		await restoreZoomStorage(savedZoom);
+		if (rightSidebarWasShown) await setSidebarShown('right', true).catch(() => undefined);
+		await restoreStorage(savedSideLayout);
 		await restoreGateRecorder();
 		fs.rmSync(gateDir, { recursive: true, force: true });
 		for (const name of fs.readdirSync(startRoot)) {
@@ -868,6 +886,8 @@ describe('Requirement #69 human gates 1-4 (code files are highlighted)', () => {
 	// 要件74 2-5 / AC-74-31: the face is zoomed by its font-size, not by the body's CSS zoom; the EditorView is not re-created.
 	it('gate 4: viewer zoom scales the face by font-size (no CSS zoom on the body), without re-creating it', async () => {
 		const text = samples.ts!.code + 'export const added = 42; // saved by the gate check\n';
+		// The 1.2 height ratio below assumes no line wraps at 120 %: the Right Sidebar is closed in `before()`
+		// (要件95 premise) so the face has the width these gates were written against.
 		await openFile(path.join(gateDir, 'sample.ts'), text);
 		await pointAtRegion('.viewer-stack');
 		await emitMenu('menu_zoom_reset');

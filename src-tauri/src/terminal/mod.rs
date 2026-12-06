@@ -157,6 +157,18 @@ pub fn available_locales() -> Vec<String> {
         .unwrap_or_default()
 }
 
+/// Adds `LANG` from `lang()` when none of `LANG`, `LC_ALL`, `LC_CTYPE` is set
+/// (an app started from Finder has none).
+pub fn ensure_lang(env: &mut Vec<(String, String)>, lang: impl FnOnce() -> String) {
+    let has_locale = env
+        .iter()
+        .any(|(k, v)| matches!(k.as_str(), "LANG" | "LC_ALL" | "LC_CTYPE") && !v.is_empty());
+    if !has_locale {
+        env.retain(|(k, _)| k != "LANG");
+        env.push(("LANG".into(), lang()));
+    }
+}
+
 /// What `terminal_env` sets besides what it inherits.
 pub struct TerminalEnvContext<'a> {
     /// The working directory (`PWD`).
@@ -183,13 +195,7 @@ pub fn terminal_env(
                 && !SET.contains(&k.as_str())
         })
         .collect();
-    let has_locale = env
-        .iter()
-        .any(|(k, v)| matches!(k.as_str(), "LANG" | "LC_ALL" | "LC_CTYPE") && !v.is_empty());
-    if !has_locale {
-        env.retain(|(k, _)| k != "LANG");
-        env.push(("LANG".into(), lang()));
-    }
+    ensure_lang(&mut env, lang);
     env.push(("TERM".into(), "xterm-256color".into()));
     env.push(("COLORTERM".into(), "truecolor".into()));
     env.push(("TERM_PROGRAM".into(), "Vellis".into()));

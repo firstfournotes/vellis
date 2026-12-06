@@ -53,6 +53,7 @@ import {
 	type TreePath
 } from '$lib/layout/group-tree';
 import { documentUriOf, type ContentContext } from '$lib/layout/tab-content';
+import { newTmuxTab as newTmuxTabIn } from '$lib/layout/tmux-tabs';
 import { forgetViews, hideTabView, rememberView as rememberViewIn, type TabView, type TabViews } from '$lib/layout/tab-view';
 import { SvelteSet } from 'svelte/reactivity';
 import { invoke } from '$lib/ipc';
@@ -192,6 +193,18 @@ class WorkspaceStore {
 	newTerminalTab(): TabId {
 		this.#leave(this.activeTabId);
 		const { workspace, tabId } = newTerminalTabIn(this.state);
+		this.state = workspace;
+		windowState.clearDocument();
+		return tabId;
+	}
+
+	/**
+	 * 要件95 契約6 の 1: tmux のタブを今のタブの右隣に作って表にする(今のタブが空なら置き換える)。表のタブは文書でなくなるので、
+	 * 窓の今の文書を外す。
+	 */
+	newTmuxTab(session: string): TabId {
+		this.#leave(this.activeTabId);
+		const { workspace, tabId } = newTmuxTabIn(this.state, session);
 		this.state = workspace;
 		windowState.clearDocument();
 		return tabId;

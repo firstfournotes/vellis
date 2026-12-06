@@ -22,8 +22,12 @@ export type TerminalContent = { kind: 'terminal' };
  * 要件93 の Web のタブ(契約1 の 1)。url=今の URL(空=まだ開いていない Open URL… のタブ)・title=ページのタイトル。
  */
 export type WebContent = { kind: 'web'; url: string; title?: string };
+/**
+ * 要件95 の tmux のタブ(契約7 の 1)。session=セッション名(ID はサーバーが動き直すと変わるので、attach の前に名前から引き直す)。
+ */
+export type TmuxContent = { kind: 'tmux'; session: string };
 /** 要件77 は union に自分の種類を足す。 */
-export type TabContent = DocumentContent | EmptyContent | TerminalContent | WebContent;
+export type TabContent = DocumentContent | EmptyContent | TerminalContent | WebContent | TmuxContent;
 export type ContentKind = TabContent['kind'];
 /** 表でないあいだ: 'keep'=描いたまま残す・'suspend'=描画の負荷を止める(3D・動画・PDF・音声=契約14 の 2・3)。 */
 export type HiddenPolicy = 'keep' | 'suspend';
@@ -128,6 +132,31 @@ const TERMINAL_KIND: ContentKindDefinition<TerminalContent> = {
 	keepMounted: true
 };
 
+/** 要件95 契約6 の 4: tmux のタブの見出し。 */
+export function tmuxTabTitle(session: string): string {
+	return `tmux: ${session}`;
+}
+
+/**
+ * 要件95 契約7 の 2: 置き換えない・閉じるときの確認なし(切り離すだけ)・表でないあいだも部品を持ち続け出力も受ける・
+ * 分割しても複製しない(terminal と同じ。確認だけが違う)。
+ */
+const TMUX_KIND: ContentKindDefinition<TmuxContent> = {
+	kind: 'tmux',
+	title: (content) => tmuxTabTitle(content.session),
+	tooltip: () => null,
+	replaceable: () => false,
+	onSplit: 'empty',
+	closeConfirm: () => 'none',
+	whenHidden: () => 'keep',
+	keepMounted: true
+};
+
+/** 要件95 契約8 の 4: 復元で受け入れるセッション名(空でない・制御文字を含まない)。 */
+function isTmuxSessionName(value: unknown): value is string {
+	return typeof value === 'string' && value.length > 0 && !/[\u0000-\u001f\u007f]/.test(value);
+}
+
 /** 要件93 契約9 の 1: タイトル。空ならホスト + パス。URL も無ければ 'New Tab'。 */
 export function webTitle(content: WebContent): string {
 	if (content.title && content.title.trim().length > 0) return content.title;
@@ -151,12 +180,13 @@ const WEB_KIND: ContentKindDefinition<WebContent> = {
 	keepMounted: true
 };
 
-/** 登録簿。キー=種類。document・empty・terminal(要件77 が足す)。 */
+/** 登録簿。キー=種類。document・empty・terminal・web・tmux(要件77 が足す)。 */
 export const CONTENT_KINDS: { [K in ContentKind]: ContentKindDefinition<Extract<TabContent, { kind: K }>> } = {
 	document: DOCUMENT_KIND,
 	empty: EMPTY_KIND,
 	terminal: TERMINAL_KIND,
-	web: WEB_KIND
+	web: WEB_KIND,
+	tmux: TMUX_KIND
 };
 
 /** 表の行(知らない kind は throw=表に無いものはタブに入れない)。 */
@@ -180,6 +210,7 @@ export function isTabContent(value: unknown): value is TabContent {
 		const url = (value as { url?: unknown }).url;
 		return typeof url === 'string' && url.startsWith('https://');
 	}
+	if (kind === 'tmux') return isTmuxSessionName((value as { session?: unknown }).session);
 	return kind === 'empty' || kind === 'terminal';
 }
 
@@ -213,10 +244,11 @@ export function documentUriOf(content: TabContent): string | null {
 	return content.kind === 'document' ? content.uri : null;
 }
 
-/** 同じ種類で、document なら同じ uri。terminal どうしは別のセッションなので false。 */
+/** 同じ種類で、document なら同じ uri・tmux なら同じセッション名。terminal どうしは別のセッションなので false。 */
 export function sameContent(a: TabContent, b: TabContent): boolean {
 	if (a.kind !== b.kind) return false;
 	if (a.kind === 'document' && b.kind === 'document') return a.uri === b.uri;
+	if (a.kind === 'tmux' && b.kind === 'tmux') return a.session === b.session;
 	if (a.kind === 'terminal' || a.kind === 'web') return false;
 	return true;
 }

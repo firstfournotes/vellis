@@ -519,8 +519,11 @@ fn ac74_23_generate_handler_lists_keep_45_and_44_commands() {
     // 要件93 段階1 で改めた(2026-12-03 由谷承認・docs/requirements/req-93.md「要件側更新の承認(案)」2): Web のタブの command 13 個
     // (web_tab_*。一覧は acceptance_req93b.rs の WEB_TAB_COMMANDS)を足して 51/50 → 64/63。
     // main の取り込み(2026-12-04): 要件76 追補 #908 の `terminal_dropped_paths`(terminal_kill の直後)と要件93 段階1 の web_tab_* 13 個(その後ろ)の両方を足して 65 / 64。
-    assert_eq!(lists[0].len(), 65, "webdriver list (51, 要件76 + 要件92; + 13 web_tab commands, 要件93 段階1) + terminal_dropped_paths (#908)");
-    assert_eq!(lists[1].len(), 64, "default list (50, 要件76 + 要件92; + 13 web_tab commands, 要件93 段階1) + terminal_dropped_paths (#908)");
+    // 要件95 段階1 で改めた(2026-12-05 由谷承認・docs/requirements/req-95.md「要件側更新の承認」3): tmux の command 5 個(web_tab_local_file の直後)で 70 / 69。
+    // reviewer P2(2026-12-05・承認 3 の範囲): `tmux_reveal` を足して 6 個 → 71 / 70。
+    // 要件95 契約14(#934・2026-12-06): `tmux_rename_session` を足して 7 個 → 72 / 71。
+    assert_eq!(lists[0].len(), 72, "webdriver list (51, 要件76 + 要件92; + 13 web_tab commands, 要件93 段階1) + terminal_dropped_paths (#908) + 7 tmux commands (要件95)");
+    assert_eq!(lists[1].len(), 71, "default list (50, 要件76 + 要件92; + 13 web_tab commands, 要件93 段階1) + terminal_dropped_paths (#908) + 7 tmux commands (要件95)");
     assert!(lists[0].contains(&"save_document".to_string()));
     assert!(lists[1].contains(&"save_document".to_string()));
 }

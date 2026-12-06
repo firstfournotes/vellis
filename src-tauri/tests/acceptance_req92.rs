@@ -341,10 +341,12 @@ const EXPECTED_VIEW: [&str; 21] = [
     "toggle_devtools",
 ];
 
-const EXPECTED_PANELS: [&str; 5] = [
+// 要件95 段階1 で改めた(2026-12-05 由谷承認・docs/requirements/req-95.md 契約1 の 2): Search の後に tmux。5 → 6(Marks は今までどおり flag の下で insert)。
+const EXPECTED_PANELS: [&str; 6] = [
     "panel_explorer_item",
     "panel_recent_files_item",
     "panel_search_item",
+    "panel_tmux_item",
     "panels_sep",
     "reset_panel_layout_item",
 ];
@@ -368,7 +370,8 @@ fn ac92_18_constants_are_fixed() {
     assert_eq!(MENU_TOGGLE_PANEL_EVENT, "menu_toggle_panel");
     assert_eq!(MENU_RESET_PANEL_LAYOUT_EVENT, "menu_reset_panel_layout");
     assert_eq!(SIDE_LAYOUT_STATE_EVENT, "side_layout_state");
-    assert_eq!(PANEL_IDS, ["explorer", "recent-files", "find-in-folder", "marks"]);
+    // 要件95 段階1 で改めた(2026-12-05 由谷承認・docs/requirements/req-95.md 契約1): 5 行目 tmux。
+    assert_eq!(PANEL_IDS, ["explorer", "recent-files", "find-in-folder", "marks", "tmux"]);
 
     let code = menu_rs_code();
     for (name, value) in [
@@ -402,7 +405,7 @@ fn ac92_18_panel_item_ids_round_trip_for_the_registry_only() {
         assert_eq!(panel_of_item_id(other), None, "{other:?} is not a panel item id");
     }
     let ids: BTreeSet<String> = PANEL_IDS.iter().map(|p| panel_item_id(p)).collect();
-    assert_eq!(ids.len(), 4, "the four ids are distinct");
+    assert_eq!(ids.len(), 5, "the five ids are distinct");
     assert!(!ids.contains(RESET_PANEL_LAYOUT_ITEM_ID));
     assert!(!ids.contains(PANELS_MENU_ID));
 }
@@ -414,6 +417,7 @@ fn ac92_18_panel_menu_labels_and_default_shown_follow_the_table() {
     assert_eq!(panel_menu_label("recent-files"), Some("Recent Files"));
     assert_eq!(panel_menu_label("find-in-folder"), Some("Search"));
     assert_eq!(panel_menu_label("marks"), Some("Marks"));
+    assert_eq!(panel_menu_label("tmux"), Some("tmux")); // 要件95(契約1 の 2)
     assert_eq!(panel_menu_label("outline"), None);
     assert_eq!(panel_menu_label(""), None);
     for panel in PANEL_IDS {
@@ -423,6 +427,7 @@ fn ac92_18_panel_menu_labels_and_default_shown_follow_the_table() {
     assert!(panel_default_shown("recent-files"));
     assert!(!panel_default_shown("find-in-folder"));
     assert!(!panel_default_shown("marks"));
+    assert!(panel_default_shown("tmux")); // 要件95(契約1 の 1: 既定で表示)
     assert!(!panel_default_shown("outline"));
 }
 
@@ -538,12 +543,12 @@ fn ac92_18_panels_submenu_is_built_with_its_id_and_the_five_entries() {
     let args = arguments(panels);
     assert_eq!(args.get(1), Some(&"PANELS_MENU_ID"), "the id is the constant: {args:?}");
     let idents = submenu_item_idents(panels);
-    assert_eq!(idents, EXPECTED_PANELS, "Panels must hold exactly these 5 entries in this order: found {idents:?}");
+    assert_eq!(idents, EXPECTED_PANELS, "Panels must hold exactly these 6 entries in this order: found {idents:?}");
     assert!(separator_bindings(&code).contains("panels_sep"), "`panels_sep` must be a separator binding");
     let use_pos = panels.as_ptr() as usize - code.as_ptr() as usize;
     assert_eq!(let_binding_before(&code, use_pos, "Panels submenu"), "panels_menu");
 
-    for (binding, panel) in [("panel_explorer_item", "explorer"), ("panel_recent_files_item", "recent-files"), ("panel_search_item", "find-in-folder")] {
+    for (binding, panel) in [("panel_explorer_item", "explorer"), ("panel_recent_files_item", "recent-files"), ("panel_search_item", "find-in-folder"), ("panel_tmux_item", "tmux")] {
         let needle = format!("let {binding} = panel_item(app, \"{panel}\")");
         assert!(squash(&code).contains(&squash(&needle)), "menu.rs must bind `{needle}?;`");
     }
@@ -600,7 +605,7 @@ fn ac92_18_labels_are_english_literals_spelled_once() {
         assert_eq!(literals.iter().filter(|s| s.as_str() == label).count(), 1, "one label literal for {label:?}");
         assert!(is_ascii_english(label));
     }
-    for label in ["Explorer", "Recent Files", "Search", "Marks"] {
+    for label in ["Explorer", "Recent Files", "Search", "Marks", "tmux"] {
         assert!(literals.iter().any(|s| s.as_str() == label), "panel_menu_label carries {label:?}");
     }
 }

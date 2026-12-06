@@ -599,6 +599,8 @@ fn ac84_4_file_and_edit_slices_are_unchanged() {
             // 要件76 段階1 で改めた(2026-12-01 由谷承認・契約2): File ▸ New Terminal Tab(Control + Shift + Backquote)を Duplicate Window の
             // 直後に(docs/requirements/req-76.md 契約2)。14 → 15。
             "new_terminal_tab_item",
+            // 要件95 段階1 で改めた(2026-12-05 由谷承認・docs/requirements/req-95.md 契約2 の 1): New Terminal Tab の直後に New tmux Session。19 → 20。
+            "new_tmux_session_item",
             // 要件93 段階1 で改めた(2026-12-03 由谷承認・docs/requirements/req-93.md 契約2 の 4): New Terminal Tab の直後に区切りと
             // File ▸ Open Repository on Web / Open File on Web / Open URL…(ショートカットなし)。15 → 19。
             "web_sep",
@@ -941,7 +943,7 @@ fn ac84_6_require_follows_is_enabled_of_this_build() {
 ///     main の取り込み(2026-12-04): 要件76 追補 #908 の `terminal_dropped_paths`(terminal_kill の直後)と要件93 段階1 の web_tab_* 13 個(その後ろ)の両方を足して 65 / 64。
 #[test]
 fn ac84_6_generate_handler_lists_are_unchanged() {
-    const COMMON: [&str; 64] = [
+    const COMMON: [&str; 71] = [
         "init_window",
         "open_document",
         "open_binary_document",
@@ -1010,13 +1012,24 @@ fn ac84_6_generate_handler_lists_are_unchanged() {
         "web_tab_repository",
         "web_tab_page_url",
         "web_tab_local_file",
+        // 要件95 段階1 で改めた(2026-12-05 由谷承認・docs/requirements/req-95.md「要件側更新の承認」3): tmux の command 5 個(web_tab_local_file の直後。
+        // 一覧の正本は acceptance_req95.rs の TMUX_COMMANDS)
+        "tmux_list",
+        "tmux_new_session",
+        "tmux_open",
+        "tmux_kill_session",
+        "tmux_scroll",
+        // reviewer P2(2026-12-05・承認 3 の範囲): ほかの窓のタブで開いていればその窓を前に出す(契約6 の 1 の前半)。
+        "tmux_reveal",
+        // 要件95 契約14(#934・2026-12-06): セッションの名前を変える(tmux_reveal の直後。中身の固定は acceptance_req95c.rs)。
+        "tmux_rename_session",
     ];
     let lists = generate_handler_lists(&lib_rs_code());
     assert_eq!(lists.len(), 2, "lib.rs builds the invoke handler twice (webdriver / not)");
     let mut webdriver: Vec<&str> = COMMON.to_vec();
     webdriver.push("__test_list_windows");
-    assert_eq!(lists[0], webdriver, "webdriver list: 65 commands (51, 要件76 + 要件92; + terminal_dropped_paths, #908; + 13 web_tab commands, 要件93 段階1)");
-    assert_eq!(lists[1], COMMON.to_vec(), "default list: 64 commands (50, 要件76 + 要件92; + terminal_dropped_paths, #908; + 13 web_tab commands, 要件93 段階1)");
+    assert_eq!(lists[0], webdriver, "webdriver list: 72 commands (51, 要件76 + 要件92; + terminal_dropped_paths, #908; + 13 web_tab commands, 要件93 段階1; + 7 tmux commands, 要件95)");
+    assert_eq!(lists[1], COMMON.to_vec(), "default list: 71 commands (50, 要件76 + 要件92; + terminal_dropped_paths, #908; + 13 web_tab commands, 要件93 段階1; + 7 tmux commands, 要件95)");
 }
 
 // ---------------------------------------------------------------------------

@@ -468,6 +468,65 @@ export async function restoreZoomStorage(saved: Record<string, string | null>): 
 	}, saved);
 }
 
+/**
+ * Left / Right Sidebar of 要件92 (`aside.sidebar[data-side]`, `src/components/layout/Sidebar.svelte`). Since 要件95
+ * (2026-12) the registry has the TMUX panel on the right, shown by default, so a fresh profile opens the Right
+ * Sidebar too: the main area is narrower than the specs written before 要件95 assumed, and the two sidebars share
+ * the width (`fitSideWidths`: both shown → the one resized last is squeezed to 200 to keep the main area at 400).
+ * Specs that measure the main area or the Left Sidebar state their premise with these helpers.
+ */
+export type SidebarSide = 'left' | 'right';
+export const SIDE_LAYOUT_STORAGE_KEY = 'vellis.side-layout'; // src/lib/layout/persist.ts
+
+/** Whether the sidebar is open (rendered). */
+export async function sidebarShown(side: SidebarSide): Promise<boolean> {
+	return browser.execute((s) => document.querySelector(`aside.sidebar[data-side="${s}"]`) !== null, side);
+}
+
+/**
+ * Open or close a sidebar the way the product does it: View ▸ Show Left / Right Sidebar (the menu toggles, so the
+ * event is sent only when the state differs). Returns whether the state was changed, so the caller can put it
+ * back in `after()`. The layout is one `localStorage` key (`SIDE_LAYOUT_STORAGE_KEY`): snapshot it with
+ * `snapshotStorage([SIDE_LAYOUT_STORAGE_KEY])` and restore it as well, so the next spec starts as this one did.
+ */
+export async function setSidebarShown(side: SidebarSide, shown: boolean): Promise<boolean> {
+	if ((await sidebarShown(side)) === shown) return false;
+	await emitMenu(`menu_show_${side}_sidebar`); // menu.rs MENU_SHOW_{LEFT,RIGHT}_SIDEBAR_EVENT (要件92 契約21)
+	await browser.waitUntil(async () => (await sidebarShown(side)) === shown, {
+		timeout: 5_000,
+		timeoutMsg: `View ▸ Show ${side === 'left' ? 'Left' : 'Right'} Sidebar did not ${shown ? 'open' : 'close'} the ${side} sidebar`,
+	});
+	return true;
+}
+
+/** Saved values of `keys`, so a spec leaves the WebKit storage as it found it (`restoreStorage` puts them back). */
+export async function snapshotStorage(keys: string[]): Promise<Record<string, string | null>> {
+	return browser.execute((ks) => {
+		const out: Record<string, string | null> = {};
+		for (const k of ks) {
+			try {
+				out[k] = localStorage.getItem(k);
+			} catch {
+				out[k] = null;
+			}
+		}
+		return out;
+	}, keys);
+}
+
+export async function restoreStorage(saved: Record<string, string | null>): Promise<void> {
+	await browser.execute((s) => {
+		for (const [k, v] of Object.entries(s)) {
+			try {
+				if (v === null) localStorage.removeItem(k);
+				else localStorage.setItem(k, v);
+			} catch {
+				// storage unavailable: nothing was written either
+			}
+		}
+	}, saved);
+}
+
 /** Full-window screenshot into SHOTS_DIR. Returns the file path. */
 export async function shot(name: string): Promise<string> {
 	fs.mkdirSync(SHOTS_DIR, { recursive: true });

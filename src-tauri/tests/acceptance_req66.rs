@@ -1209,8 +1209,11 @@ fn tauri_commands_are_not_added() {
     // 要件93 段階1 で改めた(2026-12-03 由谷承認・docs/requirements/req-93.md「要件側更新の承認(案)」2): Web のタブの
     // command 13 個(web_tab_*。一覧は acceptance_req93b.rs の WEB_TAB_COMMANDS)が増えて 64・63。
     // main の取り込み(2026-12-04): 要件76 追補 #908 の `terminal_dropped_paths`(terminal_kill の直後)と要件93 段階1 の web_tab_* 13 個(その後ろ)の両方を足して 65 / 64。
-    assert_eq!(blocks[0].len(), 65, "{:?}", blocks[0]);
-    assert_eq!(blocks[1].len(), 64, "{:?}", blocks[1]);
+    // 要件95 段階1 で改めた(2026-12-05 由谷承認・docs/requirements/req-95.md「要件側更新の承認」3): tmux の command 5 個(web_tab_local_file の直後)で 70 / 69。
+    // reviewer P2(2026-12-05・承認 3 の範囲): `tmux_reveal` を足して 6 個 → 71 / 70。
+    // 要件95 契約14(#934・2026-12-06): `tmux_rename_session` を足して 7 個 → 72 / 71。
+    assert_eq!(blocks[0].len(), 72, "{:?}", blocks[0]);
+    assert_eq!(blocks[1].len(), 71, "{:?}", blocks[1]);
 }
 
 /// 42. Rust の `INVALID_PATTERN_MESSAGE` と TS の `FIND_IN_FOLDER_INVALID_REGEX` が同じ値。

@@ -68,15 +68,23 @@ function parseWorkspace(value: unknown): Workspace | null {
 
 	// タブ: 中身が受け入れられないもの(知らない kind・uri の無い document)は捨てる。
 	// terminal は空のタブに戻す(要件76 契約7: セッションは reload で閉じる。捨てるとグループが空になり得る)。
+	// tmux は種類とセッション名を保つ(要件95 契約8 の 1)。セッション名が不正なものは空のタブ(契約8 の 4)。
 	const tabs: Record<TabId, Tab> = {};
 	for (const [id, raw] of Object.entries(rawTabs)) {
-		if (!isRecord(raw) || !isTabContent(raw.content)) continue;
+		if (!isRecord(raw)) continue;
+		if (isRecord(raw.content) && raw.content.kind === 'tmux' && !isTabContent(raw.content)) {
+			tabs[id] = { id, content: { kind: 'empty' } };
+			continue;
+		}
+		if (!isTabContent(raw.content)) continue;
 		const content: TabContent =
 			raw.content.kind === 'document'
 				? { kind: 'document', uri: raw.content.uri }
 				: raw.content.kind === 'web'
 					? { kind: 'web', url: raw.content.url }
-					: { kind: 'empty' };
+					: raw.content.kind === 'tmux'
+						? { kind: 'tmux', session: raw.content.session }
+						: { kind: 'empty' };
 		tabs[id] = { id, content };
 	}
 

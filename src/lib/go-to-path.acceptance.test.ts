@@ -965,6 +965,16 @@ describe('AC-60-20: 依存追加ゼロ・Tauri command 追加ゼロ・不変フ�
 			'web_tab_repository',
 			'web_tab_page_url',
 			'web_tab_local_file',
+			// 要件95 段階1(2026-12-05 由谷承認・docs/requirements/req-95.md「要件側更新の承認」3): tmux のパネルの 5 command(web_tab_local_file の直後)。
+			'tmux_list',
+			'tmux_new_session',
+			'tmux_open',
+			'tmux_kill_session',
+			'tmux_scroll',
+			// reviewer P2(2026-12-05・承認 3 の範囲): ほかの窓のタブで開いていればその窓を前に出す(契約6 の 1 の前半)。
+			'tmux_reveal',
+			// 要件95 契約14(#934・2026-12-06): セッションの名前を変える(tmux_reveal の直後。中身の固定は src-tauri/tests/acceptance_req95c.rs)。
+			'tmux_rename_session',
 		];
 		// webdriver ブランチはテストヘルパ1つだけ多い(lib.rs のコメントどおり)。
 		expect(blocks).toHaveLength(2);

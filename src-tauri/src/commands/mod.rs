@@ -17,6 +17,7 @@ pub mod terminal_drop;
 #[cfg(feature = "webdriver")]
 pub mod test_helpers;
 pub mod theme;
+pub mod tmux;
 pub mod video;
 pub mod wav_waveform;
 pub mod waveform;

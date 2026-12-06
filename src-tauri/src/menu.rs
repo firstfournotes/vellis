@@ -171,6 +171,15 @@ pub const NEW_TERMINAL_TAB_ITEM_ID: &str = "new-terminal-tab";
 /// in `src/lib/layout/tab-menu.ts`.
 pub const MENU_NEW_TERMINAL_TAB_EVENT: &str = "menu_new_terminal_tab";
 
+/// Stable identifier for File ▸ New tmux Session (requirements.md #95 契約2).
+pub const NEW_TMUX_SESSION_ITEM_ID: &str = "new-tmux-session";
+/// Event emitted to the focused window when "New tmux Session" is clicked: the
+/// window shows its tmux panel and opens the name field. Same spelling as
+/// `MENU_NEW_TMUX_SESSION_EVENT` in `src/lib/layout/tab-menu.ts`.
+pub const MENU_NEW_TMUX_SESSION_EVENT: &str = "menu_new_tmux_session";
+/// Accelerator for New tmux Session: Control + Shift + T (requirements.md #95 契約2 の 1).
+pub const NEW_TMUX_SESSION_ACCELERATOR: &str = "Ctrl+Shift+T";
+
 /// File ▸ Open Repository on Web (requirements.md #93 契約2 の 1): the root's
 /// remote's top page in a new Web tab. No shortcut (契約2 の 4).
 pub const OPEN_REPOSITORY_ON_WEB_ITEM_ID: &str = "open-repository-on-web";
@@ -753,7 +762,7 @@ pub const MENU_RESET_PANEL_LAYOUT_EVENT: &str = "menu_reset_panel_layout";
 pub const SIDE_LAYOUT_STATE_EVENT: &str = "side_layout_state";
 /// The panels of the registry (requirements.md #92 契約3), in the table's order. Same as `PANEL_IDS` of
 /// `src/lib/layout/panel-registry.ts`.
-pub const PANEL_IDS: [&str; 4] = ["explorer", "recent-files", "find-in-folder", "marks"];
+pub const PANEL_IDS: [&str; 5] = ["explorer", "recent-files", "find-in-folder", "marks", "tmux"];
 
 /// The id of the check item of `panel` in View ▸ Panels.
 pub fn panel_item_id(panel: &str) -> String {
@@ -773,13 +782,14 @@ pub fn panel_menu_label(panel: &str) -> Option<&'static str> {
         "recent-files" => Some("Recent Files"),
         "find-in-folder" => Some("Search"),
         "marks" => Some("Marks"),
+        "tmux" => Some("tmux"),
         _ => None,
     }
 }
 
 /// Whether `panel` is shown by default (契約3), i.e. its check at build time.
 pub fn panel_default_shown(panel: &str) -> bool {
-    matches!(panel, "explorer" | "recent-files")
+    matches!(panel, "explorer" | "recent-files" | "tmux")
 }
 
 /// Stable identifier for the Window submenu, so it can be found again after
@@ -952,6 +962,9 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
         true,
         Some(NEW_TERMINAL_TAB_ACCELERATOR),
     )?;
+    // New tmux Session right after New Terminal Tab (requirements.md #95 契約2 の 1).
+    let new_tmux_session_item =
+        MenuItem::with_id(app, NEW_TMUX_SESSION_ITEM_ID, "New tmux Session", true, Some(NEW_TMUX_SESSION_ACCELERATOR))?;
     // 要件93 契約2 の 4: New Terminal Tab の直後に区切りを置いて Web の項目をまとめる(ショートカットなし)。
     // 灰色は前面の窓の報告で決める(listen_web_menu_state)。
     let web_sep = PredefinedMenuItem::separator(app)?;
@@ -1008,6 +1021,7 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
             &new_tab_item,
             &duplicate_window_item,
             &new_terminal_tab_item,
+            &new_tmux_session_item,
             &web_sep,
             &open_repository_on_web_item,
             &open_file_on_web_item,
@@ -1247,9 +1261,10 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
     let panel_explorer_item = panel_item(app, "explorer")?;
     let panel_recent_files_item = panel_item(app, "recent-files")?;
     let panel_search_item = panel_item(app, "find-in-folder")?;
+    let panel_tmux_item = panel_item(app, "tmux")?;
     let panels_sep = PredefinedMenuItem::separator(app)?;
     let reset_panel_layout_item = MenuItem::with_id(app, RESET_PANEL_LAYOUT_ITEM_ID, "Reset Panel Layout", true, None::<&str>)?;
-    let panels_menu = Submenu::with_id_and_items(app, PANELS_MENU_ID, "Panels", true, &[&panel_explorer_item, &panel_recent_files_item, &panel_search_item, &panels_sep, &reset_panel_layout_item])?;
+    let panels_menu = Submenu::with_id_and_items(app, PANELS_MENU_ID, "Panels", true, &[&panel_explorer_item, &panel_recent_files_item, &panel_search_item, &panel_tmux_item, &panels_sep, &reset_panel_layout_item])?;
     insert_marks_panel_item(app, &panels_menu)?;
     let view_sidebar_sep = PredefinedMenuItem::separator(app)?;
     // Requirement #92 stage 3a: split the focused group of the Main Area (契約11 の 1). Greyed out by the window's

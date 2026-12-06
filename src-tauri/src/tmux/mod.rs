@@ -1,0 +1,865 @@
+//! tmux sessions under the window's root (requirements.md #95).
+//!
+//! Vellis lists the sessions of the user's tmux server, makes new ones and
+//! attaches a terminal tab to one. tmux is a system command: it is found once
+//! through the login shell (契約3 の 1) and always started with an argument
+//! array built here, never through a shell — except the attach, which runs in
+//! the login shell of a terminal tab (契約6 の 3) with every word quoted.
+//!
+//! Sessions are always addressed by their id (`$4`), looked up by the exact
+//! name each time (契約6 の 5): tmux reads `:` and `.` in a target as the
+//! window and pane separators and matches names by prefix.
+//!
+//! Nothing here changes the user's tmux configuration (契約12 の 4).
+
+use std::collections::HashMap;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Component, Path, PathBuf};
+use std::process::{Command, Output, Stdio};
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
+
+use crate::terminal::{
+    apple_locale, available_locales, default_lang, ensure_lang, STRIPPED_ENV, STRIPPED_ENV_PREFIXES,
+};
+
+/// Where tmux is looked for when the login shell does not know it (契約3 の 1).
+pub const TMUX_FALLBACK_PATHS: [&str; 2] = ["/opt/homebrew/bin/tmux", "/usr/local/bin/tmux"];
+/// The panel's notice when tmux is missing (契約3 の 3・契約8 の 3).
+pub const TMUX_NOT_INSTALLED_MESSAGE: &str = "tmux is not installed.";
+/// The second line of that notice.
+pub const TMUX_INSTALL_HINT: &str = "Install it with: brew install tmux";
+/// The panel's notice for an ssh root (契約10).
+pub const TMUX_REMOTE_ROOT_MESSAGE: &str = "tmux sessions are not available for remote folders.";
+/// No session under the root (契約3 の 4).
+pub const TMUX_EMPTY_IN_FOLDER_MESSAGE: &str = "No tmux sessions in this folder.";
+/// No session at all (Show All).
+pub const TMUX_EMPTY_MESSAGE: &str = "No tmux sessions.";
+/// The name became empty (契約5 の 2).
+pub const TMUX_EMPTY_NAME_MESSAGE: &str = "Enter a session name.";
+/// The most lines one wheel event scrolls (契約6 の 6; `TMUX_WHEEL_MAX_LINES` in TS).
+pub const TMUX_SCROLL_MAX_LINES: u32 = 50;
+/// A pane title longer than this is cut, ending with `…` (契約4 の 3).
+pub const TITLE_MAX_CHARS: usize = 60;
+/// 契約6 の 1: tells the window holding a session's tab to bring that tab to
+/// the front (`TMUX_REVEAL_TAB_EVENT` in TS). Payload [`TmuxRevealTab`].
+pub const TMUX_REVEAL_TAB_EVENT: &str = "tmux_reveal_tab";
+
+/// The payload of [`TMUX_REVEAL_TAB_EVENT`]: the terminal session whose tab to show.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TmuxRevealTab {
+    pub terminal_id: u32,
+}
+/// 契約14 の 5: tells every window that a session was renamed, so that its
+/// tabs follow (`TMUX_SESSION_RENAMED_EVENT` in TS). Payload [`TmuxSessionRenamed`].
+pub const TMUX_SESSION_RENAMED_EVENT: &str = "tmux_session_renamed";
+
+/// The payload of [`TMUX_SESSION_RENAMED_EVENT`]: the old and the new name.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct TmuxSessionRenamed {
+    pub from: String,
+    pub to: String,
+}
+/// How long a new session's shell may take to draw its prompt before the
+/// launch is typed anyway.
+pub const SHELL_READY_TIMEOUT: Duration = Duration::from_secs(3);
+/// How often a new session's pane is looked at while waiting for its prompt.
+const SHELL_POLL_INTERVAL: Duration = Duration::from_millis(50);
+/// The prompt counts as drawn once the pane stayed the same this many looks in a row.
+const SHELL_QUIET_POLLS: u32 = 3;
+/// `list-sessions -F`.
+pub const LIST_SESSIONS_FORMAT: &str =
+    "#{session_id}\t#{session_name}\t#{session_path}\t#{session_attached}\t#{session_activity}";
+/// `list-panes -a -F`. The title comes last: it may hold tabs.
+pub const LIST_PANES_FORMAT: &str =
+    "#{session_id}\t#{pane_current_path}\t#{window_active}\t#{pane_active}\t#{pane_title}";
+
+/// `A session named <name> already exists.` (契約5 の 2).
+pub fn session_exists_message(name: &str) -> String {
+    format!("A session named {name} already exists.")
+}
+
+/// `tmux session <name> no longer exists.` (契約8 の 2).
+pub fn session_gone_message(name: &str) -> String {
+    format!("tmux session {name} no longer exists.")
+}
+
+// ---------------------------------------------------------------------------
+// Names and ids
+// ---------------------------------------------------------------------------
+
+/// 契約5 の 2: `:` `.`, white space and control characters become `-`; the
+/// `-` at both ends go. `None` when nothing is left.
+pub fn sanitize_tmux_session_name(raw: &str) -> Option<String> {
+    let replaced: String = raw
+        .chars()
+        .map(|c| {
+            if c == ':' || c == '.' || c.is_whitespace() || c.is_control() {
+                '-'
+            } else {
+                c
+            }
+        })
+        .collect();
+    let trimmed = replaced.trim_matches('-');
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(trimmed.to_string())
+    }
+}
+
+/// 契約5 の 1: the folder's name (sanitized; `tmux` when that is empty), or
+/// the first free `-2`, `-3`, ….
+pub fn default_tmux_session_name(folder_name: &str, existing: &[&str]) -> String {
+    let base = sanitize_tmux_session_name(folder_name).unwrap_or_else(|| "tmux".to_string());
+    if !existing.contains(&base.as_str()) {
+        return base;
+    }
+    (2u32..)
+        .map(|n| format!("{base}-{n}"))
+        .find(|candidate| !existing.contains(&candidate.as_str()))
+        .expect("some suffix is free")
+}
+
+/// 契約11 の 3: `$` and one or more digits, nothing else.
+pub fn is_tmux_session_id(s: &str) -> bool {
+    s.strip_prefix('$')
+        .is_some_and(|digits| !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()))
+}
+
+// ---------------------------------------------------------------------------
+// Scope (契約4 の 1)
+// ---------------------------------------------------------------------------
+
+fn has_parent_dir(path: &Path) -> bool {
+    path.components().any(|c| matches!(c, Component::ParentDir))
+}
+
+/// The real path: the path itself canonicalized, or — when it is gone — its
+/// nearest existing ancestor canonicalized with the rest joined back.
+fn resolve(path: &Path) -> PathBuf {
+    if let Ok(real) = path.canonicalize() {
+        return real;
+    }
+    let mut rest: Vec<&std::ffi::OsStr> = Vec::new();
+    let mut current = path;
+    while let Some(parent) = current.parent() {
+        if let Some(name) = current.file_name() {
+            rest.push(name);
+        }
+        if let Ok(real) = parent.canonicalize() {
+            let mut out = real;
+            for name in rest.iter().rev() {
+                out.push(name);
+            }
+            return out;
+        }
+        current = parent;
+    }
+    path.to_path_buf()
+}
+
+/// Whether `path` is the root or under it (契約4 の 1): both resolved to real
+/// paths first, compared component by component; any `..` is refused.
+pub fn path_within_root(root: &Path, path: &Path) -> bool {
+    if has_parent_dir(path) || has_parent_dir(root) {
+        return false;
+    }
+    resolve(path).starts_with(resolve(root))
+}
+
+/// The session's own folder or any of its panes' folders is under the root.
+pub fn session_in_scope(root: &Path, session_path: &Path, pane_paths: &[PathBuf]) -> bool {
+    path_within_root(root, session_path) || pane_paths.iter().any(|p| path_within_root(root, p))
+}
+
+// ---------------------------------------------------------------------------
+// Listing (契約4 の 3・4)
+// ---------------------------------------------------------------------------
+
+/// One line of [`LIST_SESSIONS_FORMAT`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TmuxSessionInfo {
+    pub id: String,
+    pub name: String,
+    pub path: PathBuf,
+    pub attached: u32,
+    pub activity: i64,
+}
+
+/// One line of [`LIST_PANES_FORMAT`]. `active` = the active pane of the
+/// active window.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TmuxPaneInfo {
+    pub session_id: String,
+    pub current_path: PathBuf,
+    pub title: String,
+    pub active: bool,
+}
+
+/// The output of `list-sessions -F LIST_SESSIONS_FORMAT`; lines of another
+/// shape are skipped.
+pub fn parse_list_sessions(out: &str) -> Vec<TmuxSessionInfo> {
+    out.lines()
+        .filter_map(|line| {
+            let fields: Vec<&str> = line.split('\t').collect();
+            let [id, name, path, attached, activity] = fields.as_slice() else {
+                return None;
+            };
+            if !is_tmux_session_id(id) {
+                return None;
+            }
+            Some(TmuxSessionInfo {
+                id: id.to_string(),
+                name: name.to_string(),
+                path: PathBuf::from(path),
+                attached: attached.trim().parse().ok()?,
+                activity: activity.trim().parse().ok()?,
+            })
+        })
+        .collect()
+}
+
+fn flag(s: &str) -> Option<bool> {
+    match s.trim() {
+        "1" => Some(true),
+        "0" => Some(false),
+        _ => None,
+    }
+}
+
+/// The output of `list-panes -a -F LIST_PANES_FORMAT`. The title is all that
+/// follows the fourth tab (it may hold tabs itself, or be missing).
+pub fn parse_list_panes(out: &str) -> Vec<TmuxPaneInfo> {
+    out.lines()
+        .filter_map(|line| {
+            let mut fields = line.splitn(5, '\t');
+            let id = fields.next()?;
+            let path = fields.next()?;
+            let window_active = flag(fields.next()?)?;
+            let pane_active = flag(fields.next()?)?;
+            let title = fields.next().unwrap_or("");
+            if !is_tmux_session_id(id) {
+                return None;
+            }
+            Some(TmuxPaneInfo {
+                session_id: id.to_string(),
+                current_path: PathBuf::from(path),
+                title: title.to_string(),
+                active: window_active && pane_active,
+            })
+        })
+        .collect()
+}
+
+/// Where a session is open (契約4 の 3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum OpenedWhere {
+    /// In a tab of this Vellis.
+    Here,
+    /// By some other client only.
+    Elsewhere,
+    /// Nowhere.
+    None,
+}
+
+/// A Vellis tab wins over the other clients.
+pub fn opened_where(attached: u32, vellis_clients: u32) -> OpenedWhere {
+    if vellis_clients > 0 {
+        OpenedWhere::Here
+    } else if attached > 0 {
+        OpenedWhere::Elsewhere
+    } else {
+        OpenedWhere::None
+    }
+}
+
+/// The pane title as shown: control characters dropped, trimmed, cut to
+/// [`TITLE_MAX_CHARS`] with `…`. `None` when empty.
+pub fn clean_pane_title(title: &str) -> Option<String> {
+    let kept: String = title.chars().filter(|c| !c.is_control()).collect();
+    let trimmed = kept.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if trimmed.chars().count() <= TITLE_MAX_CHARS {
+        return Some(trimmed.to_string());
+    }
+    let head: String = trimmed.chars().take(TITLE_MAX_CHARS - 1).collect();
+    Some(format!("{}…", head.trim_end()))
+}
+
+/// The folder as shown: relative to the root (`.` for the root itself);
+/// outside it, from home (`~`), else the absolute path. Without a root (a
+/// window with no folder), from home or absolute only.
+pub fn folder_label(root: Option<&Path>, path: &Path, home: &Path) -> String {
+    let real = resolve(path);
+    if !has_parent_dir(path) {
+        // A window without a root (the history picker) labels from home only.
+        if let Some(Ok(rel)) = root.map(|root| real.strip_prefix(resolve(root))) {
+            return if rel.as_os_str().is_empty() { ".".to_string() } else { rel.display().to_string() };
+        }
+        if let Ok(rel) = real.strip_prefix(resolve(home)) {
+            return if rel.as_os_str().is_empty() { "~".to_string() } else { format!("~/{}", rel.display()) };
+        }
+    }
+    path.display().to_string()
+}
+
+/// `just now` / `N min ago` / `N h ago` / `N d ago`.
+pub fn format_age(now: i64, activity: i64) -> String {
+    let seconds = now.saturating_sub(activity);
+    if seconds < 60 {
+        "just now".to_string()
+    } else if seconds < 3600 {
+        format!("{} min ago", seconds / 60)
+    } else if seconds < 86_400 {
+        format!("{} h ago", seconds / 3600)
+    } else {
+        format!("{} d ago", seconds / 86_400)
+    }
+}
+
+/// One row of the panel (`TmuxSessionRow` in `src/lib/tmux-panel.ts`).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct TmuxSessionRow {
+    pub id: String,
+    pub name: String,
+    pub title: Option<String>,
+    pub folder: String,
+    pub opened: OpenedWhere,
+    pub activity: i64,
+    pub age: String,
+}
+
+/// 契約4: the rows in scope (all of them with `show_all`), with the active
+/// pane's title and folder, newest activity first (then by name).
+pub fn build_rows(
+    sessions: &[TmuxSessionInfo],
+    panes: &[TmuxPaneInfo],
+    root: Option<&Path>,
+    home: &Path,
+    now: i64,
+    show_all: bool,
+    vellis_clients: &HashMap<String, u32>,
+) -> Vec<TmuxSessionRow> {
+    let mut rows: Vec<TmuxSessionRow> = sessions
+        .iter()
+        .filter_map(|s| {
+            let own: Vec<&TmuxPaneInfo> = panes.iter().filter(|p| p.session_id == s.id).collect();
+            if !show_all {
+                // Nothing is under a missing root.
+                let root = root?;
+                let pane_paths: Vec<PathBuf> = own.iter().map(|p| p.current_path.clone()).collect();
+                if !session_in_scope(root, &s.path, &pane_paths) {
+                    return None;
+                }
+            }
+            let front = own.iter().find(|p| p.active).or_else(|| own.first());
+            let title = front.and_then(|p| clean_pane_title(&p.title));
+            let folder_path = front.map(|p| p.current_path.as_path()).unwrap_or(&s.path);
+            Some(TmuxSessionRow {
+                id: s.id.clone(),
+                name: s.name.clone(),
+                title,
+                folder: folder_label(root, folder_path, home),
+                opened: opened_where(s.attached, vellis_clients.get(&s.id).copied().unwrap_or(0)),
+                activity: s.activity,
+                age: format_age(now, s.activity),
+            })
+        })
+        .collect();
+    rows.sort_by(|a, b| b.activity.cmp(&a.activity).then_with(|| a.name.cmp(&b.name)));
+    rows
+}
+
+// ---------------------------------------------------------------------------
+// Arguments (契約5 の 4・契約6 の 3・6・契約9 の 2)
+// ---------------------------------------------------------------------------
+
+/// What a new session starts (契約5 の 3). The page sends one of the three
+/// words; the command line is Rust's own fixed string.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TmuxLaunch {
+    Shell,
+    Claude,
+    Codex,
+}
+
+impl TmuxLaunch {
+    /// The line typed into the new session's shell (none for the shell).
+    pub fn command_line(self) -> Option<&'static str> {
+        match self {
+            TmuxLaunch::Shell => None,
+            TmuxLaunch::Claude => Some("claude"),
+            TmuxLaunch::Codex => Some("codex"),
+        }
+    }
+}
+
+/// The wheel's direction (契約6 の 6).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ScrollDirection {
+    Up,
+    Down,
+}
+
+fn strings(items: &[&str]) -> Vec<String> {
+    items.iter().map(|s| s.to_string()).collect()
+}
+
+/// `new-session -d -P -F '#{session_id}' -s <name> -c <cwd>`.
+pub fn new_session_args(name: &str, cwd: &Path) -> Vec<String> {
+    let cwd = cwd.to_string_lossy();
+    strings(&["new-session", "-d", "-P", "-F", "#{session_id}", "-s", name, "-c", &cwd])
+}
+
+/// Type `text` literally, then Enter.
+pub fn send_line_args(id: &str, text: &str) -> Vec<Vec<String>> {
+    vec![strings(&["send-keys", "-t", id, "-l", text]), strings(&["send-keys", "-t", id, "Enter"])]
+}
+
+/// What follows `new-session` for `launch`.
+pub fn launch_argv_after_create(id: &str, launch: TmuxLaunch) -> Vec<Vec<String>> {
+    match launch.command_line() {
+        Some(line) => send_line_args(id, line),
+        None => Vec::new(),
+    }
+}
+
+/// `kill-session -t <id>`.
+pub fn kill_session_args(id: &str) -> Vec<String> {
+    strings(&["kill-session", "-t", id])
+}
+
+/// 契約14 の 4: `rename-session -t <id> <name>` (the name stays one argument).
+pub fn rename_session_args(id: &str, name: &str) -> Vec<String> {
+    strings(&["rename-session", "-t", id, name])
+}
+
+/// 契約6 の 6: up enters copy-mode (`-e`: leaving it at the bottom) and
+/// scrolls; down scrolls only inside copy-mode. `lines` is capped at
+/// [`TMUX_SCROLL_MAX_LINES`]; 0 sends nothing.
+pub fn scroll_args(id: &str, direction: ScrollDirection, lines: u32, in_mode: bool) -> Vec<Vec<String>> {
+    let n = lines.min(TMUX_SCROLL_MAX_LINES);
+    if n == 0 {
+        return Vec::new();
+    }
+    let n = n.to_string();
+    match (direction, in_mode) {
+        (ScrollDirection::Up, false) => vec![
+            strings(&["copy-mode", "-e", "-t", id]),
+            strings(&["send-keys", "-t", id, "-X", "-N", &n, "scroll-up"]),
+        ],
+        (ScrollDirection::Up, true) => vec![strings(&["send-keys", "-t", id, "-X", "-N", &n, "scroll-up"])],
+        (ScrollDirection::Down, false) => Vec::new(),
+        (ScrollDirection::Down, true) => vec![strings(&["send-keys", "-t", id, "-X", "-N", &n, "scroll-down"])],
+    }
+}
+
+/// A word in single quotes for the shell (`'` itself as `'\''`).
+fn shell_quote(s: &str) -> String {
+    format!("'{}'", s.replace('\'', "'\\''"))
+}
+
+/// 契約6 の 3: the login shell's arguments for the attach. Every variable
+/// word is single-quoted (`$4` would otherwise be a positional parameter).
+pub fn attach_args(tmux_path: &Path, socket: Option<&str>, session_id: &str, detach_others: bool) -> Vec<String> {
+    let mut line = format!("exec {}", shell_quote(&tmux_path.to_string_lossy()));
+    if let Some(socket) = socket {
+        line.push_str(&format!(" -L {} -f /dev/null", shell_quote(socket)));
+    }
+    line.push_str(" attach-session");
+    if detach_others {
+        line.push_str(" -d");
+    }
+    line.push_str(&format!(" -t {}", shell_quote(session_id)));
+    vec!["-l".to_string(), "-c".to_string(), line]
+}
+
+// ---------------------------------------------------------------------------
+// Finding tmux (契約3 の 1) and its environment
+// ---------------------------------------------------------------------------
+
+fn is_executable_file(path: &Path) -> bool {
+    path.metadata()
+        .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+}
+
+/// `<login_shell> -l -c 'command -v tmux'`; when that finds nothing, the
+/// first executable of [`TMUX_FALLBACK_PATHS`].
+pub fn resolve_tmux_path(login_shell: &str) -> Option<PathBuf> {
+    let from_shell = Command::new(login_shell)
+        .args(["-l", "-c", "command -v tmux"])
+        .env_clear()
+        .envs(tmux_clean_env())
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .ok()
+        .filter(|out| out.status.success())
+        .and_then(|out| {
+            String::from_utf8_lossy(&out.stdout)
+                .lines()
+                .rev()
+                .map(str::trim)
+                .find(|line| line.starts_with('/'))
+                .map(PathBuf::from)
+        })
+        .filter(|path| is_executable_file(path));
+    from_shell.or_else(|| {
+        TMUX_FALLBACK_PATHS
+            .iter()
+            .map(PathBuf::from)
+            .find(|path| is_executable_file(path))
+    })
+}
+
+/// The environment tmux is started with: the app's own minus the marks of
+/// the terminal Vellis was started from (`TMUX`, `TMUX_PANE`, `CLAUDECODE`…),
+/// plus `LANG` when the app has no locale (#933: an app started from Finder
+/// has none; a server Vellis starts then gives its shells a locale too).
+pub fn tmux_clean_env() -> Vec<(String, String)> {
+    tmux_env(std::env::vars(), cached_default_lang)
+}
+
+/// [`tmux_clean_env`] over a given environment.
+pub fn tmux_env(base: impl IntoIterator<Item = (String, String)>, lang: impl FnOnce() -> String) -> Vec<(String, String)> {
+    let mut env: Vec<(String, String)> = base
+        .into_iter()
+        .filter(|(k, _)| !STRIPPED_ENV.contains(&k.as_str()) && !STRIPPED_ENV_PREFIXES.iter().any(|p| k.starts_with(p)))
+        .collect();
+    ensure_lang(&mut env, lang);
+    env
+}
+
+/// The terminal's `LANG` (要件76 契約4), looked up once: the panel lists
+/// every two seconds.
+fn cached_default_lang() -> String {
+    static LANG: OnceLock<String> = OnceLock::new();
+    LANG.get_or_init(|| default_lang(apple_locale().as_deref(), &available_locales()))
+        .clone()
+}
+
+// ---------------------------------------------------------------------------
+// The client
+// ---------------------------------------------------------------------------
+
+/// Runs tmux with an argument array (契約11 の 2). `socket` is for tests only
+/// (`-L <name> -f /dev/null`); the app uses the default server (契約3 の 2).
+#[derive(Debug, Clone)]
+pub struct TmuxClient {
+    path: PathBuf,
+    socket: Option<String>,
+}
+
+fn stderr_text(out: &Output) -> String {
+    let text = String::from_utf8_lossy(&out.stderr).trim().to_string();
+    if text.is_empty() {
+        format!("tmux exited with {}", out.status.code().unwrap_or(-1))
+    } else {
+        text
+    }
+}
+
+/// tmux's answers when there is no server to talk to: not an error for the
+/// listing (契約3 の 4).
+fn is_no_server(out: &Output) -> bool {
+    let text = String::from_utf8_lossy(&out.stderr);
+    text.contains("no server running") || text.contains("error connecting to")
+}
+
+fn require_id(id: &str) -> Result<(), String> {
+    if is_tmux_session_id(id) {
+        Ok(())
+    } else {
+        Err(format!("not a tmux session id: {id}"))
+    }
+}
+
+impl TmuxClient {
+    pub fn new(path: PathBuf, socket: Option<String>) -> Self {
+        Self { path, socket }
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    pub fn socket(&self) -> Option<&str> {
+        self.socket.as_deref()
+    }
+
+    fn output(&self, args: &[String]) -> Result<Output, String> {
+        let mut cmd = Command::new(&self.path);
+        // `-u`: UTF-8 output whatever the locale. Without it tmux writes the
+        // tabs of `-F` (and non-ASCII titles) as `_` (#933).
+        cmd.arg("-u");
+        if let Some(socket) = &self.socket {
+            cmd.args(["-L", socket.as_str(), "-f", "/dev/null"]);
+        }
+        cmd.args(args)
+            .env_clear()
+            .envs(tmux_clean_env())
+            .stdin(Stdio::null())
+            .output()
+            .map_err(|e| format!("cannot run tmux: {e}"))
+    }
+
+    /// Run and require success; the standard output.
+    fn run(&self, args: &[String]) -> Result<String, String> {
+        let out = self.output(args)?;
+        if out.status.success() {
+            Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+        } else {
+            Err(stderr_text(&out))
+        }
+    }
+
+    fn run_all(&self, argvs: &[Vec<String>]) -> Result<(), String> {
+        for argv in argvs {
+            self.run(argv)?;
+        }
+        Ok(())
+    }
+
+    /// Every session. No server → empty.
+    pub fn list_sessions(&self) -> Result<Vec<TmuxSessionInfo>, String> {
+        let out = self.output(&strings(&["list-sessions", "-F", LIST_SESSIONS_FORMAT]))?;
+        if out.status.success() {
+            Ok(parse_list_sessions(&String::from_utf8_lossy(&out.stdout)))
+        } else if is_no_server(&out) {
+            Ok(Vec::new())
+        } else {
+            Err(stderr_text(&out))
+        }
+    }
+
+    /// Every pane of every session. No server → empty.
+    pub fn list_panes(&self) -> Result<Vec<TmuxPaneInfo>, String> {
+        let out = self.output(&strings(&["list-panes", "-a", "-F", LIST_PANES_FORMAT]))?;
+        if out.status.success() {
+            Ok(parse_list_panes(&String::from_utf8_lossy(&out.stdout)))
+        } else if is_no_server(&out) {
+            Ok(Vec::new())
+        } else {
+            Err(stderr_text(&out))
+        }
+    }
+
+    /// The id of the session whose name is exactly `name` (契約6 の 5).
+    pub fn session_id_by_name(&self, name: &str) -> Result<Option<String>, String> {
+        if name.is_empty() {
+            return Ok(None);
+        }
+        Ok(self.list_sessions()?.into_iter().find(|s| s.name == name).map(|s| s.id))
+    }
+
+    /// A detached session in `cwd`; its id.
+    pub fn new_session(&self, name: &str, cwd: &Path) -> Result<String, String> {
+        let out = self.run(&new_session_args(name, cwd))?;
+        let id = out.trim().to_string();
+        if is_tmux_session_id(&id) {
+            Ok(id)
+        } else {
+            Err(format!("tmux answered an unexpected session id: {id}"))
+        }
+    }
+
+    /// [`Self::new_session`], then what `launch` types into its shell. Returns
+    /// once the shell has drawn its prompt and gone quiet, at most
+    /// [`SHELL_READY_TIMEOUT`] later, so that what is typed next reaches a
+    /// running shell rather than the terminal's echo before it starts.
+    pub fn create_session(&self, name: &str, cwd: &Path, launch: TmuxLaunch) -> Result<String, String> {
+        let id = self.new_session(name, cwd)?;
+        self.wait_for_output(&id, SHELL_READY_TIMEOUT);
+        self.run_all(&launch_argv_after_create(&id, launch))?;
+        Ok(id)
+    }
+
+    /// Wait until the session's pane shows something that stays the same for a
+    /// moment (the prompt), or `timeout`.
+    fn wait_for_output(&self, id: &str, timeout: Duration) {
+        let deadline = Instant::now() + timeout;
+        let mut last: Option<String> = None;
+        let mut quiet = 0;
+        while Instant::now() < deadline {
+            let Ok(text) = self.capture_pane(id) else { return };
+            if text.trim().is_empty() {
+                last = None;
+                quiet = 0;
+            } else if last.as_deref() == Some(text.as_str()) {
+                // The prompt stayed the same for a while: the shell waits for input.
+                quiet += 1;
+                if quiet >= SHELL_QUIET_POLLS {
+                    return;
+                }
+            } else {
+                last = Some(text);
+                quiet = 0;
+            }
+            std::thread::sleep(SHELL_POLL_INTERVAL);
+        }
+    }
+
+    /// Type `text` literally into the session, then Enter.
+    pub fn send_line(&self, id: &str, text: &str) -> Result<(), String> {
+        require_id(id)?;
+        self.run_all(&send_line_args(id, text))
+    }
+
+    /// Whether the session exists.
+    pub fn has_session(&self, id: &str) -> Result<bool, String> {
+        require_id(id)?;
+        Ok(self.output(&strings(&["has-session", "-t", id]))?.status.success())
+    }
+
+    /// End the session `id`.
+    pub fn kill_session(&self, id: &str) -> Result<(), String> {
+        require_id(id)?;
+        self.run(&kill_session_args(id)).map(|_| ())
+    }
+
+    /// 契約9・契約11 の 5: end the listed session named exactly `name`.
+    pub fn end_session(&self, name: &str) -> Result<(), String> {
+        match self.session_id_by_name(name)? {
+            Some(id) => self.kill_session(&id),
+            None => Err(session_gone_message(name)),
+        }
+    }
+
+    /// Rename the session `id` (契約11 の 3: an id only). tmux's refusal (a
+    /// name another session holds) is the error.
+    pub fn rename_session(&self, id: &str, name: &str) -> Result<(), String> {
+        require_id(id)?;
+        self.run(&rename_session_args(id, name)).map(|_| ())
+    }
+
+    /// 契約14 の 3・4: rename the listed session named exactly `current` to
+    /// `requested` cleaned like a new session's name; the name it now has.
+    /// A name that cleans to `current` sends nothing to tmux at all.
+    pub fn rename_session_by_name(&self, current: &str, requested: &str) -> Result<String, String> {
+        let name = sanitize_tmux_session_name(requested).ok_or_else(|| TMUX_EMPTY_NAME_MESSAGE.to_string())?;
+        if name == current {
+            return Ok(name);
+        }
+        let Some(id) = self.session_id_by_name(current)? else {
+            return Err(session_gone_message(current));
+        };
+        if self.session_id_by_name(&name)?.is_some() {
+            return Err(session_exists_message(&name));
+        }
+        self.rename_session(&id, &name)?;
+        Ok(name)
+    }
+
+    /// Whether the session's active pane is in a mode (copy-mode).
+    pub fn pane_in_mode(&self, id: &str) -> Result<bool, String> {
+        Ok(self.display(id, "#{pane_in_mode}")?.trim() == "1")
+    }
+
+    /// 契約6 の 6: scroll the session's active pane through copy-mode.
+    pub fn scroll(&self, id: &str, direction: ScrollDirection, lines: u32) -> Result<(), String> {
+        require_id(id)?;
+        let in_mode = self.pane_in_mode(id)?;
+        self.run_all(&scroll_args(id, direction, lines, in_mode))
+    }
+
+    /// The visible text of the session's active pane.
+    pub fn capture_pane(&self, id: &str) -> Result<String, String> {
+        require_id(id)?;
+        self.run(&strings(&["capture-pane", "-p", "-t", id]))
+    }
+
+    /// `display-message -p -t <id> <format>`.
+    pub fn display(&self, id: &str, format: &str) -> Result<String, String> {
+        require_id(id)?;
+        self.run(&strings(&["display-message", "-p", "-t", id, format]))
+    }
+
+    /// End the server (tests clean up their own `-L` server with this).
+    pub fn kill_server(&self) -> Result<(), String> {
+        self.run(&strings(&["kill-server"])).map(|_| ())
+    }
+}
+
+// ---------------------------------------------------------------------------
+// App state
+// ---------------------------------------------------------------------------
+
+/// The app's tmux state: where tmux is (looked up once) and which terminal
+/// sessions of which window are attached to which tmux session.
+#[derive(Default)]
+pub struct TmuxState {
+    /// Found once (a missing tmux too). `OnceLock` rather than a `Mutex`: the
+    /// lookup runs a login shell, and other callers wait for that one lookup
+    /// instead of starting their own.
+    path: OnceLock<Option<PathBuf>>,
+    attached: Mutex<HashMap<(String, u32), String>>,
+}
+
+impl TmuxState {
+    /// tmux's path, found through the login shell on first use (契約3 の 1).
+    /// The first call blocks for that lookup: call it off the async runtime.
+    pub fn tmux_path(&self, login_shell: impl FnOnce() -> String) -> Option<PathBuf> {
+        self.path.get_or_init(|| resolve_tmux_path(&login_shell())).clone()
+    }
+
+    /// tmux's path if it has been looked up already (`None` = not yet).
+    pub fn cached_tmux_path(&self) -> Option<Option<PathBuf>> {
+        self.path.get().cloned()
+    }
+
+    /// The terminal `terminal_id` of window `owner` is attached to `session_id`.
+    pub fn register(&self, owner: &str, terminal_id: u32, session_id: &str) {
+        self.attached
+            .lock()
+            .unwrap()
+            .insert((owner.to_string(), terminal_id), session_id.to_string());
+    }
+
+    /// The tmux session of a window's terminal.
+    pub fn session_of(&self, owner: &str, terminal_id: u32) -> Option<String> {
+        self.attached.lock().unwrap().get(&(owner.to_string(), terminal_id)).cloned()
+    }
+
+    pub fn forget_terminal(&self, owner: &str, terminal_id: u32) {
+        self.attached.lock().unwrap().remove(&(owner.to_string(), terminal_id));
+    }
+
+    /// The window is gone (or reloaded).
+    pub fn forget_owner(&self, owner: &str) {
+        self.attached.lock().unwrap().retain(|(o, _), _| o != owner);
+    }
+
+    /// Keep only the terminals for which `alive(owner, id)` holds.
+    pub fn retain_terminals(&self, mut alive: impl FnMut(&str, u32) -> bool) {
+        self.attached.lock().unwrap().retain(|(o, id), _| alive(o, *id));
+    }
+
+    /// The (window, terminal) attached to `session_id`; the smallest pair when
+    /// several tabs hold it, so the answer does not depend on map order.
+    pub fn locate(&self, session_id: &str) -> Option<(String, u32)> {
+        self.attached
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(_, session)| session.as_str() == session_id)
+            .map(|(key, _)| key.clone())
+            .min()
+    }
+
+    /// How many Vellis terminals are attached to each tmux session.
+    pub fn clients_by_session(&self) -> HashMap<String, u32> {
+        let mut counts = HashMap::new();
+        for session in self.attached.lock().unwrap().values() {
+            *counts.entry(session.clone()).or_insert(0) += 1;
+        }
+        counts
+    }
+}

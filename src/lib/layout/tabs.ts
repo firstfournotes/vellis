@@ -365,7 +365,7 @@ export function documentUris(ws: Workspace): string[] {
 
 /**
  * 契約17 の 3(Move Tab to New Window): new_window の引数と、元のタブを閉じた後の Workspace。
- * root が無い('' / null)・知らない id・terminal のタブ(要件76 読み替え 4=移せない)→ null。
+ * root が無い('' / null)・知らない id・terminal / tmux のタブ(要件76 読み替え 4・要件95 契約7 の 2=移せない)→ null。
  * 空のタブなら path は null(root だけの新しい窓)。
  * web のタブ(要件93 契約9 の 3)は path が null で `url` に今の URL を載せる(新しい窓はその URL の Web のタブを開く)。
  * URL の無い Web のタブ(Open URL… の空のタブ)は運ぶものが無いので null。文書・空の計画は `url` のキーを持たない。
@@ -377,7 +377,7 @@ export function planMoveTabToNewWindow(
 ): { path: string | null; root: string; url?: string; workspace: Workspace } | null {
 	if (rootUri === null || rootUri === '') return null;
 	const tab = ws.tabs[tabId];
-	if (!tab || tab.content.kind === 'terminal') return null;
+	if (!tab || tab.content.kind === 'terminal' || tab.content.kind === 'tmux') return null;
 	if (tab.content.kind === 'web') {
 		if (tab.content.url === '') return null;
 		return { path: null, root: rootUri, url: tab.content.url, workspace: closeTab(ws, tabId) };

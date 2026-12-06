@@ -22,7 +22,7 @@ use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Instant;
@@ -111,11 +111,23 @@ struct Session {
     input: Mutex<Option<mpsc::Sender<Vec<u8>>>>,
     shell_pid: i32,
     gate: Arc<Gate>,
+    /// Never counted as running (a tmux attach, requirements.md #95 契約7 の 3).
+    exempt: bool,
+    /// Set once the shell has been waited for. Its pid (and process group id)
+    /// may then belong to another process, so it is never signalled again.
+    reaped: Arc<AtomicBool>,
 }
 
 fn alive(pid: i32) -> bool {
     // SAFETY: signal 0 only checks for existence.
     unsafe { libc::kill(pid, 0) == 0 }
+}
+
+/// Whether `pid` is a live process of the terminal session `sid` (the
+/// shell's pid). A pid that ended may be given to an unrelated process.
+fn alive_in_session(pid: i32, sid: i32) -> bool {
+    // SAFETY: getsid(2) only reads.
+    alive(pid) && unsafe { libc::getsid(pid) } == sid
 }
 
 fn signal_group(pgid: i32, sig: libc::c_int) {
@@ -134,6 +146,9 @@ impl Session {
 
     /// Whether something other than the shell holds the foreground (契約7).
     fn is_busy(&self) -> bool {
+        if self.exempt {
+            return false;
+        }
         self.foreground_pgid()
             .is_some_and(|fg| super::needs_close_confirmation(self.shell_pid, fg))
     }
@@ -142,31 +157,47 @@ impl Session {
     /// group and the foreground group, then SIGKILL after [`KILL_GRACE`].
     /// With `wait`, the grace period is spent on this thread; otherwise on a
     /// thread of its own.
+    /// A shell that has already ended (and was waited for) is not signalled:
+    /// its pid may have been given to another process since (requirements.md
+    /// #95: a tmux tab is closed after its client ended, and the pid can be a
+    /// tmux server's by then).
     fn close(self, wait: bool) {
-        let fg = self.foreground_pgid();
+        let reaped = self.reaped.clone();
+        let shell_gone = reaped.load(Ordering::SeqCst);
+        // The kernel already hung up the foreground group when the shell (the
+        // session leader) ended.
+        let fg = if shell_gone { None } else { self.foreground_pgid() };
         let pgid = self.shell_pid;
         self.gate.close();
-        signal_group(pgid, libc::SIGHUP);
+        if !shell_gone {
+            signal_group(pgid, libc::SIGHUP);
+        }
         if let Some(fg) = fg.filter(|fg| *fg != pgid) {
             signal_group(fg, libc::SIGHUP);
         }
-        // Closed after the hangup: the writer thread then ends and drops the
-        // PTY writer, whose drop sends "\n" + EOF, which should reach nothing
-        // that is still running.
-        self.input.lock().unwrap().take();
+        // The queue to the writer is closed only once the processes are gone:
+        // the writer thread then ends and drops the PTY writer, whose drop
+        // sends "\n" + EOF. A program that still runs (a tmux client handles
+        // its SIGHUP a moment later) would read them as Enter and Control + D
+        // and pass them on — into the tmux session (requirements.md #95 契約7 の 3).
+        let input = self.input.lock().unwrap().take();
         self.master.lock().unwrap().take();
         tracing::info!("terminal: session of '{}' closed", self.owner);
         let finish = move || {
+            let _input = input;
             let deadline = Instant::now() + KILL_GRACE;
             while Instant::now() < deadline {
-                let fg_alive = fg.is_some_and(|fg| fg != pgid && alive(fg));
-                if !alive(pgid) && !fg_alive {
+                let shell_alive = !reaped.load(Ordering::SeqCst) && alive(pgid);
+                let fg_alive = fg.is_some_and(|fg| fg != pgid && alive_in_session(fg, pgid));
+                if !shell_alive && !fg_alive {
                     return;
                 }
                 std::thread::sleep(std::time::Duration::from_millis(50));
             }
-            signal_group(pgid, libc::SIGKILL);
-            if let Some(fg) = fg.filter(|fg| *fg != pgid) {
+            if !reaped.load(Ordering::SeqCst) {
+                signal_group(pgid, libc::SIGKILL);
+            }
+            if let Some(fg) = fg.filter(|fg| *fg != pgid && alive_in_session(*fg, pgid)) {
                 signal_group(fg, libc::SIGKILL);
             }
         };
@@ -301,6 +332,8 @@ impl TerminalManager {
 
         let owner_for_log = owner.to_string();
         let batch_gate = gate.clone();
+        let reaped = Arc::new(AtomicBool::new(false));
+        let batch_reaped = reaped.clone();
         std::thread::Builder::new()
             .name("terminal-batcher".into())
             .spawn(move || {
@@ -331,6 +364,7 @@ impl TerminalManager {
                     Ok(status) => status.exit_code() as i32,
                     Err(_) => -1,
                 };
+                batch_reaped.store(true, Ordering::SeqCst);
                 tracing::info!("terminal: shell of '{}' exited with {}", owner_for_log, code);
                 exit(code);
             })
@@ -345,6 +379,8 @@ impl TerminalManager {
                 input: Mutex::new(Some(input_tx)),
                 shell_pid,
                 gate,
+                exempt: false,
+                reaped,
             },
         );
         tracing::info!("terminal: session {} started for '{}'", id, owner);
@@ -396,6 +432,20 @@ impl TerminalManager {
     /// Whether something other than the shell holds the foreground (契約7).
     pub fn busy(&self, owner: &str, id: u32) -> Result<bool, String> {
         self.with(owner, id, Session::is_busy)
+    }
+
+    /// Never count this session as running (requirements.md #95 契約7 の 3):
+    /// `busy` answers `false` and `busy_count` leaves it out. For a tmux
+    /// attach, whose closing only detaches.
+    pub fn exempt_from_busy(&self, owner: &str, id: u32) -> Result<(), String> {
+        let mut sessions = self.sessions.lock().unwrap();
+        match sessions.get_mut(&id) {
+            Some(s) if s.owner == owner => {
+                s.exempt = true;
+                Ok(())
+            }
+            _ => Err(not_found(id)),
+        }
     }
 
     /// How many sessions of every window are busy (契約7: Command + Q asks
