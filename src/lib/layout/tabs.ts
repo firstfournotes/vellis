@@ -8,7 +8,7 @@
  * 不変条件: 各タブはちょうど 1 つのグループに 1 回・`active` はそのグループのタブ・`focused` は存在するグループ・
  * 同じグループに同じ URI のタブは 1 つ・グループは空にならない・id(タブ・グループで 1 つの通し番号)は再利用しない。
  */
-import { isReplaceable, type ContentContext, type TabContent } from './tab-content';
+import { isReplaceable, type ContentContext, type DocumentContent, type TabContent } from './tab-content';
 import {
 	canSplit,
 	closeGroup,
@@ -45,6 +45,11 @@ export interface Workspace {
 	focused: GroupId;
 	/** 次に振る id の番号(タブ・グループで 1 つの通し番号)。閉じた id は再利用しない。 */
 	nextId: number;
+	/**
+	 * 要件92 第4段 (af): 最大化中のグループ(他のグループは隠す)。任意の欄で、無い = 最大化していない。復元はこの欄を読まない
+	 * (起動直後に他のグループが隠れていると戸惑うため)。
+	 */
+	maximized?: GroupId;
 }
 
 export const WORKSPACE_VERSION = 1;
@@ -131,21 +136,18 @@ function insertAfterActive(ws: Workspace, content: TabContent): { workspace: Wor
 }
 
 /**
- * 契約8 の 1・2・3・6:
- * - その URI のタブがフォーカス中のグループにあれば表にする → 'activated'(how に関係なく)
- * - (v) 第3段a: 別のグループにあれば、そのタブを表にしてそのグループへフォーカス → 'activated'(how に関係なく)
+ * 契約8 の 1・2・3・6・契約12 の 1・(ad):
+ * - その URI のタブがフォーカス中のグループにあれば表にする → 'activated'(how に関係なく。1 つのグループの中では 1 つだけ)
+ * - (ad) 第3段b: 別のグループにあっても見ない。フォーカス中のグループに開く(同じ文書を共有するタブ。他のグループ・フォーカスは不変)
  * - how='replace': 今のタブが置き換えてよい(空・未保存でない文書)なら中身を差し替える → 'replaced'(id はそのまま)。
  *   置き換えてはいけないなら今のタブの右隣に新しいタブ → 'opened'
  * - how='new-tab': 今のタブの右隣に新しいタブ → 'opened'。ただし今のタブが空なら置き換える → 'replaced'
- * - how='side': 右隣のグループに 'new-tab' の規則で開いてフォーカス。右隣が無ければ右へ割って開く → 'opened'。
+ * - how='side': 右隣のグループに 'new-tab' の規則で開いてフォーカス(右隣に同じ URI があればそれを表に → 'activated')。
+ *   右隣が無ければ右へ割って開く → 'opened'(フォーカス中に同じ URI があっても)。
  *   割れない(canSplit(…, area) が偽)ときはフォーカス中のグループに 'new-tab' で開く
  */
 export function openDocument(ws: Workspace, uri: string, how: OpenHow, ctx: ContentContext, area: Size | null = null): OpenResult {
-	const existing = findDocumentTabInWorkspace(ws, uri);
-	if (existing) {
-		return { workspace: activateTab(ws, existing.tab.id), tabId: existing.tab.id, action: 'activated' };
-	}
-	const content: TabContent = { kind: 'document', uri };
+	const content: DocumentContent = { kind: 'document', uri };
 	if (how === 'side') {
 		const right = neighborGroup(ws, ws.focused, 'right');
 		if (right !== null) return openInFocused({ ...ws, focused: right }, content, 'new-tab', ctx);
@@ -158,8 +160,15 @@ export function openDocument(ws: Workspace, uri: string, how: OpenHow, ctx: Cont
 	return openInFocused(ws, content, how, ctx);
 }
 
-/** フォーカス中のグループに開く('replace' / 'new-tab' の規則。同じ URI のタブは無い前提)。 */
-function openInFocused(ws: Workspace, content: TabContent, how: 'replace' | 'new-tab', ctx: ContentContext): OpenResult {
+/** フォーカス中のグループに開く(そこに同じ URI のタブがあれば表にする。無ければ 'replace' / 'new-tab' の規則)。 */
+function openInFocused(
+	ws: Workspace,
+	content: DocumentContent,
+	how: 'replace' | 'new-tab',
+	ctx: ContentContext
+): OpenResult {
+	const existing = findDocumentTab(ws, ws.focused, content.uri);
+	if (existing) return { workspace: activateTab(ws, existing.id), tabId: existing.id, action: 'activated' };
 	const current = activeTab(ws);
 	const replace = how === 'replace' ? isReplaceable(current.content, ctx) : current.content.kind === 'empty';
 	if (replace) {

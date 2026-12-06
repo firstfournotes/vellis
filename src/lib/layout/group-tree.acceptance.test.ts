@@ -47,13 +47,14 @@
  * export function groupOfTabId(ws: Workspace, tabId: TabId): GroupId | undefined;
  * export function findDocumentTabInWorkspace(ws: Workspace, uri: string): { groupId: GroupId; tab: Tab } | undefined;   // フォーカス中のグループを先に、次に leafOrder
  * export function openDocument(ws, uri, how, ctx, area?: Size | null): OpenResult;
- *   // (v): その URI のタブが別のグループにあれば、そのタブを表にしてそのグループへフォーカス → 'activated'(how に関係なく。第3段a の間)
+ *   // 要件92 第3段b で改めた(2026-11-30 由谷承認・(ad)): (v)「別のグループにあればそこへフォーカス」は捨てる。フォーカス中のグループに同じ URI が
+ *   //   あれば 'activated'、無ければ別のグループにあってもフォーカス中のグループに開く(共有のタブ)。詳しくは tabs.stage3b.acceptance.test.ts
  *   // 'side'(契約8 の 3): 右隣のグループ(neighborGroup 'right')に 'new-tab' の規則で開いてフォーカス。右隣が無ければ右へ割って(splitGroup の content=その文書)→ 'opened'。
  *   //   割れない(canSplit(…, area) が false)ときはフォーカス中のグループに 'new-tab' で開く
  * export function reorderTab(ws: Workspace, tabId: TabId, toIndex: number): Workspace;   // 契約7 の 5 のドラッグ: 同じグループの toIndex へ(端で止める)。表は変えない
  * export function moveTabToGroup(ws: Workspace, tabId: TabId, groupId: GroupId): Workspace;
  *   // 契約11 の 5 Move to Group N: タブ(id と中身はそのまま=(x) ターミナルのセッションの対応を保つ)を宛先の末尾に足して表にし、宛先へフォーカス。
- *   // 元のグループが空になったら closeGroup。宛先に同じ URI のタブがあれば足さず(タブは消え)そのタブを表にする(v)。自分のグループ・知らない id → 同じ参照
+ *   // 元のグループが空になったら closeGroup。宛先に同じ URI のタブがあれば足さず(タブは消え)そのタブを表にする(第3段b でも同じ=契約12 の 1)。自分のグループ・知らない id → 同じ参照
  * export type MoveTabDirection = 'right' | 'below';
  * export function planMoveTab(ws: Workspace, tabId: TabId, direction: MoveTabDirection, area: Size | null): { workspace: Workspace; groupId: GroupId } | null;
  *   // 契約11 の 5 Move to Right / Below Group。(z): その向きに隣があれば moveTabToGroup、無ければその向きに割って新しいグループにそのタブ(id のまま)だけを入れる。
@@ -69,7 +70,7 @@
  * - フォーカス中のグループを閉じた後のフォーカスは leafOrder でその次(無ければ前)=閉じたタブの右隣(無ければ左隣)が表になる契約10 の 4 と同じ向き。代案=最後にフォーカスしたグループ
  * - 隣の判定は辺が接し、直交する向きの重なりが最大のもの。同じなら左上から数えて先のもの。代案=自分の中心に最も近いもの
  * - (z) で「隣が無く、そのタブがグループの唯一のタブ」は null(灰色)。割って移すと元のグループが閉じて形が戻るだけで、何も起きないのと同じ。
- * - Move to … で宛先に同じ URI があれば(第3段a は 1 つのグループだけ=(v))移すタブを消して既にあるタブを表にする。代案=移せない(灰色)
+ * - Move to … で宛先に同じ URI があれば移すタブを消して既にあるタブを表にする(第3段b の (ad) の後も同じ=1 つのグループに同じ URI は 1 つ)。代案=移せない(灰色)
  * - 'side' で割れないときはフォーカス中のグループに新しいタブ(開けないよりよい)。代案=何もしない
  * - 契約16 の 1 の `onSplit`(document は 'same')は (l) で「分割した新しいグループは空のタブ」に確定したので、splitGroup は見ない(表の値は変えない。
  *   使うのは Move to Right / Below Group の「そのタブを入れる」= content を渡す口)
@@ -743,41 +744,52 @@ describe('契約10 の 1: グループの最後のタブを閉じると、その
 });
 
 // ---------------------------------------------------------------------------
-// 契約8 の 1・3・契約12 の代案1(v)・AC-92-6 — 複数のグループで開く
+// 契約8 の 1・3・契約12 の 1・AC-92-6 — 複数のグループで開く
+// 要件92 第3段b で改めた(2026-11-30 由谷承認・(ad)): 第3段a の代案1(v)「別のグループにあればそのタブを表にしてフォーカスを移す」は捨て、
+// 契約12 の 1 のとおりフォーカス中のグループに共有のタブを開く。(v) の 3 件はここで (ad) の形に書き換え、細かい規則は
+// tabs.stage3b.acceptance.test.ts に置く。
 // ---------------------------------------------------------------------------
 
-describe('(v) 確定: 別のグループで開いているファイルを開こうとしたら、そのグループのタブを表にしてフォーカスを移す', () => {
-	test("replace: 右(フォーカス)で A(左にある)を開く → 左の A が表・フォーカスは左・'activated'。右は変わらない", () => {
+describe('(ad) 確定・契約12 の 1: 別のグループで開いているファイルを開くと、フォーカス中のグループに(共有の)タブができる', () => {
+	test("replace: 右(フォーカス)で A(左にある)を開く → 右の表(B・clean)が A に置き換わり 'replaced'。左は変わらず、フォーカスも右", () => {
 		const { ws, left, right } = twoColumns();
 		const result = openDocument(ws, A, 'replace', clean);
 		assertInvariants(result.workspace);
-		expect(result.action).toBe('activated');
-		expect(result.tabId).toBe(ws.groups[left].active);
-		expect(result.workspace.focused).toBe(left);
-		expect(result.workspace.groups[right]).toEqual(ws.groups[right]);
+		expect(result.action).toBe('replaced');
+		expect(result.tabId).toBe(ws.groups[right].active);
+		expect(result.workspace.focused).toBe(right);
+		expect(uriOfActive(result.workspace, right)).toBe(A);
+		expect(result.workspace.groups[left]).toEqual(ws.groups[left]);
 		expect(Object.keys(result.workspace.tabs)).toHaveLength(2);
 	});
 
-	test("new-tab でも同じ('activated'・2 つ目は作らない=AC-92-6)。side でも同じ", () => {
-		const { ws, left } = twoColumns();
+	test("new-tab: 右に A のタブが増えて 'opened'(左の A も残る=共有)。side: 右(フォーカス)の右隣は無いので割って開く", () => {
+		const { ws, left, right } = twoColumns();
 		const viaNew = openDocument(ws, A, 'new-tab', clean);
-		expect(viaNew.action).toBe('activated');
-		expect(viaNew.workspace.focused).toBe(left);
+		assertInvariants(viaNew.workspace);
+		expect(viaNew.action).toBe('opened');
+		expect(viaNew.workspace.focused).toBe(right);
+		expect(uriOfActive(viaNew.workspace, right)).toBe(A);
+		expect(uriOfActive(viaNew.workspace, left)).toBe(A);
+		expect(Object.keys(viaNew.workspace.tabs)).toHaveLength(3);
 		const viaSide = openDocument(ws, A, 'side', clean, AREA);
-		expect(viaSide.action).toBe('activated');
-		expect(viaSide.workspace.focused).toBe(left);
-		expect(Object.keys(viaSide.workspace.tabs)).toHaveLength(2);
+		assertInvariants(viaSide.workspace);
+		expect(viaSide.action).toBe('opened');
+		expect(leafOrder(viaSide.workspace.tree)).toHaveLength(3);
+		expect(Object.keys(viaSide.workspace.tabs)).toHaveLength(3);
 	});
 
-	test('左のグループに A が表でないタブとしてあるとき、右で A を開く → 左で A が表になりフォーカスも左', () => {
+	test('左のグループに A が表でないタブとしてあるとき、右で A を開く → 右に A・左の表は C のまま・フォーカスは右', () => {
 		const { ws, left } = twoColumns();
 		const f = focusGroup(ws, left);
 		const withC = openDocument(f, C, 'new-tab', clean).workspace; // 左の表は C
 		const backRight = focusGroup(withC, ws.focused);
 		const result = openDocument(backRight, A, 'replace', clean);
-		expect(result.action).toBe('activated');
-		expect(result.workspace.focused).toBe(left);
-		expect(uriOfActive(result.workspace, left)).toBe(A);
+		assertInvariants(result.workspace);
+		expect(result.action).toBe('replaced');
+		expect(result.workspace.focused).toBe(ws.focused);
+		expect(uriOfActive(result.workspace, ws.focused)).toBe(A);
+		expect(uriOfActive(result.workspace, left)).toBe(C);
 	});
 
 	test('フォーカス中のグループに同じ URI があれば、そちらが先(他のグループは見ない)', () => {
@@ -950,25 +962,21 @@ describe('契約11 の 5 Move to Group N: moveTabToGroup はタブを id のま�
 		expect(moved.groups[right].tabs).not.toContain(term);
 	});
 
-	test('(v): 宛先に同じ URI があれば足さず、移すタブは消えて既にあるタブが表に', () => {
+	// 要件92 第3段b で改めた(2026-11-30 由谷承認・(ad)): 右の C は (ad) の openDocument で開ける(手で組まない)。規則は第3段a の判断 6 のまま。
+	test('宛先に同じ URI があれば足さず、移すタブは消えて既にあるタブが表に(第3段b でも同じ)', () => {
 		const { ws, left, right } = twoColumns();
 		const f = focusGroup(ws, left);
 		const dup = openDocument(f, C, 'new-tab', clean).workspace; // 左 = [A, C]
 		const backRight = focusGroup(dup, right);
-		const rightC = openDocument(backRight, C, 'new-tab', { isDirty: () => false });
-		// (v) により右で C を開くと左の C が表になるので、右に C を置くには手で組む
-		expect(rightC.action).toBe('activated');
-		const forced: Workspace = {
-			...dup,
-			groups: { ...dup.groups, [right]: { id: right, tabs: [...dup.groups[right].tabs, 'tX'], active: 'tX' } },
-			tabs: { ...dup.tabs, tX: { id: 'tX', content: { kind: 'document', uri: C } } },
-			focused: right,
-		};
-		const moved = moveTabToGroup(forced, 'tX', left);
+		const rightC = openDocument(backRight, C, 'new-tab', clean); // 右 = [B, C](共有)
+		expect(rightC.action).toBe('opened');
+		const movedId = rightC.tabId;
+		const moved = moveTabToGroup(rightC.workspace, movedId, left);
 		assertInvariants(moved);
-		expect(moved.tabs.tX).toBeUndefined();
+		expect(moved.tabs[movedId]).toBeUndefined();
 		expect(moved.focused).toBe(left);
 		expect(uriOfActive(moved, left)).toBe(C);
+		expect(moved.groups[right].tabs).toEqual(ws.groups[right].tabs);
 	});
 
 	test('自分のグループへ・知らないタブ・知らないグループ → 同じ参照', () => {

@@ -12,8 +12,9 @@
  *   4 つの MENU_* イベント名と `announceSideLayoutState` = `'$lib/layout/side-layout-menu'`
  * - `<Sidebar side="left" …>` と `<Sidebar side="right" …>` がちょうど 1 つずつ。どちらも `layout=`・`panels=`・`width=`・
  *   `onLayoutChange=` を渡す。`<SideDivider side="left" …>` / `<SideDivider side="right" …>` もちょうど 1 つずつで `onCollapse=` を渡す
- * - `<Explorer`・`<RecentFiles`・`<FindInFolder`・`<MarkList` は +page.svelte に残る(パネルの中身)。`<FindInFolder` の `onClose=` は
- *   SEARCH パネルを隠す(`'find-in-folder'` を含む)
+ * - `<Explorer`・`<RecentFiles`・`<FindInFolder`・`<MarkList` は +page.svelte に残る(パネルの中身)。~~`<FindInFolder` の `onClose=` は
+ *   SEARCH パネルを隠す(`'find-in-folder'` を含む)~~ → 要件92 #889 で改めた(2026-12-06 由谷承認 (ar)): Close は部品の見出し行から
+ *   SEARCH パネルの見出しの右端(`actions` snippet の `data-testid="find-in-folder-close"`)へ移り、その `onclick` が SEARCH パネルを隠す
  * - 消すもの: `{#if showFindInFolder}` の入れ替え・`.explorer-pane`・`.find-in-folder-pane`・`.pane-divider`・`findInFolderOpen`・
  *   `showFindInFolder`・`showRecentFiles`・`explorerWidth`・`$lib/pane-resize` と `$lib/recent-files-section` の import
  *   (幅・開閉・高さは配置の一部=`$lib/layout/persist` が移し替える)
@@ -36,6 +37,8 @@
 import { describe, expect, test } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+// 要件92 #889 で改めた(2026-12-06 由谷承認 (ar)): actions snippet の枝とボタンの切り出し。
+import { actionsBranch, buttonsIn } from './panel-actions-scan.testkit';
 
 const PAGE_PATH = resolve(__dirname, '../../routes/+page.svelte');
 const page = () => readFileSync(PAGE_PATH, 'utf-8');
@@ -173,12 +176,16 @@ describe('契約3: パネルの中身は +page.svelte が持ち、Find in Folder
 		expect(src).not.toMatch(/\b(savePaneWidth|loadPaneWidth|clampPaneWidth)\(/);
 	});
 
-	test("<FindInFolder …> の onClose は SEARCH パネルを隠す('find-in-folder' を含む)", () => {
-		const tag = openingTags(withoutComments(page()), 'FindInFolder')[0];
-		expect(tag).toBeTruthy();
-		const m = /onClose=\{([\s\S]*)$/.exec(tag as string);
-		expect(m, '<FindInFolder … onClose={…}>').toBeTruthy();
-		expect((m as RegExpExecArray)[1]).toContain("'find-in-folder'");
+	// 要件92 #889 で改めた(2026-12-06 由谷承認 (ar)): Close は `<FindInFolder onClose>` でなく、SEARCH パネルの見出しの右端
+	// (actions snippet の `data-testid="find-in-folder-close"`)にある。その onclick が SEARCH パネルを隠すことを見る。
+	test("SEARCH パネルの見出しの Close(find-in-folder-close)は SEARCH パネルを隠す(hidePanel と 'find-in-folder' を含む)", () => {
+		const src = withoutComments(page());
+		expect(openingTags(src, 'FindInFolder')[0], '<FindInFolder …> still exists').toBeTruthy();
+		const close = buttonsIn(actionsBranch(src, 'find-in-folder')).find((b) => b.attr('data-testid') === 'find-in-folder-close');
+		expect(close, '<button data-testid="find-in-folder-close"> in the actions snippet').toBeTruthy();
+		const onclick = close?.attr('onclick') ?? '';
+		expect(onclick).toMatch(/\bhidePanel\s*\(/);
+		expect(onclick).toContain("'find-in-folder'");
 	});
 
 	test("MENU_FIND_IN_FOLDER_EVENT の受け口は SEARCH パネルを出して入力欄にフォーカス('find-in-folder' と find-in-folder-input)", () => {

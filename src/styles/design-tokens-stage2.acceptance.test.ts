@@ -146,11 +146,11 @@ const PANE_HEADER_VALUES: Record<string, string> = {
  * セレクタは既存のクラス名(契約 6 で改名しない)。
  */
 const PANE_HEADER_COMPONENTS: ReadonlyArray<{ file: string; selector: string }> = [
-	{ file: 'Explorer.svelte', selector: '.explorer-header' },
 	// 要件92 第1段で改めた(2026-11-30 由谷承認・要件92 契約5・要件64 への波及): Recent Files の見出し行(.recent-files-header)は
 	// パネルの見出し(src/components/layout/Sidebar.svelte の .panel-header)に移った。見出し行の 3 トークンと大文字はそこが引き継ぐ。
+	// 要件92 #889 で改めた(2026-12-06 由谷承認 (ar)): Explorer の `.explorer-header` と Find in Folder の `.find-in-folder-header` も
+	// 無くなり(見出しはパネルの見出し 1 段だけ)、見出し行の 3 トークンを使う規則は Sidebar の `.panel-header` の 1 つになった。
 	{ file: 'layout/Sidebar.svelte', selector: '.panel-header' },
-	{ file: 'FindInFolder.svelte', selector: '.find-in-folder-header' },
 ];
 
 // ---------------------------------------------------------------------------

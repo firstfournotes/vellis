@@ -414,13 +414,21 @@ describe('AC-71-2: Find in Folder の結果のクリックで open_document が�
 // ---------------------------------------------------------------------------
 
 describe('AC-71-3: 親フォルダへ(goUp)で set_root が失敗 → alert(`Could not open the folder: <理由>`)・root は不変(契約3・6)', () => {
-	const upButton = () => screen.getByTitle('Go to Parent Folder');
+	// 要件92 #889 で改めた(2026-12-06 由谷承認 (ar)): ↑ のボタンは Explorer の見出し行から EXPLORER パネルの見出し(+page.svelte の
+	// actions)へ移り、押すと Explorer が export する `goUp()` を呼ぶ。ここでは ↑ のクリックの代わりにその `goUp()` を直接呼ぶ
+	// (動き・文言・root の不変の判定は同じ)。↑ が goUp を呼ぶことは src/lib/layout/panel-actions.page-wiring.acceptance.test.ts。
+	type ExplorerExports = { goUp: () => Promise<void> };
+	const goUp = (result: ReturnType<typeof mountExplorer>) => {
+		const exports = result.component as unknown as Partial<ExplorerExports>;
+		expect(typeof exports.goUp, 'Explorer exports goUp()').toBe('function');
+		return (exports as ExplorerExports).goUp();
+	};
 
 	it('set_root が reject → alert が 1 回・文言は `Could not open the folder: <理由>`(英語)', async () => {
 		installInvoke({ set_root: FOLDER_REASON });
-		mountExplorer();
+		const result = mountExplorer();
 
-		await fireEvent.click(upButton());
+		await goUp(result);
 		await settle();
 
 		expect(callsOf('set_root')).toHaveLength(1);
@@ -432,9 +440,9 @@ describe('AC-71-3: 親フォルダへ(goUp)で set_root が失敗 → alert(`Cou
 
 	it('root・entries・表示中の文書は前のまま・Unhandled Promise Rejection を出さない', async () => {
 		installInvoke({ set_root: FOLDER_REASON });
-		mountExplorer();
+		const result = mountExplorer();
 
-		await fireEvent.click(upButton());
+		await goUp(result);
 		await settle();
 
 		expect(windowState.root).toBe(ROOT);
@@ -444,9 +452,9 @@ describe('AC-71-3: 親フォルダへ(goUp)で set_root が失敗 → alert(`Cou
 	});
 
 	it('成功する goUp は従来どおり(alert なし・root が親に変わる)', async () => {
-		mountExplorer();
+		const result = mountExplorer();
 
-		await fireEvent.click(upButton());
+		await goUp(result);
 		await settle();
 
 		expect(alertMock).not.toHaveBeenCalled();

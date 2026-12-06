@@ -194,6 +194,37 @@ export function splitTree(tree: GroupTree, groupId: GroupId, direction: SplitDir
 	return replaceAt(tree, target.path, (node) => ({ type: 'split', direction: orientation, children: [node, leaf], sizes: [0.5, 0.5] }));
 }
 
+/** 要件92 第4段: グループの端(ドラッグで落とす側)。 */
+export type GroupEdge = 'left' | 'right' | 'top' | 'bottom';
+
+/** 端に割るときの分割の向き(左右 = 'right'・上下 = 'down'。canSplit の向き)。 */
+export function splitDirectionOfEdge(side: GroupEdge): SplitDirection {
+	return side === 'left' || side === 'right' ? 'right' : 'down';
+}
+
+/**
+ * 要件92 第4段: 木だけを割る(splitTree の 4 方向版)。right / bottom は葉の後ろ、left / top は葉の前に newGroupId を入れる。
+ * 同じ向きの split の子なら隣に足してその split を等分、そうでなければ葉を split に置き換える。知らない葉 → 同じ木。
+ */
+export function splitTreeAt(tree: GroupTree, groupId: GroupId, side: GroupEdge, newGroupId: GroupId): GroupTree {
+	const direction = splitDirectionOfEdge(side);
+	if (side === 'right' || side === 'bottom') return splitTree(tree, groupId, direction, newGroupId);
+	const orientation = orientationOf(direction);
+	const target = splitTarget(tree, groupId, orientation);
+	if (!target) return tree;
+	const leaf: GroupTree = { type: 'group', group: newGroupId };
+	if (target.joinParent) {
+		const path = pathOf(tree, groupId)!;
+		const at = path[path.length - 1];
+		return replaceAt(tree, target.path, (node) => {
+			if (node.type !== 'split') return node;
+			const children = [...node.children.slice(0, at), leaf, ...node.children.slice(at)];
+			return { ...node, children, sizes: children.map(() => 1 / children.length) };
+		});
+	}
+	return replaceAt(tree, target.path, (node) => ({ type: 'split', direction: orientation, children: [leaf, node], sizes: [0.5, 0.5] }));
+}
+
 /**
  * 契約11 の 2・3: 新しいグループ(`g${nextId}`)にタブ 1 つ(`t${nextId + 1}`・中身=content ?? 空=(l))を作り、groupId の右 / 下に
  * 入れてフォーカスする。nextId は 2 進む。canSplit は見ない(呼ぶ側が先に見る)。知らないグループ → 同じ参照のまま。
@@ -390,4 +421,46 @@ export function moveTabToGroup(ws: Workspace, tabId: TabId, groupId: GroupId): W
 		focused: groupId
 	};
 	return sourceAfter.tabs.length === 0 ? closeGroup(next, source.id) : next;
+}
+
+// --- 要件92 第4段: グループの最大化((af)) ---------------------------------------------
+
+/** 最大化中のグループ(葉に無い id・欄が無い → null)。 */
+export function maximizedGroup(ws: Workspace): GroupId | null {
+	const id = ws.maximized;
+	if (id === undefined || !ws.groups[id] || !leafOrder(ws.tree).includes(id)) return null;
+	return id;
+}
+
+/** maximized の欄を外した Workspace(欄が無ければ同じ参照)。 */
+function withoutMaximized(ws: Workspace): Workspace {
+	if (!('maximized' in ws)) return ws;
+	const rest = { ...ws };
+	delete rest.maximized;
+	return rest;
+}
+
+/**
+ * (af) フォーカス中のグループを最大化 ⇄ 戻す。木・比率・タブは変えない(戻すと比率は元のまま)。グループが 1 つ → 同じ参照。
+ */
+export function toggleMaximize(ws: Workspace): Workspace {
+	if (leafOrder(ws.tree).length <= 1) return ws;
+	if (maximizedGroup(ws) !== null) return withoutMaximized(ws);
+	return { ...ws, maximized: ws.focused };
+}
+
+/**
+ * (af) 最大化を保つかを決め直す: 最大化中のグループがフォーカス中でなくなった・グループの並び(木の葉)が変わった・指す葉が
+ * 無い → 解く。同じグループの中の操作(タブを変える・開く)では保つ。store が Workspace を差し替えるたびに呼ぶ。
+ */
+export function settleMaximize(before: Workspace, next: Workspace): Workspace {
+	if (next.maximized === undefined) return next;
+	const id = maximizedGroup(next);
+	if (id === null || next.focused !== id) return withoutMaximized(next);
+	if (before.tree !== next.tree) {
+		const was = leafOrder(before.tree);
+		const now = leafOrder(next.tree);
+		if (was.length !== now.length || was.some((g, i) => g !== now[i])) return withoutMaximized(next);
+	}
+	return next;
 }

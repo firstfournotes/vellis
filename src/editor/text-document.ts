@@ -247,6 +247,20 @@ function documentExtensions(dominant: LineEnding, unit: string, readOnly: boolea
 	];
 }
 
+/**
+ * 要件92 第3段b(同じ文書を複数の面で): `state` の文書(主たる改行・字下げの単位・改行の印)のままの文書モデルの拡張。
+ * 外れる主の面の state を次の面の拡張で組み直す(`StateEffect.reconfigure`)ときに使う(履歴と改行の印の欄は値が引き継がれる)。
+ */
+export function textDocumentExtensions(state: EditorState, readOnly: boolean): Extension {
+	const unit = state.facet(indentUnit);
+	return documentExtensions(state.facet(dominantFacet), unit, readOnly, [...(state.field(marksField, false) ?? [])]);
+}
+
+/** 要件92 第3段b: 取引のうち文書に属する効果(改行の印の差し替え・戻し)。ほかの面へ同じ変更を送るときに一緒に送る。 */
+export function documentEffects(tr: Transaction): StateEffect<unknown>[] {
+	return tr.effects.filter((effect) => effect.is(replaceLineBreakMarks) || effect.is(restoreMarks));
+}
+
 export function createTextDocument(
 	content: string,
 	opts: { uri: string; readOnly: boolean; extensions?: Extension },

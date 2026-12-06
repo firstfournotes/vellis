@@ -25,7 +25,9 @@
  *   `find-in-folder-status`(状態表示・role="status")・`find-in-folder-results`(結果一覧)・
  *   `find-in-folder-group`(ファイルごとのグループ・`data-path`)・`find-in-folder-group-path`・
  *   `find-in-folder-group-count`・`find-in-folder-hit`(1 行・`data-path` / `data-line`)・
- *   `find-in-folder-hit-line`・`find-in-folder-hit-text`・`find-in-folder-close`(ボタン)
+ *   `find-in-folder-hit-line`・`find-in-folder-hit-text`・`find-in-folder-close`(ボタン。**要件92 #889 で改めた(2026-12-06 由谷承認 (ar))**:
+ *   Close は部品の見出し行から SEARCH パネルの見出しの右端(`+page.svelte` の `Sidebar` の `actions` snippet)へ移り、部品の見出し行は
+ *   無くなった。testid・文言 `Close`・動き(SEARCH パネルを隠す)はページのソース走査で判定する)
  * - 文言は英語(要件#51): placeholder `Find in folder`・Close ボタンの文言 `Close`・
  *   状態表示は `$lib/find-in-folder` の `formatFolderStatus`(`Searching…` / `No results` /
  *   `n results in m files`)
@@ -135,6 +137,8 @@ import { occurrenceIndex } from '$lib/find-in-folder';
 // 要件#65 契約13: 欄の値のリセット(`resetSearchScope`)と分割の純関数(`splitPatterns`)。
 // 名前空間 import なので、未実装でもこのファイルの読み込みは失敗しない(該当ケースだけが赤)。
 import * as findInFolderModule from '$lib/find-in-folder';
+// 要件92 #889 で改めた(2026-12-06 由谷承認 (ar)): SEARCH パネルの見出しの Close をページのソースから切り出す道具。
+import { actionsBranch, buttonsIn, pageSource } from '$lib/layout/panel-actions-scan.testkit';
 
 /**
  * 要件74 第2段 2-5(2026-11-17 仮・契約21・オーケストレーターの仮の承認=朝に由谷に確かめる): 今の編集の store の口
@@ -347,22 +351,30 @@ afterEach(() => {
 // AC-55-14 — パネルの構成・文言・Explorer へ戻る・揮発(契約①)
 // ---------------------------------------------------------------------------
 
-describe('AC-55-14: 検索パネルの構成 — 入力欄・結果一覧・状態表示・Close・英語(契約①⑥)', () => {
-	it('testid が固定され、入力欄・状態表示・結果一覧・Close が出る', () => {
+// 要件92 #889 で改めた(2026-12-06 由谷承認 (ar)): Close は SEARCH パネルの見出しの右端(+page.svelte の actions snippet)にある。
+// 部品の中には無い。testid・文言・動きはページのソース走査で判定する(切り出しは panel-actions-scan.testkit)。
+const searchPanelClose = () =>
+	buttonsIn(actionsBranch(pageSource(), 'find-in-folder')).find((b) => b.attr('data-testid') === 'find-in-folder-close');
+
+describe('AC-55-14: 検索パネルの構成 — 入力欄・結果一覧・状態表示・Close(パネルの見出し)・英語(契約①⑥)', () => {
+	it('testid が固定され、入力欄・状態表示・結果一覧が出る。Close は部品の中に無く、SEARCH の見出し(+page.svelte)にある', () => {
 		mountPanel();
 
 		expect(screen.getByTestId('find-in-folder')).toBeTruthy();
 		expect(input().tagName).toBe('INPUT');
 		expect(status()).toBeTruthy();
 		expect(screen.getByTestId('find-in-folder-results')).toBeTruthy();
-		expect(screen.getByTestId('find-in-folder-close')).toBeTruthy();
+		expect(screen.queryByTestId('find-in-folder-close'), 'no Close inside the component (requirement 92 #889)').toBeNull();
+		expect(screen.getByTestId('find-in-folder').querySelector('.find-in-folder-header')).toBeNull();
+		expect(searchPanelClose(), '<button data-testid="find-in-folder-close"> in the SEARCH actions of +page.svelte').toBeTruthy();
 	});
 
-	it('placeholder は `Find in folder`・Close の文言は `Close`・状態表示は role=status(値固定・英語)', () => {
+	it('placeholder は `Find in folder`・Close の文言は `Close`(ページの見出しのボタン)・状態表示は role=status(値固定・英語)', () => {
 		mountPanel();
 
 		expect(input().placeholder).toBe('Find in folder');
-		expect(screen.getByTestId('find-in-folder-close').textContent?.trim()).toBe('Close');
+		expect(searchPanelClose()?.text).toBe('Close');
+		expect(searchPanelClose()?.attr('type')).toBe('button');
 		expect(status().getAttribute('role')).toBe('status');
 		const label = input().getAttribute('aria-label') ?? '';
 		expect(label.length).toBeGreaterThan(0);
@@ -385,12 +397,14 @@ describe('AC-55-14: 検索パネルの構成 — 入力欄・結果一覧・状�
 		expect(groups()).toHaveLength(0);
 	});
 
-	it('Close ボタンで onClose が 1 回(Explorer へ戻る)', async () => {
-		const { onClose } = mountPanel();
-
-		await fireEvent.click(screen.getByTestId('find-in-folder-close'));
-
-		expect(onClose).toHaveBeenCalledTimes(1);
+	it("Close ボタン(SEARCH の見出し)は SEARCH パネルを隠す(Explorer へ戻る=hidePanel(…, 'find-in-folder'))", () => {
+		// 要件92 #889 で改めた(2026-12-06 由谷承認 (ar)): 以前は部品の Close を押して onClose が 1 回呼ばれることを見ていた。
+		// Close はページの見出しに移ったので、ページのボタンの onclick が SEARCH パネルを隠す式であることを見る。
+		const close = searchPanelClose();
+		expect(close).toBeTruthy();
+		const onclick = close?.attr('onclick') ?? '';
+		expect(onclick).toMatch(/\bhidePanel\s*\(/);
+		expect(onclick).toContain("'find-in-folder'");
 	});
 
 	it('localStorage / sessionStorage に何も書かない(ウインドウ単位・揮発)', async () => {

@@ -208,6 +208,36 @@ export function movePanel(layout: SideLayout, id: PanelId, side: Side): SideLayo
 	return next;
 }
 
+/**
+ * 契約4 の 3(第4段・見出しのドラッグ): その側の表示中のパネルの並び(visiblePanels)の index の位置に差し込む。index は落とす前の
+ * 並びでの位置(0..表示中の数)で、同じ側なら並べ替え(自分の前後は変わらない=同じ参照)。hidden から外し、移った先の畳みを解き、
+ * 元の側が空になれば畳む(movePanel と同じ後片付け)。置かれていない id → 同じ参照。
+ */
+export function movePanelTo(layout: SideLayout, id: PanelId, side: Side, index: number): SideLayout {
+	const from = sideOf(layout, id);
+	if (from === null) return layout;
+	const visibleBefore = visiblePanels(layout, side);
+	let position = Math.min(Math.max(Math.trunc(Number.isFinite(index) ? index : 0), 0), visibleBefore.length);
+	const at = visibleBefore.indexOf(id);
+	if (at >= 0) {
+		if (position === at || position === at + 1) {
+			if (!layout.sides[side].collapsed) return layout;
+		}
+		if (position > at) position -= 1;
+	}
+	const next = cloneLayout(layout);
+	next.sides[from].panels = next.sides[from].panels.filter((p) => p !== id);
+	next.hidden = next.hidden.filter((p) => p !== id);
+	const others = visibleBefore.filter((p) => p !== id);
+	const panels = next.sides[side].panels;
+	const before = others[position];
+	const insertAt = before === undefined ? panels.length : panels.indexOf(before);
+	panels.splice(insertAt, 0, id);
+	next.sides[side].collapsed = false;
+	if (from !== side) collapseIfEmpty(next, from);
+	return next;
+}
+
 /** 同じ側の隣の「表示している」パネルと位置を入れ替える。端・置かれていない・隠しているなら変えない。 */
 function swapWithVisibleNeighbour(layout: SideLayout, id: PanelId, step: -1 | 1): SideLayout {
 	const side = sideOf(layout, id);

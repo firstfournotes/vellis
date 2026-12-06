@@ -17,7 +17,8 @@
  *   `style.getPropertyValue('zoom')` と `style` 属性の両方で見るので、`style:zoom` 指令でも
  *   `style="..."` 文字列でもよい。値は `150%`(パーセント表記)
  * - `aside.explorer` の inline `width` は従来どおり `width` prop の px のまま(要件#9)。
- *   `aside.explorer` と `.explorer-header` には `zoom` を当てない
+ *   `aside.explorer` と nav の外(以前の `.explorer-header`。要件92 #889 で改めた(2026-12-06 由谷承認 (ar)): 見出し行は
+ *   Explorer から外れ、⌕ と ↑ はパネルの見出しへ移った)には `zoom` を当てない
  * - `aside.explorer` に `data-zoom-region="explorer"` を付ける(契約3の領域の目印)
  *
  * ## 判定しないもの
@@ -76,11 +77,13 @@ function mountExplorer(explorerZoom?: number) {
 	const { container } = render(Explorer, { props: props as never });
 	const aside = container.querySelector('aside.explorer');
 	const nav = container.querySelector('nav.explorer-list');
-	const header = container.querySelector('.explorer-header');
-	if (!(aside instanceof HTMLElement) || !(nav instanceof HTMLElement) || !(header instanceof HTMLElement)) {
-		throw new Error('Explorer must render aside.explorer > .explorer-header + nav.explorer-list');
+	if (!(aside instanceof HTMLElement) || !(nav instanceof HTMLElement)) {
+		throw new Error('Explorer must render aside.explorer > nav.explorer-list');
 	}
-	return { aside, nav, header };
+	// 要件92 #889 で改めた(2026-12-06 由谷承認 (ar)): 見出し行(.explorer-header)は Explorer から外れ、⌕ と ↑ はパネルの見出し
+	// (Sidebar の actions)へ移った。「見出し行に zoom を当てない」は「nav の外(aside の nav 以外の子)に zoom を当てない」に読み替える。
+	const outsideNav = [...aside.children].filter((el): el is HTMLElement => el instanceof HTMLElement && el !== nav);
+	return { aside, nav, outsideNav };
 }
 
 /** inline の `zoom` 宣言があるか(style プロパティと style 属性文字列の両方で見る)。 */
@@ -110,11 +113,11 @@ describe('AC-63-9: explorerZoom=150 puts zoom: 150% on nav.explorer-list only (c
 		expect(nav.style.getPropertyValue('zoom')).toBe('150%');
 	});
 
-	it('aside.explorer keeps width: <px> and has no zoom; .explorer-header has no zoom', () => {
-		const { aside, header } = mountExplorer(150);
+	it('aside.explorer keeps width: <px> and has no zoom; nothing outside the nav has zoom (no header row any more)', () => {
+		const { aside, outsideNav } = mountExplorer(150);
 		expect(aside.style.width).toBe(`${WIDTH}px`);
 		expect(hasInlineZoom(aside)).toBe(false);
-		expect(hasInlineZoom(header)).toBe(false);
+		for (const el of outsideNav) expect(hasInlineZoom(el)).toBe(false);
 	});
 
 	it('the tree items are rendered inside the zoomed nav (the zoom scales them as one)', () => {
@@ -131,18 +134,18 @@ describe('AC-63-9: explorerZoom=150 puts zoom: 150% on nav.explorer-list only (c
 
 describe('AC-63-9: explorerZoom=100 (default) emits no zoom declaration (same DOM as before)', () => {
 	it('explicit 100: nav.explorer-list has no zoom declaration', () => {
-		const { nav, aside, header } = mountExplorer(100);
+		const { nav, aside, outsideNav } = mountExplorer(100);
 		expect(hasInlineZoom(nav)).toBe(false);
 		expect(hasInlineZoom(aside)).toBe(false);
-		expect(hasInlineZoom(header)).toBe(false);
+		for (const el of outsideNav) expect(hasInlineZoom(el)).toBe(false);
 		expect(aside.style.width).toBe(`${WIDTH}px`);
 	});
 
 	it('prop omitted: defaults to 100 and no zoom declaration anywhere', () => {
-		const { nav, aside, header } = mountExplorer();
+		const { nav, aside, outsideNav } = mountExplorer();
 		expect(hasInlineZoom(nav)).toBe(false);
 		expect(hasInlineZoom(aside)).toBe(false);
-		expect(hasInlineZoom(header)).toBe(false);
+		for (const el of outsideNav) expect(hasInlineZoom(el)).toBe(false);
 		expect(aside.style.width).toBe(`${WIDTH}px`);
 	});
 });
@@ -150,10 +153,11 @@ describe('AC-63-9: explorerZoom=100 (default) emits no zoom declaration (same DO
 describe('AC-63-9: aside.explorer carries data-zoom-region="explorer" (contract 3)', () => {
 	it('at 150 and at 100 the marker is present on aside.explorer', () => {
 		for (const level of [150, 100]) {
-			const { aside, header } = mountExplorer(level);
+			const { aside, nav } = mountExplorer(level);
 			expect(aside.getAttribute('data-zoom-region'), `level=${level}`).toBe('explorer');
-			// The header is inside the marked pane, so a pointer on it counts as explorer (contract 3).
-			expect(header.closest('[data-zoom-region]')).toBe(aside);
+			// The tree is inside the marked pane, so a pointer on it counts as explorer (contract 3).
+			// 要件92 #889 で改めた(2026-12-06 由谷承認 (ar)): 見出し行は無いので nav で見る(見出しはパネル側=Sidebar が同じ目印を持つ)。
+			expect(nav.closest('[data-zoom-region]')).toBe(aside);
 			cleanup();
 		}
 	});

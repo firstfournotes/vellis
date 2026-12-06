@@ -99,7 +99,8 @@ function iconSymbolColumns(line: string): number[] {
 const FILES_WITH_UNICODE_ICONS = [
 	'AudioViewer.svelte',
 	'DiffView.svelte',
-	'MarkList.svelte',
+	// 要件92 #889 で改めた(2026-12-06 由谷承認 (ar)): MarkList の見出し行(× の Close を含む)は MARKS パネルの見出し(+page.svelte の
+	// actions snippet)へ移った。MarkList.svelte は見出し行を持たないので Icon を使わない(Close の Icon はページ側にある)。
 	'ProvenancePanel.svelte',
 	// 要件92 第1段で改めた(2026-11-30 由谷承認・要件92 契約5): Recent Files の見出しの目印(chev-d / chev-r)はパネルの見出し
 	// `.panel-marker`(src/components/layout/Sidebar.svelte)へ移った。RecentFiles.svelte は見出し行を持たないので Icon を使わない。

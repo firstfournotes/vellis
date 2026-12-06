@@ -362,7 +362,8 @@ const EXPECTED_FORMAT: [&str; 28] = [
 // 要件92 第1段で改めた(2026-11-30 由谷承認): Reload File の区切りの直後に Show Left Sidebar / Show Right Sidebar / Panels ▸ / 区切り線。17 → 21。
 // 要件92 第2段で改めた(2026-11-30 由谷承認): OS のタブをやめ、先頭の show_tab_bar_item・show_all_tabs_item・view_tab_sep を外した(要件92 契約17)。21 → 18。
 // 要件92 第3段a で改めた(2026-11-30 由谷承認・契約21): サイドバーの組の直後に Split Right / Split Down / 区切り線(`view_split_sep`)。18 → 21・区切り線 4 → 5。
-const EXPECTED_VIEW: [&str; 21] = [
+// 要件92 第4段で改めた(2026-11-30 由谷承認・契約21): Split Down の直後に `maximize_group_item`(View ▸ Maximize Group)。21 → 22・区切り線 5 のまま。
+const EXPECTED_VIEW: [&str; 22] = [
     "reload_file_item",
     "view_reload_sep",
     "show_left_sidebar_item",
@@ -371,6 +372,7 @@ const EXPECTED_VIEW: [&str; 21] = [
     "view_sidebar_sep",
     "split_right_item",
     "split_down_item",
+    "maximize_group_item",
     "view_split_sep",
     "appearance_menu",
     "toggle_full_width_item",
@@ -784,13 +786,14 @@ fn ac74_7_raw_source_is_a_check_item_right_after_toggle_full_width() {
 
     let view = submenu_call_with_label(&code, "View").expect("menu.rs must build a \"View\" submenu");
     let idents = slice_idents(view);
-    assert_eq!(idents, EXPECTED_VIEW, "View must hold these 21 entries ((ao)・第4段 4-2・要件90・要件91・要件92 第1段・第2段・第3段a): found {idents:?}");
+    assert_eq!(idents, EXPECTED_VIEW, "View must hold these 22 entries ((ao)・第4段 4-2・要件90・要件91・要件92 第1段・第2段・第3段a): found {idents:?}");
     let full_width = item_binding(&code, "TOGGLE_FULL_WIDTH_ITEM_ID");
     // 要件92 第1段で改めた(2026-11-30 由谷承認): the sidebar group (4 entries) sits before Appearance, so [6]/[7] → [10]/[11].
     // 要件92 第2段で改めた(2026-11-30 由谷承認): the 3 OS tab entries at the top are gone, so [10]/[11] → [7]/[8].
     // 要件92 第3段a で改めた(2026-11-30 由谷承認・契約21): the split group (3 entries) sits before Appearance, so [7]/[8] → [10]/[11].
-    assert_eq!(idents[10], full_width);
-    assert_eq!(idents[11], "raw_source_item");
+    // 要件92 第4段で改めた(2026-11-30 由谷承認・契約21): Maximize Group sits after Split Down, so [10]/[11] → [11]/[12].
+    assert_eq!(idents[11], full_width);
+    assert_eq!(idents[12], "raw_source_item");
     let _ = TOGGLE_FULL_WIDTH_ITEM_ID;
 }
 
@@ -815,7 +818,7 @@ fn ac74_62_show_format_toolbar_is_a_check_item_right_after_raw_source() {
 
     let view = submenu_call_with_label(&code, "View").expect("menu.rs must build a \"View\" submenu");
     let idents = slice_idents(view);
-    assert_eq!(idents, EXPECTED_VIEW, "View must hold these 21 entries (要件90 adds alerts_menu, 要件91 adds show_spectrum_item, 要件92 第1段 adds the sidebar items, 要件92 第2段 drops the OS tab items, 要件92 第3段a adds the split items): found {idents:?}");
+    assert_eq!(idents, EXPECTED_VIEW, "View must hold these 22 entries (要件90 adds alerts_menu, 要件91 adds show_spectrum_item, 要件92 第1段 adds the sidebar items, 要件92 第2段 drops the OS tab items, 要件92 第3段a adds the split items): found {idents:?}");
     let raw_at = idents.iter().position(|i| *i == "raw_source_item").expect("Raw Source in View");
     assert_eq!(idents.get(raw_at + 1), Some(&"show_format_toolbar_item"), "right after Raw Source");
     let separators = separator_bindings(&code);

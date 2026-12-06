@@ -9,10 +9,10 @@
 	 */
 	import { onMount, untrack } from 'svelte';
 	import { handleEditorContextMenu } from '../editor/editor-context-menu-handler';
-	import { Compartment, StateEffect, Transaction, type Extension } from '@codemirror/state';
+	import { Compartment, Prec, StateEffect, Transaction, type Extension } from '@codemirror/state';
 	import { EditorView, keymap } from '@codemirror/view';
 	import { LanguageDescription, bracketMatching } from '@codemirror/language';
-	import { isolateHistory } from '@codemirror/commands';
+	import { isolateHistory, redo as redoCommand, undo as undoCommand } from '@codemirror/commands';
 	import { languages } from '@codemirror/language-data';
 
 	import { DEFAULT_ZOOM } from '$lib/zoom';
@@ -34,6 +34,7 @@
 		onFindResults,
 		onChange,
 		onComposition,
+		historyRoute,
 	}: {
 		uri: string;
 		/** raw に入ったときの原文(契約6 の書き出し)。 */
@@ -56,6 +57,11 @@
 		 * 外部変更を確定の後に 1 回だけ当てる(要件#74 契約10・Issue #840)。
 		 */
 		onComposition?: (composing: boolean) => void;
+		/**
+		 * 要件92 第3段b (ac): 取り消し・やり直しを持ち主の文書の履歴へ回す(同じ文書の主でない面)。真を返したら、この面の
+		 * 履歴では戻さない。
+		 */
+		historyRoute?: (kind: 'undo' | 'redo') => boolean;
 	} = $props();
 
 	let host: HTMLDivElement | undefined = $state();
@@ -138,6 +144,20 @@
 		view.dispatch({ ...replaceWith(view.state, target), annotations: isolateHistory.of('full'), userEvent: 'merge' });
 	}
 
+	/** 要件92 第3段b: 同じ文書のほかの面で打たれた文字を当てる(履歴に積む=この面が文書の主のとき)。 */
+	export function applyUserText(target: string): void {
+		if (!view || target === sliceStateText(view.state)) return;
+		view.dispatch({ ...replaceWith(view.state, target), userEvent: 'input' });
+	}
+
+	/** 要件92 第3段b (ac): この面の履歴で取り消す / やり直す(同じ文書のほかの面の Command + Z)。 */
+	export function undo(): boolean {
+		return view ? undoCommand(view) : false;
+	}
+	export function redo(): boolean {
+		return view ? redoCommand(view) : false;
+	}
+
 	/** 文書を作り直す(Reload File・Use the File on Disk=履歴 0)。 */
 	export function resetText(next: string): void {
 		if (!view) return;
@@ -149,7 +169,25 @@
 	}
 
 	function faceExtensions(): Extension {
+		const route = (kind: 'undo' | 'redo') => historyRoute?.(kind) ?? false;
 		return [
+			// 要件92 第3段b (ac): 同じ文書の主でない面の取り消しは文書の履歴で(Edit ▸ Undo の beforeinput も)
+			Prec.highest(
+				keymap.of([
+					{ key: 'Mod-z', run: () => route('undo') },
+					{ key: 'Mod-Shift-z', run: () => route('redo') },
+				]),
+			),
+			Prec.highest(
+				EditorView.domEventHandlers({
+					beforeinput: (event) => {
+						const kind = event.inputType === 'historyUndo' ? 'undo' : event.inputType === 'historyRedo' ? 'redo' : null;
+						if (!kind || !route(kind)) return false;
+						event.preventDefault();
+						return true;
+					},
+				}),
+			),
 			bracketMatching(),
 			keymap.of(CODE_KEYMAP),
 			EditorView.editable.of(!readOnly),

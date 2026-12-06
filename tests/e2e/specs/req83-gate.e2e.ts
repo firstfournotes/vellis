@@ -59,9 +59,11 @@ import {
  *            its parent; outside the root → its parent; under the root → no
  *            `set_root`; a Recent Folders row → that root, no document; a
  *            Recently Modified row → the scanned folder + the file; the same
- *            root → no `set_root`; an unsaved edit → ONE Unsaved Changes dialog
- *            (found as a sheet / dialog / UNC by the driver): Esc = nothing,
- *            Return = saved then opened, Command + D = dropped then opened
+ *            root → no `set_root`; an unsaved edit → NO Unsaved Changes dialog
+ *            (要件92 (aa) の範囲で改めた・2026-11-30 由谷承認・2026-12-04 案A): the
+ *            root switches, the tab and its edit are carried over (the face
+ *            stays dirty), the disk is unchanged; the driver only stands
+ *            sentinel for a dialog that must not appear
  *  - gate 4  real right-clicks (HID) on an Explorer file row, a folder row and
  *            the document's margin → the app's menu (no WebKit menu) with Pin to
  *            Bookmarks after Copy Path (before Duplicate Window) / after Reload
@@ -1265,45 +1267,54 @@ describe('Requirement #83 human gates, the machine part — the launch Dashboard
 		expect(fails).toEqual([]);
 	});
 
-	it('gate 3b: an unsaved edit behind the Dashboard → ONE Unsaved Changes dialog (Save / Don’t Save / Cancel) — Esc opens nothing and keeps the edit, Return saves then opens, Command + D drops the edit and opens', async () => {
+	/**
+	 * 要件92 (aa) の範囲で改めた(2026-11-30 由谷承認・2026-12-04 案A): the former gate 3b (ONE Unsaved
+	 * Changes dialog; Esc / Return / Command + D) answered a confirmation that no longer exists. Opening
+	 * from the Dashboard (a Recent Folders row, a Bookmark tile, a Recently Modified row) is now one of the
+	 * root-switch routes of (aa): nothing is asked, the root switches, the tab and its unsaved edit are
+	 * carried over (the face is still dirty and still shows the edit), nothing is written to disk.
+	 * The driver's `dialog` step stays as a sentinel: a dialog that wrongly appears is answered Esc
+	 * (never a proceeding answer) so the run does not hang on a native sheet, and its count must be 0.
+	 */
+	it('gate 3b: an unsaved edit behind the Dashboard → no Unsaved Changes dialog; the root switches, the tab and its edit (dirty) are carried over, the disk is unchanged (要件92 (aa))', async () => {
 		if (!OPERATOR) {
-			skipped(3, 'the unsaved dialog', 'needs the operator (real keys)');
+			skipped(3, 'the unsaved edit carried over', 'needs the operator (the dialog sentinel)');
 			return;
 		}
 		await ensureRoot('alpha', 'alpha/plain.txt');
 		writeAtomic(file('alpha/plain.txt'), PLAIN_ORIGINAL);
 		await browser.pause(500);
 		judge(3, 'the editor took the edit', await makeDirty(PLAIN_EDITED), {});
-		// Cancel.
 		await openDashboard();
-		let mark = await ipcMark();
+		const mark = await ipcMark();
 		await clickRecentRow(uri('beta'));
-		let d = await operator('dialog', { wait_s: 10, expect: UNSAVED_TITLE, answer: 'escape' });
-		await browser.pause(1_200);
-		const buttons = ((d?.buttons ?? []) as string[][])[0] ?? [];
-		judge(3, 'ONE dialog with Save / Don’t Save / Cancel (where it was found is recorded)', (d?.dialogs ?? 0) === 1 && ['Save', "Don't Save", 'Cancel'].every((b) => buttons.includes(b)) && (await messageIpcCount(mark)) === 1, { dialog: d, message_ipc: await messageIpcCount(mark) });
-		judge(3, 'Cancel (Esc): no set_root, the Dashboard stays, the disk is unchanged', (await openSeq(mark)).length === 0 && (await dashboardOpen()) && fs.readFileSync(file('alpha/plain.txt'), 'utf8') === PLAIN_ORIGINAL, { seq: await openSeq(mark) });
-		await closeDashboard();
-		judge(3, 'Cancel (Esc): back behind, the editor still holds the edit', (await editorText())?.startsWith('first line edited') === true, { editor: await editorText() });
-		// Save.
-		await openDashboard();
-		mark = await ipcMark();
-		await clickRecentRow(uri('beta'));
-		d = await operator('dialog', { wait_s: 10, expect: UNSAVED_TITLE, answer: 'return' });
-		await waitGone(DASH, 'open beta after Save', 30_000);
+		// Sentinel: nothing is expected; whatever shows is answered Esc and counted.
+		const d = await operator('dialog', { wait_s: 5, expect: UNSAVED_TITLE, answer: 'escape' });
+		await browser.pause(800);
+		const asked = (d?.dialogs ?? 0) > 0 || (await messageIpcCount(mark)) > 0;
+		judge(3, 'no Unsaved Changes dialog: the driver saw none and plugin:dialog|message was not asked (要件92 (aa))', !asked, { dialog: d, message_ipc: await messageIpcCount(mark) });
+		if (asked) {
+			// The confirmation came back (and was cancelled by the sentinel): the root did not switch. Record and leave nothing dirty.
+			judge(3, 'the root switched to beta without saving: set_root(beta) only, no save_document', false, { seq: await openSeq(mark), dashboard_open: await dashboardOpen() });
+			await closeDashboard();
+			await replaceFaceText(PLAIN_ORIGINAL);
+			await browser.waitUntil(async () => !(await faceDirty()), { timeout: 5_000, timeoutMsg: 'the face is still dirty after the revert' }).catch(() => undefined);
+			writeAtomic(file('alpha/plain.txt'), PLAIN_ORIGINAL);
+			ran.gate3b = true;
+			expect(fails).toEqual([]);
+			return;
+		}
+		await waitGone(DASH, 'open beta with the edit carried over', 30_000);
 		await waitForExplorerRow(uri('beta/b1.md'), { timeout: 30_000 });
-		const saved = fs.readFileSync(file('alpha/plain.txt'), 'utf8');
-		judge(3, 'Save (Return): save_document first (the edit is on the disk), then set_root(beta), the Dashboard closed', (d?.dialogs ?? 0) === 1 && saved.startsWith('first line edited\nsecond line') && (await ipcAfter(mark, ['save_document'])).length === 1 && JSON.stringify(await openSeq(mark)) === JSON.stringify([`set_root:${uri('beta')}`]), { dialog: d, disk: saved, seq: await openSeq(mark) });
-		// Don't Save.
-		await ensureRoot('alpha', 'alpha/plain.txt');
-		judge(3, 'the editor took a second edit', await makeDirty(PLAIN_AGAIN), {});
-		await openDashboard();
-		mark = await ipcMark();
-		await clickRecentRow(uri('gamma'));
-		d = await operator('dialog', { wait_s: 10, expect: UNSAVED_TITLE, answer: 'cmd-d' });
-		await waitGone(DASH, 'open gamma after Don’t Save', 30_000);
-		await waitForExplorerRow(uri('gamma/g1.md'), { timeout: 30_000 });
-		judge(3, 'Don’t Save (Command + D): no save_document, the disk is as saved before, set_root(gamma), the Dashboard closed', (d?.dialogs ?? 0) === 1 && (await ipcAfter(mark, ['save_document'])).length === 0 && fs.readFileSync(file('alpha/plain.txt'), 'utf8') === saved && JSON.stringify(await openSeq(mark)) === JSON.stringify([`set_root:${uri('gamma')}`]), { dialog: d, seq: await openSeq(mark) });
+		// The face comes back from the draft the page kept while the Dashboard was up; give it a moment.
+		await browser.waitUntil(async () => (await faceDirty()) && ((await editorText()) ?? '').startsWith('first line edited'), { timeout: 10_000, timeoutMsg: 'the face did not come back dirty with the edit' }).catch(() => undefined);
+		judge(3, 'the root switched to beta without saving: set_root(beta) only, no save_document', JSON.stringify(await openSeq(mark)) === JSON.stringify([`set_root:${uri('beta')}`]) && (await ipcAfter(mark, ['save_document'])).length === 0, { seq: await openSeq(mark), saves: (await ipcAfter(mark, ['save_document'])).length });
+		judge(3, 'the tab and its edit are carried over: the face is still dirty (unsaved badge) and still shows the edit (契約18)', (await faceDirty()) && (await editorText())?.startsWith('first line edited') === true, { dirty: await faceDirty(), editor: await editorText() });
+		judge(3, 'the disk is unchanged: nothing saved, nothing dropped', fs.readFileSync(file('alpha/plain.txt'), 'utf8') === PLAIN_ORIGINAL, { disk: fs.readFileSync(file('alpha/plain.txt'), 'utf8') });
+		// Leave nothing dirty: put the original text back on the face by hand (no dialog on the way).
+		await replaceFaceText(PLAIN_ORIGINAL);
+		await browser.waitUntil(async () => !(await faceDirty()), { timeout: 5_000, timeoutMsg: 'the face is still dirty after the revert' }).catch(() => undefined);
+		judge(3, 'the edit was reverted by hand: the face is clean again and the disk is still the original', !(await faceDirty()) && fs.readFileSync(file('alpha/plain.txt'), 'utf8') === PLAIN_ORIGINAL, { dirty: await faceDirty() });
 		writeAtomic(file('alpha/plain.txt'), PLAIN_ORIGINAL);
 		ran.gate3b = true;
 		expect(fails).toEqual([]);
@@ -2059,14 +2070,15 @@ describe('Requirement #83 human gates, the machine part — the launch Dashboard
 		expect(fails).toEqual([]);
 	});
 
-	it('dialogs and alerts seen by the launch phase: only the three Unsaved Changes of gate 3b', async () => {
+	// 要件92 (aa) の範囲で改めた(2026-11-30 由谷承認・2026-12-04 案A): gate 3b asks nothing any more, so the launch phase sees no Unsaved Changes at all (was: exactly 3).
+	it('dialogs and alerts seen by the launch phase: no Unsaved Changes at all (gate 3b asks nothing since 要件92 (aa))', async () => {
 		const h = await hooks();
 		const messages = h.ipc.filter((e) => e.cmd === 'plugin:dialog|message').length;
 		if (!ran.gate3b) {
 			skipped('summary', 'the dialog count', `gate 3b did not run in this invocation (VELLIS_GATE_GREP); plugin:dialog|message was asked ${messages} times`);
 			return;
 		}
-		judge('summary', 'plugin:dialog|message was asked exactly 3 times (gate 3b), no stray alert reached the stub', messages === 3, { messages });
+		judge('summary', 'plugin:dialog|message was asked 0 times (gate 3b asks nothing), no stray alert reached the stub', messages === 0, { messages });
 		expect(fails).toEqual([]);
 	});
 });

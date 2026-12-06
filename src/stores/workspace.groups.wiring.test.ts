@@ -12,7 +12,8 @@
  * focusGroup(groupId: GroupId, open?: OpenForTab): Promise<void>;        // フォーカスを移し、そのグループの表のタブの文書を窓の状態へ(覚えた中身・無ければ open)。(ab) selectedTreeUri を外す
  * focusGroupAt(n: number, open?: OpenForTab): Promise<void>;             // Command + N(leafOrder の n 番目)
  * focusNeighbor(direction: NeighborDirection, open?: OpenForTab): Promise<void>;
- * openDocument(doc, how: OpenHow): TabId;                  // 'side' も受ける。(v) 別のグループにあればそこへフォーカス(result.action === 'activated')
+ * openDocument(doc, how: OpenHow): TabId;                  // 'side' も受ける。要件92 第3段b で改めた(2026-11-30 由谷承認・(ad)): 別のグループにあっても
+ *                                                          //   フォーカス中のグループに共有のタブを開く(workspace.shared.wiring.test.ts)
  * moveTabToGroup(tabId: TabId, groupId: GroupId, open?: OpenForTab): Promise<void>;
  * moveTabTo(tabId: TabId, direction: MoveTabDirection, open?: OpenForTab): Promise<void>;   // planMoveTab(state, tabId, direction, area) が null なら何もしない
  * //   (open の既定は activate / close と同じ openForDisplay)
@@ -162,7 +163,7 @@ describe('契約11 の 6・契約15 の 1: フォーカスの移動で窓の今�
 	});
 });
 
-describe('契約8 の 3・(v) 確定: 開く宛先', () => {
+describe('契約8 の 3・(ad) 確定(第3段b で (v) を改めた): 開く宛先', () => {
 	it("'side': 右隣が無ければ右へ割って開く。右隣があればそこへ", () => {
 		workspace.openDocument(doc(A), 'replace');
 		const g1 = workspace.state.focused;
@@ -181,13 +182,17 @@ describe('契約8 の 3・(v) 確定: 開く宛先', () => {
 		expect(uriOfActive(workspace.state, right)).toBe(C);
 	});
 
-	it('(v): 右で A(左にある)を開く → 左の A が表になりフォーカスも左。タブは増えない。windowState は A', () => {
-		const { left } = twoColumns();
+	// 要件92 第3段b で改めた(2026-11-30 由谷承認・(ad)): (v)「左の A が表になりフォーカスも左」は捨て、右に共有のタブを開く。
+	it('(ad): 右で A(左にある)を new-tab で開く → 右に A のタブが増えて表・フォーカスは右のまま・左は変わらない。windowState は A', () => {
+		const { left, right } = twoColumns();
+		const leftBefore = workspace.state.groups[left];
 		const before = Object.keys(workspace.state.tabs).length;
-		const tabId = workspace.openDocument(doc(A), 'replace');
-		expect(tabId).toBe(workspace.state.groups[left].active);
-		expect(workspace.state.focused).toBe(left);
-		expect(Object.keys(workspace.state.tabs)).toHaveLength(before);
+		const tabId = workspace.openDocument(doc(A), 'new-tab');
+		expect(workspace.state.focused).toBe(right);
+		expect(workspace.state.groups[right].active).toBe(tabId);
+		expect(uriOfActive(workspace.state, right)).toBe(A);
+		expect(workspace.state.groups[left]).toEqual(leftBefore);
+		expect(Object.keys(workspace.state.tabs)).toHaveLength(before + 1);
 		expect(windowState.currentDocument?.uri).toBe(A);
 	});
 });

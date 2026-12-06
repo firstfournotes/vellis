@@ -13,7 +13,7 @@
 	/**
 	 * フォルダ横断検索のパネル(要件#55 契約①⑥⑦⑧)。左ペインで Explorer と入れ替わる。
 	 *
-	 * 持つのは**入力欄・状態表示・結果一覧・Close**だけ。走査は Rust の
+	 * 持つのは**入力欄・状態表示・結果一覧**だけ(Close はパネルの見出し=ページの actions。要件92 #889 (ao))。走査は Rust の
 	 * `search_in_folder`、グループ化・世代番号・状態の文言は `$lib/find-in-folder` の
 	 * 純関数で、ここは「いつ投げるか」「どの応答を採るか」「クリックで何を開くか」を持つ。
 	 *
@@ -83,13 +83,12 @@
 		rootUri,
 		resultsZoom = DEFAULT_ZOOM,
 		onOpen,
-		onClose,
 	}: {
 		/** 探す root の URI(末尾 `/` 無し)。 */
 		rootUri: string;
 		/**
 		 * 結果の一覧の倍率(%・要件#63 追補a)。+page がツリーと同じ倍率を渡す。
-		 * `.find-in-folder-results` にだけ CSS `zoom` で当てる(見出し行・入力の行・トグルは
+		 * `.find-in-folder-results` にだけ CSS `zoom` で当てる(入力の行・トグルは
 		 * 動かさない)。判別と保存は `$lib/zoom-target` の持ち場。
 		 */
 		resultsZoom?: number;
@@ -98,8 +97,11 @@
 		 * `index` 番目(0 始まり・そのファイル内の一致の通し番号=追補b)を現在にする。
 		 */
 		onOpen: (uri: string, query: string, index: number) => void;
-		/** パネルを閉じて Explorer へ戻る。 */
-		onClose: () => void;
+		/**
+		 * もとは見出し行の Close の受け口。要件92 #889 (ao) で Close はパネルの見出し「SEARCH」の右端(ページの actions)へ
+		 * 移り、ページが直接パネルを隠す。呼び手の形を変えないよう受け取りだけ残す(ここでは使わない)。
+		 */
+		onClose?: () => void;
 	} = $props();
 
 	/** ラベルと欄を結ぶ id の接頭辞(窓に 1 枚でも、id は部品ごとに一意にしておく)。 */
@@ -531,18 +533,6 @@
 </script>
 
 <div class="find-in-folder" data-testid="find-in-folder" role="search">
-	<div class="find-in-folder-header">
-		<span class="find-in-folder-title">Find in Folder</span>
-		<button
-			type="button"
-			class="find-in-folder-close"
-			data-testid="find-in-folder-close"
-			title="Back to the Explorer"
-			onclick={onClose}
-		>
-			Close
-		</button>
-	</div>
 	<div class="find-in-folder-query">
 		<div class="find-in-folder-query-row">
 			<!-- 要件#66 契約1: 3 トグルは検索欄の内側の右端に重ねる(歯車と同じ置き方)。 -->
@@ -725,47 +715,6 @@
 		min-height: 0;
 		overflow: hidden;
 		font-size: var(--text-md);
-		color: var(--color-text-primary);
-	}
-
-	/*
-	 * 見出し行は Explorer の `.explorer-header` と同じ見た目に揃える(文字は theme.css のトークン=
-	 * 要件#64 追補b。高さ・色はモックの区画の見出し=要件#56 第2段)。
-	 */
-	.find-in-folder-header {
-		box-sizing: border-box;
-		min-height: 34px;
-		padding: 3px 6px 3px 14px;
-		font-size: var(--pane-header-font-size);
-		font-weight: var(--pane-header-font-weight);
-		text-transform: uppercase;
-		letter-spacing: var(--pane-header-letter-spacing);
-		color: var(--color-text-muted);
-		border-bottom: 1px solid var(--color-border);
-		flex-shrink: 0;
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		gap: 8px;
-	}
-
-	/* 見出しの右端の小さな文字ボタン(Recent Files の Clear と同じ)。 */
-	.find-in-folder-close {
-		font: inherit;
-		font-size: var(--text-xs);
-		text-transform: none;
-		letter-spacing: normal;
-		font-weight: 500;
-		padding: 2px 6px;
-		border: none;
-		border-radius: 4px;
-		background: transparent;
-		color: var(--color-text-muted);
-		cursor: pointer;
-	}
-
-	.find-in-folder-close:hover {
-		background-color: var(--color-bg-hover);
 		color: var(--color-text-primary);
 	}
 

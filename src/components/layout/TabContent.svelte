@@ -14,6 +14,9 @@
 	- 窓の状態に結び付く表示(画像の Fit / Actual Size・SVG のソース・3D のカメラ・動画の素材パネル)はフォーカス中の pane だけが
 	  ページと結ぶ。フォーカス中でない pane は自分の値を持つ
 	- フォーカス中でない pane に未保存の下書きがあれば、その文字列を描く(フォーカスが戻ると面が下書きを取り込む)
+	- 第3段b: 表でない文書のタブも描いたまま残る(MainArea)。`shown`(そのグループの表か)が偽の間、登録簿の `whenHidden` が
+	  'suspend' の種類(3D・動画・音声・PDF)は負荷を止める(契約14 の 2: 3D は描かない・動画と音声は一時停止して戻っても再生しない・
+	  PDF は読み込まない)。同じ文書の編集面は 1 つの文書を共有する(`src/editor/shared-document.svelte.ts`)
 -->
 <script lang="ts">
 	import { onMount, tick, untrack, type Snippet } from 'svelte';
@@ -35,6 +38,7 @@
 	import { openFileFailedMessage, openForDisplay } from '$lib/open-document';
 	import { imageSrcWithVersion } from '$lib/image-watch';
 	import { DEFAULT_ZOOM, isZoomTarget } from '$lib/zoom';
+	import { sharedDocuments } from '../../editor/shared-document.svelte';
 	import { DEFAULT_SIZE_MODE, DEFAULT_SVG_VIEW_MODE, type ImageSizeMode, type SvgViewMode } from '$lib/image-viewing';
 	import type { CameraState } from '$lib/model-camera';
 	import type { SrcdocLinks } from '$lib/html-viewer';
@@ -44,6 +48,7 @@
 	let {
 		tab,
 		focused,
+		shown = true,
 		zoom = DEFAULT_ZOOM,
 		codeTheme = 'github-light',
 		aiTools = true,
@@ -72,6 +77,8 @@
 		tab: Tab;
 		/** このグループがフォーカス中か(メニューのイベント・窓の状態との結び付き)。 */
 		focused: boolean;
+		/** 要件92 第3段b: このタブがそのグループの表か(偽の間、3D・動画・音声・PDF は負荷を止める=契約14 の 2)。 */
+		shown?: boolean;
 		/** 本文の倍率(フォーカス中の pane。ページのズームの対象の判定を通した値)。 */
 		zoom?: number;
 		codeTheme?: string;
@@ -157,14 +164,23 @@
 
 	/**
 	 * フォーカス中でない間に文書が差し替わった(外の変更)ら、面を作り直して新しい中身を描く(面は開いたときの中身しか読まない)。
-	 * 下書きがある間は作り直さない(フォーカスが戻ると面が下書きを取り込む)。
+	 * 下書きがある間は作り直さない(フォーカスが戻ると面が下書きを取り込む)。要件92 第3段b: その文書の編集面が窓にあるときも
+	 * 作り直さない(外の変更は文書=面が取り込む。作り直すと未保存の編集・履歴・選択を失う)。
 	 */
 	let paneKey = $state(0);
 	let shownDoc: DocumentPayload | undefined;
 	$effect.pre(() => {
 		const next = stored;
 		const isFocused = focused;
-		if (shownDoc && next && next !== shownDoc && next.uri === shownDoc.uri && !isFocused && !windowState.drafts[next.uri]) {
+		if (
+			shownDoc &&
+			next &&
+			next !== shownDoc &&
+			next.uri === shownDoc.uri &&
+			!isFocused &&
+			!windowState.drafts[next.uri] &&
+			!untrack(() => sharedDocuments.has(next.uri))
+		) {
 			paneKey += 1;
 		}
 		shownDoc = next;
@@ -388,10 +404,20 @@
 	// --- フォーカス中でない pane のスクロール位置(作り直されたとき) ----------------------------------
 
 	let rootEl = $state<HTMLDivElement | undefined>(undefined);
+
+	// 要件92 第3段b 契約14 の 2: 表でなくなったら、再生中の動画・音声を一時停止する(表に戻っても再生しない=人が押すまで)。
+	$effect(() => {
+		if (shown || !rootEl) return;
+		for (const media of rootEl.querySelectorAll<HTMLMediaElement>('video, audio')) {
+			if (!media.paused) media.pause();
+		}
+	});
+
 	let scrollRestored = false;
 	$effect(() => {
 		void view.html;
-		if (scrollRestored || focused || !doc) return;
+		// 要件92 第3段b 照合 P2-1: 表でない間(display: none=layout が無い)は待ち、表になったら当てる
+		if (scrollRestored || focused || !doc || !shown) return;
 		const top = viewOf(workspace.views, tab.id).scrollTop;
 		if (top <= 0) {
 			scrollRestored = true;
@@ -468,6 +494,7 @@
 						uri={doc.uri}
 						src={imageSrcWithVersion(view.modelSrc, versionOf(doc.uri))}
 						onDisplayed={displayed(doc.uri)}
+						active={shown}
 						bind:cameraState={
 							() => paneCamera,
 							(value) => {
@@ -513,6 +540,7 @@
 					uri={doc.uri}
 					src={imageSrcWithVersion(view.pdfSrc, versionOf(doc.uri))}
 					onDisplayed={displayed(doc.uri)}
+					active={shown}
 				/>
 			{:else}
 				<Viewer

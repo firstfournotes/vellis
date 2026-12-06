@@ -6,7 +6,7 @@
  * `set_enabled` する。Tauri command は足さない。`tab-menu.ts` は Tauri の API を持たない部品なので、ここに分けた。
  */
 import { getCurrentWindow } from '@tauri-apps/api/window';
-import { canSplit, type Size } from './group-tree';
+import { canSplit, leafOrder, type Size } from './group-tree';
 import { activeTab, planMoveTabToNewWindow, type Workspace } from './tabs';
 
 /** 窓 → Rust。menu.rs の `TAB_STATE_EVENT` と同じ綴り。 */
@@ -18,6 +18,8 @@ export interface TabState {
 	/** 要件92 第3段a 契約11 の 3: View ▸ Split Right / Down を押せるか(フォーカス中のグループを最小の大きさを割らずに割れるか)。 */
 	split_right: boolean;
 	split_down: boolean;
+	/** 要件92 第4段 (ag): View ▸ Maximize Group を押せるか(グループが 2 つ以上)。 */
+	maximize_group: boolean;
 }
 
 /** 表のタブを新しい窓へ移せるか(押したときと同じ planMoveTabToNewWindow。terminal・root 無しで false)。 */
@@ -30,7 +32,8 @@ export function tabState(ws: Workspace, rootUri: string | null, label: string, a
 		label,
 		move_tab_to_new_window: canMoveTabToNewWindow(ws, rootUri),
 		split_right: canSplit(ws, ws.focused, 'right', area),
-		split_down: canSplit(ws, ws.focused, 'down', area)
+		split_down: canSplit(ws, ws.focused, 'down', area),
+		maximize_group: leafOrder(ws.tree).length > 1
 	};
 }
 

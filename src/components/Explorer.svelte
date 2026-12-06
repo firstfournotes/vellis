@@ -15,7 +15,6 @@
 	import type { OpenHow } from '$lib/layout/tabs';
 	import { contextMenu } from '../stores/context-menu.svelte';
 	import ExplorerItem from './ExplorerItem.svelte';
-	import Icon from './Icon.svelte';
 
 	type RootPayload = {
 		root_uri: string;
@@ -28,8 +27,7 @@
 		entries,
 		selectedUri,
 		width = DEFAULT_PANE_WIDTH,
-		explorerZoom = DEFAULT_ZOOM,
-		onFindInFolder
+		explorerZoom = DEFAULT_ZOOM
 	}: {
 		root: string;
 		entries: Entry[];
@@ -41,7 +39,7 @@
 		width?: number;
 		/**
 		 * ツリーの倍率(%・要件#63 契約1)。`nav.explorer-list` にだけ CSS `zoom` で当てる
-		 * (ペイン幅・見出し行は動かさない)。判別と保存は `$lib/zoom-target` の持ち場。
+		 * (ペイン幅は動かさない)。判別と保存は `$lib/zoom-target` の持ち場。
 		 */
 		explorerZoom?: number;
 		/**
@@ -55,8 +53,8 @@
 		/** 「Open in New Window」(要件#59)。 */
 		onOpenInNewWindow: (plan: NewWindowAction) => void;
 		/**
-		 * 見出し行の検索ボタン(要件#55 追補c)。メニューの Find in Folder… と同じ受け口を
-		 * ページ側から受け取って呼ぶだけ(パネルの出し入れはページ側の持ち場)。
+		 * もとは見出し行の検索ボタン(要件#55 追補c)の受け口。要件92 #889 (an) でボタンはパネルの見出し(ページの actions)へ
+		 * 移り、ページが直接 `handleMenuFindInFolder` を呼ぶ。呼び手の形を変えないよう受け取りだけ残す(ここでは使わない)。
 		 */
 		onFindInFolder?: () => void;
 		/** 右クリックの Reload File(要件#80 契約 8・9)。省略可。 */
@@ -67,7 +65,11 @@
 	// 「↑」ボタンとコンテキストメニューの Open in New Window が同じ規則を使う。
 	let parent = $derived(parentUri(root));
 
-	async function goUp() {
+	/**
+	 * 「↑」Go to Parent Folder。ボタンはパネルの見出し「EXPLORER」の右端(ページの actions)にあり(要件92 #889 (an))、
+	 * ページが `bind:this` で受けて呼ぶ(#888 の `openInNewTab` / `reloadFolder` と同じ形)。親が無ければ何もしない。
+	 */
+	export async function goUp() {
 		if (!parent) return;
 		// 要件92 契約18: root を上げてもタブは閉じず、未保存の編集もそのまま持ち越す(タブは URI で持つので、root の外でも
 		// 表示・保存できる)。だから未保存の確認は聞かない。
@@ -173,34 +175,16 @@
 	onDestroy(() => contextMenu.close());
 </script>
 
-<!-- data-zoom-region=要件#63 契約3の領域の目印(見出し行の上もツリー側とみなす)。 -->
+<!--
+	data-zoom-region=要件#63 契約3の領域の目印。見出し(EXPLORER・⌕・↑)はパネルの見出し(Sidebar の actions=ページ)の持ち場
+	(要件92 #889 (an))で、ここは一覧だけを持つ。
+-->
 <aside
 	class="explorer"
 	data-zoom-region="explorer"
 	style="width: {width}px"
 	oncontextmenu={handlePaneContextMenu}
 >
-	<div class="explorer-header">
-		<span class="explorer-title">Explorer</span>
-		<button
-			class="up-button find-button"
-			onclick={() => onFindInFolder?.()}
-			title="Find in Folder"
-			aria-label="Find in Folder"
-		>
-			<!-- 虫眼鏡はモックの i-search(要件#56 契約 5)。追補c-3 の 20px 角のまま。 -->
-			<Icon name="search" size={20} />
-		</button>
-		<button
-			class="up-button"
-			onclick={goUp}
-			disabled={!parent}
-			title="Go to Parent Folder"
-			aria-label="Go to Parent Folder"
-		>
-			<Icon name="arrow-u" size={18} />
-		</button>
-	</div>
 	<!-- 等倍では宣言を出さない(Viewer.svelte の .markdown-body と同じ流儀=導入前と同じ DOM)。 -->
 	<nav
 		class="explorer-list"
@@ -227,76 +211,9 @@
 		flex: 0 0 auto;
 		display: flex;
 		flex-direction: column;
-		border-right: 1px solid var(--color-border);
+		/* 要件92 #889 (aq): 区画の罫線は Sidebar の 1 本だけ(ここでは引かない)。 */
 		background-color: var(--color-bg-base);
 		overflow: hidden;
-	}
-
-	/*
-	 * 区画の見出し行(モックの `.sh`=大文字・小さく・薄く。要件#56 判断 (q))。高さは
-	 * モックのペインの見出しと同じ 34px にそろえ、右端に 28px 角のボタンを並べる。
-	 */
-	.explorer-header {
-		box-sizing: border-box;
-		min-height: 34px;
-		padding: 3px 6px 3px 14px;
-		/* 要件#64 追補b: 文字は下の区画の見出しと同じトークン(theme.css)。 */
-		font-size: var(--pane-header-font-size);
-		font-weight: var(--pane-header-font-weight);
-		text-transform: uppercase;
-		letter-spacing: var(--pane-header-letter-spacing);
-		color: var(--color-text-muted);
-		border-bottom: 1px solid var(--color-border);
-		flex-shrink: 0;
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		gap: 2px;
-	}
-
-	/* 要件#55 追補c: ボタンが 2 つになったので、見出しを左に寄せ、↑ と検索を右に並べる。 */
-	.explorer-title {
-		margin-right: auto;
-	}
-
-	.up-button {
-		background: transparent;
-		border: 1px solid transparent;
-		border-radius: 6px;
-		color: var(--color-text-secondary);
-		cursor: pointer;
-		/* 要件#55 追補c-3: ↑ も ⌕ と同じ約 28px 角の外形に揃え、文字を 18px に上げる。 */
-		display: inline-flex;
-		align-items: center;
-		justify-content: center;
-		width: 28px;
-		height: 28px;
-		font-size: 18px;
-		line-height: 1;
-		padding: 0;
-	}
-
-	/*
-	 * 要件#55 追補c-3: ⌕ は文字をやめ、20px 角のインライン SVG の虫眼鏡にする(文字グリフは黒みが小さい)。
-	 * ボタンの外形は約 28px 角(↑ と同じ)で、SVG を中央に置く。
-	 */
-	.find-button {
-		display: inline-flex;
-		align-items: center;
-		justify-content: center;
-		width: 28px;
-		height: 28px;
-		padding: 0;
-	}
-
-	.up-button:hover:not(:disabled) {
-		background-color: var(--color-bg-hover);
-		color: var(--color-text-primary);
-	}
-
-	.up-button:disabled {
-		cursor: default;
-		opacity: 0.3;
 	}
 
 	/* 行の角丸の選択色を区画の縁から離す(モックの `.tree`= 左右 6px)。 */

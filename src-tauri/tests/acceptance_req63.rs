@@ -163,6 +163,8 @@ fn view_menu_keeps_the_eight_entries_from_before_req63() {
         // 要件92 第3段a で改めた(2026-11-30 由谷承認・契約21): View ▸ Split Right / Split Down / 区切り線は Panels ▸ の区切りの直後。18 → 21。
         "split_right_item",
         "split_down_item",
+        // 要件92 第4段で改めた(2026-11-30 由谷承認・契約21): View ▸ Maximize Group は Split Down の直後。21 → 22。
+        "maximize_group_item",
         "view_split_sep",
         "appearance_menu",
         "toggle_full_width_item",
@@ -182,7 +184,7 @@ fn view_menu_keeps_the_eight_entries_from_before_req63() {
     ];
     assert_eq!(
         idents, expected,
-        "the View menu must hold exactly the 21 entries of requirement #56 stage 1 / #80 / #74 2-3 / #74 4-2 / #90 / #91 / #92 stage 1 / #92 stage 3 in this order (#62 追補b's tab items are gone with #92 stage 2) (found {idents:?})"
+        "the View menu must hold exactly the 22 entries of requirement #56 stage 1 / #80 / #74 2-3 / #74 4-2 / #90 / #91 / #92 stage 1 / #92 stage 3 / #92 stage 4 in this order (#62 追補b's tab items are gone with #92 stage 2) (found {idents:?})"
     );
 }
 

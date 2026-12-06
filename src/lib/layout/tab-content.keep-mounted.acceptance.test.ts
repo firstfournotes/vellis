@@ -36,14 +36,17 @@ describe('契約16: keepMounted=表でないあいだ部品を持ち続けるか
 		expect(typeof (row as ContentKindDefinition).keepMounted).toBe('boolean');
 	});
 
-	test('第2段の document / empty は持ち続けない(切り替えのたびに作り直す=由谷決定 2026-12-01)', () => {
-		expect(CONTENT_KINDS.document.keepMounted).toBe(false);
+	// 要件92 第3段b で改めた(2026-11-30 由谷承認・契約14 の 3): 第2段の「document は持ち続けない(false)」は第3段b で true に。
+	// 表でないタブの中身を描いたまま残す(tab-content.stage3b.acceptance.test.ts)。empty は false のまま。
+	test('第3段b: document は持ち続ける(true)。empty は持ち続けない(false)', () => {
+		expect(CONTENT_KINDS.document.keepMounted).toBe(true);
 		expect(CONTENT_KINDS.empty.keepMounted).toBe(false);
 	});
 
 	test('keepsMounted は表の値を返す', () => {
-		expect(keepsMounted({ kind: 'document', uri: 'file:///a/plan.md' })).toBe(false);
-		expect(keepsMounted({ kind: 'document', uri: 'file:///a/clip.mp4' })).toBe(false);
+		// 要件92 第3段b で改めた(2026-11-30 由谷承認・契約14 の 3): 文書は true。
+		expect(keepsMounted({ kind: 'document', uri: 'file:///a/plan.md' })).toBe(true);
+		expect(keepsMounted({ kind: 'document', uri: 'file:///a/clip.mp4' })).toBe(true);
 		expect(keepsMounted({ kind: 'empty' })).toBe(false);
 		// 要件76 段階1 で改めた(2026-12-01 由谷承認・要件92 契約16): terminal は表に入り keepMounted=true(terminal-tab.acceptance.test.ts)。
 		// 知らない種類の例は agent(要件77・未登録)。

@@ -18,6 +18,7 @@ import { type DisplayResult } from '../lib/file-type';
 import { applyDirectoryChanged } from '../lib/tree-refresh';
 import type { SourceIndex } from '../markdown/types';
 import type { FileEditorHandle } from '../editor/file-editor';
+import { sharedDocuments } from '../editor/shared-document.svelte';
 
 export type DocumentPayload = {
 	uri: string;
@@ -159,7 +160,8 @@ class WindowState {
 	 */
 	isDirty(uri: string): boolean {
 		if (this.fileEditor && this.fileEditor.uri === uri) return this.fileEditor.dirty;
-		return Object.hasOwn(this.drafts, uri);
+		// 要件92 第3段b: フォーカス中でない pane も面を描いたまま(同じ文書の面は 1 つの文書を共有する)。面があれば文書の未保存
+		return sharedDocuments.isDirty(uri) || Object.hasOwn(this.drafts, uri);
 	}
 
 	/** 今の面が dirty なら、その文字列と基準の版を下書きに残す(タブを離れる直前に呼ぶ)。 */

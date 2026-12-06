@@ -69,7 +69,7 @@ import {
  *             Default Theme… writes `my-theme.json`, then `my-theme-2.json`,
  *             and still works after the list was rebuilt (reviewer P2-2); the
  *             audio waveform is redrawn in the new colours (reviewer P2-1).
- *  - gate 5   the Explorer header and the StatusBar keep their place and size
+ *  - gate 5   the top panel header (EXPLORER; 要件92 #889 replaced the Explorer's own header row) and the StatusBar keep their place and size
  *             across Command + T (a real key), fullscreen in / out (a real key)
  *             and File ▸ New Window (AX; the new window's chrome is compared
  *             by screenshot). All through the operator.
@@ -578,11 +578,18 @@ interface ChromeMeasure {
 	app: Rect | null;
 }
 
+/**
+ * 要件92 #889 で改めた(2026-12-06 由谷承認 (ar)): Explorer の中の見出し行(`.explorer-header`)は無くなり((an))、左の
+ * サイド領域の上端の chrome は Sidebar の最初のパネルの見出し(`.panel-header`=EXPLORER の行、既定の並びで一番上)になった。
+ * 「上端に・同じ高さで・幅 100px 以上」の判定はそのまま、その見出しで測る。
+ */
+const TOP_PANEL_HEADER = 'aside.sidebar[data-side="left"] .panel-header';
+
 async function measureChrome(): Promise<ChromeMeasure> {
 	return {
 		innerWidth: await browser.execute(() => window.innerWidth),
 		innerHeight: await browser.execute(() => window.innerHeight),
-		header: await rectOf('aside.explorer .explorer-header'),
+		header: await rectOf(TOP_PANEL_HEADER),
 		status: await rectOf('footer.status-bar'),
 		app: await rectOf('.app'),
 	};
@@ -593,7 +600,7 @@ async function measureChrome(): Promise<ChromeMeasure> {
  * edge, both their height. With `webAreaShrunkBy`, the web area must also be
  * that much shorter than the baseline — a tab bar that overlays the web area
  * instead of pushing it down (the 2026-11-02 spike) leaves innerHeight as it
- * was while hiding the top of the Explorer header (reviewer P2-1).
+ * was while hiding the top of the top panel header (reviewer P2-1; the Explorer's own header row until 要件92 #889).
  */
 function chromeInPlace(m: ChromeMeasure, base: ChromeMeasure, webAreaShrunkBy = 0): { ok: boolean; why: string[] } {
 	const why: string[] = [];

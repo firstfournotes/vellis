@@ -56,13 +56,13 @@ export interface ContentKindDefinition<C extends TabContent = TabContent> {
 	closeConfirm(content: C, ctx: ContentContext): CloseConfirm;
 	/**
 	 * 契約14 の 3: 表でないあいだ。文書=3D(model3d)・動画・音声・PDF は 'suspend'、ほかは 'keep'。空='keep'。
-	 * 効くのは keepMounted=true の種類(持ち続ける部品の負荷を止めるか)。第2段の document は作り直すので使われない。
+	 * 効くのは keepMounted=true の種類(持ち続ける部品の負荷を止めるか)。
 	 */
 	whenHidden(content: C): HiddenPolicy;
 	/**
 	 * 表でないあいだも部品(DOM)を持ち続けるか(契約16)。true=MainArea が表でないタブの枠にも中身を描き hidden で隠す。
-	 * false=表のタブだけ描き、表でない中身は作り直す(状態は TabView と下書きで戻す=第2段の document / empty)。
-	 * 要件76 のターミナルは true(セッションの画面と実行中のプロセスを部品が持つ)。
+	 * false=表のタブだけ描き、表でない中身は作り直す(empty)。
+	 * 文書は第3段b から true(グループの中で描いたまま)。要件76 のターミナルも true(セッションの画面と実行中のプロセスを部品が持つ)。
 	 */
 	keepMounted: boolean;
 }
@@ -102,8 +102,8 @@ const DOCUMENT_KIND: ContentKindDefinition<DocumentContent> = {
 	onSplit: 'same',
 	closeConfirm: (content, ctx) => (ctx.isDirty(content.uri) ? 'unsaved' : 'none'),
 	whenHidden: (content) => (SUSPENDED_TYPES.has(detectFileType(content.uri)) ? 'suspend' : 'keep'),
-	// 由谷の決定(2026-12-01): 第2段は切り替えのたびに作り直す(描いたまま残すのは第3段=契約14 の 3)。
-	keepMounted: false
+	// 第3段b(契約14 の 3・(ae)): 表でないタブの中身も描いたまま残す(数の上限なし)。'suspend' の種類は TabContent が負荷を止める。
+	keepMounted: true
 };
 
 const EMPTY_KIND: ContentKindDefinition<EmptyContent> = {

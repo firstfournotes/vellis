@@ -7,6 +7,7 @@
 		uri,
 		src,
 		onDisplayed,
+		active = true,
 	}: {
 		/** 表示中のファイルの絶対 URI(file: / ssh:)。表示形態の判定と表示名に使う。 */
 		uri: string;
@@ -21,6 +22,11 @@
 		 * 1 回開くごとに 1 回へ絞るのはページの側。
 		 */
 		onDisplayed?: () => void;
+		/**
+		 * 要件92 第3段b 契約14 の 2: このタブが表か。偽の間は読み込まない(先頭の検査もしない・iframe を置かない)。
+		 * 真に戻ったら読み込んで出す(検査は src ごとに 1 回)。
+		 */
+		active?: boolean;
 	} = $props();
 
 	/**
@@ -38,16 +44,23 @@
 	/** 「既定アプリで開く」を出せるか。ssh は null =出さない(要件#19 の前例)。 */
 	let externalPlan = $derived(planOpenPdfExternally(uri));
 
+	/** 先頭の検査を終えた src(表でない間に止めて、表に戻ったとき同じ src を確かめ直さない)。 */
+	let checkedSrc = $state<string | null>(null);
+
 	// src が変わるたび(別ファイル・ディスク上の変更による版数更新)に確かめ直す。
 	// 直ったファイルは新しい src で降ってくるので、そのときまた読めるようになる。
+	// 表でない間(active が偽)は確かめない(読み込みを始めない=契約14 の 2)。
 	$effect(() => {
 		const target = src;
+		if (!active) return;
+		if (untrack(() => checkedSrc === target)) return;
 		load = 'checking';
 		if (mode !== 'inline') return;
 
 		let cancelled = false;
 		void readableAsPdf(target).then((ok) => {
 			if (cancelled) return;
+			checkedSrc = target;
 			load = ok ? 'ready' : 'error';
 			if (ok) onDisplayed?.();
 		});
@@ -122,7 +135,10 @@
 	</header>
 
 	<div class="pdf-stage">
-		{#if mode === 'inline' && load === 'ready'}
+		{#if mode === 'inline' && !active}
+			<!-- 要件92 第3段b: 表でない間は読み込まない(iframe を置かない)。 -->
+			<div class="pdf-placeholder"></div>
+		{:else if mode === 'inline' && load === 'ready' && checkedSrc === src}
 			<!--
 				src が変われば(別ファイル・ディスク上の変更による版数更新)ビューアごと
 				作り直す。前のファイルのページ位置やズームを持ち越さないため。
@@ -130,7 +146,7 @@
 			{#key src}
 				<iframe class="pdf-frame" {src} title="PDF view ({fileName})"></iframe>
 			{/key}
-		{:else if mode === 'inline' && load === 'checking'}
+		{:else if mode === 'inline' && (load === 'checking' || checkedSrc !== src)}
 			<div class="pdf-placeholder">
 				<p class="pdf-message">Loading… ({fileName})</p>
 			</div>

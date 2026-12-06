@@ -306,7 +306,8 @@ fn is_ascii_english(s: &str) -> bool {
 }
 
 // 要件92 第3段a: サイドバーの組の直後に Split Right / Split Down / 区切り線。18 → 21・区切り線 4 → 5。
-const EXPECTED_VIEW: [&str; 21] = [
+// 要件92 第4段で改めた(2026-11-30 由谷承認・契約21): Split Down の直後に `maximize_group_item`(View ▸ Maximize Group)。21 → 22・区切り線 5 のまま。
+const EXPECTED_VIEW: [&str; 22] = [
     "reload_file_item",
     "view_reload_sep",
     "show_left_sidebar_item",
@@ -315,6 +316,7 @@ const EXPECTED_VIEW: [&str; 21] = [
     "view_sidebar_sep",
     "split_right_item",
     "split_down_item",
+    "maximize_group_item",
     "view_split_sep",
     "appearance_menu",
     "toggle_full_width_item",
@@ -472,13 +474,13 @@ fn ac92_18_stage3_accelerators_do_not_collide_with_the_existing_ones() {
 // AC-92-18 — View / Window の並びと項目の作り(ソース走査)
 // ---------------------------------------------------------------------------
 
-/// 6. View は 21 項目: サイドバーの組の直後に Split Right / Split Down / 区切り線、その後に Appearance。区切り線 5。
+/// 6. View は 22 項目: サイドバーの組の直後に Split Right / Split Down / Maximize Group(第4段)/ 区切り線、その後に Appearance。区切り線 5。
 #[test]
 fn ac92_18_view_menu_holds_split_right_and_split_down_after_the_sidebar_items() {
     let code = menu_rs_code();
     let view = submenu_call_with_label(&code, "View").expect("menu.rs must build a \"View\" submenu");
     let idents = submenu_item_idents(view);
-    assert_eq!(idents, EXPECTED_VIEW, "the View menu must hold exactly these 21 entries in this order: found {idents:?}");
+    assert_eq!(idents, EXPECTED_VIEW, "the View menu must hold exactly these 22 entries in this order: found {idents:?}");
     let separators = separator_bindings(&code);
     for sep in ["view_reload_sep", "view_sidebar_sep", "view_split_sep", "view_chrome_sep", "view_sep"] {
         assert!(separators.contains(sep), "`{sep}` must be a `PredefinedMenuItem::separator` binding (separators: {separators:?})");
@@ -487,8 +489,10 @@ fn ac92_18_view_menu_holds_split_right_and_split_down_after_the_sidebar_items() 
     let sidebar_sep = idents.iter().position(|i| *i == "view_sidebar_sep").expect("sidebar separator");
     assert_eq!(idents.get(sidebar_sep + 1), Some(&"split_right_item"));
     assert_eq!(idents.get(sidebar_sep + 2), Some(&"split_down_item"));
-    assert_eq!(idents.get(sidebar_sep + 3), Some(&"view_split_sep"));
-    assert_eq!(idents.get(sidebar_sep + 4), Some(&"appearance_menu"), "Appearance follows the split items");
+    // 要件92 第4段で改めた(2026-11-30 由谷承認・契約21): Split Down の直後に Maximize Group(acceptance_req92e.rs が固定)。+3 → +4・+4 → +5。
+    assert_eq!(idents.get(sidebar_sep + 3), Some(&"maximize_group_item"));
+    assert_eq!(idents.get(sidebar_sep + 4), Some(&"view_split_sep"));
+    assert_eq!(idents.get(sidebar_sep + 5), Some(&"appearance_menu"), "Appearance follows the split items");
 }
 
 /// 7. Split Right / Split Down は `MenuItem::with_id` で、英語の文言と鍵の定数を持ち、束縛名は EXPECTED_VIEW のもの。

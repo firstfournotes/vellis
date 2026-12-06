@@ -155,7 +155,10 @@ const CHANGE_BANNER = '[data-testid="external-change-banner"]';
 const FIND_INPUT = '[data-testid="find-input"]';
 const FIND_COUNT = '[data-testid="find-count"]';
 const PRINT = '[data-testid="code-editor-print"]';
-const EXPLORER_HEADER = '.explorer-header';
+// 要件92 #889 で改めた(2026-12-06 由谷承認 (ar)): Explorer の中の見出し行(`.explorer-header`)は無くなり、⌕ と ↑ は
+// Sidebar のパネルの見出し(`[data-testid="panel-header-explorer"] .panel-actions`)へ移った。その見出しはクリックで畳む/開く
+// ので、「クリックしても何も起きない」較正の点には使えない。handler を一つも持たない StatusBar(`footer.status-bar`)に替える。
+const CALIBRATION_BAR = 'footer.status-bar';
 const SAVE_CONFLICT_PREFIX = 'The file was changed on disk';
 
 /** Which fixtures carry a language (gutter + data-vellis-lang) and which are plain text. */
@@ -573,13 +576,13 @@ async function calibrate(pid: number): Promise<void> {
 		block(`the app could not be brought to the front for the calibration click (${String(e)})`, {});
 		return;
 	}
-	const header = await rectOf(EXPLORER_HEADER);
+	const bar = await rectOf(CALIBRATION_BAR);
 	const toolbar = await rectOf('article.viewer .viewer-toolbar');
 	const candidates: Array<{ name: string; x: number; y: number }> = [];
-	if (header) {
-		const cy = Math.round(header.y + header.height / 2);
-		candidates.push({ name: 'explorer header centre', x: Math.round(header.x + header.width / 2), y: cy });
-		candidates.push({ name: 'explorer header left', x: Math.round(header.x + 24), y: cy });
+	if (bar) {
+		const cy = Math.round(bar.y + bar.height / 2);
+		candidates.push({ name: 'status bar centre', x: Math.round(bar.x + bar.width / 2), y: cy });
+		candidates.push({ name: 'status bar left', x: Math.round(bar.x + 24), y: cy });
 	}
 	if (toolbar) candidates.push({ name: 'viewer toolbar right end', x: Math.round(toolbar.x + toolbar.width - 40), y: Math.round(toolbar.y + toolbar.height / 2) });
 	const tried: Array<Record<string, unknown>> = [];
@@ -594,7 +597,7 @@ async function calibrate(pid: number): Promise<void> {
 		}
 	}
 	if (!chosen) {
-		block('no calibration point lies under the app’s own window (something covers the Explorer header and the toolbar); no real input in this run', { tried });
+		block('no calibration point lies under the app’s own window (something covers the status bar and the toolbar); no real input in this run', { tried });
 		return;
 	}
 	let md: MouseRec | undefined;

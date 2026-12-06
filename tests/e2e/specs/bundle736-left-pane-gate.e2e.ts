@@ -788,7 +788,8 @@ describe('PR #736 left pane human gates (req 9 追補a / 19 追補b / 60 追補e
 			x: number;
 			y: number;
 			hit: string | null;
-			insideTree: boolean;
+			/** Inside the EXPLORER panel section (header row + tree). 要件92 #889: the probed buttons now sit in the panel header, not in `aside.explorer`. */
+			insidePanel: boolean;
 			cursor: string | null;
 			/** `user-select` (WebKit may only fill the `-webkit-` form), req-64 追補g decision (a). */
 			userSelect: string | null;
@@ -799,6 +800,12 @@ describe('PR #736 left pane human gates (req 9 追補a / 19 追補b / 60 追補e
 				const app = document.querySelector<HTMLElement>('.app')!;
 				const section = document.querySelector('[data-testid="panel-recent-files"]')!;
 				const aside = document.querySelector('aside.explorer')!;
+				// 要件92 #889 で改めた(2026-12-06 由谷承認 (ar)): Explorer の中の見出し行は無くなり、⌕ と ↑ はパネルの見出し
+				// 「EXPLORER」の右端(`.panel-actions`)へ移った((an))。probe の点はその見出し・題字・2 つのボタンに替え、
+				// 「ツリーの中」の判定は EXPLORER パネルの区画(見出し+一覧)の中かで取る。判定の強さ(全点 ns-resize /
+				// user-select none・↑ の disabled を強制した点を含む)は変えない。
+				const explorerPanel = document.querySelector('[data-testid="panel-explorer"]')!;
+				const explorerHeader = document.querySelector('[data-testid="panel-header-explorer"]');
 				const list = document.querySelector('nav.explorer-list')!.getBoundingClientRect();
 				const centre = (el: Element | null) => {
 					if (!el) return null;
@@ -807,7 +814,7 @@ describe('PR #736 left pane human gates (req 9 追補a / 19 追補b / 60 追補e
 				};
 				const describe = (el: Element | null) => (el ? `${el.tagName.toLowerCase()}.${Array.from(el.classList).join('.')}` : null);
 				const probe = (label: string, pt: { x: number; y: number } | null, forcedDisabled?: boolean): CursorProbe => {
-					if (!pt) return { label, x: -1, y: -1, hit: null, insideTree: false, cursor: null, userSelect: null, forcedDisabled };
+					if (!pt) return { label, x: -1, y: -1, hit: null, insidePanel: false, cursor: null, userSelect: null, forcedDisabled };
 					const el = document.elementFromPoint(pt.x, pt.y);
 					const cs = el ? getComputedStyle(el) : null;
 					return {
@@ -815,7 +822,7 @@ describe('PR #736 left pane human gates (req 9 追補a / 19 追補b / 60 追補e
 						x: pt.x,
 						y: pt.y,
 						hit: describe(el),
-						insideTree: !!el && aside.contains(el),
+						insidePanel: !!el && explorerPanel.contains(el),
 						cursor: cs ? cs.cursor : null,
 						userSelect: cs ? cs.userSelect || (cs as unknown as { webkitUserSelect?: string }).webkitUserSelect || null : null,
 						forcedDisabled,
@@ -839,20 +846,20 @@ describe('PR #736 left pane human gates (req 9 追補a / 19 追補b / 60 追補e
 					const bottom = Math.min(b.bottom, list.bottom);
 					return { x: b.x + b.width / 2, y: (top + bottom) / 2 };
 				};
-				const up = document.querySelector<HTMLButtonElement>('aside.explorer .up-button:not(.find-button)');
+				const up = explorerHeader?.querySelector<HTMLButtonElement>('.panel-actions button[aria-label="Go to Parent Folder"]') ?? null;
 				const probes: CursorProbe[] = [
 					probe('pointer (where the drag is now)', { x: pointerX, y: pointerY }),
-					probe('explorer header', centre(document.querySelector('aside.explorer .explorer-header'))),
-					probe('explorer title', centre(document.querySelector('aside.explorer .explorer-title'))),
-					probe('find button', centre(document.querySelector('aside.explorer .find-button'))),
+					probe('explorer panel header', centre(explorerHeader)),
+					probe('explorer panel title', centre(explorerHeader?.querySelector('.panel-title') ?? null)),
+					probe('find button', centre(explorerHeader?.querySelector('.panel-actions button[aria-label="Find in Folder"]') ?? null)),
 					probe('up button (as rendered)', centre(up)),
 					probe('tree list, top', { x: list.x + list.width / 2, y: list.y + 6 }),
 					probe('first row overlapping the list (centre of its visible part)', visibleCentre(firstOverlappingRow)),
 					// 12px up: the section's sash overhangs the tree's bottom edge by 4px.
 					probe('tree list, bottom', { x: list.x + list.width / 2, y: list.bottom - 12 }),
 				];
-				// Reviewer P3-2: `.up-button:disabled { cursor: default }` has the same
-				// specificity as the drag rule, so force the disabled state and look.
+				// Reviewer P3-2: `.panel-icon-button:disabled { cursor: default }` (+page.svelte; `.up-button:disabled`
+				// until 要件92 #889) competes with the drag rule, so force the disabled state and look.
 				let upDisabledNatively: boolean | null = null;
 				if (up) {
 					upDisabledNatively = up.disabled;
@@ -943,9 +950,10 @@ describe('PR #736 left pane human gates (req 9 追補a / 19 追補b / 60 追補e
 		// `.app.resizing-panel :global(*)` (+page.svelte, requirement #92 stage 1) carries both
 		// `cursor: ns-resize` and `user-select: none` to every descendant, so every
 		// probed element — not only the header — must report both (decision (a)).
+		// 要件92 #889: the header row is the EXPLORER panel header (its ⌕ / ↑ included), so "inside" = inside the panel section.
 		for (const p of during.probes) {
 			expect(p.hit).not.toBeNull();
-			expect(p.insideTree).toBe(true);
+			expect(p.insidePanel).toBe(true);
 			expect(p.cursor).toBe('ns-resize');
 			expect(p.userSelect).toBe('none');
 		}

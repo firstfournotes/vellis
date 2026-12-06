@@ -14,13 +14,26 @@
 	 * - 検索は FindBar の語を文書全体に当て(`findMatches`)、一致を装飾で塗る
 	 * - 印刷は刷る直前に今の文字列を今の描画(Shiki の `<pre>`)にしたものを置き、面を隠す
 	 * - 変換中(IME)は外部変更の取り込みと検索の語の変更を待ち、確定後に 1 回だけ当てる
+	 * - 要件92 第3段b: 同じファイルの面が窓に複数あるときは 1 つの文書を共有する(`src/editor/shared-document.svelte.ts`)。
+	 *   最初の面が主(基準の版・未保存・帯・取り消しの履歴)。主でない面の handle は文書の口を主へ回し、打鍵は変更のまま送り合う。
+	 *   Command + Z はどの面でも主の履歴で戻す((ac))
 	 */
 	import { flushSync, onMount, untrack } from 'svelte';
 	import { handleEditorContextMenu } from '../editor/editor-context-menu-handler';
-	import { Compartment, EditorState, StateEffect, Transaction, type Extension } from '@codemirror/state';
+	import {
+		Compartment,
+		EditorSelection,
+		EditorState,
+		Prec,
+		StateEffect,
+		Transaction,
+		type ChangeSet,
+		type Extension,
+		type Text,
+	} from '@codemirror/state';
 	import { EditorView, keymap, lineNumbers } from '@codemirror/view';
 	import { bracketMatching } from '@codemirror/language';
-	import { isolateHistory } from '@codemirror/commands';
+	import { isolateHistory, redo as redoCommand, undo as undoCommand } from '@codemirror/commands';
 
 	import { contentHash, type FileChangedDecision } from '$lib/document-edit';
 	import { languageForFile } from '$lib/code-language';
@@ -32,10 +45,13 @@
 	import { windowState, type DocumentPayload } from '../stores/window-state.svelte';
 	import {
 		createTextDocument,
+		documentEffects,
 		replaceWith,
 		sliceStateText,
+		textDocumentExtensions,
 		type TextDocument,
 	} from '../editor/text-document';
+	import { sharedDocuments, type SharedFace } from '../editor/shared-document.svelte';
 	import { CODE_KEYMAP } from '../editor/code-keymap';
 	import { languageSupportFor } from '../editor/code-languages';
 	import {
@@ -149,6 +165,8 @@
 		model = { ...model, base: next, baseHash: contentHash(next) };
 		dirty = currentText !== model.base;
 		version++;
+		// 要件92 第3段b 照合 P3-2: 主の基準の版が変わったら、同じ文書のほかの面の文書モデルも合わせる
+		if (sharedDocuments.isPrimary(uri, face)) sharedDocuments.rebaseFollowers(uri, face, next, false);
 	}
 
 	/** 第4段 4-1: 文字列か基準の版が変わるたびに進む(handle.version=開いている差分の画面が追う)。 */
@@ -197,8 +215,13 @@
 		finder.flush();
 	}
 
-	/** 文書モデルを作り直す(履歴 0・dirty でない)。 */
+	/** 文書モデルを作り直す(履歴 0・dirty でない)。主なら、同じ文書のほかの面も作り直した文書に合わせる。 */
 	function resetDocument(next: string) {
+		rebuild(next);
+		if (sharedDocuments.isPrimary(uri, face)) sharedDocuments.resyncFollowers(uri, face);
+	}
+
+	function rebuild(next: string) {
 		model = createTextDocument(next, { uri, readOnly });
 		currentText = next;
 		selfHash = null;
@@ -213,34 +236,176 @@
 		}
 	}
 
+	// --- 同じ文書の面どうし(要件92 第3段b・契約12 の 2・(w)(ac)) ----------------------------
+
+	/** ほかの面へ送る 1 つの取引(変更・文書の効果・取引の前の文書・取引の後の文字列)。 */
+	interface TextRelay {
+		changes: ChangeSet;
+		effects: StateEffect<unknown>[];
+		startDoc: Text;
+		text: () => string;
+		userEvent: string | undefined;
+		addToHistory: boolean;
+	}
+
+	/** 主が外れるときに次の面へ渡す文書の中身。 */
+	interface TextInternals {
+		state: EditorState;
+		model: TextDocument;
+		selfHash: string | null;
+		conflict: boolean;
+		theirs: string | null;
+	}
+
+	/** ほかの面の取引を当てている間(当てた取引を送り返さない)。 */
+	let receiving = false;
+
+	/** 主の面の handle(この面が主=ひとりなら null)。文書の口はここへ回す。 */
+	function leader(): FileEditorHandle | null {
+		const primary = sharedDocuments.primary(uri, 'text');
+		return primary && primary !== face ? primary.handle : null;
+	}
+
+	function leaderFace(): (SharedFace & { internals: () => TextInternals }) | null {
+		const primary = sharedDocuments.primary(uri, 'text');
+		return primary && primary !== face ? (primary as SharedFace & { internals: () => TextInternals }) : null;
+	}
+
+	/** 打鍵・取り消し・外部変更の取り込みを、同じ文書のほかの面へ(当てているほかの面の取引は送らない)。 */
+	function relay(update: import('@codemirror/view').ViewUpdate) {
+		if (receiving) return;
+		for (const tr of update.transactions) {
+			if (!tr.docChanged) continue;
+			const payload: TextRelay = {
+				changes: tr.changes,
+				effects: documentEffects(tr),
+				startDoc: tr.startState.doc,
+				text: () => sliceStateText(tr.state),
+				userEvent: tr.annotation(Transaction.userEvent),
+				addToHistory: tr.annotation(Transaction.addToHistory) !== false,
+			};
+			sharedDocuments.broadcast(uri, face, payload);
+		}
+	}
+
+	function receive(payload: TextRelay, asPrimary: boolean) {
+		if (!view) return;
+		// 主は打鍵を履歴に積む(取り消しは文書で 1 つ=主の履歴)。主でない面は積まない。
+		const record = asPrimary && payload.addToHistory;
+		const annotations: import('@codemirror/state').Annotation<unknown>[] = [Transaction.addToHistory.of(record)];
+		if (record && payload.userEvent) annotations.push(Transaction.userEvent.of(payload.userEvent));
+		receiving = true;
+		try {
+			if (view.state.doc.eq(payload.startDoc)) {
+				view.dispatch({ changes: payload.changes, effects: payload.effects, annotations });
+			} else {
+				// 文書がずれていた(読み込みの途中など): 送り手の文字列に合わせる。
+				const target = payload.text();
+				if (target !== sliceStateText(view.state)) view.dispatch({ ...replaceWith(view.state, target), annotations });
+			}
+		} finally {
+			receiving = false;
+		}
+	}
+
+	/** 主の今の選択を自分の文書の長さに収める(主の state を引き継ぐとき・作り直したとき)。 */
+	function clampSelection(selection: EditorSelection, length: number): EditorSelection {
+		const clamp = (pos: number) => Math.min(Math.max(pos, 0), length);
+		return EditorSelection.create(
+			selection.ranges.map((r) => EditorSelection.range(clamp(r.anchor), clamp(r.head))),
+			selection.mainIndex,
+		);
+	}
+
+	const face: SharedFace<TextRelay> & { internals: () => TextInternals } = {
+		kind: 'text',
+		get handle() {
+			return handle;
+		},
+		receive,
+		rebase(text) {
+			model = { ...model, base: text, baseHash: contentHash(text) };
+			dirty = currentText !== model.base;
+			version++;
+		},
+		resync(primary) {
+			// 主が作り直した文書に合わせる(この面の履歴は使わないので作り直してよい)。選択は位置のまま収める。
+			const selection = view?.state.selection;
+			rebuild(primary.handle.text());
+			if (view && selection) view.dispatch({ selection: clampSelection(selection, view.state.doc.length), annotations: Transaction.addToHistory.of(false) });
+		},
+		adopt(leaving) {
+			const from = (leaving as typeof face).internals();
+			if (!view) return;
+			const selection = clampSelection(view.state.selection, from.state.doc.length);
+			// 外れる主の state(文書・取り消しの履歴・改行の印)を、この面の拡張で組み直す。
+			const next = from.state.update({
+				effects: StateEffect.reconfigure.of([textDocumentExtensions(from.state, readOnly), faceExtensions()]),
+			}).state;
+			view.setState(next.update({ selection, annotations: Transaction.addToHistory.of(false) }).state);
+			model = { ...from.model, state: view.state };
+			currentText = sliceStateText(view.state);
+			selfHash = from.selfHash;
+			conflict = from.conflict;
+			theirs = from.theirs;
+			dirty = currentText !== model.base;
+			version++;
+			void loadLanguage();
+			void loadTheme(untrack(() => codeTheme));
+			finder.recount();
+		},
+		undo: () => (view ? undoCommand(view) : false),
+		redo: () => (view ? redoCommand(view) : false),
+		internals: () => ({ state: view?.state ?? model.state, model, selfHash, conflict, theirs }),
+	};
+
+	/** 主でない面の Command + Z / Shift + Command + Z は主の履歴で(主なら既定の割り当てへ任せる)。 */
+	function routeHistory(kind: 'undo' | 'redo'): boolean {
+		const primary = leaderFace();
+		if (!primary) return false;
+		if (kind === 'undo') primary.undo();
+		else primary.redo();
+		return true;
+	}
+
+	// 要件92 第3段b: 文書の口(dirty・text・基準の版・保存・外部変更・帯・作り直し)は、主でない面なら主へ回す(`leader()`)。
 	const handle: FileEditorHandle = {
 		kind: 'text',
 		uri: untrack(() => uri),
 		readOnly: untrack(() => readOnly),
 		get dirty() {
-			return dirty;
+			return leader()?.dirty ?? dirty;
 		},
 		get version() {
-			return version;
+			return version + (leader()?.version ?? 0);
 		},
 		get conflict() {
-			return conflict;
+			return leader()?.conflict ?? conflict;
 		},
 		get notice() {
-			return notice;
+			const l = leader();
+			return l ? l.notice : notice;
 		},
-		text: () => currentText,
-		expectedHash: () => model.baseHash,
+		text: () => leader()?.text() ?? currentText,
+		expectedHash: () => leader()?.expectedHash() ?? model.baseHash,
 		// 第4段 4-1: 差分表示の左右(未保存の差分=基準の版 ↔ 今・衝突の差分=今 ↔ 届いた内容 / ディスク)
-		baseText: () => model.base,
-		conflictText: async () => (conflict ? (theirs ?? readDiskText(uri)) : null),
+		baseText: () => leader()?.baseText?.() ?? model.base,
+		conflictText: async () => {
+			const l = leader();
+			if (l) return (await l.conflictText?.()) ?? null;
+			return conflict ? (theirs ?? readDiskText(uri)) : null;
+		},
 		markSaved(text: string) {
+			const l = leader();
+			if (l) return l.markSaved(text);
 			setBase(text);
 			selfHash = contentHash(text);
 			conflict = false;
 			theirs = null;
 		},
 		applyFileChanged(payload: DocumentPayload): FileChangedDecision {
+			const l = leader();
+			if (l) return l.applyFileChanged(payload);
 			const hash = contentHash(payload.content);
 			if (selfHash !== null && hash === selfHash) return 'ignore-echo';
 			// 周回0 の 0-6: 1 回の書き込みで同じ全文の file_changed が 2〜5 回届く。基準の版と同じ内容
@@ -260,6 +425,8 @@
 			return applyNow(payload);
 		},
 		keepMyEdits() {
+			const l = leader();
+			if (l) return l.keepMyEdits();
 			const disk = theirs;
 			conflict = false;
 			theirs = null;
@@ -273,6 +440,8 @@
 			});
 		},
 		useFileOnDisk() {
+			const l = leader();
+			if (l) return l.useFileOnDisk();
 			const disk = theirs;
 			conflict = false;
 			theirs = null;
@@ -282,11 +451,15 @@
 			});
 		},
 		showSaveConflict() {
+			const l = leader();
+			if (l) return l.showSaveConflict();
 			theirs = null;
 			conflict = true;
 		},
 		// 要件#89 契約11: マージの Apply(取引 1 つ・履歴に積む)。基準の版はマージに使ったディスクの版
 		applyMerge(merged: string, disk: string) {
+			const l = leader();
+			if (l) return l.applyMerge?.(merged, disk);
 			if (view && merged !== currentText) {
 				view.dispatch({ ...replaceWith(view.state, merged), annotations: isolateHistory.of('full'), userEvent: 'merge' });
 			}
@@ -297,6 +470,8 @@
 			syncWindowDocument(uri, disk);
 		},
 		reset(next: string) {
+			const l = leader();
+			if (l) return l.reset(next);
 			resetDocument(next);
 		},
 		preparePrint: () => preparePrint(),
@@ -333,10 +508,28 @@
 		dirty = currentText !== model.base;
 		version++;
 		finder.scheduleRecount();
+		relay(update);
 	}
 
 	function faceExtensions(): Extension {
 		return [
+			// 要件92 第3段b (ac): 主でない面の取り消し・やり直しは主の履歴で(Edit ▸ Undo の beforeinput も)
+			Prec.highest(
+				keymap.of([
+					{ key: 'Mod-z', run: () => routeHistory('undo'), preventDefault: true },
+					{ key: 'Mod-Shift-z', run: () => routeHistory('redo'), preventDefault: true },
+				]),
+			),
+			Prec.highest(
+				EditorView.domEventHandlers({
+					beforeinput: (event) => {
+						const kind = event.inputType === 'historyUndo' ? 'undo' : event.inputType === 'historyRedo' ? 'redo' : null;
+						if (!kind || !leaderFace()) return false;
+						event.preventDefault();
+						return routeHistory(kind);
+					},
+				}),
+			),
 			lang ? lineNumbers() : [],
 			bracketMatching(),
 			keymap.of(CODE_KEYMAP),
@@ -387,6 +580,8 @@
 	}
 
 	function onBeforePrint() {
+		// 要件92 第3段b 照合 P3-3: 刷るのは窓の今の文書(フォーカス中のグループの表のタブ)の面だけ
+		if (!focused) return;
 		const text = currentText;
 		printHtml = preparedPrint && preparedPrint.text === text ? preparedPrint.html : renderPlainText(text);
 		flushSync();
@@ -417,13 +612,42 @@
 		}
 	});
 
+	/**
+	 * 要件92 第3段b: 同じ文書の面がもうあれば、その今の文字列(未保存の編集を含む)で開く(ディスクの中身ではない)。
+	 * Issue #914 原因 B: 主は script の時点で読み、文書をまるごと控える。グループの木の形が変わる(閉じる・分割)と、この面の script →
+	 * 古い面の leave → この面の onMount の順になり、onMount の時点では主がもう外れている。そのときは控えから引き継ぐ。
+	 */
+	const joinedPrimary = untrack(() => sharedDocuments.primary(uri, 'text')) as typeof face | undefined;
+	const joinedSnapshot = joinedPrimary ? untrack(() => joinedPrimary.internals()) : null;
+
 	onMount(() => {
-		model = createTextDocument(untrack(() => content), { uri, readOnly });
-		currentText = untrack(() => content);
-		view = new EditorView({
-			parent: host!,
-			state: model.state.update({ effects: StateEffect.appendConfig.of(faceExtensions()) }).state,
-		});
+		const live = untrack(() => sharedDocuments.primary(uri, 'text')) as typeof face | undefined;
+		const takeover = live ? null : joinedSnapshot;
+		let initialState: EditorState;
+		if (takeover) {
+			// 主の state(文書・取り消しの履歴・改行の印)を、この面の拡張で組み直して主になる(adopt と同じ)。拡張は model を読むので先に置く
+			model = takeover.model;
+			initialState = takeover.state.update({
+				effects: StateEffect.reconfigure.of([textDocumentExtensions(takeover.state, readOnly), faceExtensions()]),
+			}).state;
+			model = { ...takeover.model, state: initialState };
+			currentText = sliceStateText(initialState);
+			selfHash = takeover.selfHash;
+			conflict = takeover.conflict;
+			theirs = takeover.theirs;
+		} else {
+			const initial = live ? live.handle.text() : untrack(() => content);
+			model = createTextDocument(initial, { uri, readOnly });
+			if (live) {
+				const base = live.internals().model.base;
+				model = { ...model, base, baseHash: contentHash(base) };
+			}
+			currentText = initial;
+			initialState = model.state.update({ effects: StateEffect.appendConfig.of(faceExtensions()) }).state;
+		}
+		dirty = currentText !== model.base;
+		view = new EditorView({ parent: host!, state: initialState });
+		sharedDocuments.join(uri, face);
 		if (untrack(() => focused)) windowState.fileEditor = handle;
 		void loadLanguage();
 		void loadTheme(untrack(() => codeTheme));
@@ -439,6 +663,8 @@
 			if (noticeTimer) clearTimeout(noticeTimer);
 			finder.dispose();
 			if (windowState.fileEditor === handle) windowState.fileEditor = null;
+			// 主なら、ほかの面が文書(履歴・基準の版・帯)を引き継ぐ(面を壊す前に)。
+			sharedDocuments.leave(uri, face);
 			view?.destroy();
 			view = null;
 		};

@@ -78,6 +78,15 @@ export function createMarkdownDocument(content: string, opts: { uri: string; rea
 	};
 }
 
+/**
+ * 要件92 第3段b(同じ文書を複数の面で): ほかの面の文書モデルと同じ文書(同じ Node・同じ origin・同じ基準の版)の、
+ * 新しい state(履歴は空)。面どうしの取引の写し合い(手順をそのまま当てる)は、両方の文書が同じであることが前提。
+ */
+export function mirrorMarkdownDocument(source: MarkdownDocument): MarkdownDocument {
+	const state = EditorState.create({ doc: source.state.doc, schema: markdownSchema, plugins: [history(), bidPlugin] });
+	return { ...source, state };
+}
+
 /** 書き出し(契約6 の 3 段の規則)。 */
 export function markdownText(doc: MarkdownDocument): string {
 	return serializeMarkdown(doc.state.doc, doc.origin, doc.generation).text;

@@ -5,21 +5,38 @@
 	- 木: split=`data-testid="split"`(row=左右・column=上下)。子は `.split-child` に包んで比率を `flex-grow` に、子と子の間に
 	  境目(`role="separator"`)。境目のドラッグは pointermove ごとに前回からの差分 px を、ダブルクリックは等分を外へ返す(契約11 の 4)
 	- 葉: `group-{id}`。中のタブの枠は `{#each}` で置き、表でないものは `hidden`。中身(`content` の snippet=ページの TabContent)は
-	  表のタブの枠にだけ描く(表でないタブを描いたまま残すのは第3段b)。グループの中の押下でそのグループへフォーカス(契約11 の 6)
-	- 持ち続ける種類(`keepsMounted`=要件76 のターミナル)の枠は、グループの中に入れ子にせず、この部品の直下の平らな `{#each}` で
-	  持ち、位置だけそのグループの中身の場所に合わせる。タブを別のグループへ移しても DOM を作り直さない((x)=シェルを止めない)
+	  文書(`keepsMounted`)なら表でなくても描いたまま残し(第3段b 契約14 の 3・(ae)=数の上限なし)、空のタブは表のときだけ描く。
+	  グループの中の押下でそのグループへフォーカス(契約11 の 6)
+	- グループを越えて DOM を保つ種類(`floatsAcrossGroups`=要件76 のターミナル)の枠は、グループの中に入れ子にせず、この部品の直下の
+	  平らな `{#each}` で持ち、位置だけそのグループの中身の場所に合わせる。タブを別のグループへ移しても DOM を作り直さない
+	  ((x)=シェルを止めない)。文書の枠はグループの中に入れ子のまま(グループ間で移せば作り直す=状態は store と共有の文書が持つ)
 	- フォーカス中のグループのタブのリストに下線(契約15 の 2。グループが 1 つのときは出さない)
 	- 中央領域の大きさは ResizeObserver で測って外へ返す(`onArea`。分割の可否=契約11 の 3 の判定に使う)
 	- タブの右クリック(契約10 の 3・契約7 の 5・契約11・契約17 の 3)のメニューの中身は `$lib/layout/tab-menu` の `buildTabMenu`。
 	  押された項目はページへ返す
 	- 見出しの区別(契約9 の 2)は `$lib/layout/tab-label` の `tabLabels`(窓の全部のタブで区別する)
+	- 要件92 第4段: ドラッグ&ドロップ(ポインタの追跡=(p) 確定)。タブを 3 px 動かすと `dragSession` を始め、セッションの間は
+	  各グループ・タブのリスト・タブの矩形から落とす先(`$lib/layout/drop-target`)を求めて印(差し込みの線 / 半透明の面)を描き、
+	  離したら `onDrop`(タブのドラッグも、ツリーの行など他の部品が始めたドラッグも受ける)。適用はページと store
+	- 要件92 第4段 (af): `ws.maximized` のグループだけを見せ、他のグループと境目は `hidden`(中身は描いたまま=作り直さない)。
+	  リストの空いたところのダブルクリックで `onToggleMaximize`
 -->
 <script lang="ts">
 	import { tick, type Snippet } from 'svelte';
 	import TabStrip from './TabStrip.svelte';
 	import type { TabStripTab } from './TabStrip.svelte';
 	import { tabsOf, type GroupId, type GroupTree, type Tab, type TabId, type Workspace } from '$lib/layout/tabs';
-	import { leafOrder, subtrees, type Size, type TreePath } from '$lib/layout/group-tree';
+	import {
+		canSplit,
+		leafOrder,
+		maximizedGroup,
+		splitDirectionOfEdge,
+		subtrees,
+		type Size,
+		type TreePath
+	} from '$lib/layout/group-tree';
+	import { dropTargetAt, type GroupDropTarget, type GroupHitArea, type Point } from '$lib/layout/drop-target';
+	import { afterRelease, dragSession, trackPress, type DragPayload } from '../../stores/drag.svelte';
 	import { keepsMounted } from '$lib/layout/tab-content';
 	import { tabLabels } from '$lib/layout/tab-label';
 	import { webOverlay } from '$lib/web-tab/overlay.svelte';
@@ -37,7 +54,8 @@
 		onFocusGroup,
 		onResizeSplit,
 		onEqualizeSplit,
-		onReorder,
+		onDrop,
+		onToggleMaximize,
 		area = null,
 		onArea
 	}: {
@@ -49,8 +67,11 @@
 		onClose: (id: TabId) => void;
 		/** タブの右クリックのメニューの項目が押された。 */
 		onMenu: (item: TabMenuItemId, tabId: TabId) => void;
-		/** 各グループの表のタブの中身(引数=タブ・そのグループがフォーカス中か)。持ち続けない種類のタブだけに使う。 */
-		content?: Snippet<[Tab, boolean]>;
+		/**
+		 * 各グループのタブの中身(引数=タブ・focused・shown)。focused=そのグループがフォーカス中で、そのタブが表。
+		 * shown=そのタブがそのグループの表か。グループの外に平らに置く種類(ターミナル)には使わない。
+		 */
+		content?: Snippet<[Tab, boolean, boolean]>;
 		/** 持ち続ける種類(keepsMounted)のタブの中身。表でなくても描く(引数=タブ・表か)。要件76 が渡す。 */
 		kept?: Snippet<[Tab, boolean]>;
 		/** 要件76 契約10: ベルの印のあるタブ(表でないターミナルが BEL を受けた)。 */
@@ -61,8 +82,13 @@
 		onResizeSplit?: (path: TreePath, index: number, deltaPx: number, nodePx: number) => void;
 		/** 契約11 の 4: 境目のダブルクリック。 */
 		onEqualizeSplit?: (path: TreePath, index: number) => void;
-		/** 契約7 の 5: タブのドラッグ(同じグループの中)。 */
-		onReorder?: (tabId: TabId, toIndex: number) => void;
+		/**
+		 * 要件92 第4段: ドラッグを落とした(掴んだもの・落とす先・離したときに Option を押していたか=(ai) 複製)。同じグループの
+		 * リストへのタブ(並べ替え=契約7 の 5)もここ。
+		 */
+		onDrop?: (payload: DragPayload, target: GroupDropTarget, copy: boolean) => void;
+		/** 要件92 第4段 (ag): そのグループの最大化 ⇄ 戻す(リストの空いたところのダブルクリック)。 */
+		onToggleMaximize?: (groupId: GroupId) => void;
 		/** 中央領域の大きさ(右クリックの Split / Move to … の有効の判定)。 */
 		area?: Size | null;
 		/** 測った中央領域の大きさ(ResizeObserver)。 */
@@ -75,6 +101,18 @@
 
 	const labels = $derived(tabLabels(Object.values(ws.tabs)));
 
+	/** (af) 最大化中のグループ(無ければ null)。他のグループ・境目・その枠は hidden。 */
+	const maximized = $derived(maximizedGroup(ws));
+
+	function hiddenByMaximize(groupId: GroupId | undefined): boolean {
+		return maximized !== null && groupId !== maximized;
+	}
+
+	/** その子の木に最大化中のグループが無ければ、その split の子ごと隠す(最大化したグループが広がる)。 */
+	function childHidden(node: GroupTree): boolean {
+		return maximized !== null && !leafOrder(node).includes(maximized);
+	}
+
 	function stripTabsOf(groupId: GroupId): TabStripTab[] {
 		return tabsOf(ws, groupId).map((tab) => ({
 			id: tab.id,
@@ -86,10 +124,18 @@
 		}));
 	}
 
-	/** 持ち続ける種類のタブ(全部のグループ・タブの id の順=並びが変わっても DOM を動かさない)。 */
+	/**
+	 * グループの外に平らに置く種類か(持ち続ける種類のうち文書でないもの=要件76 のターミナル)。グループ間で移しても DOM を
+	 * 作り直さない((x))。文書は持ち続けるがグループの中に置く(第3段b)。
+	 */
+	function floatsAcrossGroups(tab: Tab): boolean {
+		return keepsMounted(tab.content) && tab.content.kind !== 'document';
+	}
+
+	/** 平らに置く種類のタブ(全部のグループ・タブの id の順=並びが変わっても DOM を動かさない)。 */
 	const keptTabs = $derived(
 		Object.values(ws.tabs)
-			.filter((tab) => keepsMounted(tab.content))
+			.filter(floatsAcrossGroups)
 			.sort((a, b) => Number(a.id.slice(1)) - Number(b.id.slice(1)) || a.id.localeCompare(b.id))
 	);
 
@@ -187,6 +233,7 @@
 	$effect(() => {
 		void ws.tree;
 		void ws.groups;
+		void maximized;
 		scheduleMeasure();
 	});
 
@@ -243,6 +290,138 @@
 		};
 	});
 
+	// --- ドラッグ&ドロップ(要件92 第4段) ---------------------------------------------------
+
+	/** 印(落とす先と、中央領域の左上からの位置)。null = 印なし。 */
+	let dropHover = $state<{ target: GroupDropTarget; style: string } | null>(null);
+	/** ドラッグを始めたタブ(離した直後のクリックで表にし直さない)。 */
+	let suppressClickFor: TabId | null = null;
+	/** 押した直後の 3 px の見分けの追跡を外す。 */
+	let stopPress: (() => void) | null = null;
+
+	/** タブの押し始め(左ボタン)。3 px 動いたら、そのタブを掴んだセッションを始める((am))。 */
+	function pressTab(tabId: TabId, groupId: GroupId, event: PointerEvent) {
+		suppressClickFor = null;
+		stopPress?.();
+		stopPress = null;
+		if (event.button !== 0) return;
+		const el = event.currentTarget instanceof HTMLElement ? event.currentTarget : null;
+		const pointerId = event.pointerId;
+		stopPress = trackPress(event, () => {
+			stopPress = null;
+			// 窓の外で離しても pointerup が届くように捕まえる。
+			try {
+				el?.setPointerCapture?.(pointerId);
+			} catch {
+				// 捕まえられなくても、窓の中で離せば届く。
+			}
+			suppressClickFor = tabId;
+			// click が来なかったとき(捕まえられずに外で離した)も印を残さない(キーの Enter を飲まない=照合 P3-4)。
+			afterRelease(() => {
+				if (suppressClickFor === tabId) suppressClickFor = null;
+			});
+			dragSession.start({ kind: 'tab', tabId, groupId });
+		});
+	}
+
+	function activateFromStrip(tabId: TabId) {
+		if (suppressClickFor === tabId) {
+			suppressClickFor = null;
+			return;
+		}
+		onActivate(tabId);
+	}
+
+	const toRect = (r: DOMRect) => ({ x: r.left, y: r.top, width: r.width, height: r.height });
+
+	/** 描いているグループ(隠れていないもの)の当たりの矩形。 */
+	function hitAreas(): GroupHitArea[] {
+		if (!rootEl) return [];
+		const out: GroupHitArea[] = [];
+		for (const el of rootEl.querySelectorAll<HTMLElement>('.group[data-group-id]')) {
+			if (el.closest('[hidden]')) continue;
+			const groupId = el.dataset.groupId;
+			if (groupId === undefined || !ws.groups[groupId]) continue;
+			const strip = el.querySelector<HTMLElement>('.tab-strip');
+			const rect = toRect(el.getBoundingClientRect());
+			out.push({
+				groupId,
+				rect,
+				strip: strip ? toRect(strip.getBoundingClientRect()) : { ...rect, height: 0 },
+				tabs: strip ? [...strip.querySelectorAll<HTMLElement>('.tab')].map((tab) => toRect(tab.getBoundingClientRect())) : []
+			});
+		}
+		return out;
+	}
+
+	/** 中央領域が受ける種類(タブ・ツリーの行)。パネルはサイド領域が受ける。 */
+	function accepts(payload: DragPayload): boolean {
+		return payload.kind === 'tab' || payload.kind === 'tree';
+	}
+
+	function targetAt(point: Point): { target: GroupDropTarget; hit: GroupHitArea } | null {
+		const areas = hitAreas();
+		// 契約11 の 3: 最小の大きさを割る端は割らない(中央に入る)。
+		const target = dropTargetAt(areas, point, (groupId, side) => canSplit(ws, groupId, splitDirectionOfEdge(side), area));
+		const hit = target ? areas.find((a) => a.groupId === target.groupId) : undefined;
+		return target && hit ? { target, hit } : null;
+	}
+
+	/** 印の位置(中央領域の左上から)。差し込み = リストの上の縦の線・端 = その側の半分の面・中央 = リストの下の面。 */
+	function indicatorStyle(target: GroupDropTarget, hit: GroupHitArea): string {
+		const root = rootEl?.getBoundingClientRect() ?? { left: 0, top: 0 };
+		const box = (x: number, y: number, width: number, height: number) =>
+			`left: ${x - root.left}px; top: ${y - root.top}px; width: ${width}px; height: ${height}px`;
+		const { rect, strip, tabs } = hit;
+		if (target.kind === 'tabs') {
+			const before = tabs[target.index - 1];
+			const x = before ? before.x + before.width : (tabs[0]?.x ?? strip.x);
+			return box(x - 1, strip.y, 2, strip.height);
+		}
+		const bodyTop = strip.y + strip.height;
+		const body = { x: rect.x, y: bodyTop, width: rect.width, height: Math.max(0, rect.y + rect.height - bodyTop) };
+		if (target.kind === 'center') return box(body.x, body.y, body.width, body.height);
+		switch (target.side) {
+			case 'left':
+				return box(body.x, body.y, body.width / 2, body.height);
+			case 'right':
+				return box(body.x + body.width / 2, body.y, body.width / 2, body.height);
+			case 'top':
+				return box(body.x, body.y, body.width, body.height / 2);
+			case 'bottom':
+				return box(body.x, body.y + body.height / 2, body.width, body.height / 2);
+		}
+	}
+
+	// 受ける側として登録する(タブのドラッグも、ツリーの行など他の部品が始めたドラッグも)。
+	$effect(() =>
+		dragSession.addReceiver({
+			move(payload, point) {
+				if (!accepts(payload)) return;
+				const found = targetAt(point);
+				dropHover = found ? { target: found.target, style: indicatorStyle(found.target, found.hit) } : null;
+			},
+			drop(payload, point, event) {
+				if (!accepts(payload)) return false;
+				const found = targetAt(point);
+				dropHover = null;
+				// (aj)(am) 先の無いところ(窓の外・StatusBar・サイド領域)で離したら何もしない。
+				if (!found) return false;
+				onDrop?.(payload, found.target, event.altKey);
+				return true;
+			},
+			leave() {
+				dropHover = null;
+			}
+		})
+	);
+
+	// 部品が消えたら、掴みかけの追跡を外す。
+	$effect(() => () => {
+		stopPress?.();
+		stopPress = null;
+	});
+
 	// --- タブの右クリック ------------------------------------------------------------
 
 	let menu = $state<{ tabId: TabId; x: number; y: number } | null>(null);
@@ -294,7 +473,13 @@
 	});
 </script>
 
-<div class="main-area" class:resizing={dragging} data-testid="main-area" bind:this={rootEl}>
+<div
+	class="main-area"
+	class:resizing={dragging}
+	class:dragging={dragSession.current !== null}
+	data-testid="main-area"
+	bind:this={rootEl}
+>
 	{@render node(ws.tree, [])}
 	<!--
 		持ち続ける種類(ターミナル)の枠: グループの外に平らに置き、位置だけそのグループの中身の場所に合わせる((x))。位置を測る前は
@@ -312,7 +497,7 @@
 			data-tab-id={tab.id}
 			data-group-id={groupId}
 			data-focused={groupId === ws.focused ? 'true' : 'false'}
-			hidden={!active}
+			hidden={!active || hiddenByMaximize(groupId)}
 			style={rect ? `left: ${rect.left}px; top: ${rect.top}px; width: ${rect.width}px; height: ${rect.height}px` : 'visibility: hidden'}
 			onpointerdowncapture={() => groupId !== undefined && focusFrom(groupId)}
 		>
@@ -321,6 +506,20 @@
 			{/if}
 		</div>
 	{/each}
+	{#if dropHover}
+		{@const target = dropHover.target}
+		<div
+			class="drop-indicator"
+			class:line={target.kind === 'tabs'}
+			data-testid="drop-indicator"
+			data-kind={target.kind === 'tabs' ? 'line' : 'overlay'}
+			data-group={target.groupId}
+			data-side={target.kind === 'edge' ? target.side : target.kind === 'center' ? 'center' : undefined}
+			data-index={target.kind === 'tabs' ? target.index : undefined}
+			style={dropHover.style}
+			aria-hidden="true"
+		></div>
+	{/if}
 	{#if menu}
 		<div
 			class="tab-menu"
@@ -359,29 +558,32 @@
 			data-testid="group-{groupId}"
 			data-group-id={groupId}
 			data-focused={isFocused ? 'true' : 'false'}
+			hidden={hiddenByMaximize(groupId)}
 			onpointerdowncapture={() => focusFrom(groupId)}
 		>
 			<TabStrip
 				tabs={stripTabsOf(groupId)}
 				activeId={group.active}
 				focused={showFocus && isFocused}
-				{onActivate}
+				onActivate={activateFromStrip}
 				{onClose}
 				onContextMenu={openMenu}
-				{onReorder}
+				onTabPointerDown={(tabId, event) => pressTab(tabId, groupId, event)}
+				onEmptyDoubleClick={() => onToggleMaximize?.(groupId)}
 			/>
 			<div class="group-body" tabindex="-1" use:bindBody={groupId}>
-				{#each tabsOf(ws, groupId).filter((tab) => !keepsMounted(tab.content)) as tab (tab.id)}
+				{#each tabsOf(ws, groupId).filter((tab) => !floatsAcrossGroups(tab)) as tab (tab.id)}
+					{@const shown = tab.id === group.active}
 					<div
 						class="tab-panel"
 						role="tabpanel"
 						data-testid="tab-panel-{tab.id}"
 						data-tab-id={tab.id}
 						data-group-id={groupId}
-						hidden={tab.id !== group.active}
+						hidden={!shown}
 					>
-						{#if tab.id === group.active}
-							{@render content?.(tab, isFocused)}
+						{#if shown || keepsMounted(tab.content)}
+							{@render content?.(tab, isFocused && shown, shown)}
 						{/if}
 					</div>
 				{/each}
@@ -398,13 +600,14 @@
 						class:row
 						role="separator"
 						data-testid="group-divider"
+						hidden={maximized !== null}
 						aria-orientation={row ? 'vertical' : 'horizontal'}
 						title="Drag to resize. Double-click to make both sides the same size"
 						onpointerdown={(event) => startResize(event, path, i - 1, row)}
 						ondblclick={() => onEqualizeSplit?.(path, i - 1)}
 					></div>
 				{/if}
-				<div class="split-child" style="flex-grow: {tree.sizes[i]}">
+				<div class="split-child" hidden={childHidden(child)} style="flex-grow: {tree.sizes[i]}">
 					{@render node(child, [...path, i])}
 				</div>
 			{/each}
@@ -429,6 +632,39 @@
 
 	.main-area.resizing :global(iframe) {
 		pointer-events: none;
+	}
+
+	/* 要件92 第4段: ドラッグの間も同じ(文字を選ばない・iframe にポインタを取られない)。 */
+	.main-area.dragging :global(*) {
+		user-select: none;
+	}
+
+	.main-area.dragging :global(iframe) {
+		pointer-events: none;
+	}
+
+	/* (af) 最大化の間、他のグループ・その split の子・境目はレイアウトから外す(中身は描いたまま)。 */
+	.group[hidden],
+	.split-child[hidden],
+	.group-divider[hidden] {
+		display: none;
+	}
+
+	/* (al) 落とす先の印: 割る / 入る先は半透明のアクセント色の面、リストへの差し込みはアクセント色の縦の線。ポインタは取らない。 */
+	.drop-indicator {
+		position: absolute;
+		z-index: 2;
+		pointer-events: none;
+		box-sizing: border-box;
+		background-color: color-mix(in srgb, var(--color-accent) 18%, transparent);
+		border: 1px solid var(--color-accent);
+		border-radius: var(--radius-sm);
+	}
+
+	.drop-indicator.line {
+		background-color: var(--color-accent);
+		border: none;
+		border-radius: 0;
 	}
 
 	.split {

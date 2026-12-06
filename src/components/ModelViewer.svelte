@@ -21,6 +21,7 @@
 		uri,
 		src,
 		onDisplayed,
+		active = true,
 		cameraState = $bindable(null),
 	}: {
 		/** 表示中のファイルの絶対 URI(file: / ssh:)。パースの形式判定と表示名に使う。 */
@@ -36,6 +37,11 @@
 		 * 1 回へ絞るのはページの側。
 		 */
 		onDisplayed?: () => void;
+		/**
+		 * 要件92 第3段b 契約14 の 2: このタブが表か。偽の間は描かない(入力やリサイズが来ても)・SpaceMouse を受けない。
+		 * 真に戻ったら今のカメラで 1 回描く。部品は外さない。
+		 */
+		active?: boolean;
 		/**
 		 * 今のカメラ(要件92 契約14 の 1: タブごとに持つ)。ビューアが動かすたびに外へ書き出し、ページが bind で控える。
 		 * ページが別の値を入れたら(タブへ戻ったときの当て直し)、そのカメラにする(読み込み中なら読み込み終わりに)。
@@ -173,14 +179,19 @@
 
 	/** 描画を1フレーム後に1回だけ回す。連続した状態変化をまとめる。 */
 	function requestRender(): void {
-		if (renderPending || !renderer || !scene || !camera) return;
+		if (!active || renderPending || !renderer || !scene || !camera) return;
 		renderPending = true;
 		requestAnimationFrame(() => {
 			renderPending = false;
-			if (!renderer || !scene || !camera) return;
+			if (!active || !renderer || !scene || !camera) return;
 			renderer.render(scene, camera);
 		});
 	}
+
+	// 表に戻ったら描き直す(隠れている間のリサイズ・カメラの変化を画に映す)。
+	$effect(() => {
+		if (active) untrack(() => requestRender());
+	});
 
 	/**
 	 * カメラ状態(VM)を three.js のカメラへ写す。写像はこの1箇所だけ。
@@ -416,7 +427,7 @@
 	const SPACEMOUSE_PAN_SCREEN_FRACTION = 0.015;
 
 	function onSpaceMouseInput(axes: SpaceMouseAxes): void {
-		if (load.kind !== 'ready') return;
+		if (load.kind !== 'ready' || !active) return;
 		// 前面のウィンドウだけが受ける(要件#24 追補b)。Rust は全ウィンドウへ同じ
 		// イベントを配るので、受け取る側で絞る(raw HID / SDK 両経路共通の1か所)。
 		// 前面は切り替わるので判定はイベントごと。Vellis が裏にいるときは

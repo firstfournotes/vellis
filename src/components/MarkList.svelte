@@ -9,7 +9,6 @@
 	 */
 	import { marksStore } from '../stores/marks.svelte';
 	import type { Mark, MarkStatus } from '../lib/annotation';
-	import Icon from './Icon.svelte';
 
 	type FilterMode = 'all' | 'drift';
 
@@ -19,14 +18,18 @@
 		onFilterChange,
 		onSelect,
 		onShowDiff,
-		onClose,
 	}: {
 		rootUri: string;
 		filter?: FilterMode;
 		onFilterChange?: (next: FilterMode) => void;
 		onSelect: (mark: Mark) => void;
 		onShowDiff?: (mark: Mark) => void;
-		onClose: () => void;
+		/**
+		 * もとは見出し行の Close の受け口。要件92 #889 (ap) で見出し行(Marks の文字・drift の印・Generate Inbox・Close)は
+		 * パネルの見出し「MARKS」の右端(ページの actions)へ移り、ページが直接パネルを隠す。呼び手の形を変えないよう
+		 * 受け取りだけ残す(ここでは使わない)。
+		 */
+		onClose?: () => void;
 	} = $props();
 
 	const DRIFT_STATUSES: ReadonlyArray<MarkStatus> = ['changed_by_agent', 'stale'];
@@ -50,7 +53,11 @@
 		stale: 'Stale',
 	};
 
-	async function generateInbox() {
+	/**
+	 * Generate Inbox。ボタンはパネルの見出し「MARKS」の右端(ページの actions)にあり(要件92 #889 (ap))、ページが
+	 * `bind:this` で受けて呼ぶ。失敗は知らせて一覧はそのまま(要件#71 追補a(2) と同じ扱い)。
+	 */
+	export async function generateInbox() {
 		try {
 			const res = await marksStore.generateInbox(rootUri, { status: 'open' });
 			alert(`Exported agent-inbox.md:\n${res.path}\n\n${res.mark_ids.length} marks (Open → Sent)`);
@@ -90,27 +97,6 @@
 </script>
 
 <aside class="mark-list" aria-label="Marks">
-	<header>
-		<h2>
-			Marks
-			{#if marksStore.recentDrift.length > 0}
-				<button
-					type="button"
-					class="drift-badge"
-					title="Some marks moved or were lost during AI edits. Click to clear this notice."
-					onclick={() => marksStore.acknowledgeDrift()}
-				>
-					! {marksStore.recentDrift.length}
-				</button>
-			{/if}
-		</h2>
-		<div class="header-actions">
-			<button type="button" class="primary" onclick={generateInbox} disabled={marksStore.all.length === 0}>
-				Generate Inbox
-			</button>
-			<button type="button" class="ghost" onclick={onClose} aria-label="Close"><Icon name="x" size={14} /></button>
-		</div>
-	</header>
 	<nav class="filter-tabs" aria-label="Mark Filter">
 		<button
 			type="button"
@@ -173,90 +159,8 @@
 		display: flex;
 		flex-direction: column;
 		background-color: var(--color-bg-base);
-		border-left: 1px solid var(--color-border);
+		/* 要件92 #889 (aq): 区画の罫線は Sidebar の 1 本だけ(ここでは引かない)。 */
 		overflow-y: auto;
-	}
-
-	header {
-		position: sticky;
-		top: 0;
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		padding: 8px 12px;
-		background-color: var(--color-bg-surface);
-		border-bottom: 1px solid var(--color-border);
-		z-index: 1;
-	}
-
-	header h2 {
-		margin: 0;
-		font-size: var(--text-md);
-		font-weight: 600;
-		display: flex;
-		align-items: center;
-		gap: 6px;
-	}
-
-	.drift-badge {
-		font-size: 10px;
-		font-weight: 700;
-		padding: 1px 6px;
-		border-radius: 8px;
-		border: 1px solid var(--color-danger);
-		background-color: var(--color-danger-soft);
-		color: var(--color-danger);
-		cursor: pointer;
-	}
-
-	.drift-badge:hover {
-		background-color: var(--color-danger-soft);
-	}
-
-	.header-actions {
-		display: flex;
-		gap: 6px;
-	}
-
-	header button {
-		font: inherit;
-		font-size: var(--text-xs);
-		font-weight: 500;
-		padding: 4px 10px;
-		border: 1px solid var(--color-border-strong);
-		border-radius: 6px;
-		background-color: var(--color-bg-raised);
-		color: var(--color-text-primary);
-		cursor: pointer;
-	}
-
-	header button.primary {
-		background-color: var(--color-accent);
-		border-color: transparent;
-		color: var(--color-on-accent);
-	}
-
-	header button.primary:disabled {
-		opacity: 0.5;
-		cursor: not-allowed;
-	}
-
-	header button.ghost {
-		display: inline-flex;
-		align-items: center;
-		justify-content: center;
-		width: 24px;
-		height: 24px;
-		padding: 0;
-		border-color: transparent;
-		border-radius: 5px;
-		background-color: transparent;
-		color: var(--color-text-secondary);
-	}
-
-	header button.ghost:hover {
-		background-color: var(--color-bg-hover);
-		color: var(--color-text-primary);
 	}
 
 	.filter-tabs {

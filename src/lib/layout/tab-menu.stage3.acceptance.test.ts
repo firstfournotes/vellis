@@ -160,6 +160,8 @@ describe('契約21(段 3): タブの右クリックに Split Right / Split Down 
 			'─',
 			'split-right',
 			'split-down',
+			// 要件92 第4段で改めた(2026-11-30 由谷承認・契約21): Split Down の直後に Maximize Group(maximize.stage4.acceptance.test.ts が有効 / 無効を見る)。
+			'maximize-group',
 			'─',
 			'move-to-right-group',
 			'move-to-below-group',
@@ -287,6 +289,8 @@ describe('tabState: Rust へ渡す形に split_right / split_down が入る(フ�
 			move_tab_to_new_window: true,
 			split_right: true,
 			split_down: true,
+			// 要件92 第4段で改めた(2026-11-30 由谷承認・契約21): maximize_group(グループが 1 つなら false)。
+			maximize_group: false,
 		});
 	});
 
@@ -303,7 +307,8 @@ describe('tabState: Rust へ渡す形に split_right / split_down が入る(フ�
 	test('3 行の下端がフォーカス → split_down は false', () => {
 		let ws = openDocument(emptyWorkspace(), A, 'replace', clean).workspace;
 		for (let i = 0; i < 2; i++) ws = splitGroup(ws, ws.focused, 'down').workspace;
-		expect(tabState(ws, null, 'main', AREA)).toEqual({ label: 'main', move_tab_to_new_window: false, split_right: true, split_down: false });
+		// 要件92 第4段で改めた(2026-11-30 由谷承認・契約21): maximize_group(3 行=グループが複数なら true)。
+		expect(tabState(ws, null, 'main', AREA)).toEqual({ label: 'main', move_tab_to_new_window: false, split_right: true, split_down: false, maximize_group: true });
 	});
 });
 

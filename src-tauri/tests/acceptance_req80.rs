@@ -315,7 +315,8 @@ fn squash(s: &str) -> String {
 // 要件92 第1段で改めた(2026-11-30 由谷承認): Reload File の区切りの直後に Show Left Sidebar / Show Right Sidebar / Panels ▸ / 区切り線(`view_sidebar_sep`)。17 → 21。
 // 要件92 第2段で改めた(2026-11-30 由谷承認): OS のタブをやめ、先頭の show_tab_bar_item・show_all_tabs_item・view_tab_sep を外した(要件92 契約17)。21 → 18。
 // 要件92 第3段a で改めた(2026-11-30 由谷承認・契約21): サイドバーの組の直後に Split Right / Split Down / 区切り線(`view_split_sep`)。18 → 21・区切り線 4 → 5。
-const EXPECTED_VIEW: [&str; 21] = [
+// 要件92 第4段で改めた(2026-11-30 由谷承認・契約21): Split Down の直後に `maximize_group_item`(View ▸ Maximize Group)。21 → 22・区切り線 5 のまま。
+const EXPECTED_VIEW: [&str; 22] = [
     "reload_file_item",
     "view_reload_sep",
     "show_left_sidebar_item",
@@ -324,6 +325,7 @@ const EXPECTED_VIEW: [&str; 21] = [
     "view_sidebar_sep",
     "split_right_item",
     "split_down_item",
+    "maximize_group_item",
     "view_split_sep",
     "appearance_menu",
     "toggle_full_width_item",
@@ -402,7 +404,7 @@ fn view_menu_holds_reload_file_and_its_separator_right_after_the_tab_items() {
     let idents = submenu_item_idents(view);
     assert_eq!(
         idents, EXPECTED_VIEW,
-        "the View menu must hold exactly these 21 entries in this order (requirement #80 契約 2, (r); #74 2-3 adds Raw Source; #74 4-2 adds Show Formatting Toolbar; #90 adds Alerts; #91 adds Show Audio Spectrum; #92 stage 1 adds the sidebar items; #92 stage 2 drops the OS tab items; #92 stage 3a adds the split items): found {idents:?}"
+        "the View menu must hold exactly these 22 entries in this order (requirement #80 契約 2, (r); #74 2-3 adds Raw Source; #74 4-2 adds Show Formatting Toolbar; #90 adds Alerts; #91 adds Show Audio Spectrum; #92 stage 1 adds the sidebar items; #92 stage 2 drops the OS tab items; #92 stage 3a adds the split items): found {idents:?}"
     );
     let separators = separator_bindings(&code);
     // 要件92 第2段で改めた(2026-11-30 由谷承認): `view_tab_sep` は OS のタブと一緒に無くなった。

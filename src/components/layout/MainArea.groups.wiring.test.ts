@@ -269,36 +269,21 @@ describe('契約11 の 6: グループの中の pointerdown でそのグルー�
 // 契約7 の 5 — タブのドラッグ
 // ---------------------------------------------------------------------------
 
-describe('契約7 の 5: タブのドラッグで並べ替える(TabStrip の onReorder)', () => {
-	const dataTransfer = () => ({ setData: vi.fn(), getData: vi.fn(() => ''), effectAllowed: 'move', dropEffect: 'move', types: [] as string[] });
-
-	it('TabStrip: タブは draggable。t1 を t3 に落とす → onReorder("t1", 2)。同じ位置なら呼ばない', async () => {
+// 要件92 第4段で改めた(2026-11-30 由谷承認・契約7 の 5・契約11 の 5【第4段】・(p) 確定): 並べ替えの HTML5 DnD(draggable / dragstart / drop →
+// onReorder)はポインタ追跡の onDrop(→ workspace.dropTab の tabs)に乗せ替えた。並べ替えの判定は MainArea.drag.wiring.test.ts
+// 「自分のリストの上で離す → tabs」と drop.stage4.acceptance.test.ts「同じグループのリストへ落とす = 並べ替え」。ここは HTML5 を使わないことだけ見る。
+describe('契約7 の 5: タブの並べ替えはポインタ追跡(HTML5 の draggable ではない)', () => {
+	it('TabStrip: タブに draggable="true" が無く、dragstart / drop を受けても onReorder は呼ばれない', async () => {
 		const onReorder = vi.fn();
 		const tabs = ['t1', 't2', 't3'].map((id) => ({ id, title: `${id}.md`, hint: null, tooltip: null, dirty: false }));
 		render(TabStrip as unknown as Component<Record<string, unknown>>, { props: { tabs, activeId: 't1', onActivate: vi.fn(), onClose: vi.fn(), onReorder } });
 		const t1 = screen.getByTestId('tab-t1');
 		const t3 = screen.getByTestId('tab-t3');
-		expect(t1.getAttribute('draggable')).toBe('true');
-		await fireEvent.dragStart(t1, { dataTransfer: dataTransfer() });
-		const over = await fireEvent.dragOver(t3, { dataTransfer: dataTransfer() });
-		expect(over, 'dragover is preventDefault-ed so the drop is accepted').toBe(false);
-		await fireEvent.drop(t3, { dataTransfer: dataTransfer() });
-		expect(onReorder).toHaveBeenCalledWith('t1', 2);
-		onReorder.mockClear();
-		await fireEvent.dragStart(t3, { dataTransfer: dataTransfer() });
-		await fireEvent.drop(t3, { dataTransfer: dataTransfer() });
+		expect(t1.getAttribute('draggable')).not.toBe('true');
+		const dataTransfer = { setData: vi.fn(), getData: vi.fn(() => ''), effectAllowed: 'move', dropEffect: 'move', types: [] as string[] };
+		await fireEvent.dragStart(t1, { dataTransfer });
+		await fireEvent.drop(t3, { dataTransfer });
 		expect(onReorder).not.toHaveBeenCalled();
-	});
-
-	it('MainArea は onReorder を素通しする(そのグループのタブの並びの番号)', async () => {
-		let ws = openDocument(emptyWorkspace(), A, 'replace', clean).workspace;
-		const a = activeTab(ws).id;
-		ws = openDocument(ws, B, 'new-tab', clean).workspace;
-		const b = activeTab(ws).id;
-		const { onReorder } = mountMainArea(ws);
-		await fireEvent.dragStart(screen.getByTestId(`tab-${b}`), { dataTransfer: dataTransfer() });
-		await fireEvent.drop(screen.getByTestId(`tab-${a}`), { dataTransfer: dataTransfer() });
-		expect(onReorder).toHaveBeenCalledWith(b, 0);
 	});
 });
 

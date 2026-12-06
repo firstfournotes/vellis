@@ -207,7 +207,8 @@ async function mountDashboard(extra: Partial<DashboardProps> = {}) {
 	const onClose = vi.fn();
 	const onOpened = vi.fn((_root: RootPayload | null, _doc: DocumentPayload | null) => {});
 	const confirmDiscard = vi.fn(async () => confirmAnswer);
-	const props: DashboardProps = {
+	// 要件92 (aa) の範囲で改めた(2026-11-30 由谷承認・2026-12-04 案A): confirmDiscard prop が消えても型検査が通るよう型を緩める(開く列で呼ばれない)。
+	const props = {
 		error: null,
 		currentRoot: null,
 		confirmDiscard,
@@ -215,7 +216,7 @@ async function mountDashboard(extra: Partial<DashboardProps> = {}) {
 		onClose,
 		onPickFolder,
 		...extra,
-	};
+	} as unknown as DashboardProps;
 	const result = render(Dashboard, { props });
 	await settle();
 	await settle();

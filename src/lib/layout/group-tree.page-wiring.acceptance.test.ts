@@ -13,7 +13,7 @@
  * - タブの右クリック: `handleTabMenu` に `'split-right'` / `'split-down'`(`workspace.splitGroup(`)・`'move-to-right-group'` / `'move-to-below-group'`
  *   (`workspace.moveTabTo(`)・`move-to-group:` の前置き(`workspace.moveTabToGroup(` に leafOrder の N 番目)
  * - MainArea へ: `onFocusGroup`(`workspace.focusGroup(`)・`onResizeSplit`(`workspace.resizeSplit(`)・`onEqualizeSplit`(`workspace.equalizeSplit(`)・
- *   `onReorder`(`workspace.reorderTab(`)・`area={workspace.area}`。第2段の `children`(ページの中身を暗黙の snippet で渡す)は
+ *   `onDrop`(`workspace.dropTab(`。要件92 第4段で `onReorder` から改めた)・`area={workspace.area}`。第2段の `children`(ページの中身を暗黙の snippet で渡す)は
  *   `{#snippet content(tab, focused)}` に替え、どのグループにも `<TabContent {tab} {focused}>` を描く(見出しだけの板は無い)。
  *   ビューアを選ぶ `{#if}` の連なりは `src/components/layout/TabContent.svelte` へ移り、`+page.svelte` に `<Viewer` は無くなる。
  *   TabContent は `workspace.documentOf(uri)` の文書を描き、`Viewer` に `focused` を渡す(メニューのイベントはフォーカス中の pane だけが受ける)
@@ -221,16 +221,19 @@ describe('契約11 の 5・契約7 の 5: タブの右クリックの第3段の�
 		expect(body).toContain('workspace.moveTabToGroup(');
 	});
 
-	test('<MainArea …> に onFocusGroup / onResizeSplit / onEqualizeSplit / onReorder / area を渡し、store の同名の操作に届く', () => {
+	test('<MainArea …> に onFocusGroup / onResizeSplit / onEqualizeSplit / area を渡し、store の同名の操作に届く', () => {
 		const src = page();
 		const [tag] = openingTags(src, 'MainArea');
 		expect(tag).toBeDefined();
-		for (const prop of ['onFocusGroup', 'onResizeSplit', 'onEqualizeSplit', 'onReorder', 'area']) expect(tag, prop).toMatch(new RegExp(`\\b${prop}=`));
+		// 要件92 第4段で改めた(2026-11-30 由谷承認・契約11 の 5【第4段】): 並べ替えもポインタ追跡の onDrop(→ workspace.dropTab)に乗せたので
+		// onReorder は要らない(drop.page-wiring.acceptance.test.ts が onDrop を見る)。
+		for (const prop of ['onFocusGroup', 'onResizeSplit', 'onEqualizeSplit', 'area']) expect(tag, prop).toMatch(new RegExp(`\\b${prop}=`));
 		const reach = handlerText(src, tag);
 		expect(reach).toContain('workspace.focusGroup(');
 		expect(reach).toContain('workspace.resizeSplit(');
 		expect(reach).toContain('workspace.equalizeSplit(');
-		expect(reach).toContain('workspace.reorderTab(');
+		// 要件92 第4段で改めた(2026-11-30 由谷承認): 並べ替えは onDrop → workspace.dropTab( に乗せた(reorderTab は純関数の中で使う)。
+		expect(reach).toContain('workspace.dropTab(');
 		expect(compact(tag)).toContain('area={workspace.area}');
 	});
 
@@ -265,7 +268,9 @@ describe('契約15 の 1・段階の表「同時に読める」: 全部のグル
 		const at = block.search(/\{#snippet content\(/);
 		const end = block.indexOf('{/snippet}', at);
 		const snippet = block.slice(at, end);
-		const m = snippet.match(/\{#snippet content\(\s*(\w+)\s*,\s*(\w+)\s*\)/);
+		// 要件92 第3段b で改めた(2026-11-30 由谷承認・契約14 の 3): content は 3 つ目の引数 shown を受けてよい
+		// (MainArea.keep-mounted.wiring.test.ts)。ここで見るのは tab と focused の 2 つだけ。
+		const m = snippet.match(/\{#snippet content\(\s*(\w+)\s*,\s*(\w+)\s*(?:,\s*\w+\s*)?\)/);
 		expect(m).not.toBeNull();
 		const [, tabName, focusedName] = m!;
 		const tags = openingTags(snippet, 'TabContent');
@@ -305,8 +310,9 @@ describe('契約15 の 1・段階の表「同時に読める」: 全部のグル
 		for (const tag of tags) expect(tag).toMatch(/\bfocused\b/);
 		const strip = withoutComments(read('components/layout/TabStrip.svelte'));
 		expect(strip).toMatch(/focused/);
-		expect(strip).toMatch(/\bdraggable\b/);
-		expect(strip).toMatch(/\bonReorder\b/);
+		// 要件92 第4段で改めた(2026-11-30 由谷承認・(p) 確定): HTML5 の draggable / onReorder ではなく、ポインタ追跡(onpointerdown → dragSession)。
+		expect(strip).not.toMatch(/draggable="true"/);
+		expect(strip).toMatch(/\bonpointerdown\b/);
 	});
 
 	test('契約15 の 3: StatusBar は窓の今の文書(=フォーカス中のグループの表のタブ)を出す', () => {

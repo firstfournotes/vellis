@@ -44,7 +44,7 @@ async function mount() {
 		props: {
 			error: null,
 			currentRoot: null,
-			confirmDiscard: async () => true,
+			// 要件92 (aa) の範囲で改めた(2026-11-30 由谷承認・2026-12-04 案A): confirmDiscard は開く列で呼ばれない(prop が消えても型検査が通るよう渡さない)。
 			onOpened: () => {},
 			onClose: () => {},
 			onPickFolder: () => {},

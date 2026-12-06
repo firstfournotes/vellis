@@ -19,7 +19,9 @@
  *   ? null : \`${zoom}%\`}` の流儀)。本テストは `style.getPropertyValue('zoom')` と `style`
  *   属性文字列の両方で見るので、`style:zoom` 指令でも `style="..."` 文字列でもよい。等倍は
  *   「宣言が無い」を本線にし、`1` / `100%` の明示も等倍として許す
- * - `.find-in-folder-header`(タイトル・Close)と `.find-in-folder-query`(入力の行・トグル・
+ * - (要件92 #889 で改めた(2026-12-06 由谷承認 (ar)): 見出し行 `.find-in-folder-header` は部品から外れ、Close はパネル SEARCH の
+ *   見出しへ移った。以下の「見出し行」の判定は `.find-in-folder-query` の前に要素が無いこと、に読み替える)
+ *   `.find-in-folder-query`(入力の行・トグル・
  *   詳細 2 欄・状態表示)には `zoom` を当てない。`.find-in-folder`(パネルの根)にも当てない
  *   (当てるとペイン幅の中の見出し・入力まで動く)
  * - `FindInFolder.svelte` の中に `data-zoom-region` を書かない(要件55 の
@@ -141,20 +143,15 @@ async function mountWithResults(resultsZoom?: number) {
 	await waitFor(() => expect(groups().length).toBe(2));
 
 	const panel = container.querySelector('.find-in-folder');
-	const header = container.querySelector('.find-in-folder-header');
 	const query = container.querySelector('.find-in-folder-query');
 	const results = container.querySelector('.find-in-folder-results');
-	if (
-		!(panel instanceof HTMLElement) ||
-		!(header instanceof HTMLElement) ||
-		!(query instanceof HTMLElement) ||
-		!(results instanceof HTMLElement)
-	) {
-		throw new Error(
-			'FindInFolder must render .find-in-folder > .find-in-folder-header + .find-in-folder-query + .find-in-folder-results'
-		);
+	if (!(panel instanceof HTMLElement) || !(query instanceof HTMLElement) || !(results instanceof HTMLElement)) {
+		throw new Error('FindInFolder must render .find-in-folder > .find-in-folder-query + .find-in-folder-results');
 	}
-	return { panel, header, query, results };
+	// 要件92 #889 で改めた(2026-12-06 由谷承認 (ar)): 見出し行は無い。query の前に要素があればそれが「見出し」なので、無いことを見る。
+	expect(panel.querySelector('.find-in-folder-header'), 'no header row inside the panel (requirement 92 #889)').toBeNull();
+	expect(panel.firstElementChild, 'the query row is the first child (no header row)').toBe(query);
+	return { panel, query, results };
 }
 
 beforeEach(() => {
@@ -183,9 +180,8 @@ describe('AC-63-追a (b): resultsZoom=150 puts zoom: 150% on .find-in-folder-res
 		expect(results.querySelectorAll('[data-testid="find-in-folder-group"]').length).toBe(2);
 	});
 
-	it('.find-in-folder-header, .find-in-folder-query and the panel root have no zoom', async () => {
-		const { panel, header, query } = await mountWithResults(150);
-		expect(hasInlineZoom(header)).toBe(false);
+	it('.find-in-folder-query and the panel root have no zoom (there is no header row any more)', async () => {
+		const { panel, query } = await mountWithResults(150);
 		expect(hasInlineZoom(query)).toBe(false);
 		expect(hasInlineZoom(panel)).toBe(false);
 		// The input row and the match toggles live inside .find-in-folder-query, so none of them
@@ -196,26 +192,23 @@ describe('AC-63-追a (b): resultsZoom=150 puts zoom: 150% on .find-in-folder-res
 	});
 
 	it('another level (60) is reflected as-is (the prop drives the value)', async () => {
-		const { results, header, query } = await mountWithResults(60);
+		const { results, query } = await mountWithResults(60);
 		expect(results.style.getPropertyValue('zoom')).toBe('60%');
-		expect(hasInlineZoom(header)).toBe(false);
 		expect(hasInlineZoom(query)).toBe(false);
 	});
 });
 
 describe('AC-63-追a (b): default is unit zoom (prop omitted or 100)', () => {
-	it('prop omitted: .find-in-folder-results is at unit zoom; header/query untouched', async () => {
-		const { results, header, query, panel } = await mountWithResults();
+	it('prop omitted: .find-in-folder-results is at unit zoom; query untouched', async () => {
+		const { results, query, panel } = await mountWithResults();
 		expect(isUnitZoom(results)).toBe(true);
-		expect(hasInlineZoom(header)).toBe(false);
 		expect(hasInlineZoom(query)).toBe(false);
 		expect(hasInlineZoom(panel)).toBe(false);
 	});
 
-	it('explicit 100: .find-in-folder-results is at unit zoom; header/query untouched', async () => {
-		const { results, header, query, panel } = await mountWithResults(100);
+	it('explicit 100: .find-in-folder-results is at unit zoom; query untouched', async () => {
+		const { results, query, panel } = await mountWithResults(100);
 		expect(isUnitZoom(results)).toBe(true);
-		expect(hasInlineZoom(header)).toBe(false);
 		expect(hasInlineZoom(query)).toBe(false);
 		expect(hasInlineZoom(panel)).toBe(false);
 	});
@@ -278,7 +271,7 @@ describe('AC-63-追a (a): the Sidebar (the SEARCH panel\'s container) marks the 
 
 	it('regionOf: an element inside the marked container resolves to "explorer" (the pure function is unchanged)', async () => {
 		// The container is the Sidebar's responsibility; here it is reproduced around the real panel DOM.
-		const { panel, results, header } = await mountWithResults(150);
+		const { panel, results, query } = await mountWithResults(150);
 		const pane = document.createElement('aside');
 		pane.className = 'sidebar';
 		pane.setAttribute('data-zoom-region', 'explorer');
@@ -288,7 +281,7 @@ describe('AC-63-追a (a): the Sidebar (the SEARCH panel\'s container) marks the 
 		const hit = results.querySelector('[data-testid="find-in-folder-hit"]');
 		expect(hit).not.toBeNull();
 		expect(regionOf(hit)).toBe('explorer');
-		expect(regionOf(header)).toBe('explorer');
+		expect(regionOf(query)).toBe('explorer');
 		expect(regionOf(input())).toBe('explorer');
 		expect(hit?.closest('[data-zoom-region]')).toBe(pane);
 	});

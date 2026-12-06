@@ -11,6 +11,9 @@
 	 * - コピーの text/plain は見えている文字。貼り付けは ProseMirror の切片でなければ text/plain を文字として入れる
 	 * - リンクの普通のクリックで航行(文書も選択も変えない)。Option + クリックは航行しない
 	 * - 印刷は刷る直前に今の文字列を今の描画(`render`)にしたものを置き、面を隠す
+	 * - 要件92 第3段b: 同じファイルの面が窓に複数あるときは 1 つの文書を共有する(`src/editor/shared-document.svelte.ts`)。
+	 *   最初の面が主(基準の版・未保存・帯・取り消しの履歴)。主でない面の handle は文書の口を主へ回し、打鍵は ProseMirror の
+	 *   手順のまま送り合う(同じ文書なら手順を当て、違えば文字列に合わせる)。Command + Z はどの面でも主の履歴で戻す((ac))
 	 */
 	import { flushSync, onMount, tick, untrack } from 'svelte';
 	import { handleEditorContextMenu } from '../editor/editor-context-menu-handler';
@@ -26,8 +29,9 @@
 	} from '../editor/table-commands';
 	import { popupMenu } from '$lib/native-menu';
 	import { Slice, Fragment, type Node as PMNode } from 'prosemirror-model';
-	import { TextSelection } from 'prosemirror-state';
+	import { Selection, TextSelection } from 'prosemirror-state';
 	import type { Command, EditorState, Transaction } from 'prosemirror-state';
+	import type { Step } from 'prosemirror-transform';
 	import { EditorView } from 'prosemirror-view';
 	import { keymap } from 'prosemirror-keymap';
 	import { dropCursor } from 'prosemirror-dropcursor';
@@ -63,7 +67,9 @@
 	import { render } from '../markdown/renderer';
 	import {
 		createMarkdownDocument,
+		FROM_SOURCE_META,
 		markdownText,
+		mirrorMarkdownDocument,
 		rekeyAfterSave,
 		replaceChangedBlocks,
 		withFacePlugins,
@@ -90,6 +96,7 @@
 	import { applyAlertStatesToPrint } from '$lib/alert-dom';
 	import { alertVisibilityPlugin, faceAlerts } from '../editor/alert-visibility-plugin';
 	import RawSourceEditor from './RawSourceEditor.svelte';
+	import { sharedDocuments, type SharedFace } from '../editor/shared-document.svelte';
 	import {
 		applyCodeTheme,
 		createMarkViews,
@@ -154,9 +161,21 @@
 	let host: HTMLDivElement | undefined = $state();
 	let view: EditorView | null = null;
 
+	/**
+	 * 要件92 第3段b: 同じ文書の面がもうあれば、その今の文書(未保存の編集を含む)で開く(ディスクの中身ではない)。
+	 * 置かれた時点の主(この面の子の raw の面が先にマウントされるので、script の初めに決める)。
+	 */
+	const joinedPrimary = untrack(() => sharedDocuments.primary(uri, 'markdown')) as MarkdownFace | undefined;
+	const initialText = joinedPrimary ? joinedPrimary.handle.text() : untrack(() => content);
+	/**
+	 * Issue #914 原因 B: 主の文書をまるごと控える。グループの木の形が変わる(閉じる・分割)と、この面の script → 古い面の leave →
+	 * この面の onMount の順になり、onMount の時点では主がもう外れている。そのときは控えから引き継ぐ(基準の版・取り消しの履歴・帯)。
+	 */
+	const joinedSnapshot = joinedPrimary ? untrack(() => joinedPrimary.internals()) : null;
+
 	/** 文書モデル(base・origin・generation)。state は view が持つ。 */
 	let model: MarkdownDocument;
-	let currentText = untrack(() => content);
+	let currentText = initialText;
 	let selfHash: string | null = null;
 
 	let dirty = $state(false);
@@ -176,7 +195,7 @@
 	/** raw(原文の CodeMirror)を出しているか(契約23)。 */
 	let raw = $state(untrack(() => rawOnly));
 	/** raw に入ったときの原文と選択。 */
-	let rawStart = $state<{ text: string; anchor: number; head: number }>({ text: untrack(() => content), anchor: 0, head: 0 });
+	let rawStart = $state<{ text: string; anchor: number; head: number }>({ text: initialText, anchor: 0, head: 0 });
 	let rawEditor: RawSourceEditor | undefined = $state();
 
 	/**
@@ -215,6 +234,7 @@
 		dirty = currentText !== model.base;
 		stateVersion++;
 		onDocChange?.();
+		if (!receiving) sharedDocuments.broadcast(uri, face, { groups: null, before: null, text: () => text, user: true } satisfies MarkdownRelay);
 	}
 
 	/** 閾値を超えた文書の raw だけの面の文書モデル(ProseMirror は作らない=基準の版だけを持つ)。 */
@@ -239,7 +259,13 @@
 		}
 		if (!raw) {
 			if (!view) return;
-			rawStart = toRaw(current());
+			const start = toRaw(current());
+			// 要件92 第3段b 照合 P3-2: 主でない面の Raw Source も文書の文字列(主の text())で始める
+			const shared = leader()?.text();
+			rawStart =
+				shared === undefined || shared === start.text
+					? start
+					: { text: shared, anchor: Math.min(start.anchor, shared.length), head: Math.min(start.head, shared.length) };
 			// 同じ場所で切り替わる: 編集面の DOM を外す(raw の間は ProseMirror を出さない)
 			host?.replaceChildren();
 			raw = true;
@@ -278,10 +304,16 @@
 		}, 4000);
 	}
 
-	function setBase(next: string) {
+	function setBase(next: string, saved = false) {
 		model = { ...model, base: next, baseHash: contentHash(next) };
 		dirty = currentText !== model.base;
 		stateVersion++;
+		rebaseFollowers(next, saved);
+	}
+
+	/** 要件92 第3段b 照合 P3-2: 主の基準の版が変わったら、同じ文書のほかの面の文書モデルも合わせる。 */
+	function rebaseFollowers(next: string, saved: boolean) {
+		if (sharedDocuments.isPrimary(uri, face)) sharedDocuments.rebaseFollowers(uri, face, next, saved);
 	}
 
 	/** 文書を `target` にする(変わったブロックだけを置き換え・履歴に積まない)。 */
@@ -358,6 +390,9 @@
 		// 第3段 3-5: ドロップの位置の印(見た目は下の CSS の .vellis-dropcursor)
 		return [
 			markdownInputRules(),
+			// 要件92 第3段b (ac): 主でない面の取り消し・やり直しは主の履歴で(主なら次の plugin へ任せる)。入力規則は打鍵
+			// (handleTextInput)だけを見るので、この keymap は入力規則の後・MARKDOWN_KEYMAP より前に置く
+			keymap({ 'Mod-z': () => routeHistory('undo'), 'Shift-Mod-z': () => routeHistory('redo') }),
 			// 実機ゲート A・事後確認 (19)(20): front matter は編集面のどの操作でも消えず、先頭以外にはできない。札の
 			// Backspace / Delete は keymap より先に食う(取引を起こさない)
 			frontMatterGuardPlugin(),
@@ -374,8 +409,13 @@
 		];
 	}
 
-	/** 文書モデルを作り直す(履歴 0・dirty でない)。 */
+	/** 文書モデルを作り直す(履歴 0・dirty でない)。主なら、同じ文書のほかの面も作り直した文書に合わせる。 */
 	function resetDocument(next: string) {
+		rebuild(next);
+		if (sharedDocuments.isPrimary(uri, face)) sharedDocuments.resyncFollowers(uri, face);
+	}
+
+	function rebuild(next: string) {
 		model = rawOnly ? rawOnlyModel(next) : withFacePlugins(createMarkdownDocument(next, { uri, readOnly }), facePlugins());
 		currentText = next;
 		selfHash = null;
@@ -395,6 +435,197 @@
 		if (raw) rawEditor?.resetText(next);
 		onDocChange?.();
 	}
+
+	// --- 同じ文書の面どうし(要件92 第3段b・契約12 の 2・(w)(ac)) ----------------------------
+
+	/** ほかの面へ送る 1 つの打鍵(ProseMirror の取引ごとの手順・取引の前の文書・取引の後の文字列)。raw の面からは文字列だけ。 */
+	interface MarkdownRelay {
+		groups: { steps: readonly Step[]; addToHistory: boolean; fromSource: boolean }[] | null;
+		before: PMNode | null;
+		text: () => string;
+		/** 人の編集か(主が受けたら履歴に積む)。 */
+		user: boolean;
+	}
+
+	/** 主が外れるときに次の面へ渡す文書の中身。 */
+	interface MarkdownInternals {
+		model: MarkdownDocument;
+		state: EditorState | null;
+		raw: boolean;
+		selfHash: string | null;
+		conflict: boolean;
+		theirs: string | null;
+		notice: string | null;
+	}
+
+	type MarkdownFace = SharedFace<MarkdownRelay> & { internals: () => MarkdownInternals };
+
+	/** ほかの面の取引を当てている間(当てた取引を送り返さない)。 */
+	let receiving = false;
+
+	/** 主の面の handle(この面が主=ひとりなら null)。文書の口はここへ回す。 */
+	function leader(): MarkdownEditorHandle | null {
+		const primary = sharedDocuments.primary(uri, 'markdown');
+		return primary && primary !== face ? (primary.handle as MarkdownEditorHandle) : null;
+	}
+
+	function leaderFace(): MarkdownFace | null {
+		const primary = sharedDocuments.primary(uri, 'markdown');
+		return primary && primary !== face ? (primary as MarkdownFace) : null;
+	}
+
+	/** 主でない面の Command + Z / Shift + Command + Z は主の履歴で(主なら既定の割り当てへ任せる)。 */
+	function routeHistory(kind: 'undo' | 'redo'): boolean {
+		const primary = leaderFace();
+		if (!primary) return false;
+		if (kind === 'undo') primary.undo();
+		else primary.redo();
+		return true;
+	}
+
+	/** 手順を当てた state を面に置く(dispatchTransaction の取引の後の仕事も)。描き直しは 1 回。 */
+	function commitState(next: EditorState) {
+		if (!view) return;
+		view.updateState(next);
+		stateVersion++;
+		refreshFootnoteNumbers(view);
+		refreshTableHandles();
+		recompute();
+		onDocChange?.();
+	}
+
+	function receive(payload: MarkdownRelay, asPrimary: boolean) {
+		receiving = true;
+		try {
+			const record = asPrimary && payload.user;
+			if (raw) {
+				const target = payload.text();
+				if (record) rawEditor?.applyUserText(target);
+				else rawEditor?.replaceText(target);
+				return;
+			}
+			if (!view) return;
+			if (payload.groups && payload.before && view.state.doc.eq(payload.before)) {
+				try {
+					let next = view.state;
+					for (const group of payload.groups) {
+						if (group.steps.length === 0) continue;
+						const tr = next.tr;
+						for (const step of group.steps) tr.step(step);
+						if (group.fromSource) tr.setMeta(FROM_SOURCE_META, true);
+						if (!(asPrimary && group.addToHistory)) tr.setMeta('addToHistory', false);
+						next = next.applyTransaction(tr).state;
+					}
+					commitState(next);
+					return;
+				} catch (err) {
+					console.warn('[markdown-editor] could not replay the steps; following the text instead:', err);
+				}
+			}
+			// 文書がずれていた(raw の面からの打鍵・作り直しの後など): 送り手の文字列に合わせる。
+			const { tr, origin, generation } = replaceChangedBlocks(view.state, payload.text(), {
+				addToHistory: record,
+				keepOrigin: record ? model.origin : undefined,
+			});
+			model = { ...model, origin, generation };
+			if (tr) view.dispatch(tr);
+			else recompute();
+		} finally {
+			receiving = false;
+		}
+	}
+
+	/** 自分の取引をほかの面へ(dispatchTransaction から。appendTransaction の取引も含む)。 */
+	function relay(transactions: readonly Transaction[], before: PMNode, next: EditorState) {
+		if (receiving || !sharedDocuments.has(uri)) return;
+		const groups = transactions
+			.filter((t) => t.docChanged)
+			.map((t) => ({ steps: t.steps, addToHistory: t.getMeta('addToHistory') !== false, fromSource: t.getMeta(FROM_SOURCE_META) === true }));
+		if (groups.length === 0) return;
+		const snapshot = model;
+		sharedDocuments.broadcast(uri, face, {
+			groups,
+			before,
+			text: () => markdownText(withState(snapshot, next)),
+			user: groups.some((g) => g.addToHistory),
+		} satisfies MarkdownRelay);
+	}
+
+	const face: MarkdownFace = {
+		kind: 'markdown',
+		get handle() {
+			return handle;
+		},
+		receive,
+		rebase(text, saved) {
+			// 保存の後は、自分の文書も保存した文字列に付け替える(主でない面で Raw Source に入っても主と同じ文字列を書き出す)
+			if (saved && !raw && view && !rawOnly) model = rekeyAfterSave(current(), text);
+			else model = { ...model, base: text, baseHash: contentHash(text) };
+			stateVersion++;
+			recompute();
+		},
+		resync(primary) {
+			receiving = true;
+			try {
+				const selection = view && !raw ? view.state.selection.toJSON() : null;
+				rebuild(primary.handle.text());
+				if (view && !raw && selection) {
+					try {
+						view.dispatch(view.state.tr.setSelection(Selection.fromJSON(view.state.doc, selection)).setMeta('addToHistory', false));
+					} catch {
+						// 作り直した文書に収まらない選択は先頭のまま
+					}
+				}
+			} finally {
+				receiving = false;
+			}
+		},
+		adopt(leaving) {
+			const from = (leaving as MarkdownFace).internals();
+			if (view && !raw && !from.raw && from.state && !rawOnly) {
+				// 外れる主の state(文書・取り消しの履歴)を、この面の plugin で組み直す(履歴の欄は同じ key なので引き継がれる)。
+				const selection = view.state.selection.toJSON();
+				let next = from.state.reconfigure({ plugins: view.state.plugins });
+				try {
+					next = next.apply(next.tr.setSelection(Selection.fromJSON(next.doc, selection)).setMeta('addToHistory', false));
+				} catch {
+					// 引き継いだ文書に収まらない選択は主のまま
+				}
+				model = { ...from.model, state: next };
+				discardDeferredFormat(view);
+				view.updateState(next);
+				refreshFootnoteNumbers(view);
+				refreshTableHandles();
+			} else {
+				model = { ...model, base: from.model.base, baseHash: from.model.baseHash };
+			}
+			selfHash = from.selfHash;
+			conflict = from.conflict;
+			theirs = from.theirs;
+			notice = from.notice;
+			stateVersion++;
+			recompute();
+		},
+		undo() {
+			if (raw) return rawEditor?.undo() ?? false;
+			if (!view) return false;
+			return MARKDOWN_KEYMAP['Mod-z'](view.state, view.dispatch, view);
+		},
+		redo() {
+			if (raw) return rawEditor?.redo() ?? false;
+			if (!view) return false;
+			return MARKDOWN_KEYMAP['Shift-Mod-z'](view.state, view.dispatch, view);
+		},
+		internals: () => ({
+			model: current(),
+			state: view?.state ?? null,
+			raw,
+			selfHash,
+			conflict,
+			theirs,
+			notice,
+		}),
+	};
 
 	// --- 印刷(契約17・刷るのは今の描画) -----------------------------------
 
@@ -420,6 +651,8 @@
 	}
 
 	function onBeforePrint() {
+		// 要件92 第3段b 照合 P3-3: 刷るのは窓の今の文書(フォーカス中のグループの表のタブ)の面だけ
+		if (!focused) return;
 		const text = currentText;
 		if (preparedPrint && preparedPrint.text === text) {
 			printHtml = preparedPrint.html;
@@ -451,7 +684,7 @@
 		},
 		toggleRaw,
 		get version() {
-			return stateVersion;
+			return stateVersion + (leader()?.version ?? 0);
 		},
 		// 第3段 3-3(3-11): 置換は raw のときだけ(rendered・読み取り専用では undefined=検索だけ)
 		get replaceCurrent() {
@@ -465,31 +698,44 @@
 		},
 		uri: untrack(() => uri),
 		readOnly: untrack(() => readOnly),
+		// 要件92 第3段b: 文書の口(dirty・text・基準の版・保存・外部変更・帯・作り直し)は、主でない面なら主へ回す(`leader()`)。
 		get dirty() {
-			return dirty;
+			return leader()?.dirty ?? dirty;
 		},
 		get conflict() {
-			return conflict;
+			return leader()?.conflict ?? conflict;
 		},
 		get notice() {
-			return notice;
+			const l = leader();
+			return l ? l.notice : notice;
 		},
-		text: () => currentText,
-		expectedHash: () => model.baseHash,
+		text: () => leader()?.text() ?? currentText,
+		expectedHash: () => leader()?.expectedHash() ?? model.baseHash,
 		// 第4段 4-1: 差分表示の左右(未保存の差分=基準の版 ↔ 今・衝突の差分=今 ↔ 届いた内容 / ディスク)
-		baseText: () => model.base,
-		conflictText: async () => (conflict ? (theirs ?? readDiskText(uri)) : null),
+		baseText: () => leader()?.baseText?.() ?? model.base,
+		conflictText: async () => {
+			const l = leader();
+			if (l) return (await l.conflictText?.()) ?? null;
+			return conflict ? (theirs ?? readDiskText(uri)) : null;
+		},
 		markSaved(text: string) {
+			const l = leader();
+			if (l) return l.markSaved(text);
 			// 保存の後は全ブロックが「触っていない」(続けて直すと 2 段目)=項目 13。raw の間は基準の版だけを進め、
 			// raw から戻るとき(fromRaw)に保存した文字列が新しい原文になる。
-			if (raw) setBase(text);
-			else model = rekeyAfterSave(current(), text);
+			if (raw) setBase(text, true);
+			else {
+				model = rekeyAfterSave(current(), text);
+				rebaseFollowers(text, true);
+			}
 			selfHash = contentHash(text);
 			conflict = false;
 			theirs = null;
 			recompute();
 		},
 		applyFileChanged(payload: DocumentPayload): FileChangedDecision {
+			const l = leader();
+			if (l) return l.applyFileChanged(payload);
 			const hash = contentHash(payload.content);
 			if (selfHash !== null && hash === selfHash) return 'ignore-echo';
 			// 同じ全文が続けて届く(周回0 の 0-6)・削除+作成で元のまま戻った=取り込み済み
@@ -507,6 +753,8 @@
 			return applyNow(payload);
 		},
 		keepMyEdits() {
+			const l = leader();
+			if (l) return l.keepMyEdits();
 			const disk = theirs;
 			conflict = false;
 			theirs = null;
@@ -519,6 +767,8 @@
 			});
 		},
 		useFileOnDisk() {
+			const l = leader();
+			if (l) return l.useFileOnDisk();
 			const disk = theirs;
 			conflict = false;
 			theirs = null;
@@ -528,12 +778,16 @@
 			});
 		},
 		showSaveConflict() {
+			const l = leader();
+			if (l) return l.showSaveConflict();
 			theirs = null;
 			conflict = true;
 		},
 		// 要件#89 契約11: マージの Apply(取引 1 つ・履歴に積む)。rendered は変わったブロックだけを置き換え(外部変更の取り込みと
 		// 同じ当て方)、raw は原文の CodeMirror に。基準の版はマージに使ったディスクの版
 		applyMerge(merged: string, disk: string) {
+			const l = leader();
+			if (l) return l.applyMerge?.(merged, disk);
 			if (merged !== currentText) {
 				if (raw) rawEditor?.applyText(merged);
 				else if (view) {
@@ -550,6 +804,8 @@
 			syncWindowDocument(uri, disk);
 		},
 		reset(next: string) {
+			const l = leader();
+			if (l) return l.reset(next);
 			resetDocument(next);
 		},
 		preparePrint,
@@ -1139,7 +1395,7 @@
 	});
 
 	onMount(() => {
-		currentText = untrack(() => content);
+		currentText = initialText;
 		let unlistenRaw: (() => void) | null = null;
 		let disposed = false;
 		// View ▸ Raw Source(lib.rs → 前面の窓)。Tauri の外では購読そのものが失敗してよい。要件92 第3段a: フォーカス中の
@@ -1155,6 +1411,7 @@
 		if (untrack(() => focused)) void announceRawSource(untrack(() => rawOnly));
 		// 面の種類(rendered・閾値超えの raw だけ)に依らない登録と後始末: 窓の handle と印刷の受け手
 		const attach = () => {
+			sharedDocuments.join(uri, face);
 			if (untrack(() => focused)) windowState.fileEditor = handle;
 			attached = true;
 			window.addEventListener('beforeprint', onBeforePrint);
@@ -1169,13 +1426,38 @@
 			window.removeEventListener('afterprint', onAfterPrint);
 			if (noticeTimer) clearTimeout(noticeTimer);
 			if (windowState.fileEditor === handle) windowState.fileEditor = null;
+			// 主なら、ほかの面が文書(履歴・基準の版・帯)を引き継ぐ(面を壊す前に)。
+			sharedDocuments.leave(uri, face);
 		};
+		// 今も主の面があれば、その文書を写す(主でない面として置く)。主が外れていれば(Issue #914 原因 B)、script の時点の控えから
+		// 主の文書を引き継いで、この面が主になる。
+		const live = untrack(() => sharedDocuments.primary(uri, 'markdown')) as MarkdownFace | undefined;
+		const primaryInternals = live ? live.internals() : null;
+		const takeover = live ? null : joinedSnapshot;
+		const source = primaryInternals ?? takeover;
+		if (takeover) {
+			selfHash = takeover.selfHash;
+			conflict = takeover.conflict;
+			theirs = takeover.theirs;
+			notice = takeover.notice;
+		}
 		if (untrack(() => rawOnly)) {
-			model = rawOnlyModel(untrack(() => content));
+			model = rawOnlyModel(initialText);
+			if (source) model = { ...model, base: source.model.base, baseHash: source.model.baseHash };
+			dirty = currentText !== model.base;
 			attach();
 			return cleanup;
 		}
-		model = withFacePlugins(createMarkdownDocument(untrack(() => content), { uri, readOnly }), facePlugins());
+		if (source && !source.raw && source.state) {
+			// 主の文書と同じ Node の文書で始める(手順の写し合いがそのまま当たる)。
+			const mirrored = withFacePlugins(mirrorMarkdownDocument({ ...source.model, state: source.state }), facePlugins());
+			// 引き継ぐときは主の state(取り消しの履歴の欄を含む)を、この面の plugin で組み直す(adopt と同じ)
+			model = takeover ? { ...mirrored, state: source.state.reconfigure({ plugins: mirrored.state.plugins }) } : mirrored;
+		} else {
+			model = withFacePlugins(createMarkdownDocument(initialText, { uri, readOnly }), facePlugins());
+			if (source) model = { ...model, base: source.model.base, baseHash: source.model.baseHash };
+		}
+		dirty = currentText !== model.base;
 		view = new EditorView(host!, {
 			state: model.state,
 			editable: () => !readOnly,
@@ -1192,8 +1474,11 @@
 				stateVersion++;
 				// 第3段 3-5: 札は次の取引(打鍵・選択の移動・外部変更)で消える
 				if (pasteOffer && !tr.getMeta(PASTE_OFFER_META) && (tr.docChanged || tr.selectionSet)) pasteOffer = null;
-				const next: EditorState = view.state.apply(tr);
+				const before = view.state.doc;
+				const { state: next, transactions } = view.state.applyTransaction(tr);
 				view.updateState(next);
+				// 要件92 第3段b: 同じ文書のほかの面へ同じ手順を送る
+				if (next.doc !== before) relay(transactions, before, next);
 				// 第4段 4-3: 浮遊バー
 				barAfterTransaction(tr);
 				// #832: 表の行と列の頭の印(カーソルの行・列が変わる・表の形が変わる)
@@ -1244,6 +1529,12 @@
 				},
 				// 契約11: Edit ▸ Undo(historyUndo)も入力規則の直後なら記号の文字に戻す(Command + Z と同じ結果)
 				beforeinput: (v, event) => {
+					// 要件92 第3段b (ac): 主でない面の Edit ▸ Undo / Redo は主の履歴で
+					const inputType = (event as InputEvent).inputType;
+					if ((inputType === 'historyUndo' || inputType === 'historyRedo') && routeHistory(inputType === 'historyUndo' ? 'undo' : 'redo')) {
+						event.preventDefault();
+						return true;
+					}
 					if ((event as InputEvent).inputType !== 'historyUndo') return false;
 					if (!undoMarkdownInputRule(v.state, v.dispatch)) return false;
 					event.preventDefault();
@@ -1416,6 +1707,7 @@
 			{onFindResults}
 			onChange={onRawChange}
 			onComposition={(value) => (value ? startComposition() : endComposition())}
+			historyRoute={routeHistory}
 		/>
 	{/if}
 	<div class="markdown-editor-surface" bind:this={host}></div>

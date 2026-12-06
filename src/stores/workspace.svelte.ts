@@ -14,6 +14,10 @@
  * 第3段a(分割): 全部のグループが表のタブの中身を描く(TabContent)。`windowState.currentDocument` はフォーカス中のグループの
  * 表のタブの文書(契約15)。フォーカス中でないグループの文書は覚え(`documentOf`)から描く。フォーカスが別のグループへ移るときは、
  * 第2段のタブの切り替えと同じく元の表のタブを離れ(控え・下書き)、新しいフォーカスの表のタブの文書を窓の状態へ戻す。
+ *
+ * 第4段(ドラッグ&ドロップ・最大化): タブを落とす(`dropTab`)は Move to … と同じ `#transition` を通る(離れる=控え・下書き=契約20)。
+ * ツリーのファイルを落とす(`dropDocument`)は openDocument と同じ手順。最大化((af))は Workspace の `maximized` の欄で、
+ * Workspace を差し替えるたびに `settleMaximize` で決め直す(フォーカスが別のグループへ移る・グループの並びが変わる → 解く)。
  */
 import {
 	activeTab,
@@ -45,6 +49,9 @@ import {
 	focusGroupAt as focusGroupAtIn,
 	focusNeighbor as focusNeighborIn,
 	canSplit,
+	maximizedGroup,
+	settleMaximize,
+	toggleMaximize as toggleMaximizeIn,
 	resizeSplit as resizeSplitIn,
 	splitGroup as splitGroupIn,
 	type NeighborDirection,
@@ -53,20 +60,51 @@ import {
 	type TreePath
 } from '$lib/layout/group-tree';
 import { documentUriOf, type ContentContext } from '$lib/layout/tab-content';
+import { dropDocument as dropDocumentIn, dropTab as dropTabIn, type GroupDropTarget } from '$lib/layout/drop';
 import { newTmuxTab as newTmuxTabIn } from '$lib/layout/tmux-tabs';
 import { forgetViews, hideTabView, rememberView as rememberViewIn, type TabView, type TabViews } from '$lib/layout/tab-view';
 import { SvelteSet } from 'svelte/reactivity';
 import { invoke } from '$lib/ipc';
 import { openFileFailedMessage, openForDisplay } from '$lib/open-document';
 import { planExternalChange } from '../editor/file-editor';
+import { sharedDocuments } from '../editor/shared-document.svelte';
 import { windowState, type DocumentPayload } from './window-state.svelte';
 
 /** 表でないタブの文書を開き直す手段(既定=ツリーのクリックと同じ `openForDisplay`)。 */
 export type OpenForTab = (uri: string) => Promise<DocumentPayload>;
 
 class WorkspaceStore {
+	#state = $state.raw<Workspace>(emptyWorkspace());
+
 	/** 窓の Workspace(純データ。差し替えるだけで中は変えない)。 */
-	state = $state.raw<Workspace>(emptyWorkspace());
+	get state(): Workspace {
+		return this.#state;
+	}
+
+	/**
+	 * 差し替える。最大化((af))はここで決め直す(フォーカスが別のグループへ・グループの並びが変わる → 解く)。
+	 * 照合 P2-1(契約14 の 1): 隠れる(display: none)とスクロール位置が捨てられるので、最大化に入る直前に隠れるグループの表のタブの
+	 * 表示を控え(`#onLeave`)、解けた直後に受け口(`setRestoreHandler`)へ隠れていたグループの表のタブを渡して当て直させる。
+	 */
+	set state(next: Workspace) {
+		const prev = this.#state;
+		const settled = settleMaximize(prev, next);
+		const before = maximizedGroup(prev);
+		const after = maximizedGroup(settled);
+		if (before === null && after !== null) {
+			// 入る: DOM がまだ表のうちに控える(離れるわけではないので下書き・hide は呼ばない)。
+			for (const group of Object.values(prev.groups)) {
+				if (group.id !== settled.focused) this.#onLeave?.(group.active);
+			}
+		}
+		this.#state = settled;
+		if (before !== null && after === null) {
+			const ids = Object.values(settled.groups)
+				.filter((group) => group.id !== before)
+				.map((group) => group.active);
+			this.#onRestore?.(ids);
+		}
+	}
 
 	/** タブごとの表示の状態(契約14)。 */
 	views = $state.raw<TabViews>({});
@@ -93,12 +131,20 @@ class WorkspaceStore {
 	/** タブを離れる直前に呼ぶ(ページが DOM から表示の控えを取る)。 */
 	#onLeave: ((tabId: TabId) => void) | null = null;
 
+	/** 最大化が解けた直後に呼ぶ(ページが隠れていたグループのスクロール位置を当て直す=照合 P2-1)。 */
+	#onRestore: ((tabIds: TabId[]) => void) | null = null;
+
 	/** 未保存の判定(契約8 の 1・6)。 */
 	readonly context: ContentContext = { isDirty: (uri) => windowState.isDirty(uri) };
 
 	/** 今のタブの id。 */
 	get activeTabId(): TabId {
 		return activeTab(this.state).id;
+	}
+
+	/** 最大化が解けた直後の受け口(隠れていたグループの表のタブの id。ページが 1 つ登録する。null で外す)。 */
+	setRestoreHandler(handler: ((tabIds: TabId[]) => void) | null): void {
+		this.#onRestore = handler;
 	}
 
 	/** タブを離れる直前の受け口(ページが 1 つ登録する。null で外す)。 */
@@ -318,6 +364,40 @@ class WorkspaceStore {
 		this.state = reorderTabIn(this.state, tabId, toIndex);
 	}
 
+	// --- 第4段: ドラッグ&ドロップ・最大化 ---------------------------------------------------
+
+	/**
+	 * 契約11 の 5【第4段】: タブを落とす(別のグループのリスト・中央・端=割って移す・同じグループのリスト=並べ替え)。
+	 * copy = (ai) Option で複製。Move to … と同じく `#transition` で、今のタブが離れる・所属が変わるときは控えと下書きを残す(契約20)。
+	 */
+	async dropTab(tabId: TabId, target: GroupDropTarget, copy = false, open: OpenForTab = openForDisplay): Promise<void> {
+		await this.#transition(dropTabIn(this.state, tabId, target, { copy, area: this.area }), open);
+	}
+
+	/**
+	 * (ah) ツリーのファイルを落とす(開いた文書を渡す)。openDocument と同じく、表のタブが変われば前のタブを離れ(控え・下書き)、
+	 * 文書を覚えて窓の今の文書にする。返り値は表になったタブ。
+	 */
+	dropDocument(doc: DocumentPayload, target: GroupDropTarget): TabId {
+		const before = this.activeTabId;
+		const result = dropDocumentIn(this.state, doc.uri, target, this.context, this.area);
+		if (result.workspace === this.state) return before;
+		if (result.tabId !== before) this.#leave(before);
+		const focusMoved = result.workspace.focused !== this.state.focused;
+		this.#setDocument(doc);
+		this.#removed.delete(doc.uri);
+		this.state = result.workspace;
+		if (focusMoved) windowState.selectedTreeUri = null;
+		windowState.setDocument(doc);
+		this.#restoreRemovedMark(doc.uri);
+		return result.tabId;
+	}
+
+	/** (af)(ag) フォーカス中のグループを最大化 ⇄ 戻す(グループが 1 つなら何もしない)。 */
+	toggleMaximize(): void {
+		this.state = toggleMaximizeIn(this.state);
+	}
+
 	/** 契約11 の 4: 境目のドラッグ(px の差分)。 */
 	resizeSplit(path: TreePath, index: number, deltaPx: number, nodePx: number): void {
 		this.state = resizeSplitIn(this.state, path, index, deltaPx, nodePx);
@@ -362,6 +442,9 @@ class WorkspaceStore {
 	 * (戻って保存すると照合の衝突=重なりの帯)。
 	 */
 	applyBackgroundFileChanged(payload: DocumentPayload): void {
+		// 要件92 第3段b: 表でない文書のタブも面を描いたまま(フォーカス中でない pane も)。面があれば、その文書(主の面)に当てる
+		// (取り込み・マージ・衝突の帯は文書のもの)。同じ内容が窓の今の文書の口から届き直しても、面はエコーとして捨てる。
+		sharedDocuments.applyFileChanged(payload);
 		const draft = windowState.drafts[payload.uri];
 		if (draft) {
 			const plan = planExternalChange({ base: draft.base, current: draft.text, incoming: payload.content, dirty: true });

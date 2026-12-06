@@ -118,11 +118,15 @@ describe('読み替え 2・(p) 確定: terminal のタブの中身は表でな�
 		expect(unmounted).toEqual([]);
 	});
 
-	it('文書のタブは持ち続けない(表でない文書の枠に content は無い=第2段の由谷決定のまま。描いたまま残すのは第3段b)', async () => {
+	// 要件92 第3段b で改めた(2026-11-30 由谷承認・契約14 の 3): 文書のタブも表でないあいだ描いたまま残す(第2段の
+	// 「表でない文書の枠に content は無い」を反転)。詳しくは MainArea.keep-mounted.wiring.test.ts。
+	it('文書のタブも持ち続ける(表でない文書の枠に content が残り hidden=第3段b 契約14 の 3)', async () => {
 		const { ws, a, t } = docAndTerminal();
 		const { rerender } = mountMainArea(ws);
 		await rerender({ ws: withActive(ws, t) });
-		expect(screen.getByTestId(`tab-panel-${a}`).querySelector('[data-testid="doc-body"]')).toBeNull();
+		const panel = screen.getByTestId(`tab-panel-${a}`);
+		expect(panel.hasAttribute('hidden')).toBe(true);
+		expect(panel.querySelector('[data-testid="doc-body"]')).not.toBeNull();
 	});
 
 	it('タブが Workspace から消えたら kept の中身は外される(→ TerminalView の unmount → terminal_kill)', async () => {

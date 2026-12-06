@@ -146,6 +146,18 @@
 		term?.focus();
 	}
 
+	/**
+	 * 要件92 第4段 (ak): paths of tree rows dropped onto this terminal go in the
+	 * same way as files dropped from Finder (Issue #908): escaped, separated by
+	 * spaces, a trailing space and no newline. The paths are known inside the
+	 * window, so the drag pasteboard is not read. Nothing happens for an empty list.
+	 */
+	export function insertDroppedPaths(paths: readonly string[]): void {
+		if (!term || paths.length === 0) return;
+		pasteToTerminal(term, droppedPathsText(paths));
+		term.focus();
+	}
+
 	function closeSearch() {
 		searchOpen = false;
 		search?.clearDecorations();

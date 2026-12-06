@@ -9,9 +9,14 @@
 	- その側が畳んであれば何も描かない(幅 0)。開いていて表示パネルが無ければ空の札
 	- 領域は要件63 の目印 `data-zoom-region="explorer"` を持つ(ポインタがサイド領域の上ならパネル側)
 	- 印刷では描かない(<style> の @media print。print.css は触らない)
+	- 要件92 第4段(契約4 の 3): 見出しを**横に** 3px 動かすとパネルのドラッグ(`dragSession`。縦は上の境目のドラッグのまま)。
+	  セッションの間は自分の側の見出しの矩形から差し込みの位置(`$lib/layout/drop-target` の panelDropTarget)を求めて線の印を描き、
+	  離したら `movePanelTo` の結果を `onLayoutChange` で返す。畳んである側はセッションの間だけ、端に落とす先の帯を出す
 -->
 <script lang="ts">
 	import { onDestroy, type Snippet } from 'svelte';
+	import { dragSession } from '../../stores/drag.svelte';
+	import { panelDropTarget, type PanelDropTarget, type Point } from '$lib/layout/drop-target';
 	import Icon from '../Icon.svelte';
 	import type { PanelDefinition, PanelId, Side } from '$lib/layout/panel-registry';
 	import {
@@ -19,6 +24,7 @@
 		hidePanel,
 		movePanel,
 		movePanelDown,
+		movePanelTo,
 		movePanelUp,
 		resizePanelBoundary,
 		stackPanelHeights,
@@ -104,8 +110,11 @@
 
 	// --- 見出し: 畳む / 開く(契約5 の 1) -------------------------------------------
 
-	/** 見出しで押した位置。null = 見出しで押していない(操作の上で押した・押していない)。 */
-	let headerPress: { id: PanelId; x: number; y: number } | null = null;
+	/**
+	 * 見出しで押した位置。null = 見出しで押していない(操作の上で押した・押していない)。mode = 動きの見分け(3px 未満=pending・
+	 * 縦=boundary(境目のドラッグ)・横=panel(パネルのドラッグ=第4段))。
+	 */
+	let headerPress: { id: PanelId; x: number; y: number; pointerId: number; mode: 'pending' | 'boundary' | 'panel' } | null = null;
 
 	function isInActions(target: EventTarget | null): boolean {
 		return target instanceof Element && target.closest('.panel-actions') !== null;
@@ -118,7 +127,7 @@
 	function handleHeaderPointerDown(event: PointerEvent, id: PanelId, index: number) {
 		headerPress = null;
 		if (event.button !== 0 || isInActions(event.target)) return;
-		headerPress = { id, x: event.clientX, y: event.clientY };
+		headerPress = { id, x: event.clientX, y: event.clientY, pointerId: event.pointerId, mode: 'pending' };
 		const above = visible[index - 1];
 		if (above !== undefined && !isFolded(above)) beginBoundaryPress(event, index, false);
 	}
@@ -127,11 +136,46 @@
 		const press = headerPress;
 		headerPress = null;
 		if (isInActions(event.target)) return;
+		// パネルのドラッグをした押しは畳む / 開くにしない。
+		if (press && press.id === id && press.mode === 'panel') return;
 		if (press && press.id === id) {
 			const moved = Math.max(Math.abs(event.clientX - press.x), Math.abs(event.clientY - press.y));
 			if (moved >= DRAG_THRESHOLD) return;
 		}
 		onLayoutChange(togglePanelFolded(layout, id));
+	}
+
+	/**
+	 * 見出しの上の動き: 3px に達したところで向きを見分ける。横(|dx| ≥ |dy|)= パネルのドラッグを始める(契約4 の 3)・縦 = 上の
+	 * 境目のドラッグ(要件64 契約6)のまま。
+	 */
+	function handleHeaderPointerMove(event: PointerEvent) {
+		const press = headerPress;
+		if (press && press.mode === 'pending') {
+			const dx = event.clientX - press.x;
+			const dy = event.clientY - press.y;
+			if (Math.max(Math.abs(dx), Math.abs(dy)) < DRAG_THRESHOLD) return;
+			if (Math.abs(dx) >= Math.abs(dy)) {
+				startPanelDrag(event, press);
+				return;
+			}
+			press.mode = 'boundary';
+		}
+		if (press?.mode === 'panel') return;
+		handleSashPointerMove(event);
+	}
+
+	function startPanelDrag(event: PointerEvent, press: NonNullable<typeof headerPress>) {
+		press.mode = 'panel';
+		// 境目のドラッグにはしない。
+		sashPress = null;
+		const el = event.currentTarget instanceof HTMLElement ? event.currentTarget : null;
+		try {
+			el?.setPointerCapture?.(press.pointerId);
+		} catch {
+			// 捕まえられなくても、窓の中で離せば届く。
+		}
+		dragSession.start({ kind: 'panel', panelId: press.id, side });
 	}
 
 	function handleHeaderKeyDown(event: KeyboardEvent, id: PanelId) {
@@ -306,6 +350,69 @@
 		onDragChange?.(false);
 	}
 
+	// --- パネルのドラッグを受ける(契約4 の 3・第4段) ------------------------------------------
+
+	let asideEl = $state<HTMLElement | undefined>(undefined);
+	let zoneEl = $state<HTMLElement | undefined>(undefined);
+	/** 差し込みの線の印(差し込みの位置と、aside の上端からの y)。null = 印なし。 */
+	let dropLine = $state<{ index: number; top: number } | null>(null);
+	/** パネルのドラッグの最中か(畳んだ側はこの間だけ端に落とす先の帯を出す)。 */
+	const panelDragging = $derived(dragSession.current?.kind === 'panel');
+
+	/** 当たりの器(開いている側 = aside・畳んである側 = 端の帯)。 */
+	function hitElement(): HTMLElement | undefined {
+		return collapsed ? zoneEl : asideEl;
+	}
+
+	/** この側の落とす先(自分の側の矩形の中だけ)。 */
+	function panelTargetAt(point: Point): PanelDropTarget | null {
+		const area = hitElement();
+		if (!area) return null;
+		const r = area.getBoundingClientRect();
+		const headers = collapsed
+			? []
+			: [...area.querySelectorAll<HTMLElement>('.panel-header')].map((el) => {
+					const h = el.getBoundingClientRect();
+					return { x: h.left, y: h.top, width: h.width, height: h.height };
+				});
+		return panelDropTarget([{ side, rect: { x: r.left, y: r.top, width: r.width, height: r.height }, headers }], point);
+	}
+
+	/** 線の y(器の上端から): 差し込む位置のパネルの上端・末尾なら最後のパネルの下端。 */
+	function lineTop(index: number): number {
+		const area = hitElement();
+		if (!area) return 0;
+		const top = area.getBoundingClientRect().top;
+		const sections = [...area.querySelectorAll<HTMLElement>('section.panel-section')];
+		const at = sections[index];
+		if (at) return at.getBoundingClientRect().top - top;
+		const last = sections.at(-1);
+		return last ? last.getBoundingClientRect().bottom - top : 0;
+	}
+
+	$effect(() =>
+		dragSession.addReceiver({
+			move(payload, point) {
+				if (payload.kind !== 'panel') return;
+				const target = panelTargetAt(point);
+				dropLine = target ? { index: target.index, top: lineTop(target.index) } : null;
+			},
+			drop(payload, point) {
+				if (payload.kind !== 'panel') return false;
+				const target = panelTargetAt(point);
+				dropLine = null;
+				if (!target) return false;
+				const next = movePanelTo(layout, payload.panelId, side, target.index);
+				// 自分の位置(前後)に落とした → 変わらない。
+				if (next !== layout) onLayoutChange(next);
+				return true;
+			},
+			leave() {
+				dropLine = null;
+			}
+		})
+	);
+
 	// ドラッグの最中に部品ごと消えたら、終わりを知らせる(ページの窓全体のカーソルが残らないように)。
 	onDestroy(() => {
 		if (dragging) {
@@ -323,6 +430,7 @@
 		data-zoom-region="explorer"
 		aria-label={label}
 		style="width: {width}px"
+		bind:this={asideEl}
 	>
 		{#if visible.length === 0}
 			<p class="sidebar-empty" data-testid="sidebar-empty">{SIDEBAR_EMPTY_MESSAGE}</p>
@@ -359,7 +467,7 @@
 							tabindex="0"
 							aria-expanded={!folded}
 							onpointerdown={(event) => handleHeaderPointerDown(event, id, index)}
-							onpointermove={handleSashPointerMove}
+							onpointermove={handleHeaderPointerMove}
 							onpointerup={(event) => endSashPress(event, true)}
 							onpointercancel={(event) => endSashPress(event, false)}
 							onclick={(event) => handleHeaderClick(event, id)}
@@ -378,6 +486,16 @@
 					</section>
 				{/each}
 			</div>
+		{/if}
+		{#if dropLine}
+			<div
+				class="drop-indicator"
+				data-testid="drop-indicator"
+				data-kind="line"
+				data-index={dropLine.index}
+				style="top: {dropLine.top}px"
+				aria-hidden="true"
+			></div>
 		{/if}
 		{#if menu}
 			<div
@@ -400,6 +518,22 @@
 			</div>
 		{/if}
 	</aside>
+{:else if panelDragging}
+	<!-- 畳んである側: パネルのドラッグの間だけ、窓の端に落とす先の帯を重ねる(落とすとその側が開く=movePanelTo)。 -->
+	<aside class="sidebar drop-host" data-side={side} data-testid="sidebar-{side}" aria-label={label}>
+		<div class="drop-zone" style="width: {width}px" bind:this={zoneEl}>
+			{#if dropLine}
+				<div
+					class="drop-indicator"
+					data-testid="drop-indicator"
+					data-kind="line"
+					data-index={dropLine.index}
+					style="top: 0px"
+					aria-hidden="true"
+				></div>
+			{/if}
+		</div>
+	</aside>
 {/if}
 
 <style>
@@ -420,6 +554,50 @@
 
 	.sidebar[data-side='right'] {
 		border-left: 1px solid var(--color-border);
+	}
+
+	/* 線の印・端の帯の基準。 */
+	.sidebar {
+		position: relative;
+	}
+
+	/* 畳んである側の落とす先: 幅 0 の器から、窓の端に帯を重ねる(中央は動かさない)。 */
+	.sidebar.drop-host {
+		width: 0;
+		overflow: visible;
+		border: none;
+		background: none;
+		z-index: 3;
+	}
+
+	.drop-zone {
+		position: absolute;
+		top: 0;
+		bottom: 0;
+		box-sizing: border-box;
+		pointer-events: none;
+		background-color: color-mix(in srgb, var(--color-accent) 10%, transparent);
+		border: 1px dashed var(--color-accent);
+	}
+
+	.sidebar.drop-host[data-side='left'] .drop-zone {
+		left: 0;
+	}
+
+	.sidebar.drop-host[data-side='right'] .drop-zone {
+		right: 0;
+	}
+
+	/* (al) 差し込みの線(アクセント色)。ポインタは取らない。 */
+	.drop-indicator {
+		position: absolute;
+		left: 0;
+		right: 0;
+		height: 2px;
+		margin-top: -1px;
+		z-index: 2;
+		pointer-events: none;
+		background-color: var(--color-accent);
 	}
 
 	.sidebar-empty {

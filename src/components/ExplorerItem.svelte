@@ -3,6 +3,7 @@
 	import { invoke } from '$lib/ipc';
 	import { windowState, type Entry } from '../stores/window-state.svelte';
 	import { contextMenu } from '../stores/context-menu.svelte';
+	import { afterRelease, dragSession, trackPress } from '../stores/drag.svelte';
 	import ExplorerItem from './ExplorerItem.svelte';
 	import Icon from './Icon.svelte';
 
@@ -98,7 +99,42 @@
 		}
 	}
 
+	/**
+	 * 要件92 第4段 (ah)(ak)(am): 行を左ボタンで押して 3px 動かすと、その行(ファイル・フォルダ)を掴んだドラッグのセッションを
+	 * 始める(落とす先=中央領域。受けるのは MainArea)。3px 未満で離せばクリックのまま(開く・開閉)。リンク切れは開けないので掴まない。
+	 */
+	let stopPress: (() => void) | null = null;
+	/** ドラッグにした押しの後のクリックは開かない。 */
+	let dragged = false;
+
+	function handlePointerDown(e: PointerEvent) {
+		dragged = false;
+		stopPress?.();
+		stopPress = null;
+		if (e.button !== 0 || entry.link?.broken) return;
+		const el = e.currentTarget instanceof HTMLElement ? e.currentTarget : null;
+		const pointerId = e.pointerId;
+		stopPress = trackPress(e, () => {
+			stopPress = null;
+			dragged = true;
+			// click が来なかったときも印を残さない(次のキーの Enter を飲まない=照合 P3-4 と同じ)。
+			afterRelease(() => (dragged = false));
+			try {
+				el?.setPointerCapture?.(pointerId);
+			} catch {
+				// 捕まえられなくても、窓の中で離せば届く。
+			}
+			dragSession.start({ kind: 'tree', uri: entry.uri, entryKind: isDir ? 'dir' : 'file' });
+		});
+	}
+
+	$effect(() => () => stopPress?.());
+
 	function handleClick(e: MouseEvent) {
+		if (dragged) {
+			dragged = false;
+			return;
+		}
 		if (isDir) {
 			windowState.toggleExpanded(entry.uri);
 		} else {
@@ -125,6 +161,7 @@
 	class:is-broken-link={entry.link?.broken === true}
 	style="padding-left: {8 + depth * 14}px"
 	onclick={handleClick}
+	onpointerdown={handlePointerDown}
 	oncontextmenu={handleContextMenu}
 	title={entry.uri}
 >

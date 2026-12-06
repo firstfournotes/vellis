@@ -4,10 +4,14 @@
  * マウントする=ContextMenu.reload.wiring.test.ts と同じ家風)
  *
  * 開く列(AC-83-24 の 3・4・5・9 の Return)は **Dashboard が自分で回す**(2026-11-05 オーケストレーター決定=案A・
- * 事後確認に回す): `planDashboardOpen(target, currentRoot)` → 文書か root が替わるなら `confirmDiscard()` → `root` が
+ * 事後確認に回す): `planDashboardOpen(target, currentRoot)` → `root` が
  * あれば `invoke('set_root', { uri })` → `doc` があれば `openForDisplay(doc)`(= invoke('open_document' | 'open_binary_document'))
- * → `onOpened(root, doc)`。ページは `onOpened` で `applyRoot` / `setDocument` / `handleRecentFileOpened` / Dashboard を閉じる。
+ * → `onOpened(root, doc)`。ページは `onOpened` で `applyRoot` / `workspace.openDocument(doc, 'replace')`(File ▸ Open… と同じ。
+ * 未保存なら新しいタブ=要件92 (aa)・契約8 の 1。走査は dashboard-open.page.wiring.test.ts)/ `handleRecentFileOpened` / Dashboard を閉じる。
  * 今の `onSelect` は落とす(走査する既存テストは無い)。
+ * 要件92 (aa) の範囲で改めた(2026-11-30 由谷承認・2026-12-04 案A): 未保存の確認(`confirmDiscard()`)は**挟まない**。
+ * タブと未保存の編集を持ち越して root(と文書)だけ切り替える(Open Folder…・File ▸ Open…・CLI・Explorer の ↑ と同じ)。
+ * 詳しくは Dashboard.aa-carry.wiring.test.ts。
  *
  * ## 配線に求める契約(implementer はこれに従う。props と DOM は test-writer が固定)
  * - props(契約 1・4・5):
@@ -15,11 +19,12 @@
  *   - `onClose: () => void`(推奨名=戻る口。Escape で、メニューもドラッグも開いていないときに 1 回呼ぶ。戻れるかの判定は
  *     ページ側の `toggleDashboard`)
  *   - `currentRoot: string | null`(戻れる Dashboard の後ろの root。起動時・init の失敗・New Window の Dashboard は null=(w))
- *   - `confirmDiscard?: () => Promise<boolean>`(省略時は `$lib/edit-guard` の `confirmDiscardEdits`)
+ *   - `confirmDiscard?: () => Promise<boolean>`(要件92 (aa) の範囲で改めた(2026-11-30 由谷承認・2026-12-04 案A): 開く列で
+ *     **呼ばない**。prop を残すか消すかは implementer の判断=テストは「呼ばれない」ことだけを見る)
  *   - `onOpened: (root: RootPayload | null, doc: DocumentPayload | null) => void`(開けたとき 1 回。root は `set_root` の
  *     解決値(切り替えなかったら null)・doc は `openForDisplay` の解決値(文書が無ければ null)。両方 null = 同じ root の
  *     フォルダ=閉じるだけ)
- * - 開く列の判定(契約 5): 確認が false → 何も呼ばない。`set_root` が reject → `onOpened` を呼ばず、Dashboard の中の
+ * - 開く列の判定(契約 5): 未保存の確認は挟まない(要件92 (aa)・上)。`set_root` が reject → `onOpened` を呼ばず、Dashboard の中の
  *   `[role="alert"]` に `Could not open the folder: <理由>`。root を替えずに文書だけ reject → `[role="alert"]` に
  *   `Could not open the file: <理由>`(Dashboard のまま)。root を替えた後に文書だけ reject → `onOpened(root, null)` と
  *   `alert('Could not open the file: <理由>')` を 1 回ずつ【(aa)】。押したのが今の文書で root も同じ → 確認なしで
@@ -213,7 +218,8 @@ async function mountDashboard(extra: Partial<DashboardProps> = {}) {
 	const onClose = vi.fn();
 	const onOpened = vi.fn((_root: RootPayload | null, _doc: DocumentPayload | null) => {});
 	const confirmDiscard = vi.fn(async () => confirmAnswer);
-	const props: DashboardProps = {
+	// 要件92 (aa) の範囲で改めた(2026-11-30 由谷承認・2026-12-04 案A): confirmDiscard prop が消えても型検査が通るよう型を緩める。
+	const props = {
 		error: null,
 		currentRoot: null,
 		confirmDiscard,
@@ -221,7 +227,7 @@ async function mountDashboard(extra: Partial<DashboardProps> = {}) {
 		onClose,
 		onPickFolder,
 		...extra,
-	};
+	} as unknown as DashboardProps;
 	const result = render(Dashboard, { props });
 	await settle();
 	await settle();
@@ -409,18 +415,19 @@ describe('AC-83-24 (2): マウントの後のフォーカス', () => {
 });
 
 // ---------------------------------------------------------------------------
-// AC-83-24 の 3 — Recent Folders の行を押す(契約 5【(c)】・確認は注入)
+// AC-83-24 の 3 — Recent Folders の行を押す(契約 5【(c)】・確認は挟まない=要件92 (aa))
 // ---------------------------------------------------------------------------
 
-describe('AC-83-24 (3): Recent Folders の行を押す → 確認(注入)の後に set_root(その URI) が 1 回', () => {
-	it('確認が true → confirmDiscard 1 回 → set_root(その URI) 1 回(文書は開かない)→ onOpened(root の解決値, null) 1 回', async () => {
+describe('AC-83-24 (3): Recent Folders の行を押す → 確認なしで set_root(その URI) が 1 回(要件92 (aa))', () => {
+	// 要件92 (aa) の範囲で改めた(2026-11-30 由谷承認・2026-12-04 案A): 「確認が true → confirmDiscard 1 回 →」から「確認なし」へ。
+	it('confirmDiscard 0 回 → set_root(その URI) 1 回(文書は開かない)→ onOpened(root の解決値, null) 1 回', async () => {
 		const { confirmDiscard, onOpened } = await mountDashboard({ currentRoot: null });
 		invokeMock.mockClear();
 
 		await fireEvent.click(recentRowOf(HISTORY[3]!));
 		await settle();
 
-		expect(confirmDiscard).toHaveBeenCalledTimes(1);
+		expect(confirmDiscard).not.toHaveBeenCalled();
 		expect(argsOf('set_root')).toEqual([{ uri: HISTORY[3] }]);
 		expect(callsOf('open_document')).toHaveLength(0);
 		expect(callsOf('open_binary_document')).toHaveLength(0);
@@ -430,7 +437,9 @@ describe('AC-83-24 (3): Recent Folders の行を押す → 確認(注入)の後�
 		expect(document.querySelector('[role="alert"]')).toBeNull();
 	});
 
-	it('確認が false → 何も呼ばない(set_root も open_document も onOpened も)・Dashboard のまま', async () => {
+	// 要件92 (aa) の範囲で改めた(2026-11-30 由谷承認・2026-12-04 案A): 旧「確認が false → 何も呼ばない・Dashboard のまま」。
+	// 確認が無いので、false を返す作りの注入でも止まらず開く(呼ばれていれば false で止まる=呼ばれたことが赤の理由に出る)。
+	it('注入した確認が false を返す作りでも聞かない: confirmDiscard 0 回・set_root(その URI) 1 回・onOpened 1 回', async () => {
 		confirmAnswer = false;
 		const { confirmDiscard, onOpened, onClose } = await mountDashboard({ currentRoot: 'file:///Users/x/other' });
 		invokeMock.mockClear();
@@ -438,12 +447,12 @@ describe('AC-83-24 (3): Recent Folders の行を押す → 確認(注入)の後�
 		await fireEvent.click(recentRowOf(HISTORY[3]!));
 		await settle();
 
-		expect(confirmDiscard).toHaveBeenCalledTimes(1);
-		expect(callsOf('set_root')).toHaveLength(0);
+		expect(confirmDiscard).not.toHaveBeenCalled();
+		expect(argsOf('set_root')).toEqual([{ uri: HISTORY[3] }]);
 		expect(callsOf('open_document')).toHaveLength(0);
-		expect(onOpened).not.toHaveBeenCalled();
+		expect(onOpened).toHaveBeenCalledTimes(1);
+		expect(onOpened.mock.calls[0]?.[0]).toMatchObject({ root_uri: HISTORY[3] });
 		expect(onClose).not.toHaveBeenCalled();
-		expect(recentRows()).toHaveLength(6);
 	});
 
 	it('消えたフォルダの行も ssh の行も押せる(確かめずに set_root へ)。消えた行は履歴から消えない', async () => {
@@ -463,7 +472,8 @@ describe('AC-83-24 (3): Recent Folders の行を押す → 確認(注入)の後�
 		expect(recentRows().some((r) => r.title === GONE_FOLDER)).toBe(true);
 	});
 
-	it('confirmDiscard を渡さなければ $lib/edit-guard の confirmDiscardEdits を使う', async () => {
+	// 要件92 (aa) の範囲で改めた(2026-11-30 由谷承認・2026-12-04 案A): 旧「confirmDiscard を渡さなければ confirmDiscardEdits を使う(1 回)」。
+	it('confirmDiscard を渡さなくても(ページの配線と同じ)$lib/edit-guard の confirmDiscardEdits を呼ばずに開く', async () => {
 		const { confirmDiscardEdits } = await import('$lib/edit-guard');
 		const guard = vi.mocked(confirmDiscardEdits);
 		guard.mockClear();
@@ -477,7 +487,7 @@ describe('AC-83-24 (3): Recent Folders の行を押す → 確認(注入)の後�
 
 		await fireEvent.click(recentRowOf(HISTORY[3]!));
 		await settle();
-		expect(guard).toHaveBeenCalledTimes(1);
+		expect(guard).not.toHaveBeenCalled();
 		expect(argsOf('set_root')).toEqual([{ uri: HISTORY[3] }]);
 		expect(onOpened).toHaveBeenCalledTimes(1);
 	});
@@ -495,7 +505,7 @@ describe('AC-83-24 (4): ファイルを開くときの root(契約 5 の表)', (
 		await fireEvent.click(tileOf(PLAN));
 		await settle();
 
-		expect(confirmDiscard).toHaveBeenCalledTimes(1);
+		expect(confirmDiscard).not.toHaveBeenCalled(); // 要件92 (aa) の範囲で改めた(2026-11-30 由谷承認・2026-12-04 案A): 1 回 → 0 回
 		expect(callsOf('set_root')).toHaveLength(0);
 		expect(argsOf('open_document')).toEqual([{ uri: PLAN }]);
 		expect(onOpened).toHaveBeenCalledTimes(1);
@@ -547,7 +557,7 @@ describe('AC-83-24 (4): ファイルを開くときの root(契約 5 の表)', (
 		await fireEvent.click(modifiedRows()[0]!);
 		await settle();
 
-		expect(confirmDiscard).toHaveBeenCalledTimes(1);
+		expect(confirmDiscard).not.toHaveBeenCalled(); // 要件92 (aa) の範囲で改めた(2026-11-30 由谷承認・2026-12-04 案A): 1 回 → 0 回
 		expect(argsOf('set_root')).toEqual([{ uri: F3.folder }]);
 		expect(argsOf('open_document')).toEqual([{ uri: F3.uri }]);
 		expect(commandSequence('set_root', 'open_document')).toEqual(['set_root', 'open_document']);
@@ -585,7 +595,7 @@ describe('AC-83-24 (4): ファイルを開くときの root(契約 5 の表)', (
 		expect(second.confirmDiscard).not.toHaveBeenCalled();
 		expect(second.onOpened).toHaveBeenCalledTimes(1);
 		expect(second.onOpened.mock.calls[0]).toEqual([null, null]);
-		expect(confirmDiscard).toHaveBeenCalledTimes(1);
+		expect(confirmDiscard).not.toHaveBeenCalled(); // 要件92 (aa) の範囲で改めた(2026-11-30 由谷承認・2026-12-04 案A): 1 回 → 0 回
 	});
 
 	it('右クリックの Open も押したときと同じ列(契約 14)', async () => {

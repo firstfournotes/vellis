@@ -86,8 +86,10 @@ import {
  *  - gate 2/8 a real double-click enters no other editor (same as release); the toolbar
  *            has Add Instruction + Marks
  *  - gate 3  clean/.vellis/ appears on the first document (the difference)
- *  - gate 8  an unsaved edit (the face) + another document → ONE Unsaved Changes dialog
- *            (Command + D drops it); Marks opens the list (`list_marks`), Generate
+ *  - gate 8  an unsaved edit (the face) + another document from the Explorer → NO
+ *            Unsaved Changes dialog (要件92 契約8 の 1 で改めた・2026-11-30 由谷承認): the
+ *            other document opens in a new tab in front, the dirty tab stays, the file
+ *            is unchanged; Marks opens the list (`list_marks`), Generate
  *            Inbox writes clean/.vellis/agent-inbox.md, `list_snapshots` answers
  *  - gate 5/8 `--marks` / `--changed` reach the running app (show_marks, the list)
  *  - gate 4  the marked/ root: what the rebind does to the files is recorded
@@ -135,7 +137,14 @@ const TOOLBAR_BUTTON = 'article.viewer .viewer-toolbar .toolbar-button';
 const EDIT_DONE = '[data-testid="edit-done"]';
 const EDIT_SOURCE = '[data-testid="edit-source"]';
 const MARK_LIST = 'aside.mark-list';
-const EXPLORER_HEADER = '.explorer-header';
+// 要件92 #889 で改めた(2026-12-06 由谷承認 (ar)): Marks の中の見出し行は無くなり、drift の印・Generate Inbox・Close は
+// Sidebar のパネルの見出し「MARKS」の右端(`.panel-actions`)へ移った((ap))。Generate Inbox はそこで探す(文言・disabled の
+// 条件は今までどおり)。
+const MARKS_ACTIONS = '[data-testid="panel-header-marks"] .panel-actions';
+// 要件92 #889 で改めた(2026-12-06 由谷承認 (ar)): Explorer の中の見出し行(`.explorer-header`)は無くなり、⌕ と ↑ は
+// パネルの見出し「EXPLORER」の右端へ移った((an))。その見出しはクリックで畳む/開くので、「クリックしても何も起きない」較正の
+// 点には使えない。handler を一つも持たない StatusBar(`footer.status-bar`)に替える。
+const CALIBRATION_BAR = 'footer.status-bar';
 const THEME_STYLE = '#vellis-theme';
 const PLAIN_ORIGINAL = 'first line\nsecond line\n';
 const PLAIN_EDITED = 'first line edited\nsecond line\n';
@@ -717,7 +726,7 @@ function refreshFrame(pid: number): void {
 }
 /**
  * Find the window and measure the WKWebView's offset in it with one real left
- * click on the Explorer header (a click there does nothing), as req80 does.
+ * click on the status bar (a click there does nothing; 要件92 #889 moved the Explorer's own header row away), as req80 does.
  */
 /**
  * Never throws: when no point can be clicked (another window — run5: Notification
@@ -748,17 +757,17 @@ async function calibrate(pid: number): Promise<void> {
 		block(`the app could not be brought to the front for the calibration click (${String(e)})`, {});
 		return;
 	}
-	// Points where a single click does nothing: along the Explorer header (centre, left,
+	// Points where a single click does nothing: along the status bar (centre, left,
 	// right), then the empty right end of the viewer toolbar. The first whose topmost
 	// on-screen window is the app's own is used.
-	const header = await rectOf(EXPLORER_HEADER);
+	const bar = await rectOf(CALIBRATION_BAR);
 	const toolbar = await rectOf('article.viewer .viewer-toolbar');
 	const candidates: Array<{ name: string; x: number; y: number }> = [];
-	if (header) {
-		const cy = Math.round(header.y + header.height / 2);
-		candidates.push({ name: 'explorer header centre', x: Math.round(header.x + header.width / 2), y: cy });
-		candidates.push({ name: 'explorer header left', x: Math.round(header.x + 24), y: cy });
-		candidates.push({ name: 'explorer header right', x: Math.round(header.x + header.width * 0.8), y: cy });
+	if (bar) {
+		const cy = Math.round(bar.y + bar.height / 2);
+		candidates.push({ name: 'status bar centre', x: Math.round(bar.x + bar.width / 2), y: cy });
+		candidates.push({ name: 'status bar left', x: Math.round(bar.x + 24), y: cy });
+		candidates.push({ name: 'status bar right', x: Math.round(bar.x + bar.width * 0.8), y: cy });
 	}
 	if (toolbar) candidates.push({ name: 'viewer toolbar right end', x: Math.round(toolbar.x + toolbar.width - 40), y: Math.round(toolbar.y + toolbar.height / 2) });
 	const tried: Array<Record<string, unknown>> = [];
@@ -773,7 +782,7 @@ async function calibrate(pid: number): Promise<void> {
 		}
 	}
 	if (!chosen) {
-		block('no calibration point lies under the app’s own window (something covers the Explorer header and the toolbar — run5: Notification Center); no real input in this run', { tried });
+		block('no calibration point lies under the app’s own window (something covers the status bar and the toolbar — run5: Notification Center); no real input in this run', { tried });
 		return;
 	}
 	let md: MouseRec | undefined;
@@ -1276,8 +1285,23 @@ async function gateMarked(vellisBefore: Record<string, FileFacts>): Promise<void
 }
 
 /** Gate 8 (dev only): the unsaved confirmation and the AI entrances. */
+/** The tabs of the strip (src/components/layout/TabStrip.svelte): title, the unsaved mark (●), the active one. */
+async function tabStrip(): Promise<Array<{ title: string; dirty: boolean; active: boolean }>> {
+	return browser.execute(() =>
+		[...document.querySelectorAll<HTMLElement>('.tab-strip .tab')].map((t) => ({
+			title: t.querySelector('.tab-title')?.textContent?.trim() ?? '',
+			dirty: t.classList.contains('dirty'),
+			active: t.classList.contains('active'),
+		})),
+	);
+}
+
 async function gateDevEditAndAi(): Promise<void> {
-	// The unsaved confirmation: an edit, then another document.
+	// 要件92 契約8 の 1 で改めた(2026-11-30 由谷承認): an edit, then another document from the Explorer. Clicking a row while
+	// the face is dirty asks nothing — the other document opens in a NEW tab in front and the dirty tab stays (the edit is
+	// kept, the file unchanged). The former judge (ONE Unsaved Changes dialog, Command + D drops the edit) answered a
+	// confirmation that no longer exists. The driver's `dialog` step stays as a sentinel: a dialog that wrongly appears is
+	// answered Esc (never a proceeding answer) and counted — the count must be 0.
 	await openDoc(cleanUri('plain.txt'), FACE_CONTENT, 'first line');
 	const shaBefore = sha256(cleanFile('plain.txt'));
 	// 要件74 2-5: the face is the editor — replace its text so it is dirty (the unsaved badge).
@@ -1285,11 +1309,19 @@ async function gateDevEditAndAi(): Promise<void> {
 	await browser.waitUntil(async () => await faceDirty(), { timeout: 5_000, timeoutMsg: 'the replaced text did not make the face dirty' });
 	await browser.pause(300);
 	await clickExplorerRow(cleanUri('notes.md'));
-	const d = await operator('dialog', { wait_s: 10, expect: 'Unsaved', answer: 'cmd-d' });
+	const d = await operator('dialog', { wait_s: 5, expect: 'Unsaved', answer: 'escape' });
 	await browser.pause(800);
 	const shown = (await textOf(VIEWER)).includes('Paragraph one');
-	judge(8, 'dev-features: an unsaved edit + another document → ONE Unsaved Changes dialog; Command + D drops the edit (the file unchanged) and opens the other document', !!d && d.dialogs === 1 && sha256(cleanFile('plain.txt')) === shaBefore && shown, { dialogs: d, viewer_shows_notes: shown });
+	const tabs = await tabStrip();
+	const plainTab = tabs.find((t) => t.title.includes('plain.txt')) ?? null;
+	const notesTab = tabs.find((t) => t.title.includes('notes.md')) ?? null;
+	judge(8, 'dev-features: an unsaved edit + another document from the Explorer → no Unsaved Changes dialog; notes.md is in front in a new tab, the plain.txt tab stays dirty (●), the file is unchanged (要件92 契約8 の 1)', (!d || d.dialogs === 0) && shown && notesTab?.active === true && plainTab?.dirty === true && sha256(cleanFile('plain.txt')) === shaBefore, { dialogs: d, viewer_shows_notes: shown, tabs, sha_same: sha256(cleanFile('plain.txt')) === shaBefore });
+	// Leave nothing dirty: the plain.txt row brings its tab back to the front (the same URI = that tab, 契約8 の 1); the
+	// face comes back from the draft, dirty; revert it by hand (no dialog on the way).
+	await clickExplorerRow(cleanUri('plain.txt'));
+	await browser.waitUntil(async () => await faceDirty(), { timeout: 5_000, timeoutMsg: 'the plain.txt face did not come back dirty' }).catch(() => undefined);
 	await leaveEditor();
+	judge(8, 'dev-features: the edit was reverted by hand (nothing dirty is left behind), the file is still unchanged', !(await faceDirty()) && sha256(cleanFile('plain.txt')) === shaBefore, { dirty: await faceDirty() });
 	// The AI entrances.
 	await openDoc(cleanUri('notes.md'), PARAGRAPH, 'Paragraph one');
 	const buttons = await toolbarButtons();
@@ -1299,8 +1331,8 @@ async function gateDevEditAndAi(): Promise<void> {
 	await waitFor(MARK_LIST, 'the Marks list', 8_000).catch(() => undefined);
 	const lists = await waitIpc(ipc0, ['list_marks'], 1, 8_000).catch(() => [] as IpcRec[]);
 	judge(8, 'dev-features: Marks opens the list and list_marks answers ok', (await exists(MARK_LIST)) && lists.some((l) => l.ok === true), { list_marks: lists.map((l) => ({ ok: l.ok, body: l.body })) });
-	// Generate Inbox is disabled while there are no marks (MarkList.svelte `disabled={marksStore.all.length === 0}`,
-	// the same before requirement 84 = 2ac8e20): one mark is added first through the command (add_mark, one of
+	// Generate Inbox is disabled while there are no marks (`disabled={marksStore.all.length === 0}`, now in +page.svelte's
+	// MARKS panel-header actions — 要件92 #889 (ap); the same before requirement 84 = 2ac8e20): one mark is added first through the command (add_mark, one of
 	// the nine behind the AI integration), then the list is closed and opened again so it refreshes
 	// (MarkList's `marksStore.refresh(rootUri)` on open). run6 pressed the disabled button and saw no IPC.
 	const notes = fs.readFileSync(cleanFile('notes.md'), 'utf8');
@@ -1334,10 +1366,10 @@ async function gateDevEditAndAi(): Promise<void> {
 	const genDisabled = await browser.execute((s) => {
 		const b = Array.from(document.querySelectorAll<HTMLButtonElement>(`${s} button`)).find((x) => x.textContent?.trim() === 'Generate Inbox');
 		return b ? b.disabled : null;
-	}, MARK_LIST);
+	}, MARKS_ACTIONS);
 	fact(8, 'dev-features: the Marks list after the mark was added (list_marks count, Generate Inbox disabled?)', { marks: relists.map((l) => (Array.isArray(l.body) ? l.body.length : null)), generate_inbox_disabled: genDisabled });
 	const ipc1 = await ipcMark();
-	const pressed = genDisabled === false ? await clickTextButton(MARK_LIST, 'Generate Inbox') : false;
+	const pressed = genDisabled === false ? await clickTextButton(MARKS_ACTIONS, 'Generate Inbox') : false;
 	const gen = pressed ? await waitIpc(ipc1, ['generate_inbox'], 1, 10_000).catch(() => [] as IpcRec[]) : [];
 	await browser.pause(500);
 	const inbox = path.join(cleanRoot, '.vellis', 'agent-inbox.md');
@@ -1512,7 +1544,8 @@ describe(`Requirement #84 human gates, the machine part — ${VARIANT === 'relea
 	});
 
 	if (!RELEASE) {
-		it('gate 8: the unsaved confirmation (one dialog, Command + D drops the edit) and the AI entrances (Marks → list_marks, Generate Inbox → agent-inbox.md, list_snapshots)', async () => {
+		// 要件92 契約8 の 1 で改めた(2026-11-30 由谷承認): was "the unsaved confirmation (one dialog, Command + D drops the edit)".
+		it('gate 8: an unsaved edit + another document from the Explorer (no dialog; a new tab in front, the dirty tab stays, the file unchanged) and the AI entrances (Marks → list_marks, Generate Inbox → agent-inbox.md, list_snapshots)', async () => {
 			await gateDevEditAndAi();
 		});
 	}

@@ -249,6 +249,15 @@ pub const SPLIT_DOWN_ITEM_ID: &str = "split-down";
 pub const SPLIT_DOWN_ACCELERATOR: &str = "CmdOrCtrl+Shift+Backslash";
 /// Event emitted to the focused window when Split Down is clicked (no payload).
 pub const MENU_SPLIT_DOWN_EVENT: &str = "menu_split_down";
+/// Stable identifier for View ▸ Maximize Group (requirements.md #92 第4段・
+/// 起案時判断 (af)(ag)): show only the front window's focused group, or bring
+/// the others back. One label for both ways (not a check item).
+pub const MAXIMIZE_GROUP_ITEM_ID: &str = "maximize-group";
+/// Shift + Command + Return. muda spells Return as `Enter`.
+pub const MAXIMIZE_GROUP_ACCELERATOR: &str = "CmdOrCtrl+Shift+Enter";
+/// Event emitted to the focused window when Maximize Group is clicked (no payload).
+/// Same spelling as `MENU_MAXIMIZE_GROUP_EVENT` in `src/lib/layout/tab-menu.ts`.
+pub const MENU_MAXIMIZE_GROUP_EVENT: &str = "menu_maximize_group";
 
 /// Head of the id of Window ▸ Focus Group N (requirements.md #92 契約11 の 6):
 /// `focus-group:1` … `focus-group:9`, the way View ▸ Panels builds `panel:…`.
@@ -1271,6 +1280,9 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
     // `tab_state` report while the group is too small to split (契約11 の 3).
     let split_right_item = MenuItem::with_id(app, SPLIT_RIGHT_ITEM_ID, "Split Right", true, Some(SPLIT_RIGHT_ACCELERATOR))?;
     let split_down_item = MenuItem::with_id(app, SPLIT_DOWN_ITEM_ID, "Split Down", true, Some(SPLIT_DOWN_ACCELERATOR))?;
+    // Requirement #92 stage 4 (af)(ag): maximize the focused group ⇄ bring the others back. Greyed out by the
+    // window's `tab_state` report while there is only one group.
+    let maximize_group_item = MenuItem::with_id(app, MAXIMIZE_GROUP_ITEM_ID, "Maximize Group", true, Some(MAXIMIZE_GROUP_ACCELERATOR))?;
     let view_split_sep = PredefinedMenuItem::separator(app)?;
     // Appearance and Toggle Full Width sit under the sidebar items, above the zoom
     // ones, so the items about the look stay together (requirements.md #56
@@ -1404,6 +1416,7 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
             &view_sidebar_sep,
             &split_right_item,
             &split_down_item,
+            &maximize_group_item,
             &view_split_sep,
             &appearance_menu,
             &toggle_full_width_item,
@@ -2028,13 +2041,15 @@ pub fn listen_spectrum_state(app: &AppHandle<Wry>) {
 /// The payload of [`TAB_STATE_EVENT`]: whether the sending window's front tab
 /// can move to a new window (not a terminal, and the window has a root), and
 /// whether its focused group can split right / down (requirements.md #92
-/// 契約11 の 3: not below the minimum size).
+/// 契約11 の 3: not below the minimum size), and whether it has more than one
+/// group to maximize (第4段).
 #[derive(serde::Deserialize)]
 struct TabState {
     label: String,
     move_tab_to_new_window: bool,
     split_right: bool,
     split_down: bool,
+    maximize_group: bool,
 }
 
 /// Keep Window ▸ Move Tab to New Window on the front window's report
@@ -2071,6 +2086,12 @@ pub fn listen_tab_state(app: &AppHandle<Wry>) {
         if let Some(item) = find_menu_item(&menu, SPLIT_DOWN_ITEM_ID) {
             if let Err(e) = item.set_enabled(state.split_down) {
                 tracing::warn!("failed to set Split Down enabled={}: {}", state.split_down, e);
+            }
+        }
+        // Requirement #92 第4段: grey while the window has only one group (nothing to hide).
+        if let Some(item) = find_menu_item(&menu, MAXIMIZE_GROUP_ITEM_ID) {
+            if let Err(e) = item.set_enabled(state.maximize_group) {
+                tracing::warn!("failed to set Maximize Group enabled={}: {}", state.maximize_group, e);
             }
         }
     });

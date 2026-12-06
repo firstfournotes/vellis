@@ -60,12 +60,39 @@ function listFilesRecursive(dirRel: string): string[] {
 	return out.sort();
 }
 
+/**
+ * 横断の検査の対象= `src/components/` の下を**フォルダごとたどって**読む(`layout/` も今後のフォルダも)。テスト(`*.test.ts` ほか)と
+ * `__fixtures__/`(テスト用のホスト)は除く。
+ *
+ * 要件92 #890 で改めた(2026-12-06 由谷承認 (as)): 以前は `src/components/*.svelte` の直下だけを読み、第1段で足した `layout/` の部品が
+ * 掴み手の検査から外れていた(reviewer の P3-6)。加えて `src/routes/` の `.svelte`(`+page.svelte`)も読む。要件92 第1段と #889 で
+ * パネルの見出しの操作(RECENT FILES の Clear・EXPLORER の ⌕ ↑・SEARCH の Close・MARKS の Close)が部品から `+page.svelte` の
+ * `actions` snippet へ移ったので、それらの `data-testid` / `aria-label` を集合から外さずに固定し続けるため(判断の記録=test-writer
+ * 2026-12-06。代案=移った掴み手を集合から外す。(ar) の「判定を弱めない」に反するので採らない)。
+ * `name` はフォルダからの相対パス(`layout/Sidebar.svelte`・`routes/+page.svelte`)。
+ */
 function componentSources(): Array<{ name: string; text: string }> {
-	const dir = resolve(REPO_ROOT, 'src/components');
-	return readdirSync(dir)
-		.filter((f) => f.endsWith('.svelte'))
-		.sort()
-		.map((f) => ({ name: f, text: readFileSync(join(dir, f), 'utf8') }));
+	const roots = [
+		{ dir: resolve(REPO_ROOT, 'src/components'), prefix: '' },
+		{ dir: resolve(REPO_ROOT, 'src/routes'), prefix: 'routes/' },
+	];
+	const out: Array<{ name: string; text: string }> = [];
+	const walk = (abs: string, rel: string) => {
+		for (const entry of readdirSync(abs, { withFileTypes: true })) {
+			if (entry.name === '__fixtures__' || entry.name.startsWith('.')) continue;
+			const p = join(abs, entry.name);
+			const r = rel + entry.name;
+			if (entry.isDirectory()) {
+				walk(p, `${r}/`);
+				continue;
+			}
+			if (!entry.name.endsWith('.svelte')) continue;
+			if (/\.(test|spec)\.(ts|js)$/.test(entry.name) || /\.svelte\.(test|spec)\./.test(entry.name)) continue;
+			out.push({ name: r, text: readFileSync(p, 'utf8') });
+		}
+	};
+	for (const { dir, prefix } of roots) walk(dir, prefix);
+	return out.sort((a, b) => a.name.localeCompare(b.name));
 }
 
 /** 行コメント(`//`。`://` は除く)を落とす(acceptance_req63.rs の strip_line_comments と同じ)。 */
@@ -283,6 +310,9 @@ const DATA_TESTIDS = [
 	// (recent-files-header / recent-files-marker / recent-files-title / recent-files-clear / recent-files-sash)はパネルの見出しと
 	// つかみ所(`src/components/layout/Sidebar.svelte` の panel-header-<id> / panel-sash-<id>・Clear は +page.svelte の actions)へ移った。
 	'recent-files',
+	// 要件92 #890 で改めた(2026-12-06 由谷承認 (as)): 走査が `+page.svelte` も読むようになったので、第1段でページの actions へ移った Clear の
+	// 掴み手(recent-files-clear)を集合に戻す。
+	'recent-files-clear',
 	'recent-files-empty',
 	'recent-files-list',
 	'recent-files-row',
@@ -345,6 +375,21 @@ function allAriaLabelOccurrences(): string[] {
 }
 
 describe('AC-56-12 掴み手の不変(契約 6): data-testid と aria-label の値の集合が減っていない', () => {
+	// 要件92 #890 で改めた(2026-12-06 由谷承認 (as)): 走査の対象の自己点検。`layout/` の部品と `+page.svelte` を読み、テストとフィクスチャは読まない。
+	test('走査は src/components/ の下をフォルダごとたどり(layout/ を含む)、src/routes/+page.svelte も読む。テストと __fixtures__ は読まない', () => {
+		const names = componentSources().map((s) => s.name);
+		expect(names).toContain('Explorer.svelte');
+		expect(names).toContain('layout/Sidebar.svelte');
+		expect(names).toContain('routes/+page.svelte');
+		const layoutComponents = readdirSync(resolve(REPO_ROOT, 'src/components/layout')).filter(
+			(f) => f.endsWith('.svelte') && !/\.(test|spec)\./.test(f),
+		);
+		expect(layoutComponents.length).toBeGreaterThan(0);
+		for (const f of layoutComponents) expect(names).toContain(`layout/${f}`);
+		expect(names.filter((n) => /__fixtures__|\.(test|spec)\./.test(n))).toEqual([]);
+		expect(names.filter((n) => !n.endsWith('.svelte'))).toEqual([]);
+	});
+
 	test(`data-testid: 再起案時点の ${DATA_TESTIDS.length} 種がすべて残っている`, () => {
 		const present = new Set(allTestIdOccurrences());
 		expect(DATA_TESTIDS.filter((id) => !present.has(id)), '消えた data-testid').toEqual([]);

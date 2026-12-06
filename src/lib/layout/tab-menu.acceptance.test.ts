@@ -104,6 +104,8 @@ describe('契約21(第2段)・契約10 の 3・契約7 の 5: タブの右クリ
 			'move-right': 'Move Right',
 			'split-right': 'Split Right',
 			'split-down': 'Split Down',
+			// 要件92 第4段で改めた(2026-11-30 由谷承認・契約21): Maximize Group(13 → 14)。
+			'maximize-group': 'Maximize Group',
 			'move-to-right-group': 'Move to Right Group',
 			'move-to-below-group': 'Move to Below Group',
 			'move-tab-to-new-window': 'Move Tab to New Window',
@@ -129,6 +131,8 @@ describe('契約21(第2段)・契約10 の 3・契約7 の 5: タブの右クリ
 			'─',
 			'split-right',
 			'split-down',
+			// 要件92 第4段で改めた(2026-11-30 由谷承認・契約21): Split Down の直後に Maximize Group。
+			'maximize-group',
 			'─',
 			'move-to-right-group',
 			'move-to-below-group',
@@ -169,11 +173,12 @@ describe('契約21(第2段)・契約10 の 3・契約7 の 5: タブの右クリ
 });
 
 describe('有効 / 無効', () => {
-	test('真ん中のタブ: 全部有効', () => {
+	// 要件92 第4段で改めた(2026-11-30 由谷承認・契約21): グループが 1 つのときは Maximize Group だけ無効(最大化しても変わらない)。
+	test('真ん中のタブ: グループが 1 つなら maximize-group だけ無効、ほかは全部有効', () => {
 		const ws = threeDocs();
 		const entries = buildTabMenu(ws, tabsOf(ws)[1].id);
 		for (const e of entries) {
-			if (isItem(e)) expect(e.enabled, e.id).toBe(true);
+			if (isItem(e)) expect(e.enabled, e.id).toBe(e.id !== 'maximize-group');
 		}
 	});
 

@@ -133,7 +133,10 @@ const fileUri = (rel: string) => uriOf(fileOf(rel));
 const HTML_FRAME = '.viewer-main iframe.html-viewer';
 const PDF_FRAME = '.viewer-main iframe.pdf-frame';
 const IMAGE = '.viewer-main .image-viewer img';
-const EXPLORER_HEADER = '.explorer-header';
+// 要件92 #889 で改めた(2026-12-06 由谷承認 (ar)): Explorer の中の見出し行(`.explorer-header`)は無くなり、⌕ と ↑ は
+// Sidebar のパネルの見出し「EXPLORER」の右端(`.panel-actions`)へ移った((an))。その見出しはクリックで畳む/開くので、
+// 「クリックしても何も起きない」較正の点には使えない。handler を一つも持たない StatusBar(`footer.status-bar`)に替える。
+const CALIBRATION_BAR = 'footer.status-bar';
 const OPEN_URL = 'plugin:opener|open_url';
 const OPEN_CMDS = ['open_document', 'open_binary_document'];
 const LINK_EVENT = 'html_link_clicked';
@@ -460,7 +463,7 @@ interface MouseRec {
 	clientX: number;
 	clientY: number;
 }
-/** The page's own view of real mouse input (the calibration click lands on the Explorer header, which the page sees). */
+/** The page's own view of real mouse input (the calibration click lands on the status bar, which the page sees). */
 async function installMouseHook(): Promise<void> {
 	await browser.execute(() => {
 		const w = window as unknown as { __gate88mouse?: MouseRec[] };
@@ -476,7 +479,7 @@ async function mouseEvents(): Promise<MouseRec[]> {
 
 /**
  * Find the window and measure the WKWebView's offset in it with one real left click on the
- * Explorer header (a click there does nothing), as req84 does. Never throws: when no real input
+ * status bar (a click there does nothing; 要件92 #889 moved the Explorer's own header row away), as req84 does. Never throws: when no real input
  * can go out, an `environment` row is written and stage B's real input is stopped.
  */
 async function calibrate(pid: number): Promise<void> {
@@ -495,16 +498,16 @@ async function calibrate(pid: number): Promise<void> {
 		block('no operator: the calibration click cannot be sent, so no real input in this run (stage B is skipped)', {});
 		return;
 	}
-	const header = await rectOf(EXPLORER_HEADER);
-	if (!header) {
-		block('the Explorer header is not on screen; no point for the calibration click', {});
+	const bar = await rectOf(CALIBRATION_BAR);
+	if (!bar) {
+		block('the status bar is not on screen; no point for the calibration click', {});
 		return;
 	}
-	const cy = Math.round(header.y + header.height / 2);
+	const cy = Math.round(bar.y + bar.height / 2);
 	const candidates = [
-		{ name: 'explorer header centre', x: Math.round(header.x + header.width / 2), y: cy },
-		{ name: 'explorer header left', x: Math.round(header.x + 24), y: cy },
-		{ name: 'explorer header right', x: Math.round(header.x + header.width * 0.8), y: cy },
+		{ name: 'status bar centre', x: Math.round(bar.x + bar.width / 2), y: cy },
+		{ name: 'status bar left', x: Math.round(bar.x + 24), y: cy },
+		{ name: 'status bar right', x: Math.round(bar.x + bar.width * 0.8), y: cy },
 	];
 	const tried: Array<Record<string, unknown>> = [];
 	let chosen: { name: string; x: number; y: number; s: { x: number; y: number } } | null = null;
@@ -518,7 +521,7 @@ async function calibrate(pid: number): Promise<void> {
 		}
 	}
 	if (!chosen) {
-		block('no calibration point lies under the app’s own window (something covers the Explorer header); no real input in this run', { tried });
+		block('no calibration point lies under the app’s own window (something covers the status bar); no real input in this run', { tried });
 		return;
 	}
 	let md: MouseRec | undefined;

@@ -181,8 +181,9 @@ describe('読み替え 2・要件92 契約16: 登録簿に terminal の行があ
 		expect(CONTENT_KINDS.terminal.keepMounted).toBe(true);
 		expect(keepsMounted(TERMINAL)).toBe(true);
 		expect(hiddenPolicyOf(TERMINAL)).toBe('keep');
-		// 第2段の document / empty は持ち続けない(由谷決定 2026-12-01)のまま
-		expect(keepsMounted(doc(A))).toBe(false);
+		// 要件92 第3段b で改めた(2026-11-30 由谷承認・契約14 の 3): document も持ち続ける(true)。empty は false のまま
+		// (tab-content.stage3b.acceptance.test.ts)。
+		expect(keepsMounted(doc(A))).toBe(true);
 		expect(keepsMounted(EMPTY)).toBe(false);
 	});
 

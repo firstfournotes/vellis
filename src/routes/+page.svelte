@@ -9,6 +9,7 @@
 	import StatusBar from '../components/StatusBar.svelte';
 	import InstructionDialog from '../components/InstructionDialog.svelte';
 	import MarkList from '../components/MarkList.svelte';
+	import Icon from '../components/Icon.svelte';
 	import ProvenancePanel from '../components/ProvenancePanel.svelte';
 	import DiffView from '../components/DiffView.svelte';
 	import Dashboard from '../components/Dashboard.svelte';
@@ -64,11 +65,15 @@
 		MENU_SPLIT_DOWN_EVENT,
 		MENU_FOCUS_GROUP_EVENT,
 		MENU_FOCUS_GROUP_DIRECTION_EVENT,
+		MENU_MAXIMIZE_GROUP_EVENT,
 		installFocusNeighborKey,
 		type TabMenuItemId
 	} from '$lib/layout/tab-menu';
 	import { canSplit, leafOrder, type NeighborDirection } from '$lib/layout/group-tree';
 	import { clearBell, ringBell, type BellMarks } from '$lib/layout/terminal-tabs';
+	import { terminalTargetOf, treeDropPaths, type GroupDropTarget } from '$lib/layout/drop';
+	import { restoreScrollTops } from '$lib/layout/scroll-restore';
+	import type { DragPayload } from '../stores/drag.svelte';
 	import { findTmuxTab, renameTmuxTabs, resetTmuxTab, tabOfTerminal } from '$lib/layout/tmux-tabs';
 	import { TMUX_REVEAL_TAB_EVENT, TMUX_SESSION_RENAMED_EVENT, shouldPollTmux, type TmuxSessionRenamed } from '$lib/tmux-panel';
 	import { announceTabState, registerTabStateReporter } from '$lib/layout/tab-state';
@@ -155,6 +160,7 @@
 	import type { NewWindowAction } from '$lib/context-menu';
 	import { MENU_FIND_EVENT } from '$lib/find-in-document';
 	import { MENU_FIND_IN_FOLDER_EVENT, shouldShowFindInFolder } from '$lib/find-in-folder';
+	import { parentUri } from '$lib/uri';
 	import { MENU_GO_TO_EVENT, revealPath } from '$lib/go-to-path';
 	import {
 		MENU_RECENT_FILES_EVENT,
@@ -803,9 +809,10 @@
 	 */
 	async function handleMenuGoTo() {
 		if (!windowState.root || rootPicker.open) return;
-		// 要件76 契約1(P2-1): ターミナルのタブ(部品を持ち続ける種類)の枠には Go to バーが描かれないので、右隣に空のタブを
-		// 作って表にし、そこでバーを開く(New Tab と同じ道。ターミナルは閉じない)。
-		if (keepsMounted(activeTab(workspace.state).content)) {
+		// 要件76 契約1(P2-1): ターミナルのタブ(グループの外に平らに置く種類)の枠には Go to バーが描かれないので、右隣に空のタブを
+		// 作って表にし、そこでバーを開く(New Tab と同じ道。ターミナルは閉じない)。要件92 第3段b で文書も部品を持ち続ける
+		// (keepsMounted)ようになったので、ターミナルかどうかで見分ける。
+		if (activeTab(workspace.state).content.kind === 'terminal') {
 			workspace.newEmptyTab();
 			await tick();
 		}
@@ -932,6 +939,12 @@
 	 * (そのときツリーの行のメニューは開かない。開いたまま隠されたら何もしない)。
 	 */
 	let explorer = $state<ReturnType<typeof Explorer> | undefined>(undefined);
+
+	/**
+	 * MARKS パネルの実体(要件92 #889 (ap))。Generate Inbox のボタンはパネルの見出し(actions)にあり、MarkList が持つ
+	 * 実行列(`generateInbox()`)を呼ぶ。パネルを畳んでいる・隠している間は undefined(RECENT FILES の Clear と同じ扱い)。
+	 */
+	let markList = $state<ReturnType<typeof MarkList> | undefined>(undefined);
 
 	/**
 	 * 右クリックのメニューの Open in New Tab(ツリーの行=要件92 契約8 の 2・RECENT FILES の行=追補b 契約 1・本文のリンク=
@@ -1513,7 +1526,7 @@
 	}
 
 	// --- Dashboard(要件#83) ----------------------------------------------------
-	// 開く列(確認 → set_root → 文書)は Dashboard が自分で回し、開けたものをここで画面へ移す。
+	// 開く列(set_root → 文書。未保存の確認は出さない=要件92 (aa))は Dashboard が自分で回し、開けたものをここで画面へ移す。
 	// 出す・戻るの判定は `$lib/dashboard` の `toggleDashboard`(契約4)。
 
 	/**
@@ -1524,7 +1537,9 @@
 		if (root) applyRoot(root);
 		else closeDashboard();
 		if (doc) {
-			windowState.setDocument(doc);
+			// 要件92 (aa)(2026-12-04 由谷 案A): 確認を出さないので、今のタブへ置く(未保存なら新しいタブ)。File ▸ Open… と同じ。
+			// windowState へ直接入れると adopt が今のタブを置き換え、持ち越した編集のタブが消える。
+			workspace.openDocument(doc, 'replace');
 			void handleRecentFileOpened(doc.uri);
 		}
 	}
@@ -1537,6 +1552,10 @@
 	function openDashboard() {
 		contextMenu.close();
 		closeGoTo();
+		// 要件92 第3段b 照合 P2-2((aa)・契約20): Dashboard の間は面が全部外れるので、タブを離れるときと同じく表示の控えと
+		// フォーカス中の面の未保存の編集を残す(戻ると takeDraft の effect が面へ戻す)。面が外れる前(DOM が読めるうち)に呼ぶ。
+		rememberTabView(workspace.activeTabId);
+		windowState.stashDraft();
 		rootPicker = { ...rootPicker, open: true, returnable: true, error: null };
 	}
 
@@ -1794,7 +1813,9 @@
 	});
 
 	/** タブの id → TerminalView の実体(bind:this。フォーカスの口)。 */
-	let terminalViews = $state<Record<TabId, { focus: () => void } | null | undefined>>({});
+	let terminalViews = $state<
+		Record<TabId, { focus: () => void; insertDroppedPaths: (paths: readonly string[]) => void } | null | undefined>
+	>({});
 
 	// Workspace から消えたタブのセッション ID と実体を忘れる(部品は unmount で自分のセッションを終わらせる)。
 	$effect(() => {
@@ -2096,7 +2117,10 @@
 		if (rootPicker.open) return;
 		const plan = planMoveTabToNewWindow(workspace.state, tabId, windowState.root);
 		if (plan === null) return;
-		if (plan.path !== null && windowState.isDirty(plan.path) && !(await confirmDiscardDocumentEdits(plan.path))) return;
+		// 要件92 第3段b 照合 P3-1(契約12 の 4): 同じ文書の共有のタブがこの窓に残るなら、編集は捨てないので確認しない。
+		for (const uri of documentsNeedingConfirmation(workspace.state, [tabId], (u) => windowState.isDirty(u))) {
+			if (!(await confirmDiscardDocumentEdits(uri))) return;
+		}
 		try {
 			await invoke('new_window', { path: plan.path, root: plan.root, webUrl: plan.url ?? null });
 		} catch (err) {
@@ -2135,6 +2159,11 @@
 				return workspace.moveTabTo(tabId, 'right');
 			case 'move-to-below-group':
 				return workspace.moveTabTo(tabId, 'below');
+			// 要件92 第4段 (ag): そのタブのグループを最大化 ⇄ 戻す(先にそのタブを表にしてフォーカスする)。
+			case 'maximize-group':
+				await workspace.activate(tabId);
+				workspace.toggleMaximize();
+				return;
 			case 'copy-path':
 				if (uri) await navigator.clipboard.writeText(pathForCopy(uri)).catch(() => {});
 				return;
@@ -2154,6 +2183,45 @@
 	/** タブのクリック(契約7 の 4)。 */
 	function activateTab(tabId: TabId) {
 		void workspace.activate(tabId);
+	}
+
+	/**
+	 * 要件92 第4段: 中央領域に落とした(MainArea の onDrop)。
+	 * - タブ → `workspace.dropTab`(別のグループ・端・並べ替え。copy = (ai) Option で複製)
+	 * - ツリーの行をターミナルの面に → (ak) そのターミナルにパスを入れる(ファイルもフォルダも。#908 と同じ形)
+	 * - ツリーのファイルを文書のグループに → (ah) 開いて `workspace.dropDocument`(端なら割って・リストならその位置・中央なら新しいタブ)。
+	 *   フォルダは文書として開かない(何もしない)。開けないものはツリーのクリックと同じに扱う(バイナリは開かない・失敗は知らせる)
+	 */
+	async function handleDrop(payload: DragPayload, target: GroupDropTarget, copy: boolean) {
+		if (rootPicker.open) return;
+		if (payload.kind === 'tab') {
+			await workspace.dropTab(payload.tabId, target, copy);
+			return;
+		}
+		if (payload.kind !== 'tree') return;
+		const terminalId = terminalTargetOf(workspace.state, target);
+		if (terminalId !== null) {
+			await workspace.focusGroup(target.groupId);
+			terminalViews[terminalId]?.insertDroppedPaths(treeDropPaths([payload.uri]));
+			return;
+		}
+		if (payload.entryKind !== 'file' || detectFileType(payload.uri) === 'binary') return;
+		let doc;
+		try {
+			doc = await openForDisplay(payload.uri);
+		} catch (err) {
+			// 要件#71 契約2: 知らせて、表示中の文書は前のまま。
+			alert(openFileFailedMessage(err));
+			return;
+		}
+		workspace.dropDocument(doc, target);
+	}
+
+	/** 要件92 第4段 (ag): リストの空いたところのダブルクリック。そのグループへフォーカスしてから最大化 ⇄ 戻す。 */
+	async function toggleMaximizeGroup(groupId: GroupId) {
+		if (rootPicker.open) return;
+		if (groupId !== workspace.state.focused) await workspace.focusGroup(groupId);
+		workspace.toggleMaximize();
 	}
 
 	// File ▸ New Tab の購読。購読の解除があるので await を挟まない専用の onMount に分けている。
@@ -2211,6 +2279,10 @@
 			}),
 			listen<NeighborDirection>(MENU_FOCUS_GROUP_DIRECTION_EVENT, (e) => {
 				if (!rootPicker.open) void workspace.focusNeighbor(e.payload);
+			}),
+			// 要件92 第4段 (af)(ag): View ▸ Maximize Group(Shift + Command + Return)。Dashboard の間は何もしない。
+			listen(MENU_MAXIMIZE_GROUP_EVENT, () => {
+				if (!rootPicker.open) workspace.toggleMaximize();
 			})
 		]).then((offs) => {
 			const off = () => offs.forEach((f) => f());
@@ -2277,13 +2349,22 @@
 		const media = panel?.querySelector<HTMLMediaElement>('video, audio') ?? null;
 		const findInput = panel?.querySelector<HTMLInputElement>('[data-testid="find-input"]') ?? null;
 		const face = windowState.fileEditor;
-		workspace.rememberView(tabId, {
+		const paneView = {
 			scrollTop: scroller?.scrollTop ?? 0,
 			findOpen: findInput !== null,
 			findQuery: findInput?.value ?? '',
-			rawSource: face !== null && 'raw' in face ? Boolean((face as { raw?: boolean }).raw) : false,
 			playbackPosition: media?.currentTime ?? 0,
-			playing: media !== null && !media.paused,
+			playing: media !== null && !media.paused
+		};
+		// 要件92 第4段 照合 P2-1: 最大化に入る直前はフォーカス中でないタブも控える。倍率・Fit・SVG・カメラ・Raw Source はページが
+		// 持つフォーカス中のタブの値なので、今のタブのときだけ控える(他のタブの控えを上書きしない)。
+		if (tabId !== workspace.activeTabId) {
+			workspace.rememberView(tabId, paneView);
+			return;
+		}
+		workspace.rememberView(tabId, {
+			...paneView,
+			rawSource: face !== null && 'raw' in face ? Boolean((face as { raw?: boolean }).raw) : false,
 			zoom: zoomLevel,
 			imageFit: imageSizeMode,
 			svgSource: imageSvgViewMode === 'source',
@@ -2297,6 +2378,20 @@
 	});
 
 	/**
+	 * 要件92 第4段 照合 P2-1(契約14 の 1): 最大化が解けたら、隠れていた(display: none でスクロール位置を捨てられた)グループの表の
+	 * 文書に、入る直前の控えの scrollTop だけを当て直す(倍率・Raw Source・検索・再生位置は面に残っている)。再表示の後に当てる。
+	 */
+	async function restoreHiddenTabViews(tabIds: TabId[]) {
+		await tick();
+		restoreScrollTops(tabIds, workspace.views);
+	}
+
+	onMount(() => {
+		workspace.setRestoreHandler(restoreHiddenTabViews);
+		return () => workspace.setRestoreHandler(null);
+	});
+
+	/**
 	 * 当て直しを待っている今のタブ(切り替えた直後だけ)。`shown`=そのタブは別のグループで表のまま描かれていた(フォーカスが
 	 * グループを移っただけ=要件92 第3段a)。そのときは中身(スクロール・検索・Raw Source・再生位置)はその pane に残っているので、
 	 * ページが持つ値(倍率・画像の Fit・SVG・3D のカメラ)だけ当て直す。
@@ -2307,6 +2402,8 @@
 	let previousActiveGroup: GroupId | null = null;
 	/** 前の Workspace で表だったタブと、その所属グループ(全部のグループ)。 */
 	let previousShownTabs = new Map<TabId, GroupId>();
+	/** 前の Workspace の全部のタブの所属グループ(要件92 第3段b: 持ち続ける中身は同じグループにいる限り DOM が残る)。 */
+	let previousTabGroups = new Map<TabId, GroupId>();
 
 	// 今のタブが変わったら(クリック・Previous / Next・閉じた後・新しいタブ・グループのフォーカス)、または今のタブが別のグループへ
 	// 移ったら(Move to …=枠が作り直される・照合 P3-5)、倍率を戻し、中身が描けたら残りを当て直す。
@@ -2316,7 +2413,9 @@
 		const groups = workspace.state.groups;
 		untrack(() => {
 			const shownBefore = previousShownTabs;
+			const groupsBefore = previousTabGroups;
 			previousShownTabs = new Map(Object.values(groups).map((g) => [g.active, g.id]));
+			previousTabGroups = new Map(Object.values(groups).flatMap((g) => g.tabs.map((t) => [t, g.id] as [TabId, GroupId])));
 			if (previousActiveTab === id && previousActiveGroup === group) return;
 			const first = previousActiveTab === null;
 			previousActiveTab = id;
@@ -2324,8 +2423,12 @@
 			if (first) return;
 			const view = workspace.views[id];
 			zoomLevel = view ? view.zoom : loadZoom();
-			// 同じグループで表のまま描かれていたタブだけ中身が残っている(別のグループへ移ったタブの枠は作り直し)。
-			pendingTabRestore = view ? { id, shown: shownBefore.get(id) === group } : null;
+			// 同じグループで表のまま描かれていたタブと、同じグループで表でないまま描いたまま残っていたタブ(第3段b=文書は
+			// keepsMounted)は、中身(スクロール・検索・Raw Source・再生位置)がその pane に残っている。別のグループへ移ったタブの
+			// 枠は作り直しなので全部当て直す。
+			const content = workspace.state.tabs[id]?.content;
+			const kept = content !== undefined && keepsMounted(content) && groupsBefore.get(id) === group;
+			pendingTabRestore = view ? { id, shown: shownBefore.get(id) === group || kept } : null;
 		});
 	});
 
@@ -2354,6 +2457,11 @@
 			imageSizeMode = view.imageFit;
 			imageSvgViewMode = view.svgSource ? 'source' : 'image';
 			if (view.camera) modelCamera = view.camera;
+			// 要件92 第3段b 照合 P2-1: 描いたまま残していたタブでも、hidden(display: none)の間に WebKit がスクロールの位置を
+			// 0 に戻すので、スクロールだけは当て直す(Raw Source・検索・再生位置は面に残っているので当てない)。
+			await tick();
+			const scroller = panelOf(tabId)?.querySelector<HTMLElement>('article.viewer');
+			if (scroller && view.scrollTop > 0) scroller.scrollTop = view.scrollTop;
 			return;
 		}
 		const face = windowState.fileEditor as (typeof windowState.fileEditor & { raw?: boolean; toggleRaw?: () => void }) | null;
@@ -2921,6 +3029,7 @@
 	{:else if id === 'marks'}
 		{#if legacy.ai && windowState.root}
 			<MarkList
+				bind:this={markList}
 				rootUri={windowState.root}
 				filter={markFilter}
 				onFilterChange={(f) => (markFilter = f)}
@@ -2940,15 +3049,75 @@
 	{/if}
 {/snippet}
 
-<!-- パネルの見出しの右端の操作。RECENT FILES の Clear(要件#64 契約9)は区画の clear() を呼ぶ。 -->
+<!--
+	パネルの見出しの右端の操作。RECENT FILES の Clear(要件#64 契約9)は区画の clear() を呼ぶ。EXPLORER の ⌕ と ↑・SEARCH の Close・
+	MARKS の drift の印と Generate Inbox と Close は、もとは部品の中の見出し行にあったもの(要件92 #889 (an)(ao)(ap)。動き・title・
+	aria-label・灰色になる条件は今までどおり)。
+-->
 {#snippet sidePanelActions(id: PanelId)}
-	{#if id === 'recent-files'}
+	{#if id === 'explorer'}
+		<button
+			type="button"
+			class="panel-icon-button"
+			onclick={() => void handleMenuFindInFolder()}
+			title="Find in Folder"
+			aria-label="Find in Folder"
+		>
+			<Icon name="search" size={20} />
+		</button>
+		<button
+			type="button"
+			class="panel-icon-button"
+			onclick={() => void explorer?.goUp()}
+			disabled={!parentUri(windowState.root)}
+			title="Go to Parent Folder"
+			aria-label="Go to Parent Folder"
+		>
+			<Icon name="arrow-u" size={18} />
+		</button>
+	{:else if id === 'recent-files'}
 		<button
 			type="button"
 			class="panel-clear"
 			data-testid="recent-files-clear"
 			onclick={() => void recentFilesSection?.clear()}
 		>Clear</button>
+	{:else if id === 'find-in-folder'}
+		<button
+			type="button"
+			class="panel-clear"
+			data-testid="find-in-folder-close"
+			title="Hide the Search panel"
+			onclick={() => applySideLayout(hidePanel(sideLayout, 'find-in-folder'))}
+		>Close</button>
+	{:else if id === 'marks'}
+		{#if legacy.ai && windowState.root}
+			{#if marksStore.recentDrift.length > 0}
+				<button
+					type="button"
+					class="drift-badge"
+					title="Some marks moved or were lost during AI edits. Click to clear this notice."
+					onclick={() => marksStore.acknowledgeDrift()}
+				>
+					! {marksStore.recentDrift.length}
+				</button>
+			{/if}
+			<button
+				type="button"
+				class="panel-clear"
+				disabled={marksStore.all.length === 0}
+				onclick={() => void markList?.generateInbox()}
+			>Generate Inbox</button>
+			<button
+				type="button"
+				class="panel-icon-button"
+				aria-label="Close"
+				title="Close"
+				onclick={() => applySideLayout(hidePanel(sideLayout, 'marks'))}
+			>
+				<Icon name="x" size={14} />
+			</button>
+		{/if}
 	{/if}
 {/snippet}
 
@@ -3056,7 +3225,8 @@
 				onFocusGroup={(groupId) => void workspace.focusGroup(groupId)}
 				onResizeSplit={(path, index, deltaPx, nodePx) => workspace.resizeSplit(path, index, deltaPx, nodePx)}
 				onEqualizeSplit={(path, index) => workspace.equalizeSplit(path, index)}
-				onReorder={(tabId, toIndex) => workspace.reorderTab(tabId, toIndex)}
+				onDrop={(payload, target, copy) => void handleDrop(payload, target, copy)}
+				onToggleMaximize={(groupId) => void toggleMaximizeGroup(groupId)}
 				area={workspace.area}
 				onArea={(size) => (workspace.area = size)}
 			>
@@ -3103,10 +3273,11 @@
 					{/if}
 				{/snippet}
 				<!--
-					要件92 第3段a: 各グループの表のタブの中身。Go to バーはフォーカス中のグループの上だけ(文書が無いときも出る)。
-					ビューアを選ぶのは TabContent(この pane の文書)。
+					要件92 第3段a: 各グループのタブの中身。Go to バーはフォーカス中のグループの表のタブの上だけ(文書が無いときも出る)。
+					ビューアを選ぶのは TabContent(この pane の文書)。第3段b: 表でない文書のタブも描いたまま(shown=偽の間、3D・動画・
+					音声・PDF は負荷を止める=契約14 の 2・3)。
 				-->
-				{#snippet content(tab, focused)}
+				{#snippet content(tab, focused, shown)}
 					{#if !rootPicker.open}
 						{#if goToOpen && focused}
 							<GoToBar
@@ -3135,6 +3306,7 @@
 						<TabContent
 							{tab}
 							{focused}
+							{shown}
 							zoom={zoomTarget ? zoomLevel : DEFAULT_ZOOM}
 							{codeTheme}
 							aiTools={legacy.ai}
@@ -3300,6 +3472,65 @@
 	.panel-clear:focus-visible {
 		outline: 2px solid var(--color-focus-ring);
 		outline-offset: -2px;
+	}
+
+	.panel-clear:disabled {
+		cursor: default;
+		opacity: 0.4;
+	}
+
+	.panel-clear:disabled:hover {
+		background: transparent;
+		color: var(--color-text-muted);
+	}
+
+	/*
+	 * パネルの見出しの右端のアイコンのボタン(要件92 #889: EXPLORER の ⌕ と ↑・MARKS の Close)。見出しの行は 28px なので、
+	 * 外形は 22px 角(⌕ の虫眼鏡は 20px 角=要件#55 追補c-3)。色と hover は Clear と同じ。
+	 */
+	.panel-icon-button {
+		flex-shrink: 0;
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		width: 22px;
+		height: 22px;
+		padding: 0;
+		border: none;
+		border-radius: 4px;
+		background: transparent;
+		color: var(--color-text-muted);
+		cursor: pointer;
+	}
+
+	.panel-icon-button:hover:not(:disabled) {
+		background-color: var(--color-bg-hover);
+		color: var(--color-text-primary);
+	}
+
+	.panel-icon-button:focus-visible {
+		outline: 2px solid var(--color-focus-ring);
+		outline-offset: -2px;
+	}
+
+	.panel-icon-button:disabled {
+		cursor: default;
+		opacity: 0.3;
+	}
+
+	/* MARKS の見出しの drift の印(もとは MarkList の見出し行=要件92 #889 (ap))。 */
+	.drift-badge {
+		flex-shrink: 0;
+		margin-right: 2px;
+		font: inherit;
+		font-size: 10px;
+		font-weight: 700;
+		padding: 1px 6px;
+		border-radius: 8px;
+		border: 1px solid var(--color-danger);
+		background-color: var(--color-danger-soft);
+		color: var(--color-danger);
+		cursor: pointer;
 	}
 
 	/* ドラッグ中はポインタがどこにあってもカーソルと選択状態を固定する。 */

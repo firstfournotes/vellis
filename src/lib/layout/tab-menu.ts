@@ -26,6 +26,8 @@ export const MENU_SPLIT_DOWN_EVENT = 'menu_split_down';
 export const MENU_FOCUS_GROUP_EVENT = 'menu_focus_group';
 /** Window ▸ Focus Group Left / Right / Above / Below(Option + Command + 矢印)。payload = 'left' | 'right' | 'above' | 'below'。 */
 export const MENU_FOCUS_GROUP_DIRECTION_EVENT = 'menu_focus_group_direction';
+/** 要件92 第4段 (af)(ag): View ▸ Maximize Group(Shift + Command + Return)。payload 無し。menu.rs の同名の定数と同じ綴り。 */
+export const MENU_MAXIMIZE_GROUP_EVENT = 'menu_maximize_group';
 
 /**
  * Issue #911: Option + Command + 矢印の向き(それ以外の組み合わせ・IME の変換中・矢印でないキーは null)。
@@ -78,6 +80,7 @@ export type TabMenuItemId =
 	| 'move-right'
 	| 'split-right'
 	| 'split-down'
+	| 'maximize-group'
 	| 'move-to-right-group'
 	| 'move-to-below-group'
 	| `move-to-group:${number}`
@@ -102,6 +105,7 @@ export const TAB_MENU_LABELS: Record<Exclude<TabMenuItemId, `move-to-group:${num
 	'move-right': 'Move Right',
 	'split-right': 'Split Right',
 	'split-down': 'Split Down',
+	'maximize-group': 'Maximize Group',
 	'move-to-right-group': 'Move to Right Group',
 	'move-to-below-group': 'Move to Below Group',
 	'move-tab-to-new-window': 'Move Tab to New Window',
@@ -147,6 +151,8 @@ export function buildTabMenu(ws: Workspace, tabId: TabId, area: Size | null = nu
 		SEPARATOR,
 		item('split-right', canSplit(ws, group.id, 'right', area)),
 		item('split-down', canSplit(ws, group.id, 'down', area)),
+		// (ag) 最大化 ⇄ 戻す(トグルでも文言は 1 つ)。グループが 1 つなら見た目が変わらないので押せない。
+		item('maximize-group', leafOrder(ws.tree).length > 1),
 		SEPARATOR,
 		item('move-to-right-group', planMoveTab(ws, tabId, 'right', area) !== null),
 		item('move-to-below-group', planMoveTab(ws, tabId, 'below', area) !== null),

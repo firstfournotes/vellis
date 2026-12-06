@@ -14,9 +14,11 @@
 	 * (RootPicker, 要件#4) and keeps its jobs — Select Folder… and opening a recent folder — next to
 	 * Bookmarks, Recent Folders and Recently Modified (契約2).
 	 *
-	 * The component runs its own open sequence (案A=2026-11-05): `planDashboardOpen` → the unsaved
-	 * edits question → `set_root` when the root changes → the document → `onOpened(root, doc)`. The
-	 * page moves the results onto the window and closes the Dashboard. What cannot be opened stays
+	 * The component runs its own open sequence (案A=2026-11-05): `planDashboardOpen` → `set_root`
+	 * when the root changes → the document → `onOpened(root, doc)`. No unsaved edits question: like
+	 * Open Folder… and File ▸ Open…, the tabs and their unsaved edits carry over and only the root
+	 * (and the document) switch (要件92 (aa)・2026-12-04 由谷 案A). The page moves the results onto
+	 * the window and closes the Dashboard. What cannot be opened stays
 	 * here as a note (`role="alert"`, 契約5 (aa)).
 	 *
 	 * The outermost element keeps the `root-picker` class: `print.css` leaves it out of printing and
@@ -27,7 +29,6 @@
 	import { invoke } from '$lib/ipc';
 	import { getBuildInfo } from '$lib/buildInfo';
 	import { listen } from '$lib/events';
-	import { confirmDiscardEdits } from '$lib/edit-guard';
 	import { detectFileType } from '$lib/file-type';
 	import { languageForFile } from '$lib/code-language';
 	import { openFileFailedMessage, openForDisplay } from '$lib/open-document';
@@ -97,7 +98,6 @@
 	let {
 		error,
 		currentRoot,
-		confirmDiscard = confirmDiscardEdits,
 		onOpened,
 		onClose,
 		onPickFolder,
@@ -107,8 +107,6 @@
 		error: string | null;
 		/** The root behind a Dashboard the user can go back to; null for the launch's (w). */
 		currentRoot: string | null;
-		/** The unsaved edits question (要件#48). Defaults to `confirmDiscardEdits`. */
-		confirmDiscard?: () => Promise<boolean>;
 		/**
 		 * Something was opened: `root` = what `set_root` returned (null = the root did not change),
 		 * `doc` = the opened document (null = none). Both null = the current root again (go back).
@@ -340,7 +338,7 @@
 				onOpened(null, null);
 				return;
 			}
-			if (!(await confirmDiscard())) return;
+			// 要件92 (aa): no unsaved edits question — the page carries the tabs and their edits over.
 			let root: RootPayload | null = null;
 			if (plan.root !== null) {
 				try {

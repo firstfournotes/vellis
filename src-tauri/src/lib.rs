@@ -654,6 +654,10 @@ pub(crate) fn run_app(
                 id if id == menu::SPLIT_DOWN_ITEM_ID => {
                     menu::handle_menu_open_click(app_handle, menu::MENU_SPLIT_DOWN_EVENT);
                 }
+                id if id == menu::MAXIMIZE_GROUP_ITEM_ID => {
+                    // フォーカス中のグループの最大化 ⇄ 戻すのは窓の側(要件92 第4段 (af)(ag))。
+                    menu::handle_menu_open_click(app_handle, menu::MENU_MAXIMIZE_GROUP_EVENT);
+                }
                 id if let Some(n) = menu::focus_group_of_item_id(id) => {
                     // Window ▸ Focus Group N は N を payload に前面の窓へ(要件92 契約11 の 6)。
                     menu::emit_to_focused(app_handle, menu::MENU_FOCUS_GROUP_EVENT, n);

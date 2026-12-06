@@ -9,7 +9,10 @@
 	- ターミナルのベルの印(要件76 契約10): 表でないターミナルのタブが BEL を受けたら、見出しの前に小さな点を出す
 	- 右クリックのメニューの中身は外(MainArea)が描く。ここは位置と id を返すだけ
 	- 要件92 第3段a: フォーカス中のグループのリストは下線(アクセント色)で示す(`focused`。グループが 1 つのときは外が渡さない
-	  =契約15 の 2)。タブはドラッグで同じリストの中を並べ替えられる(契約7 の 5。HTML5 のドラッグ・掴んだ id は自分で控える)
+	  =契約15 の 2)
+	- 要件92 第4段: タブのドラッグはアプリの中のポインタ追跡((p) 確定。HTML5 の DnD は使わない)。ここは押し始め(`onTabPointerDown`)を
+	  外(MainArea)へ渡すだけで、3 px の見分け・落とす先・印は MainArea と `stores/drag.svelte`。リストの空いたところのダブルクリックは
+	  `onEmptyDoubleClick`(グループの最大化=(ag))
 	- 印刷では描かない(<style> の印刷用の規則で隠す。print.css は触らない)
 -->
 <script lang="ts" module>
@@ -36,7 +39,8 @@
 		onActivate,
 		onClose,
 		onContextMenu,
-		onReorder,
+		onTabPointerDown,
+		onEmptyDoubleClick,
 		focused = false
 	}: {
 		/** 並びの順。 */
@@ -46,42 +50,23 @@
 		onActivate: (id: TabId) => void;
 		onClose: (id: TabId) => void;
 		onContextMenu?: (id: TabId, event: MouseEvent) => void;
-		/** 契約7 の 5: タブのドラッグで並べ替えた(掴んだタブ・落とした先のタブの並びの番号)。 */
-		onReorder?: (id: TabId, toIndex: number) => void;
+		/** 要件92 第4段: タブの押し始め(ドラッグの見分けは外)。閉じるボタンの上の押しは渡さない。 */
+		onTabPointerDown?: (id: TabId, event: PointerEvent) => void;
+		/** 要件92 第4段 (ag): リストの空いたところ(タブの上でない)のダブルクリック。 */
+		onEmptyDoubleClick?: () => void;
 		/** 契約15 の 2: フォーカス中のグループのリスト(下線)。 */
 		focused?: boolean;
 	} = $props();
 
-	/** 掴んでいるタブ(dataTransfer は Web ビューの外へ出さないので自分で控える)。 */
-	let draggingId: TabId | null = null;
-
-	function handleDragStart(event: DragEvent, id: TabId) {
-		draggingId = id;
-		if (event.dataTransfer) {
-			event.dataTransfer.effectAllowed = 'move';
-			try {
-				event.dataTransfer.setData('text/plain', id);
-			} catch {
-				// 控えた id で足りる。
-			}
-		}
+	function handleTabPointerDown(event: PointerEvent, id: TabId) {
+		if (event.target instanceof Element && event.target.closest('.tab-close')) return;
+		onTabPointerDown?.(id, event);
 	}
 
-	function handleDragOver(event: DragEvent) {
-		if (draggingId === null) return;
-		event.preventDefault();
-		if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
-	}
-
-	function handleDrop(event: DragEvent, id: TabId) {
-		const from = draggingId;
-		draggingId = null;
-		if (from === null) return;
-		event.preventDefault();
-		const toIndex = tabs.findIndex((tab) => tab.id === id);
-		const fromIndex = tabs.findIndex((tab) => tab.id === from);
-		if (toIndex < 0 || fromIndex < 0 || toIndex === fromIndex) return;
-		onReorder?.(from, toIndex);
+	function handleDoubleClick(event: MouseEvent) {
+		// タブの上のダブルクリックは最大化にしない(リストの空いたところだけ)。
+		if (event.target !== event.currentTarget) return;
+		onEmptyDoubleClick?.();
 	}
 
 	let stripEl = $state<HTMLDivElement | undefined>(undefined);
@@ -117,6 +102,8 @@
 	}
 </script>
 
+<!-- 空いたところのダブルクリックはマウスの近道(キーは View ▸ Maximize Group の Shift + Command + Return)。リスト自体はフォーカスを取らない。 -->
+<!-- svelte-ignore a11y_interactive_supports_focus -->
 <div
 	class="tab-strip"
 	class:focused
@@ -125,6 +112,7 @@
 	data-testid="tab-strip"
 	bind:this={stripEl}
 	onwheel={handleWheel}
+	ondblclick={handleDoubleClick}
 >
 	{#each tabs as tab (tab.id)}
 		<div
@@ -137,11 +125,7 @@
 			aria-selected={tab.id === activeId ? 'true' : 'false'}
 			tabindex={tab.id === activeId ? 0 : -1}
 			title={tab.tooltip ?? undefined}
-			draggable="true"
-			ondragstart={(event) => handleDragStart(event, tab.id)}
-			ondragover={handleDragOver}
-			ondrop={(event) => handleDrop(event, tab.id)}
-			ondragend={() => (draggingId = null)}
+			onpointerdown={(event) => handleTabPointerDown(event, tab.id)}
 			onclick={() => onActivate(tab.id)}
 			onkeydown={(event) => handleKeyDown(event, tab.id)}
 			oncontextmenu={(event) => handleContextMenu(event, tab.id)}
@@ -296,14 +280,16 @@
 		color: var(--color-text-primary);
 	}
 
-	/* × は表のタブとポインタを載せたタブに出す。未保存の印はその間だけ隠れる。 */
+	/*
+	 * × は表のタブとポインタを載せたタブに出す。ただし未保存のタブは表でも ● を出し、ポインタを載せたときだけ × に替わる
+	 * (契約9 の 1・Issue #914・VS Code と同じ)。● と × は同じ位置。
+	 */
 	.tab:hover .tab-close,
-	.tab.active .tab-close {
+	.tab.active:not(.dirty) .tab-close {
 		visibility: visible;
 	}
 
-	.tab.dirty:hover .tab-dirty,
-	.tab.dirty.active .tab-dirty {
+	.tab.dirty:hover .tab-dirty {
 		visibility: hidden;
 	}
 

@@ -665,8 +665,12 @@ function toScreen(clientX: number, clientY: number): { x: number; y: number } {
 
 /**
  * Find the window and measure the WKWebView's offset in it with one real left
- * click on the Explorer's header (nothing happens there), as req48nop does on
+ * click on the status bar (nothing happens there), as req48nop does on
  * the plain-text view. The guess is window height − innerHeight (the title bar).
+ *
+ * 要件92 #889 で改めた(2026-12-06 由谷承認 (ar)): Explorer の中の見出し行(`.explorer-header`)は無くなり、⌕ と ↑ は
+ * Sidebar のパネルの見出し「EXPLORER」の右端(`.panel-actions`)へ移った((an))。その見出しはクリックで畳む/開くので、
+ * 「クリックしても何も起きない」較正の点には使えない。handler を一つも持たない StatusBar(`footer.status-bar`)に替える。
  */
 async function calibrate(pid: number): Promise<void> {
 	await ensureFront(pid);
@@ -676,9 +680,9 @@ async function calibrate(pid: number): Promise<void> {
 	const inner = await browser.execute(() => ({ innerWidth: window.innerWidth, innerHeight: window.innerHeight }));
 	const guess = { dx: Math.round(((w.w as number) - inner.innerWidth) / 2), dy: (w.h as number) - inner.innerHeight };
 	screen = { pid, frame: { x: w.x as number, y: w.y as number, w: w.w as number, h: w.h as number, number: w.number as number }, dx: guess.dx, dy: guess.dy, route: 'pid' };
-	const header = await rectOf('.explorer-header');
-	if (!header) throw new Error('no Explorer header for the calibration click');
-	const client = { x: Math.round(header.x + header.width / 2), y: Math.round(header.y + header.height / 2) };
+	const bar = await rectOf('footer.status-bar');
+	if (!bar) throw new Error('no status bar for the calibration click');
+	const client = { x: Math.round(bar.x + bar.width / 2), y: Math.round(bar.y + bar.height / 2) };
 	const s = toScreen(client.x, client.y);
 	// The "pid" route first; the HID event tap when the page saw no mousedown
 	// (req48nop's realClick: the route that worked is what the gestures use).
