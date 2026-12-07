@@ -943,7 +943,7 @@ fn ac84_6_require_follows_is_enabled_of_this_build() {
 ///     main の取り込み(2026-12-04): 要件76 追補 #908 の `terminal_dropped_paths`(terminal_kill の直後)と要件93 段階1 の web_tab_* 13 個(その後ろ)の両方を足して 65 / 64。
 #[test]
 fn ac84_6_generate_handler_lists_are_unchanged() {
-    const COMMON: [&str; 71] = [
+    const COMMON: [&str; 76] = [
         "init_window",
         "open_document",
         "open_binary_document",
@@ -1023,13 +1023,19 @@ fn ac84_6_generate_handler_lists_are_unchanged() {
         "tmux_reveal",
         // 要件95 契約14(#934・2026-12-06): セッションの名前を変える(tmux_reveal の直後。中身の固定は acceptance_req95c.rs)。
         "tmux_rename_session",
+        // 要件96 段階1(2026-12-06 要件側更新の承認 2): ブランチのツリーと開発版のインストール(tmux_rename_session の直後。中身の固定は acceptance_req96.rs)。
+        "branches_list",
+        "branches_fetch",
+        "branches_install",
+        "branches_install_answer",
+        "branches_startup",
     ];
     let lists = generate_handler_lists(&lib_rs_code());
     assert_eq!(lists.len(), 2, "lib.rs builds the invoke handler twice (webdriver / not)");
     let mut webdriver: Vec<&str> = COMMON.to_vec();
     webdriver.push("__test_list_windows");
-    assert_eq!(lists[0], webdriver, "webdriver list: 72 commands (51, 要件76 + 要件92; + terminal_dropped_paths, #908; + 13 web_tab commands, 要件93 段階1; + 7 tmux commands, 要件95)");
-    assert_eq!(lists[1], COMMON.to_vec(), "default list: 71 commands (50, 要件76 + 要件92; + terminal_dropped_paths, #908; + 13 web_tab commands, 要件93 段階1; + 7 tmux commands, 要件95)");
+    assert_eq!(lists[0], webdriver, "webdriver list: 77 commands (51, 要件76 + 要件92; + terminal_dropped_paths, #908; + 13 web_tab commands, 要件93 段階1; + 7 tmux commands, 要件95; + 5 branches commands, 要件96)");
+    assert_eq!(lists[1], COMMON.to_vec(), "default list: 76 commands (50, 要件76 + 要件92; + terminal_dropped_paths, #908; + 13 web_tab commands, 要件93 段階1; + 7 tmux commands, 要件95; + 5 branches commands, 要件96)");
 }
 
 // ---------------------------------------------------------------------------

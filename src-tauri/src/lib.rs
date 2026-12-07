@@ -1,6 +1,7 @@
 pub mod annotation;
 pub mod audio_extract;
 pub mod bookmarks;
+pub mod branches;
 pub mod channel;
 pub mod cli;
 pub mod features;
@@ -180,6 +181,9 @@ pub(crate) fn run_app(
         .manage(web_tab::WebTabs::default())
         // tmux's path and the terminals attached to tmux sessions (要件95).
         .manage(tmux::TmuxState::default())
+        // The branch tree's startup hand-off per window and the install's quit gate (要件96).
+        .manage(commands::branches::BranchesPending::default())
+        .manage(commands::branches::InstallGateState::default())
         // A reloaded page has lost its terminals' state, so its sessions end
         // (要件76 契約7).
         .on_page_load(|webview, payload| {
@@ -281,6 +285,10 @@ pub(crate) fn run_app(
                 // ...and so are its Web tabs (要件93 契約9 の 2: the child webviews go with the window).
                 if let Some(web_tabs) = window.app_handle().try_state::<web_tab::WebTabs>() {
                     web_tabs.forget_window(window.label());
+                }
+                // ...and an install waiting for its answer goes on without it (要件96 契約6 の 3).
+                if let Some(gate) = window.app_handle().try_state::<commands::branches::InstallGateState>() {
+                    gate.window_gone(window.label());
                 }
                 // ...and so is its WindowManager entry (要件#12 追補a 契約1): this
                 // per-window event is where the unregister lives, since
@@ -436,6 +444,11 @@ pub(crate) fn run_app(
         commands::tmux::tmux_scroll,
         commands::tmux::tmux_reveal,
         commands::tmux::tmux_rename_session,
+        commands::branches::branches_list,
+        commands::branches::branches_fetch,
+        commands::branches::branches_install,
+        commands::branches::branches_install_answer,
+        commands::branches::branches_startup,
         commands::test_helpers::__test_list_windows,
     ]);
     // 要件93 契約11 の 1: Web のタブ(web-*)からの呼び出しは、どの command にも届く前に断る。
@@ -517,6 +530,11 @@ pub(crate) fn run_app(
         commands::tmux::tmux_scroll,
         commands::tmux::tmux_reveal,
         commands::tmux::tmux_rename_session,
+        commands::branches::branches_list,
+        commands::branches::branches_fetch,
+        commands::branches::branches_install,
+        commands::branches::branches_install_answer,
+        commands::branches::branches_startup,
     ]);
     // 要件93 契約11 の 1: Web のタブ(web-*)からの呼び出しは、どの command にも届く前に断る。
     #[cfg(not(feature = "webdriver"))]
@@ -657,6 +675,10 @@ pub(crate) fn run_app(
                 id if id == menu::MAXIMIZE_GROUP_ITEM_ID => {
                     // フォーカス中のグループの最大化 ⇄ 戻すのは窓の側(要件92 第4段 (af)(ag))。
                     menu::handle_menu_open_click(app_handle, menu::MENU_MAXIMIZE_GROUP_EVENT);
+                }
+                id if id == menu::BRANCHES_ITEM_ID => {
+                    // View ▸ Branches は前面の窓にブランチのツリーのタブを開かせる(要件96 契約1)。
+                    menu::handle_menu_open_click(app_handle, menu::MENU_BRANCHES_EVENT);
                 }
                 id if let Some(n) = menu::focus_group_of_item_id(id) => {
                     // Window ▸ Focus Group N は N を payload に前面の窓へ(要件92 契約11 の 6)。
@@ -899,6 +921,13 @@ pub(crate) fn run_app(
             // (要件#72 契約2・8): no dialog, nothing kept running.
             if self_check_session.is_none() {
                 theme::start(app.handle());
+            }
+
+            // --- Branch tree (要件96 契約6 の 4・5) ---
+            // Old install attempts and shadow repositories go; after an
+            // install the windows come back from the restore file.
+            if self_check_session.is_none() {
+                commands::branches::on_startup(app.handle());
             }
 
             // --- Update notification (要件#14) ---

@@ -95,7 +95,7 @@ describe('契約16 の 1: 中身の種類の登録簿は document と empty(と�
 	// 要件93 段階1 で改めた(2026-12-03 由谷承認・docs/requirements/req-93.md 契約1 の 1・AC-93-7): 要件93 が web の行を足した
 	// (値は web-tab.acceptance.test.ts)。
 	test('キーは document・empty・terminal・tmux・web(要件77 はここに行を足す)', () => {
-		expect(Object.keys(CONTENT_KINDS).sort()).toEqual(['document', 'empty', 'terminal', 'tmux', 'web']); // 要件95(2026-12-05 由谷承認): tmux
+		expect(Object.keys(CONTENT_KINDS).sort()).toEqual(['branches', 'document', 'empty', 'terminal', 'tmux', 'web']); // 要件95(2026-12-05 由谷承認): tmux・要件96(2026-12-06 要件側更新の承認 3): branches
 	});
 
 	test.each(Object.entries(CONTENT_KINDS))('%s の行は kind・title・tooltip・replaceable・onSplit・closeConfirm・whenHidden を持つ', (key, row) => {

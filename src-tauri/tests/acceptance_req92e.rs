@@ -256,7 +256,7 @@ fn is_ascii_english(s: &str) -> bool {
 }
 
 // 要件92 第4段: Split Down の直後に Maximize Group。21 → 22・区切り線 5 のまま。
-const EXPECTED_VIEW: [&str; 22] = [
+const EXPECTED_VIEW: [&str; 23] = [
     "reload_file_item",
     "view_reload_sep",
     "show_left_sidebar_item",
@@ -266,6 +266,8 @@ const EXPECTED_VIEW: [&str; 22] = [
     "split_right_item",
     "split_down_item",
     "maximize_group_item",
+    // 要件96 段階1 で改めた(2026-12-06 要件側更新の承認 1): View ▸ Branches は Maximize Group の直後。22 → 23。
+    "branches_item",
     "view_split_sep",
     "appearance_menu",
     "toggle_full_width_item",
@@ -347,7 +349,7 @@ fn ac92_18_view_menu_holds_maximize_group_right_after_split_down() {
     let code = menu_rs_code();
     let view = submenu_call_with_label(&code, "View").expect("menu.rs must build a \"View\" submenu");
     let idents = submenu_item_idents(view);
-    assert_eq!(idents, EXPECTED_VIEW, "the View menu must hold exactly these 22 entries in this order: found {idents:?}");
+    assert_eq!(idents, EXPECTED_VIEW, "the View menu must hold exactly these 23 entries in this order: found {idents:?}");
     let separators = separator_bindings(&code);
     for sep in ["view_reload_sep", "view_sidebar_sep", "view_split_sep", "view_chrome_sep", "view_sep"] {
         assert!(separators.contains(sep), "`{sep}` must be a `PredefinedMenuItem::separator` binding (separators: {separators:?})");
@@ -355,8 +357,10 @@ fn ac92_18_view_menu_holds_maximize_group_right_after_split_down() {
     assert_eq!(idents.iter().filter(|i| separators.contains(**i)).count(), 5, "View keeps its 5 separators");
     let split_down = idents.iter().position(|i| *i == "split_down_item").expect("Split Down in View");
     assert_eq!(idents.get(split_down + 1), Some(&"maximize_group_item"), "right after Split Down");
-    assert_eq!(idents.get(split_down + 2), Some(&"view_split_sep"), "the separator closes the group");
-    assert_eq!(idents.get(split_down + 3), Some(&"appearance_menu"), "Appearance follows");
+    // 要件96 段階1 で改めた(2026-12-06 要件側更新の承認 1): Maximize Group の直後に Branches(acceptance_req96.rs が固定)。+2 → +3・+3 → +4。
+    assert_eq!(idents.get(split_down + 2), Some(&"branches_item"), "Branches follows Maximize Group (要件96)");
+    assert_eq!(idents.get(split_down + 3), Some(&"view_split_sep"), "the separator closes the group");
+    assert_eq!(idents.get(split_down + 4), Some(&"appearance_menu"), "Appearance follows");
 }
 
 /// 5. Maximize Group は `MenuItem::with_id` で、英語の文言と鍵の定数を持ち、束縛名は `maximize_group_item`。CheckMenuItem ではない。

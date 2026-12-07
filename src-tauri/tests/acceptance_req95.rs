@@ -981,8 +981,9 @@ fn ac95_11_the_six_commands_follow_web_tab_local_file_in_both_handler_lists() {
         assert_eq!(&list[anchor + 1..anchor + 1 + TMUX_COMMANDS.len()], &TMUX_COMMANDS.map(String::from), "{which}: the 6 follow web_tab_local_file in this order");
     }
     // 契約14(#934・2026-12-06): `tmux_rename_session` を足して 7 個 → 72 / 71。
-    assert_eq!(lists[0].len(), 72, "webdriver list: 65 + 7 tmux commands: {:?}", lists[0]);
-    assert_eq!(lists[1].len(), 71, "default list: 64 + 7 tmux commands: {:?}", lists[1]);
+    // 要件96 段階1(2026-12-06 要件側更新の承認 2): branches_* の 5 command を tmux_rename_session の直後に足して 77 / 76(中身の固定は acceptance_req96.rs)。
+    assert_eq!(lists[0].len(), 77, "webdriver list: 65 + 7 tmux commands: {:?}", lists[0]);
+    assert_eq!(lists[1].len(), 76, "default list: 64 + 7 tmux commands: {:?}", lists[1]);
     assert_eq!(lists[0].last().map(String::as_str), Some("__test_list_windows"), "the webdriver helper stays last");
 }
 

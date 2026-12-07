@@ -116,7 +116,7 @@ impl TokenType {
     }
 }
 
-/// Every token a theme can set, with its type (§3.1; 65 rows + 21 terminal rows). The names are
+/// Every token a theme can set, with its type (§3.1; 65 rows + 21 terminal rows + 8 branch-graph rows). The names are
 /// the JSON keys, i.e. the CSS custom property without its `--`. Names are only
 /// ever added, never removed or renamed (§1), so an old theme keeps working.
 pub const TOKENS: &[(&str, TokenType)] = &[
@@ -216,6 +216,15 @@ pub const TOKENS: &[(&str, TokenType)] = &[
     ("color-terminal-bright-magenta", TokenType::Color),
     ("color-terminal-bright-cyan", TokenType::Color),
     ("color-terminal-bright-white", TokenType::Color),
+    // The lines of the branch tree (要件96 契約13 の 1)
+    ("color-graph-1", TokenType::Color),
+    ("color-graph-2", TokenType::Color),
+    ("color-graph-3", TokenType::Color),
+    ("color-graph-4", TokenType::Color),
+    ("color-graph-5", TokenType::Color),
+    ("color-graph-6", TokenType::Color),
+    ("color-graph-7", TokenType::Color),
+    ("color-graph-8", TokenType::Color),
 ];
 
 /// A resolved theme, as sent to the front end (`get_theme`, `theme_changed`).

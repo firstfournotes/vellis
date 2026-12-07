@@ -322,8 +322,9 @@ fn ac95_15_the_command_is_registered_once_in_both_handler_lists_right_after_tmux
         assert_eq!(list.get(reveal + 1).map(String::as_str), Some(COMMAND), "{which}: {COMMAND} follows tmux_reveal");
     }
     // 段階1 の 6 個(71 / 70)に 1 つ足して 72 / 71(#934・2026-12-06)。
-    assert_eq!(lists[0].len(), 72, "webdriver list: 71 + {COMMAND}: {:?}", lists[0]);
-    assert_eq!(lists[1].len(), 71, "default list: 70 + {COMMAND}: {:?}", lists[1]);
+    // 要件96 段階1(2026-12-06 要件側更新の承認 2): branches_* の 5 command を tmux_rename_session の直後に足して 77 / 76(中身の固定は acceptance_req96.rs)。
+    assert_eq!(lists[0].len(), 77, "webdriver list: 71 + {COMMAND}: {:?}", lists[0]);
+    assert_eq!(lists[1].len(), 76, "default list: 70 + {COMMAND}: {:?}", lists[1]);
     assert_eq!(lists[0].last().map(String::as_str), Some("__test_list_windows"), "the webdriver helper stays last");
 }
 

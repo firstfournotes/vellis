@@ -28,6 +28,8 @@ export const MENU_FOCUS_GROUP_EVENT = 'menu_focus_group';
 export const MENU_FOCUS_GROUP_DIRECTION_EVENT = 'menu_focus_group_direction';
 /** 要件92 第4段 (af)(ag): View ▸ Maximize Group(Shift + Command + Return)。payload 無し。menu.rs の同名の定数と同じ綴り。 */
 export const MENU_MAXIMIZE_GROUP_EVENT = 'menu_maximize_group';
+/** 要件96 契約1 の 1: View ▸ Branches(Rust の menu::MENU_BRANCHES_EVENT と同じ綴り)。 */
+export const MENU_BRANCHES_EVENT = 'menu_branches';
 
 /**
  * Issue #911: Option + Command + 矢印の向き(それ以外の組み合わせ・IME の変換中・矢印でないキーは null)。
@@ -158,7 +160,10 @@ export function buildTabMenu(ws: Workspace, tabId: TabId, area: Size | null = nu
 		item('move-to-below-group', planMoveTab(ws, tabId, 'below', area) !== null),
 		...moveToGroups,
 		SEPARATOR,
-		item('move-tab-to-new-window', uri !== null || (tab.content.kind === 'web' && tab.content.url !== '')),
+		item(
+			'move-tab-to-new-window',
+			uri !== null || (tab.content.kind === 'web' && tab.content.url !== '') || tab.content.kind === 'branches'
+		),
 		SEPARATOR,
 		item('copy-path', uri !== null),
 		item('reveal-in-finder', uri !== null && uri.startsWith('file://'))

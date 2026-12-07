@@ -383,10 +383,12 @@ export function planMoveTabToNewWindow(
 	ws: Workspace,
 	tabId: TabId,
 	rootUri: string | null
-): { path: string | null; root: string; url?: string; workspace: Workspace } | null {
+): { path: string | null; root: string; url?: string; branches?: boolean; workspace: Workspace } | null {
 	if (rootUri === null || rootUri === '') return null;
 	const tab = ws.tabs[tabId];
 	if (!tab || tab.content.kind === 'terminal' || tab.content.kind === 'tmux') return null;
+	// 要件96 契約1 の 2: 新しい窓はブランチのツリーのタブを開いて始まる(こちらのタブは閉じる)。
+	if (tab.content.kind === 'branches') return { path: null, root: rootUri, branches: true, workspace: closeTab(ws, tabId) };
 	if (tab.content.kind === 'web') {
 		if (tab.content.url === '') return null;
 		return { path: null, root: rootUri, url: tab.content.url, workspace: closeTab(ws, tabId) };

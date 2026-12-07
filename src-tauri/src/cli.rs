@@ -61,6 +61,13 @@ pub struct Cli {
     #[arg(long = "print-build-info")]
     pub print_build_info: bool,
 
+    /// Run as the installer of the branch tree (requirements.md #96 判断 17):
+    /// wait for the Vellis that started it to quit, replace
+    /// /Applications/vellis.app with the app staged in `<DIR>` and open it.
+    /// Not for people: hidden from `--help`.
+    #[arg(long = "install-helper", hide = true, value_name = "DIR")]
+    pub install_helper: Option<std::path::PathBuf>,
+
     /// Render `<FILE>` in a window nobody sees, print what went wrong while
     /// it rendered (CSP violations, failed loads, console errors…) as one
     /// JSON line and exit (requirements.md #72). Hidden from `--help`, but in

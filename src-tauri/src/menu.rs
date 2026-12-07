@@ -258,6 +258,10 @@ pub const MAXIMIZE_GROUP_ACCELERATOR: &str = "CmdOrCtrl+Shift+Enter";
 /// Event emitted to the focused window when Maximize Group is clicked (no payload).
 /// Same spelling as `MENU_MAXIMIZE_GROUP_EVENT` in `src/lib/layout/tab-menu.ts`.
 pub const MENU_MAXIMIZE_GROUP_EVENT: &str = "menu_maximize_group";
+/// View ▸ Branches: opens the branch tree tab in the front window (要件96 契約1).
+pub const BRANCHES_ITEM_ID: &str = "branches";
+/// Same spelling as `MENU_BRANCHES_EVENT` in `src/lib/layout/tab-menu.ts`.
+pub const MENU_BRANCHES_EVENT: &str = "menu_branches";
 
 /// Head of the id of Window ▸ Focus Group N (requirements.md #92 契約11 の 6):
 /// `focus-group:1` … `focus-group:9`, the way View ▸ Panels builds `panel:…`.
@@ -1283,6 +1287,7 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
     // Requirement #92 stage 4 (af)(ag): maximize the focused group ⇄ bring the others back. Greyed out by the
     // window's `tab_state` report while there is only one group.
     let maximize_group_item = MenuItem::with_id(app, MAXIMIZE_GROUP_ITEM_ID, "Maximize Group", true, Some(MAXIMIZE_GROUP_ACCELERATOR))?;
+    let branches_item = MenuItem::with_id(app, BRANCHES_ITEM_ID, "Branches", true, None::<&str>)?;
     let view_split_sep = PredefinedMenuItem::separator(app)?;
     // Appearance and Toggle Full Width sit under the sidebar items, above the zoom
     // ones, so the items about the look stay together (requirements.md #56
@@ -1417,6 +1422,7 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
             &split_right_item,
             &split_down_item,
             &maximize_group_item,
+            &branches_item,
             &view_split_sep,
             &appearance_menu,
             &toggle_full_width_item,

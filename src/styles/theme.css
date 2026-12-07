@@ -99,6 +99,14 @@
 	--color-terminal-bright-magenta: #a475f9;
 	--color-terminal-bright-cyan: #3192aa;
 	--color-terminal-bright-white: #8c959f;
+	--color-graph-1: #0969da;
+	--color-graph-2: #bf3989;
+	--color-graph-3: #1a7f37;
+	--color-graph-4: #bc4c00;
+	--color-graph-5: #8250df;
+	--color-graph-6: #cf222e;
+	--color-graph-7: #1b7c83;
+	--color-graph-8: #9a6700;
 
 	/* Names from 要件#7 kept as aliases (not theme keys). */
 	--color-bg-primary: var(--color-bg-surface);
@@ -171,6 +179,14 @@
 	--color-terminal-bright-magenta: #e2c5ff;
 	--color-terminal-bright-cyan: #7fdce8;
 	--color-terminal-bright-white: #ffffff;
+	--color-graph-1: #4493f8;
+	--color-graph-2: #db61a2;
+	--color-graph-3: #3fb950;
+	--color-graph-4: #f0883e;
+	--color-graph-5: #a371f7;
+	--color-graph-6: #f85149;
+	--color-graph-7: #39c5cf;
+	--color-graph-8: #d29922;
 }
 
 /* Dark, following the OS (System). */
@@ -235,6 +251,14 @@
 		--color-terminal-bright-magenta: #e2c5ff;
 		--color-terminal-bright-cyan: #7fdce8;
 		--color-terminal-bright-white: #ffffff;
+		--color-graph-1: #4493f8;
+		--color-graph-2: #db61a2;
+		--color-graph-3: #3fb950;
+		--color-graph-4: #f0883e;
+		--color-graph-5: #a371f7;
+		--color-graph-6: #f85149;
+		--color-graph-7: #39c5cf;
+		--color-graph-8: #d29922;
 	}
 }
 
@@ -331,6 +355,14 @@
 		--color-terminal-bright-magenta: #a475f9;
 		--color-terminal-bright-cyan: #3192aa;
 		--color-terminal-bright-white: #8c959f;
+		--color-graph-1: #0969da;
+		--color-graph-2: #bf3989;
+		--color-graph-3: #1a7f37;
+		--color-graph-4: #bc4c00;
+		--color-graph-5: #8250df;
+		--color-graph-6: #cf222e;
+		--color-graph-7: #1b7c83;
+		--color-graph-8: #9a6700;
 	}
 }
 

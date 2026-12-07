@@ -2,6 +2,7 @@ pub mod annotation;
 pub mod app;
 pub mod asset;
 pub mod bookmarks;
+pub mod branches;
 pub mod build_info;
 pub mod dashboard;
 pub mod dir_watch;

@@ -433,7 +433,7 @@ const EXPECTED_WINDOW: [&str; 6] = ["minimize", "tab_sep", "previous_tab_item", 
 // 要件92 第2段: OS のタブの 3 項目(show_tab_bar_item・show_all_tabs_item・view_tab_sep)を外す。21 → 18・区切り線 5 → 4。
 // 要件92 第3段a で改めた(2026-11-30 由谷承認・契約21): サイドバーの組の直後に Split Right / Split Down / 区切り線(`view_split_sep`)。18 → 21・区切り線 4 → 5。
 // 要件92 第4段で改めた(2026-11-30 由谷承認・契約21): Split Down の直後に `maximize_group_item`(View ▸ Maximize Group)。21 → 22・区切り線 5 のまま。
-const EXPECTED_VIEW: [&str; 22] = [
+const EXPECTED_VIEW: [&str; 23] = [
     "reload_file_item",
     "view_reload_sep",
     "show_left_sidebar_item",
@@ -443,6 +443,8 @@ const EXPECTED_VIEW: [&str; 22] = [
     "split_right_item",
     "split_down_item",
     "maximize_group_item",
+    // 要件96 段階1 で改めた(2026-12-06 要件側更新の承認 1): View ▸ Branches は Maximize Group の直後。22 → 23。
+    "branches_item",
     "view_split_sep",
     "appearance_menu",
     "toggle_full_width_item",
@@ -628,7 +630,7 @@ fn ac92_13_view_menu_starts_with_reload_file_and_has_no_os_tab_items() {
     let code = menu_rs_code();
     let view = submenu_call_with_label(&code, "View").expect("menu.rs must build a \"View\" submenu");
     let idents = submenu_item_idents(view);
-    assert_eq!(idents, EXPECTED_VIEW, "the View menu must hold exactly these 22 entries in this order: found {idents:?}");
+    assert_eq!(idents, EXPECTED_VIEW, "the View menu must hold exactly these 23 entries in this order: found {idents:?}");
     let separators = separator_bindings(&code);
     for sep in ["view_reload_sep", "view_sidebar_sep", "view_split_sep", "view_chrome_sep", "view_sep"] {
         assert!(separators.contains(sep), "`{sep}` must be a `PredefinedMenuItem::separator` binding (separators: {separators:?})");
@@ -875,8 +877,9 @@ fn ac92_19_generate_handler_lists_register_retain_documents_instead_of_the_tab_c
     // 要件95 段階1 で改めた(2026-12-05 由谷承認・docs/requirements/req-95.md「要件側更新の承認」3): tmux の command 5 個(web_tab_local_file の直後)で 70 / 69。
     // reviewer P2(2026-12-05・承認 3 の範囲): `tmux_reveal` を足して 6 個 → 71 / 70。
     // 要件95 契約14(#934・2026-12-06): `tmux_rename_session` を足して 7 個 → 72 / 71。
-    assert_eq!(lists[0].len(), 72, "webdriver list: 51 (要件92・要件76) + 13 web_tab commands (要件93 段階1) + terminal_dropped_paths (#908) + 7 tmux commands (要件95)");
-    assert_eq!(lists[1].len(), 71, "default list: 50 (要件92・要件76) + 13 web_tab commands (要件93 段階1) + terminal_dropped_paths (#908) + 7 tmux commands (要件95)");
+    // 要件96 段階1(2026-12-06 要件側更新の承認 2): branches_* の 5 command を tmux_rename_session の直後に足して 77 / 76(中身の固定は acceptance_req96.rs)。
+    assert_eq!(lists[0].len(), 77, "webdriver list: 51 (要件92・要件76) + 13 web_tab commands (要件93 段階1) + terminal_dropped_paths (#908) + 7 tmux commands (要件95)");
+    assert_eq!(lists[1].len(), 76, "default list: 50 (要件92・要件76) + 13 web_tab commands (要件93 段階1) + terminal_dropped_paths (#908) + 7 tmux commands (要件95)");
 }
 
 /// 17. `retain_documents` は `#[tauri::command] pub async fn retain_documents(uris: Vec<String>, window: Window, state …) -> Result<(), String>`

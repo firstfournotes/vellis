@@ -307,7 +307,7 @@ fn is_ascii_english(s: &str) -> bool {
 
 // 要件92 第3段a: サイドバーの組の直後に Split Right / Split Down / 区切り線。18 → 21・区切り線 4 → 5。
 // 要件92 第4段で改めた(2026-11-30 由谷承認・契約21): Split Down の直後に `maximize_group_item`(View ▸ Maximize Group)。21 → 22・区切り線 5 のまま。
-const EXPECTED_VIEW: [&str; 22] = [
+const EXPECTED_VIEW: [&str; 23] = [
     "reload_file_item",
     "view_reload_sep",
     "show_left_sidebar_item",
@@ -317,6 +317,8 @@ const EXPECTED_VIEW: [&str; 22] = [
     "split_right_item",
     "split_down_item",
     "maximize_group_item",
+    // 要件96 段階1 で改めた(2026-12-06 要件側更新の承認 1): View ▸ Branches は Maximize Group の直後。22 → 23。
+    "branches_item",
     "view_split_sep",
     "appearance_menu",
     "toggle_full_width_item",
@@ -480,7 +482,7 @@ fn ac92_18_view_menu_holds_split_right_and_split_down_after_the_sidebar_items() 
     let code = menu_rs_code();
     let view = submenu_call_with_label(&code, "View").expect("menu.rs must build a \"View\" submenu");
     let idents = submenu_item_idents(view);
-    assert_eq!(idents, EXPECTED_VIEW, "the View menu must hold exactly these 22 entries in this order: found {idents:?}");
+    assert_eq!(idents, EXPECTED_VIEW, "the View menu must hold exactly these 23 entries in this order: found {idents:?}");
     let separators = separator_bindings(&code);
     for sep in ["view_reload_sep", "view_sidebar_sep", "view_split_sep", "view_chrome_sep", "view_sep"] {
         assert!(separators.contains(sep), "`{sep}` must be a `PredefinedMenuItem::separator` binding (separators: {separators:?})");
@@ -491,8 +493,10 @@ fn ac92_18_view_menu_holds_split_right_and_split_down_after_the_sidebar_items() 
     assert_eq!(idents.get(sidebar_sep + 2), Some(&"split_down_item"));
     // 要件92 第4段で改めた(2026-11-30 由谷承認・契約21): Split Down の直後に Maximize Group(acceptance_req92e.rs が固定)。+3 → +4・+4 → +5。
     assert_eq!(idents.get(sidebar_sep + 3), Some(&"maximize_group_item"));
-    assert_eq!(idents.get(sidebar_sep + 4), Some(&"view_split_sep"));
-    assert_eq!(idents.get(sidebar_sep + 5), Some(&"appearance_menu"), "Appearance follows the split items");
+    // 要件96 段階1 で改めた(2026-12-06 要件側更新の承認 1): Maximize Group の直後に Branches(acceptance_req96.rs が固定)。+4 → +5・+5 → +6。
+    assert_eq!(idents.get(sidebar_sep + 4), Some(&"branches_item"));
+    assert_eq!(idents.get(sidebar_sep + 5), Some(&"view_split_sep"));
+    assert_eq!(idents.get(sidebar_sep + 6), Some(&"appearance_menu"), "Appearance follows the split items");
 }
 
 /// 7. Split Right / Split Down は `MenuItem::with_id` で、英語の文言と鍵の定数を持ち、束縛名は EXPECTED_VIEW のもの。

@@ -302,7 +302,7 @@ fn squash(s: &str) -> String {
 // 要件92 第2段で改めた(2026-11-30 由谷承認): OS のタブをやめ、先頭の show_tab_bar_item・show_all_tabs_item・view_tab_sep を外した(要件92 契約17)。21 → 18。
 // 要件92 第3段a で改めた(2026-11-30 由谷承認・契約21): サイドバーの組の直後に Split Right / Split Down / 区切り線(`view_split_sep`)。18 → 21・区切り線 4 → 5。
 // 要件92 第4段で改めた(2026-11-30 由谷承認・契約21): Split Down の直後に `maximize_group_item`(View ▸ Maximize Group)。21 → 22・区切り線 5 のまま。
-const EXPECTED_VIEW: [&str; 22] = [
+const EXPECTED_VIEW: [&str; 23] = [
     "reload_file_item",
     "view_reload_sep",
     "show_left_sidebar_item",
@@ -312,6 +312,8 @@ const EXPECTED_VIEW: [&str; 22] = [
     "split_right_item",
     "split_down_item",
     "maximize_group_item",
+    // 要件96 段階1 で改めた(2026-12-06 要件側更新の承認 1): View ▸ Branches は Maximize Group の直後。22 → 23。
+    "branches_item",
     "view_split_sep",
     "appearance_menu",
     "toggle_full_width_item",
@@ -456,7 +458,7 @@ fn ac90_1_view_menu_holds_alerts_right_after_show_formatting_toolbar() {
     let code = menu_rs_code();
     let view = submenu_call_with_label(&code, "View").expect("menu.rs must build a \"View\" submenu");
     let idents = submenu_item_idents(view);
-    assert_eq!(idents, EXPECTED_VIEW, "the View menu must hold exactly these 22 entries in this order (要件91 adds show_spectrum_item after Alerts; 要件92 第1段 adds the sidebar items after Reload File; 要件92 第2段 drops the OS tab items; 要件92 第3段a adds the split items): found {idents:?}");
+    assert_eq!(idents, EXPECTED_VIEW, "the View menu must hold exactly these 23 entries in this order (要件91 adds show_spectrum_item after Alerts; 要件92 第1段 adds the sidebar items after Reload File; 要件92 第2段 drops the OS tab items; 要件92 第3段a adds the split items): found {idents:?}");
 }
 
 /// 7. Alerts = Submenu::with_id_and_items(app, ALERTS_MENU_ID, "Alerts", true, &[Show All / Hide All / ─ / Note / Tip / Important / Warning / Caution]).

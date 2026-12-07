@@ -62,6 +62,7 @@ import {
 import { documentUriOf, type ContentContext } from '$lib/layout/tab-content';
 import { dropDocument as dropDocumentIn, dropTab as dropTabIn, type GroupDropTarget } from '$lib/layout/drop';
 import { newTmuxTab as newTmuxTabIn } from '$lib/layout/tmux-tabs';
+import { openBranchesTab as openBranchesTabIn } from '$lib/layout/branches-tab';
 import { forgetViews, hideTabView, rememberView as rememberViewIn, type TabView, type TabViews } from '$lib/layout/tab-view';
 import { SvelteSet } from 'svelte/reactivity';
 import { invoke } from '$lib/ipc';
@@ -251,6 +252,20 @@ class WorkspaceStore {
 	newTmuxTab(session: string): TabId {
 		this.#leave(this.activeTabId);
 		const { workspace, tabId } = newTmuxTabIn(this.state, session);
+		this.state = workspace;
+		windowState.clearDocument();
+		return tabId;
+	}
+
+	/**
+	 * 要件96 契約1 の 1(View ▸ Branches): この窓のブランチのツリーのタブを表にする。無ければ今のタブの右隣に作る(今のタブが空なら
+	 * 置き換える)。表のタブは文書でなくなるので、窓の今の文書を外す。既に表なら何もしない。
+	 */
+	openBranchesTab(): TabId {
+		const before = this.activeTabId;
+		const { workspace, tabId } = openBranchesTabIn(this.state);
+		if (tabId === before && workspace === this.state) return tabId;
+		this.#leave(before);
 		this.state = workspace;
 		windowState.clearDocument();
 		return tabId;

@@ -45,6 +45,13 @@ fn main() {
         self_check::run(file);
     }
 
+    // `--install-helper <DIR>` (要件96 判断 17): the installer Vellis starts
+    // before it quits. No IPC, no window: it replaces the app and exits.
+    if let Some(ref dir) = cli.install_helper {
+        let code = vellis_lib::branches::install::run_helper(dir);
+        std::process::exit(if code == std::process::ExitCode::SUCCESS { 0 } else { 1 });
+    }
+
     // `--print-build-info` is short-circuited before any IPC / Tauri
     // work: pure stdout side-effect used by the CI release-channel smoke
     // (feature-flags.md §3.6-A / R2-A).

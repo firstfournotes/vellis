@@ -112,7 +112,7 @@ function frozenCopy<T>(value: T): T {
 
 describe('AC-93-7 CONTENT_KINDS.web(契約1 の 1)', () => {
 	test('表に web の行がある', () => {
-		expect(Object.keys(CONTENT_KINDS).sort()).toEqual(['document', 'empty', 'terminal', 'tmux', 'web']); // 要件95(2026-12-05 由谷承認): tmux
+		expect(Object.keys(CONTENT_KINDS).sort()).toEqual(['branches', 'document', 'empty', 'terminal', 'tmux', 'web']); // 要件95(2026-12-05 由谷承認): tmux・要件96(2026-12-06 要件側更新の承認 3): branches
 		expect(CONTENT_KINDS.web.kind).toBe('web');
 		expect(kindOf(web(URL_REPO)).kind).toBe('web');
 	});

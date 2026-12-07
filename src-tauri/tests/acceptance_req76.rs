@@ -1091,8 +1091,9 @@ fn ac76_14_the_six_commands_are_registered_once_in_both_handler_lists_after_prin
     // 要件95 段階1 で改めた(2026-12-05 由谷承認・docs/requirements/req-95.md「要件側更新の承認」3): tmux の command 5 個(web_tab_local_file の直後)で 70 / 69。
     // reviewer P2(2026-12-05・承認 3 の範囲): `tmux_reveal` を足して 6 個 → 71 / 70。
     // 要件95 契約14(#934・2026-12-06): `tmux_rename_session` を足して 7 個 → 72 / 71。
-    assert_eq!(lists[0].len(), 72, "webdriver list: 45 (要件92) + 6 (要件76) + 13 (要件93 段階1) + terminal_dropped_paths (#908) + 7 (要件95)");
-    assert_eq!(lists[1].len(), 71, "default list: 44 (要件92) + 6 (要件76) + 13 (要件93 段階1) + terminal_dropped_paths (#908) + 7 (要件95)");
+    // 要件96 段階1(2026-12-06 要件側更新の承認 2): branches_* の 5 command を tmux_rename_session の直後に足して 77 / 76(中身の固定は acceptance_req96.rs)。
+    assert_eq!(lists[0].len(), 77, "webdriver list: 45 (要件92) + 6 (要件76) + 13 (要件93 段階1) + terminal_dropped_paths (#908) + 7 (要件95)");
+    assert_eq!(lists[1].len(), 76, "default list: 44 (要件92) + 6 (要件76) + 13 (要件93 段階1) + terminal_dropped_paths (#908) + 7 (要件95)");
 }
 
 #[test]

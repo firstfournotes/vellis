@@ -975,6 +975,12 @@ describe('AC-60-20: 依存追加ゼロ・Tauri command 追加ゼロ・不変フ�
 			'tmux_reveal',
 			// 要件95 契約14(#934・2026-12-06): セッションの名前を変える(tmux_reveal の直後。中身の固定は src-tauri/tests/acceptance_req95c.rs)。
 			'tmux_rename_session',
+			// 要件96 段階1(2026-12-06 要件側更新の承認 2): ブランチのツリーと開発版のインストール(tmux_rename_session の直後。中身の固定は src-tauri/tests/acceptance_req96.rs)。
+			'branches_list',
+			'branches_fetch',
+			'branches_install',
+			'branches_install_answer',
+			'branches_startup',
 		];
 		// webdriver ブランチはテストヘルパ1つだけ多い(lib.rs のコメントどおり)。
 		expect(blocks).toHaveLength(2);

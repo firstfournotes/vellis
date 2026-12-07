@@ -84,7 +84,9 @@ function parseWorkspace(value: unknown): Workspace | null {
 					? { kind: 'web', url: raw.content.url }
 					: raw.content.kind === 'tmux'
 						? { kind: 'tmux', session: raw.content.session }
-						: { kind: 'empty' };
+						: raw.content.kind === 'branches'
+							? { kind: 'branches' }
+							: { kind: 'empty' };
 		tabs[id] = { id, content };
 	}
 

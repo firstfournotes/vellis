@@ -177,6 +177,18 @@ const TERMINAL_TOKENS = [
 	'--color-terminal-bright-white',
 ] as const;
 
+/** 要件96 段階2 で改めた(2026-12-07 由谷承認の要件側更新 2): ブランチのツリーの線の色 8(要件96 契約13 の 1。ライト・ダークで値が違う)。 */
+const GRAPH_TOKENS = [
+	'--color-graph-1',
+	'--color-graph-2',
+	'--color-graph-3',
+	'--color-graph-4',
+	'--color-graph-5',
+	'--color-graph-6',
+	'--color-graph-7',
+	'--color-graph-8',
+] as const;
+
 const TOKEN_NAMES: readonly string[] = [
 	...COLOR_TOKENS,
 	EMPHASIS_TOKEN,
@@ -188,6 +200,7 @@ const TOKEN_NAMES: readonly string[] = [
 	...FILETYPE_TOKENS,
 	...FIND_TOKENS,
 	...TERMINAL_TOKENS,
+	...GRAPH_TOKENS,
 ];
 
 /** 契約 2 の本文に値まで書かれているトークン(空白と先頭 0 の違いは吸収する)。 */
@@ -601,10 +614,11 @@ async function loadBuildThemeCss(): Promise<(theme: unknown) => string> {
 // ---------------------------------------------------------------------------
 
 // 要件76 で改めた(2026-12-01 由谷承認): 要件76 段階1a で `--color-terminal-*` 21 名が入り 65 → 86。
-describe('AC-56-1 トークンの集合(契約 2): 生成物 theme.css の :root と正本 themes/default.json の鍵が同じ 86 名', () => {
-	test('名前の集合は 86(色 23+emphasis 1・余白 6・角丸 2・タイポ 15・影 2・遷移 4・ファイル種別 9・検索 3・ターミナル 21)', () => {
-		expect(TOKEN_NAMES.length).toBe(86);
-		expect(new Set(TOKEN_NAMES).size).toBe(86);
+// 要件96 段階2 で改めた(2026-12-07 由谷承認): 線の色 `--color-graph-1`〜`8` の 8 名が入り 86 → 94。
+describe('AC-56-1 トークンの集合(契約 2): 生成物 theme.css の :root と正本 themes/default.json の鍵が同じ 94 名', () => {
+	test('名前の集合は 94(色 23+emphasis 1・余白 6・角丸 2・タイポ 15・影 2・遷移 4・ファイル種別 9・検索 3・ターミナル 21・線の色 8)', () => {
+		expect(TOKEN_NAMES.length).toBe(94);
+		expect(new Set(TOKEN_NAMES).size).toBe(94);
 	});
 
 	test('65 名が theme.css の :root(at-rule の外・属性なし)に定義されている', () => {

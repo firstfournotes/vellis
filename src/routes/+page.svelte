@@ -5,6 +5,7 @@
 	import FindInFolder from '../components/FindInFolder.svelte';
 	import RecentFiles from '../components/RecentFiles.svelte';
 	import TmuxPanel from '../components/TmuxPanel.svelte';
+	import BranchesView from '../components/BranchesView.svelte';
 	import GoToBar from '../components/GoToBar.svelte';
 	import StatusBar from '../components/StatusBar.svelte';
 	import InstructionDialog from '../components/InstructionDialog.svelte';
@@ -34,6 +35,8 @@
 	import TabContent from '../components/layout/TabContent.svelte';
 	import TitleBar from '../components/layout/TitleBar.svelte';
 	import { invoke } from '$lib/ipc';
+	import { BRANCHES_INSTALL_GATE_EVENT, answerInstallGate, isRootlessForInstall } from '$lib/branches/install';
+	import { stageInstallRestore } from '$lib/branches/restore';
 	import { listen } from '$lib/events';
 	import { installFileDropGuard } from '$lib/file-drop-guard';
 	import { open } from '@tauri-apps/plugin-dialog';
@@ -66,6 +69,7 @@
 		MENU_FOCUS_GROUP_EVENT,
 		MENU_FOCUS_GROUP_DIRECTION_EVENT,
 		MENU_MAXIMIZE_GROUP_EVENT,
+		MENU_BRANCHES_EVENT,
 		installFocusNeighborKey,
 		type TabMenuItemId
 	} from '$lib/layout/tab-menu';
@@ -1865,6 +1869,54 @@
 		workspace.newTerminalTab();
 	}
 
+	// --- ブランチのツリーのタブ(要件96) ---------------------------------------------
+
+	/** View ▸ Branches(契約1 の 1): この窓のブランチのツリーのタブを表にする(無ければ作る)。root の無い窓では何もしない。 */
+	function openBranchesTab() {
+		if (rootPicker.open || !windowState.root) return;
+		workspace.openBranchesTab();
+	}
+
+	/**
+	 * Install の終了の関門(契約6 の 3・5): 窓を閉じるときと同じく、この窓の保存していない文書を 1 つずつ聞く。全部進んでよければ、
+	 * 今のタブの集合と reload の控えを sessionStorage に書き直してから、その生の文字列を添えて Rust に答える。
+	 * 終了するのは Rust(ここでは窓を閉じない)。
+	 */
+	async function answerInstallGateOfWindow(attempt: string) {
+		const ws = workspace.state;
+		const all = Object.values(ws.groups).flatMap((group) => group.tabs);
+		const dirtyUris = documentsNeedingConfirmation(ws, all, (uri) => windowState.isDirty(uri));
+		const face = windowState.fileEditor;
+		if (face?.dirty && !dirtyUris.includes(face.uri)) dirtyUris.unshift(face.uri);
+		// 控えは今の形で書き直しておく(今のタブのスクロール位置は離れたときにしか控えないので、ここでも控える)。
+		if (startupSettled && !rootPicker.open) {
+			rememberTabView(workspace.activeTabId);
+			saveWorkspaceSnapshot(workspace.state, workspace.views);
+			saveSnapshot({
+				rootUri: windowState.root,
+				docUri: windowState.currentDocument?.uri ?? null,
+				expandedDirs: windowState.expandedDirs
+			});
+		}
+		let answer = { proceed: false, workspace: null as string | null, reloadState: null as string | null };
+		try {
+			answer = await answerInstallGate({
+				dirtyUris,
+				// edit-guard の確認は Save なら保存が済んでから true・Don't Save で true・Cancel で false。
+				askUnsaved: async (uri) => ((await confirmDiscardDocumentEdits(uri)) ? 'discard' : 'cancel'),
+				save: async () => {},
+				storage: sessionStorage,
+				// 要件96 契約6 の 5(照合 P3-8・判断 28): 戻れない Dashboard(起動時の窓を選ぶ画面)の窓だけ前の root の控えを添えない。
+				// Go ▸ Dashboard で開いた戻れる Dashboard の窓は root とタブの集合を持つので控えを添える。
+				rootless: isRootlessForInstall({ open: rootPicker.open, returnable: rootPicker.returnable })
+			});
+		} catch {
+			answer = { proceed: false, workspace: null, reloadState: null };
+		}
+		const { proceed, workspace: snapshot, reloadState } = answer;
+		await invoke('branches_install_answer', { attempt, proceed, workspace: snapshot, reloadState }).catch(() => {});
+	}
+
 	// --- tmux のタブとパネル(要件95) -------------------------------------------------
 	// 中身の部品は terminal と同じ TerminalView(tmux の口で attach する)。閉じるときの確認と Command + Q の「実行中」は
 	// terminal だけ(terminalTabs は tmux を含まない=契約7 の 3)。
@@ -2122,7 +2174,7 @@
 			if (!(await confirmDiscardDocumentEdits(uri))) return;
 		}
 		try {
-			await invoke('new_window', { path: plan.path, root: plan.root, webUrl: plan.url ?? null });
+			await invoke('new_window', { path: plan.path, root: plan.root, webUrl: plan.url ?? null, branches: plan.branches ?? false });
 		} catch (err) {
 			alert(openInNewWindowFailedMessage(err));
 			return;
@@ -2283,7 +2335,11 @@
 			// 要件92 第4段 (af)(ag): View ▸ Maximize Group(Shift + Command + Return)。Dashboard の間は何もしない。
 			listen(MENU_MAXIMIZE_GROUP_EVENT, () => {
 				if (!rootPicker.open) workspace.toggleMaximize();
-			})
+			}),
+			// 要件96 契約1 の 1: View ▸ Branches。
+			listen(MENU_BRANCHES_EVENT, () => openBranchesTab()),
+			// 要件96 契約6 の 3: Install の終了の関門。この窓の保存していない文書を聞き、答えと控えを Rust へ返す。
+			listen<{ attempt: string }>(BRANCHES_INSTALL_GATE_EVENT, (e) => void answerInstallGateOfWindow(e.payload.attempt))
 		]).then((offs) => {
 			const off = () => offs.forEach((f) => f());
 			if (disposed) off();
@@ -2542,6 +2598,8 @@
 		// reload の復元で文書を開き直せなかったときもここに控える(要件#10 追補a)。
 		// コールバックの中で代入するので、型を null に絞らせない。
 		let startupOpenFailure = null as string | null;
+		// 要件96 契約6 の 5: 入れた版の名前(か、入れられなかったこと)を起動の完了のあとに 1 回知らせる。
+		let startupInstallNotice = null as string | null;
 
 		if (windowInit.kind === 'failed') {
 			// 履歴から開けなかったときと同じ注記で履歴選択画面を出す。選べば set_root で
@@ -2577,6 +2635,21 @@
 			// 追補a(Issue #382): 文書を開き直せなかったら、起動時の最初の文書と同じく文言を
 			// 控えるだけにし、購読をすべて登録したあと(onMount の末尾)で知らせる。復元の経路では
 			// openInitialDocument を呼ばないので、同じ変数を使っても知らせは 1 回きり。
+			// 要件96 契約6 の 5: 入れ替えの後の起動なら、Rust の控えを sessionStorage に入れてから今までの復元に流す。
+			// Move Tab to New Window で運ばれたブランチのツリーのタブ(契約1 の 2)もここで開く。
+			const startup = await invoke<{
+				restore: unknown;
+				installedBuild: string | null;
+				openTab: boolean;
+				notice: string | null;
+			}>('branches_startup').catch(() => null);
+			if (startup) {
+				stageInstallRestore(sessionStorage, startup.restore);
+				if (startup.installedBuild) startupInstallNotice = `Installed ${startup.installedBuild}.`;
+				if (startup.notice) startupInstallNotice = startup.notice;
+				if (startup.openTab) workspace.openBranchesTab();
+			}
+
 			const snapshot = loadSnapshot();
 			const restored = snapshot
 				? await restoreSnapshot<RootPayload, DocumentPayload>(snapshot, {
@@ -2727,6 +2800,7 @@
 		// 起動の完了を立てたあとに知らせる(文言は契約5 の `Could not open the file: …`)。
 		// reload の復元で文書を開き直せなかったときも同じ 1 か所で知らせる(要件#10 追補a)。
 		if (startupOpenFailure !== null) alert(startupOpenFailure);
+		if (startupInstallNotice !== null) alert(startupInstallNotice);
 	});
 
 	// The render the effect below started last (awaited before printing, 判断 (p)).
@@ -3270,6 +3344,9 @@
 								onTmuxFailed={(message) => tmuxAttachFailed(tab.id, message)}
 							/>
 						{/await}
+					{:else if tab.content.kind === 'branches'}
+						<!-- 要件96 契約1 の 3: ブランチのツリーのタブ。表に戻ったら(isFront)手元の情報を読み直す。 -->
+						<BranchesView rootUri={windowState.root} active={isFront} onOpenWeb={(url) => openNewWebTab(url)} />
 					{/if}
 				{/snippet}
 				<!--

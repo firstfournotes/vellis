@@ -128,8 +128,14 @@ pub async fn new_window(
     root: Option<String>,
     expanded_dirs: Option<Vec<String>>,
     web_url: Option<String>,
+    branches: Option<bool>,
     app: AppHandle,
 ) -> Result<String, String> {
+    // Move Tab to New Window of the branch tree (要件96 判断 13): the new
+    // window opens the tab itself once its page asks `branches_startup`.
+    if branches == Some(true) {
+        return super::branches::create_window_with_branches_tab(&app, root).await;
+    }
     create_window(&app, path, root, expanded_dirs.unwrap_or_default(), web_url).await
 }
 

@@ -27,7 +27,9 @@ export type WebContent = { kind: 'web'; url: string; title?: string };
  */
 export type TmuxContent = { kind: 'tmux'; session: string };
 /** 要件77 は union に自分の種類を足す。 */
-export type TabContent = DocumentContent | EmptyContent | TerminalContent | WebContent | TmuxContent;
+/** 要件96 契約1 の 3: ブランチのツリーのタブ。窓のルートのリポジトリを映す(中身は持たない)。 */
+export type BranchesContent = { kind: 'branches' };
+export type TabContent = DocumentContent | EmptyContent | TerminalContent | WebContent | TmuxContent | BranchesContent;
 export type ContentKind = TabContent['kind'];
 /** 表でないあいだ: 'keep'=描いたまま残す・'suspend'=描画の負荷を止める(3D・動画・PDF・音声=契約14 の 2・3)。 */
 export type HiddenPolicy = 'keep' | 'suspend';
@@ -180,13 +182,32 @@ const WEB_KIND: ContentKindDefinition<WebContent> = {
 	keepMounted: true
 };
 
-/** 登録簿。キー=種類。document・empty・terminal・web・tmux(要件77 が足す)。 */
+/** 要件96 契約1 の 3: ブランチのツリーのタブの見出し(View ▸ Branches と同じ)。 */
+export const BRANCHES_TAB_TITLE = 'Branches';
+
+/**
+ * 要件96 契約1 の 3: 置き換えない・閉じるときの確認なし・分割しても複製しない・表でないあいだも部品を持ち続ける
+ * (表に戻るたびに取り直すのは部品の側)。
+ */
+const BRANCHES_KIND: ContentKindDefinition<BranchesContent> = {
+	kind: 'branches',
+	title: () => BRANCHES_TAB_TITLE,
+	tooltip: () => null,
+	replaceable: () => false,
+	onSplit: 'empty',
+	closeConfirm: () => 'none',
+	whenHidden: () => 'keep',
+	keepMounted: true
+};
+
+/** 登録簿。キー=種類。document・empty・terminal・web・tmux・branches(要件77 が足す)。 */
 export const CONTENT_KINDS: { [K in ContentKind]: ContentKindDefinition<Extract<TabContent, { kind: K }>> } = {
 	document: DOCUMENT_KIND,
 	empty: EMPTY_KIND,
 	terminal: TERMINAL_KIND,
 	web: WEB_KIND,
-	tmux: TMUX_KIND
+	tmux: TMUX_KIND,
+	branches: BRANCHES_KIND
 };
 
 /** 表の行(知らない kind は throw=表に無いものはタブに入れない)。 */
@@ -211,7 +232,7 @@ export function isTabContent(value: unknown): value is TabContent {
 		return typeof url === 'string' && url.startsWith('https://');
 	}
 	if (kind === 'tmux') return isTmuxSessionName((value as { session?: unknown }).session);
-	return kind === 'empty' || kind === 'terminal';
+	return kind === 'empty' || kind === 'terminal' || kind === 'branches';
 }
 
 export function contentTitle(content: TabContent): string {
