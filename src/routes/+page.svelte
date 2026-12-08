@@ -32,6 +32,7 @@
 		type WebRepository
 	} from '$lib/web-tab/menu';
 	import { webViewVisibility, type WebCover } from '$lib/web-tab/visibility';
+	import { groupToFocusOnPointerDown } from '$lib/web-tab/pointer-focus';
 	import TabContent from '../components/layout/TabContent.svelte';
 	import TitleBar from '../components/layout/TitleBar.svelte';
 	import { invoke } from '$lib/ipc';
@@ -2269,6 +2270,15 @@
 		workspace.dropDocument(doc, target);
 	}
 
+	/**
+	 * Issue #926: Web のタブのページの中(子の Web ビュー)が押された。HTML の枠の focusFrom と同じく、そのタブのある
+	 * グループへフォーカスを移す(フォーカス中のグループなら何もしない)。
+	 */
+	function focusFromWebPage(tabId: TabId) {
+		const groupId = groupToFocusOnPointerDown(workspace.state, tabId);
+		if (groupId !== null) void workspace.focusGroup(groupId);
+	}
+
 	/** 要件92 第4段 (ag): リストの空いたところのダブルクリック。そのグループへフォーカスしてから最大化 ⇄ 戻す。 */
 	async function toggleMaximizeGroup(groupId: GroupId) {
 		if (rootPicker.open) return;
@@ -3319,6 +3329,7 @@
 							onState={(url, title) => workspace.updateWebTab(tab.id, url, title)}
 							onOpenNew={(url) => openNewWebTab(url)}
 							onOpenLocal={(target) => void openLocalFromWeb(target)}
+							onPagePointerDown={() => focusFromWebPage(tab.id)}
 						/>
 					{:else if tab.content.kind === 'terminal'}
 						{#await import('../components/TerminalView.svelte') then { default: TerminalView }}

@@ -9,7 +9,7 @@
 	 * - 色付け: 言語は `languageForFile`(要件69)→ `@codemirror/language-data` の文法を遅延読み込み。
 	 *   配色は Shiki のテーマから作る(`highlightStyleFor`)。テーマが変われば Compartment を差し替える
 	 *   (文書・選択・履歴を保つ)
-	 * - 行番号はコードのファイルにだけ。括弧の対応の強調あり。補完・折り畳み・lint・括弧の自動補完なし
+	 * - 行番号は言語の有無によらず出す(要件97 契約1。plain text にも)。括弧の対応の強調あり。補完・折り畳み・lint・括弧の自動補完なし
 	 * - ズームは面の文字の大きさに掛ける(CSS の `zoom` / `transform` を使わない=契約17)
 	 * - 検索は FindBar の語を文書全体に当て(`findMatches`)、一致を装飾で塗る
 	 * - 印刷は刷る直前に今の文字列を今の描画(Shiki の `<pre>`)にしたものを置き、面を隠す
@@ -96,7 +96,7 @@
 		onFindResults?: (result: { query: string; ranges: MatchRange[]; current?: number }) => void;
 	} = $props();
 
-	/** 言語(コードのファイルだけ)。`data-vellis-lang` と行番号の有無を決める。 */
+	/** 言語(コードのファイルだけ)。`data-vellis-lang` と色付けの有無を決める(行番号は言語によらず出す=要件97)。 */
 	const lang = untrack(() => languageForFile(uri));
 
 	let host: HTMLDivElement | undefined = $state();
@@ -530,7 +530,7 @@
 					},
 				}),
 			),
-			lang ? lineNumbers() : [],
+			lineNumbers(),
 			bracketMatching(),
 			keymap.of(CODE_KEYMAP),
 			EditorView.editable.of(!readOnly),

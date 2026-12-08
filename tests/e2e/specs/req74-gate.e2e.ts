@@ -32,8 +32,9 @@ import {
  * Japanese, whether one types by mistake, how heavy a 5 MB log feels).
  *
  *  - gate 11  every code / plain file opens into the face (`[data-testid="code-editor"]` with a
- *             `.cm-editor`), no `pre.vellis-plaintext` on screen, `data-vellis-lang` and the
- *             line-number gutter only for code (settings.json = json = gutter; 由谷 2026-11-16),
+ *             `.cm-editor`), no `pre.vellis-plaintext` on screen, `data-vellis-lang` only for code
+ *             (settings.json = json; 由谷 2026-11-16), the line-number gutter on every fixture — plain
+ *             text too (要件97, 2026-12-07 由谷承認; until then the gutter was only for code),
  *             the toolbar has no Done Editing; real typing changes the document and raises the
  *             Unsaved badge; a real Return keeps the indent, a real Tab inserts the file's unit,
  *             `(` alone; a real Command + S on crlf.txt keeps every `\r\n` and changes only the
@@ -161,7 +162,11 @@ const PRINT = '[data-testid="code-editor-print"]';
 const CALIBRATION_BAR = 'footer.status-bar';
 const SAVE_CONFLICT_PREFIX = 'The file was changed on disk';
 
-/** Which fixtures carry a language (gutter + data-vellis-lang) and which are plain text. */
+/**
+ * Which fixtures carry a language (data-vellis-lang) and which are plain text (`lang: null`).
+ * The line-number gutter is on all of them (要件97, 2026-12-07 由谷承認 = docs/requirements/req-97.md
+ * 「要件側更新の承認」2; until then only the fixtures with a language had it).
+ */
 const FILES: Array<{ rel: string; lang: string | null }> = [
 	{ rel: 'app.ts', lang: 'typescript' },
 	{ rel: 'main.rs', lang: 'rust' },
@@ -681,13 +686,33 @@ async function realClick(clientX: number, clientY: number, mods: string[] = [], 
 	}
 	return { sent: answers.some((a) => a?.sent === true), recorded: false, answers };
 }
-/** Put the caret before character `col` of the drawn line `lineIndex` with a real click. */
+/**
+ * Put the caret before character `col` of the drawn line `lineIndex` with a real click. `point` is the point
+ * actually clicked.
+ *
+ * Column 0 is clicked a few px to the right of its caret point (要件97・2026-12-08 由谷承認「テストの押す点をずらす」):
+ * since plain text has the line-number gutter too (要件97), the caret point of column 0 is the right edge of
+ * `.cm-gutters`, and a real click there hit the gutter, not the text (gate 15: "RELOAD " did not go into line 1 of
+ * notes.txt). The shift is +3 px, but kept left of the middle of characters 0 and 1 (less than half a character), so
+ * the click still lands on column 0; on an empty line any point right of the caret is column 0. What is judged is
+ * unchanged.
+ */
 async function clickAt(lineIndex: number, col: number): Promise<{ point: { x: number; y: number } | null; click: Awaited<ReturnType<typeof realClick>> | null }> {
 	const p = await charPoint(lineIndex, col);
 	if (!p || !p.inside) return { point: p ? { x: p.x, y: p.y } : null, click: null };
-	const click = await realClick(p.x, p.y);
+	let x = p.x;
+	if (col === 0) {
+		let shift = 3;
+		if (p.text.length > 0) {
+			const next = await charPoint(lineIndex, 1);
+			// Same row only (a wrap after character 0 would put character 1 on the next row).
+			if (next && Math.abs(next.y - p.y) <= 2 && next.x > p.x) shift = Math.min(shift, Math.ceil((next.x - p.x) / 2) - 1);
+		}
+		x = p.x + Math.max(0, shift);
+	}
+	const click = await realClick(x, p.y);
 	await browser.pause(200);
-	return { point: { x: p.x, y: p.y }, click };
+	return { point: { x, y: p.y }, click };
 }
 
 // --- judgement --------------------------------------------------------------------------------
@@ -714,7 +739,10 @@ async function shotNamed(name: string): Promise<string | null> {
 
 // --- the gates --------------------------------------------------------------------------------
 
-/** Gate 11a: every code / plain fixture opens into the face; gutter and lang only for code. */
+/**
+ * Gate 11a: every code / plain fixture opens into the face; lang only for code; the line-number gutter on
+ * every fixture (要件97, 2026-12-07 由谷承認: plain text has line numbers too — before that `lang: null` meant no gutter).
+ */
 async function gateFaces(): Promise<void> {
 	for (const f of FILES) {
 		const ms = await openDoc(f.rel);
@@ -724,9 +752,8 @@ async function gateFaces(): Promise<void> {
 		const editablePre = await exists('article.viewer pre[contenteditable="true"]');
 		const done = await exists(EDIT_DONE);
 		const editable = await attrOf(CONTENT, 'contenteditable');
-		const expectGutter = f.lang !== null;
-		judge(11, `${f.rel}: opens into the CodeMirror face (editable), no pre.vellis-plaintext / contenteditable <pre> / Done Editing on screen; data-vellis-lang = ${JSON.stringify(f.lang)}; line numbers ${expectGutter ? 'present' : 'absent'}`,
-			lang === f.lang && gutter === expectGutter && !plainPre && !editablePre && !done && editable === 'true',
+		judge(11, `${f.rel}: opens into the CodeMirror face (editable), no pre.vellis-plaintext / contenteditable <pre> / Done Editing on screen; data-vellis-lang = ${JSON.stringify(f.lang)}; line numbers present (要件97: plain text too)`,
+			lang === f.lang && gutter && !plainPre && !editablePre && !done && editable === 'true',
 			{ lang, gutter, plain_pre: plainPre, editable_pre: editablePre, done, contenteditable: editable, open_ms: ms });
 		if (['app.ts', 'main.rs', 'settings.json', 'notes.txt', 'japanese.txt'].includes(f.rel)) {
 			const s = await shotNamed(`req74-face-${f.rel.replace(/\W/g, '_')}`);

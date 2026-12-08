@@ -78,6 +78,10 @@ pub fn require_frame_probe(installed: bool) -> Result<(), String> {
 pub const STATE_EVENT: &str = "web_tab_state";
 pub const OPEN_NEW_EVENT: &str = "web_tab_open_new";
 pub const NOTICE_EVENT: &str = "web_tab_notice";
+/// Issue #926: a mouse press inside a Web tab's page (the child webview takes
+/// the click, so the page's HTML never sees it). Sent to the owning window's
+/// page only; the payload is `{ "label": "web-<n>" }`.
+pub const POINTER_DOWN_EVENT: &str = "web_tab_pointer_down";
 
 /// AC-93-17(契約5 の 3・契約9 の 1・4): how often a tab in front reads its
 /// WKWebView's URL / title / back / forward. A page that moves itself without
@@ -85,6 +89,71 @@ pub const NOTICE_EVENT: &str = "web_tab_notice";
 /// page-load event, so the state is followed by reading it. Only a changed
 /// state is sent; tabs behind are not read.
 pub const STATE_POLL_MS: u64 = 500;
+
+/// Issue #926: the Web tab a pressed child webview stands for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PressedTab {
+    pub label: String,
+    pub window: String,
+}
+
+/// Issue #926: the child webviews whose mouse presses are told to their page —
+/// a view's address (as a number, never followed) → its Web tab. Only `web-*`
+/// labels are kept, so a press in the app's own webview (`main` / `vellis-*`,
+/// the same WKWebView class) finds nothing. The lock is held for the lookup
+/// only, never while sending or while another lock is taken.
+#[derive(Default)]
+pub struct PointerWatch {
+    views: Mutex<HashMap<usize, PressedTab>>,
+}
+
+impl PointerWatch {
+    fn views(&self) -> std::sync::MutexGuard<'_, HashMap<usize, PressedTab>> {
+        // Called from the native mouse hook: never panic on a poisoned lock.
+        self.views.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// `view` is the Web tab `label` of `window`. Refused (`false`, nothing
+    /// changes) unless `label` is a Web tab's. A reused address goes to the
+    /// newest tab.
+    pub fn watch(&self, view: usize, label: &str, window: &str) -> bool {
+        if !is_web_tab_label(label) {
+            return false;
+        }
+        self.views().insert(view, PressedTab { label: label.to_string(), window: window.to_string() });
+        true
+    }
+
+    /// The tab `label` is closed.
+    pub fn forget(&self, label: &str) {
+        self.views().retain(|_, t| t.label != label);
+    }
+
+    /// The window is gone, or its page started again.
+    pub fn forget_window(&self, window: &str) {
+        self.views().retain(|_, t| t.window != window);
+    }
+
+    /// The Web tab `view` stands for; `None` when it is not watched.
+    pub fn pressed(&self, view: usize) -> Option<PressedTab> {
+        self.views().get(&view).cloned()
+    }
+}
+
+#[derive(Clone, Serialize)]
+struct PointerDownPayload {
+    label: String,
+}
+
+/// Issue #926: the mouse went down inside `view`. When it is a watched Web
+/// tab, tell the page of its window (only that one) and return `true`.
+pub fn notify_pointer_down<R: Runtime>(app: &AppHandle<R>, watch: &PointerWatch, view: usize) -> bool {
+    let Some(tab) = watch.pressed(view) else {
+        return false;
+    };
+    let _ = app.emit_to(tab.window.as_str(), POINTER_DOWN_EVENT, PointerDownPayload { label: tab.label });
+    true
+}
 
 /// The first seconds after a tab is made, the state is sent even when it did
 /// not change: one sent before the page learnt the tab's label was dropped
@@ -119,6 +188,8 @@ pub struct WebTabs {
     pending: Mutex<Vec<PendingInherit>>,
     /// The login shared by every Web tab and kept in the keychain (契約10 の 1・5〜7).
     share: share::CookieShare,
+    /// Issue #926: the child webviews whose presses go to their page (shared with the native hook).
+    pointers: Arc<PointerWatch>,
 }
 
 impl WebTabs {
@@ -171,6 +242,7 @@ impl WebTabs {
     pub fn forget_window(&self, window: &str) {
         self.tabs.lock().unwrap().retain(|_, e| e.window != window);
         self.pending.lock().unwrap().retain(|p| p.window != window);
+        self.pointers.forget_window(window);
     }
 }
 
@@ -338,6 +410,35 @@ fn ensure_frame_probe<R: Runtime>(app: &AppHandle<R>, window: &Window<R>) -> boo
     rx.recv_timeout(std::time::Duration::from_secs(2)).unwrap_or(false)
 }
 
+/// Issue #926: put the new child webview on the watch, and wrap the webview
+/// class's mouse press (once per run) so a press inside it is told to the page
+/// of its window. On the main thread inside `with_webview`; the hook itself
+/// only looks the view up and hands the sending to another thread.
+#[cfg(target_os = "macos")]
+fn watch_pointer<R: Runtime>(app: &AppHandle<R>, tabs: &WebTabs, webview: &tauri::Webview<R>, label: &str, window: &str) {
+    let app = app.clone();
+    let watch = tabs.pointers.clone();
+    let label = label.to_string();
+    let window = window.to_string();
+    let _ = webview.with_webview(move |pw| {
+        let wk: *mut objc2::runtime::AnyObject = pw.inner().cast();
+        let hook_watch = watch.clone();
+        let on_press = move |view: usize| {
+            if hook_watch.pressed(view).is_none() {
+                return;
+            }
+            let app = app.clone();
+            let watch = hook_watch.clone();
+            std::thread::spawn(move || notify_pointer_down(&app, &watch, view));
+        };
+        // SAFETY: `with_webview` runs this on the main thread with the live WKWebView.
+        if !unsafe { native::pointer_probe::install_from(wk, on_press) } {
+            tracing::warn!("web_tab: the mouse press of {} cannot be followed (Issue #926)", label);
+        }
+        watch.watch(wk as usize, &label, &window);
+    });
+}
+
 /// A Web tab on `url` over `rect` of the calling window (契約1). `root` = the
 /// window's root (its remote's host is allowed, 契約4 の 1). `focus = false`
 /// makes the tab behind (a restored tab that is not in front).
@@ -477,8 +578,11 @@ pub fn web_tab_create<R: Runtime>(
     tracing::debug!("web_tab: created {} in {}: {}", label, window_label, loggable(&url));
     tabs.tabs.lock().unwrap().insert(
         label.clone(),
-        TabEntry { window: window_label, extra_hosts, background, last_state: Arc::new(Mutex::new(None)) },
+        TabEntry { window: window_label.clone(), extra_hosts, background, last_state: Arc::new(Mutex::new(None)) },
     );
+    // Issue #926: a press inside the page moves the focus to the tab's group.
+    #[cfg(target_os = "macos")]
+    watch_pointer(&app, &tabs, &webview, &label, &window_label);
     // 契約10 の 1・7: the shared login goes in before the page is asked for.
     share::seed_and_load(app.clone(), label.clone(), url.clone());
     // The page-load events do not come for a page that moves itself with the
@@ -646,6 +750,7 @@ pub fn web_tab_close<R: Runtime>(
 ) -> Result<(), String> {
     let webview = child(&app, &tabs, &window, &label)?;
     tabs.tabs.lock().unwrap().remove(&label);
+    tabs.pointers.forget(&label);
     // Out of sight at once; the webview is destroyed once its last cookie
     // changes are taken (契約10 の 6 — off the main thread, see `share`).
     webview.hide().map_err(|e| e.to_string())?;
@@ -671,6 +776,7 @@ pub fn web_tab_reset_window<R: Runtime>(
         labels
     };
     tabs.pending.lock().unwrap().retain(|p| p.window != window.label());
+    tabs.pointers.forget_window(window.label());
     let mut closed = 0;
     for label in &labels {
         if let Some(webview) = app.get_webview(label) {

@@ -35,9 +35,12 @@
 		onOpenNew?: (url: string) => void;
 		/** Open Local File(契約6 の 2)。 */
 		onOpenLocal?: (target: LocalTarget) => void;
+		/** このタブのページの中(子の Web ビュー)でマウスが押された(Issue #926: そのグループへフォーカスを移す)。 */
+		onPagePointerDown?: () => void;
 	}
 
-	let { url, active, visible, zoom, root, notice = null, onDismissNotice, onState, onOpenNew, onOpenLocal }: Props = $props();
+	let { url, active, visible, zoom, root, notice = null, onDismissNotice, onState, onOpenNew, onOpenLocal, onPagePointerDown }: Props =
+		$props();
 
 	let surface: HTMLDivElement | undefined = $state();
 	let urlInput: HTMLInputElement | undefined = $state();
@@ -301,6 +304,10 @@
 		void listen<{ label: string; kind: string; host: string }>('web_tab_notice', (e) => {
 			if (!label || e.payload.label !== label) return;
 			flash(e.payload.kind === 'download' ? `Downloading in the browser: ${e.payload.host}` : `Opened in the browser: ${e.payload.host}`);
+		}).then((off) => (alive ? offs.push(off) : off()));
+		// Issue #926: 子の Web ビューの中の押下は HTML の pointer に届かないので、Rust がネイティブで拾って知らせる。
+		void listen<{ label: string }>('web_tab_pointer_down', (e) => {
+			if (label && e.payload.label === label) onPagePointerDown?.();
 		}).then((off) => (alive ? offs.push(off) : off()));
 
 		const observer = new ResizeObserver(() => queueMeasure());

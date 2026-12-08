@@ -19,6 +19,7 @@
  * //   - `data-vellis-lang` はコードのファイル(`languageForFile(uri)` が言語を返す)にだけ付く(今の `pre.vellis-plaintext` と同じ)
  * //   - 中に CodeMirror の EditorView(`.cm-editor`)。`EditorView.findFromDOM(根)` で取れる
  * //   - 行番号(`lineNumbers()`=`.cm-gutters`)はコードのファイルにだけ
+ * //     (要件97 で改めた=2026-12-07 由谷承認: plain text にも出す。docs/requirements/req-97.md 契約1・「要件側更新の承認」1)
  * //   - 読み取り専用(SSH root=canEnterEdit が偽)= `EditorView.editable.of(false)` と `EditorState.readOnly.of(true)` の両方
  * //     → `.cm-content[contenteditable="false"]`・打鍵・貼り付け・保存で何も変わらない
  * //   - キー割り当ては `CODE_KEYMAP`(`src/editor/code-keymap.ts`)。`EditorView.inputHandler` は使わない(括弧・引用符の補完を入れないため)
@@ -377,14 +378,16 @@ describe('AC-74-29: fileEditor が真で text 種別のとき、開いた直後�
 		expect(faceRoot(container).getAttribute('data-vellis-lang')).toBe('typescript');
 	});
 
-	it('plain text(.txt・.log=言語が分からない)には gutter が無く data-vellis-lang も無い', async () => {
+	// 要件97 で改めた(2026-12-07 由谷承認=req-97.md「要件側更新の承認」1): それまでは「gutter が無く data-vellis-lang も無い」。
+	// plain text にも行番号を出す(契約1)。data-vellis-lang が無いことは今のまま。
+	it('plain text(.txt・.log=言語が分からない)にも行番号の gutter があり、data-vellis-lang は無い(要件97)', async () => {
 		const txt = await mountText(TXT_URI, TXT_CONTENT);
-		expect(q(txt.container, '.cm-gutters')).toBeNull();
+		expect(q(txt.container, '.cm-gutters'), '.txt: 行番号(要件97 契約1)').not.toBeNull();
 		expect(faceRoot(txt.container).hasAttribute('data-vellis-lang')).toBe(false);
 		cleanup();
 		windowState.clearDocument();
 		const log = await mountText('file:///Users/a/app.log', 'started\nstopped\n');
-		expect(q(log.container, '.cm-gutters')).toBeNull();
+		expect(q(log.container, '.cm-gutters'), '.log: 行番号(要件97 契約1)').not.toBeNull();
 		expect(faceRoot(log.container).hasAttribute('data-vellis-lang')).toBe(false);
 	});
 

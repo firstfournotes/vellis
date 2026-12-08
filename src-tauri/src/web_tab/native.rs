@@ -171,3 +171,80 @@ pub mod frame_probe {
         SUBFRAME.with(|f| f.get())
     }
 }
+
+/// Issue #926: a mouse press inside a Web tab's page. The child WKWebView takes
+/// the click itself, so the page's HTML never sees it and the group of the tab
+/// does not get the focus. This wraps `mouseDown:` of the webview class (wry's
+/// WKWebView subclass, the same class as the app's own webview): the pressed
+/// view is handed to the callback, then the original implementation runs with
+/// the same arguments, so the page gets the click as before.
+pub mod pointer_probe {
+    use std::sync::OnceLock;
+
+    use objc2::ffi;
+    use objc2::runtime::{AnyClass, AnyObject, Imp, Sel};
+    use objc2::{msg_send, sel};
+
+    type MouseDownFn = unsafe extern "C-unwind" fn(*mut AnyObject, Sel, *mut AnyObject);
+    type OnPress = Box<dyn Fn(usize) + Send + Sync>;
+
+    /// The implementation that was there before (wrapped once per run; `None` = could not be wrapped).
+    static ORIGINAL: OnceLock<Option<usize>> = OnceLock::new();
+    static ON_PRESS: OnceLock<OnPress> = OnceLock::new();
+
+    unsafe extern "C-unwind" fn mouse_down(this: *mut AnyObject, cmd: Sel, event: *mut AnyObject) {
+        if let Some(on_press) = ON_PRESS.get() {
+            // Never let a panic of ours stop the click.
+            let view = this as usize;
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| on_press(view)));
+        }
+        if let Some(Some(original)) = ORIGINAL.get() {
+            let original: MouseDownFn = std::mem::transmute::<usize, MouseDownFn>(*original);
+            original(this, cmd, event);
+        }
+    }
+
+    /// Wrap `mouseDown:` of the class of `wk` once (main thread). `on_press`
+    /// gets the address of the view the mouse went down in, for every press in
+    /// every webview of that class; it decides whether the view is a Web tab.
+    /// `false` when it could not be wrapped.
+    ///
+    /// # Safety
+    /// `wk` is a live WKWebView and we are on the main thread.
+    pub unsafe fn install_from(wk: *mut AnyObject, on_press: impl Fn(usize) + Send + Sync + 'static) -> bool {
+        let original = ORIGINAL.get_or_init(|| {
+            if wk.is_null() {
+                return None;
+            }
+            let _ = ON_PRESS.set(Box::new(on_press));
+            // `-class`, not the isa: WebKit and wry observe the webview with KVO, which
+            // swaps the isa for a per-observation subclass; `-class` answers wry's class.
+            let cls: *const AnyClass = msg_send![wk, class];
+            if cls.is_null() {
+                return None;
+            }
+            let name = (*cls).name().to_string_lossy().into_owned();
+            let selector = sel!(mouseDown:);
+            let method = ffi::class_getInstanceMethod(cls, selector);
+            if method.is_null() {
+                tracing::warn!("web_tab: pointer probe: {} has no mouseDown:", name);
+                return None;
+            }
+            let Some(inherited) = ffi::method_getImplementation(method) else {
+                return None;
+            };
+            let imp: Imp = std::mem::transmute::<MouseDownFn, Imp>(mouse_down);
+            // wry's class does not define mouseDown: itself (WKWebView does): add it
+            // to that class only, calling the inherited one. Should the class define
+            // it, replace its own implementation instead.
+            let original = if ffi::class_addMethod(cls as *mut AnyClass, selector, imp, ffi::method_getTypeEncoding(method)).as_bool() {
+                Some(inherited as usize)
+            } else {
+                ffi::method_setImplementation(method, imp).map(|f| f as usize)
+            };
+            tracing::debug!("web_tab: pointer probe installed on {}", name);
+            original
+        });
+        original.is_some()
+    }
+}

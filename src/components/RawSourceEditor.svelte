@@ -10,7 +10,7 @@
 	import { onMount, untrack } from 'svelte';
 	import { handleEditorContextMenu } from '../editor/editor-context-menu-handler';
 	import { Compartment, Prec, StateEffect, Transaction, type Extension } from '@codemirror/state';
-	import { EditorView, keymap } from '@codemirror/view';
+	import { EditorView, keymap, lineNumbers } from '@codemirror/view';
 	import { LanguageDescription, bracketMatching } from '@codemirror/language';
 	import { isolateHistory, redo as redoCommand, undo as undoCommand } from '@codemirror/commands';
 	import { languages } from '@codemirror/language-data';
@@ -188,6 +188,8 @@
 					},
 				}),
 			),
+			// 要件97 契約2: 行番号の gutter(原文の 1 行ごと。見た目は第1段のコードの面と同じ)
+			lineNumbers(),
 			bracketMatching(),
 			keymap.of(CODE_KEYMAP),
 			EditorView.editable.of(!readOnly),
@@ -295,6 +297,14 @@
 		padding: 0;
 	}
 
+	/* 要件97 契約4: 行番号の gutter の見た目は第1段のコードの面(CodeEditor.svelte)と同じ */
+	.raw-source-surface :global(.cm-gutters) {
+		background-color: transparent;
+		border-right: none;
+		color: var(--color-text-muted);
+		padding-right: 1em;
+	}
+
 	.raw-source-surface :global(.cm-selectionBackground),
 	.raw-source-surface :global(.cm-focused .cm-selectionBackground) {
 		background-color: var(--color-selection);
@@ -316,5 +326,12 @@
 	.raw-source-surface :global(.cm-matchingBracket) {
 		background-color: var(--color-accent-soft);
 		color: inherit;
+	}
+
+	/* 要件97 契約6: 印刷には行番号を出さない(raw の面のまま刷っても) */
+	@media print {
+		.raw-source-surface :global(.cm-gutters) {
+			display: none;
+		}
 	}
 </style>
