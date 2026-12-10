@@ -248,3 +248,171 @@ pub mod pointer_probe {
         original.is_some()
     }
 }
+
+/// Issue #958: Command + key in the app's own webview. Since 要件93 every
+/// webview is a child one, and wry's `performKeyEquivalent:` answers NO for a
+/// child webview (tauri #9426), so Command + Z goes to the menu (Edit ▸ Undo,
+/// WebKit's own undo) before the page can see the keydown — and stopped
+/// working once WebKit's undo record ran out, though CodeMirror's history had
+/// more. This wraps `performKeyEquivalent:` of the webview class once. For the
+/// receiving view it reads the key of the event (its kind from
+/// [`crate::web_tab::key_equivalent_kind`]) and asks the callback for the
+/// route, with a lazy question whether the view's own Edit ▸ Undo / Redo can
+/// run (its `undoManager`'s `canUndo` / `canRedo`): `PageFirst` calls
+/// WKWebView's own implementation (the parent class's: the page gets the
+/// keydown first), `MenuFirst` calls wry's (the menu first) — with the same
+/// arguments, and its answer is returned. Without a callback, or when it
+/// panics, the key keeps wry's route.
+pub mod key_equivalent {
+    use std::sync::OnceLock;
+
+    use objc2::ffi;
+    use objc2::runtime::{AnyClass, AnyObject, Bool, Imp, Sel};
+    use objc2::{msg_send, sel};
+
+    use crate::web_tab::{key_equivalent_kind, KeyEquivalentKind, KeyEquivalentRoute};
+
+    type KeyEquivalentFn = unsafe extern "C-unwind" fn(*mut AnyObject, Sel, *mut AnyObject) -> Bool;
+    type Route = Box<dyn Fn(usize, KeyEquivalentKind, &dyn Fn() -> bool) -> KeyEquivalentRoute + Send + Sync>;
+
+    /// The implementations behind the wrap (wrapped once per run; `None` = could not be wrapped).
+    struct Wrapped {
+        /// wry's (the one that was there before): the menu first.
+        original: usize,
+        /// WKWebView's own (the parent class's): the page first.
+        parent: usize,
+    }
+
+    static WRAPPED: OnceLock<Option<Wrapped>> = OnceLock::new();
+    static ROUTE: OnceLock<Route> = OnceLock::new();
+
+    /// The kind of the Command + key `event` carries.
+    ///
+    /// # Safety
+    /// `event` is null or a live NSEvent; main thread.
+    unsafe fn kind_of(event: *mut AnyObject) -> KeyEquivalentKind {
+        if event.is_null() {
+            return KeyEquivalentKind::Other;
+        }
+        let chars: *mut AnyObject = msg_send![event, charactersIgnoringModifiers];
+        let chars = super::nsstring(chars).unwrap_or_default();
+        let flags: usize = msg_send![event, modifierFlags];
+        key_equivalent_kind(&chars, flags)
+    }
+
+    /// Whether the native Edit ▸ Undo (`Undo`) / Redo (`Redo`) can run on
+    /// `view` (its `undoManager`; none = no).
+    ///
+    /// # Safety
+    /// `view` is a live WKWebView; main thread.
+    unsafe fn native_can(view: *mut AnyObject, kind: KeyEquivalentKind) -> bool {
+        let manager: *mut AnyObject = msg_send![view, undoManager];
+        if manager.is_null() {
+            return false;
+        }
+        match kind {
+            KeyEquivalentKind::Undo => msg_send![manager, canUndo],
+            KeyEquivalentKind::Redo => msg_send![manager, canRedo],
+            KeyEquivalentKind::Other => false,
+        }
+    }
+
+    unsafe extern "C-unwind" fn perform_key_equivalent(this: *mut AnyObject, cmd: Sel, event: *mut AnyObject) -> Bool {
+        let Some(Some(wrapped)) = WRAPPED.get() else {
+            return Bool::NO;
+        };
+        let view = this as usize;
+        // Never let a panic of ours cross into Objective-C. Without an answer the
+        // key keeps wry's route (the menu first), the one 要件93 made safe.
+        let route = ROUTE
+            .get()
+            .and_then(|route| {
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    let kind = kind_of(event);
+                    route(view, kind, &|| native_can(this, kind))
+                }))
+                .ok()
+            })
+            .unwrap_or(KeyEquivalentRoute::MenuFirst);
+        match route {
+            KeyEquivalentRoute::PageFirst => {
+                let parent: KeyEquivalentFn = std::mem::transmute::<usize, KeyEquivalentFn>(wrapped.parent);
+                parent(this, cmd, event)
+            }
+            KeyEquivalentRoute::MenuFirst => {
+                let original: KeyEquivalentFn = std::mem::transmute::<usize, KeyEquivalentFn>(wrapped.original);
+                original(this, cmd, event)
+            }
+        }
+    }
+
+    /// Wrap `performKeyEquivalent:` of the class of `wk` once (main thread).
+    /// `route` gets the address of the view a Command + key is offered to, the
+    /// kind of the key and a lazy question whether the view's Edit ▸ Undo /
+    /// Redo can run, and says which implementation answers. `false` when it
+    /// could not be wrapped (every webview then keeps wry's route: the menu
+    /// first).
+    ///
+    /// # Safety
+    /// `wk` is a live WKWebView and we are on the main thread.
+    pub unsafe fn install_from(
+        wk: *mut AnyObject,
+        route: impl Fn(usize, KeyEquivalentKind, &dyn Fn() -> bool) -> KeyEquivalentRoute + Send + Sync + 'static,
+    ) -> bool {
+        let wrapped = WRAPPED.get_or_init(|| {
+            if wk.is_null() {
+                return None;
+            }
+            // `-class`, not the isa: KVO swaps the isa for a per-observation
+            // subclass; `-class` answers wry's class (see pointer_probe).
+            let cls: *const AnyClass = msg_send![wk, class];
+            if cls.is_null() {
+                return None;
+            }
+            let name = (*cls).name().to_string_lossy().into_owned();
+            let selector = sel!(performKeyEquivalent:);
+            let method = ffi::class_getInstanceMethod(cls, selector);
+            if method.is_null() {
+                tracing::warn!("web_tab: key equivalent: {} has no performKeyEquivalent:", name);
+                return None;
+            }
+            // WKWebView's own implementation: the one the parent class answers with.
+            let Some(superclass) = (*cls).superclass() else {
+                tracing::warn!("web_tab: key equivalent: {} has no superclass", name);
+                return None;
+            };
+            let parent_method = ffi::class_getInstanceMethod(superclass, selector);
+            let parent = if parent_method.is_null() { None } else { ffi::method_getImplementation(parent_method) };
+            let Some(parent) = parent else {
+                tracing::warn!("web_tab: key equivalent: the parent of {} has no performKeyEquivalent:", name);
+                return None;
+            };
+            let Some(inherited) = ffi::method_getImplementation(method) else {
+                tracing::warn!("web_tab: key equivalent: no implementation of performKeyEquivalent: on {}", name);
+                return None;
+            };
+            let _ = ROUTE.set(Box::new(route));
+            let imp: Imp = std::mem::transmute::<KeyEquivalentFn, Imp>(perform_key_equivalent);
+            // wry's class defines performKeyEquivalent: itself: replace its own
+            // implementation (the parent's stays as it is). Should it not, add it to
+            // that class only, calling the inherited one.
+            let original = if ffi::class_addMethod(cls as *mut AnyClass, selector, imp, ffi::method_getTypeEncoding(method)).as_bool() {
+                Some(inherited as usize)
+            } else {
+                ffi::method_setImplementation(method, imp).map(|f| f as usize)
+            };
+            let Some(original) = original else {
+                tracing::warn!("web_tab: key equivalent: performKeyEquivalent: of {} cannot be wrapped", name);
+                return None;
+            };
+            tracing::debug!("web_tab: key equivalent installed on {}", name);
+            Some(Wrapped { original, parent: parent as usize })
+        });
+        wrapped.is_some()
+    }
+
+    /// The wrap was tried already (whether or not it could be done).
+    pub fn tried() -> bool {
+        WRAPPED.get().is_some()
+    }
+}

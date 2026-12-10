@@ -361,6 +361,9 @@ fn row(name: &str, base_at: i64, at: i64) -> BranchRow {
         behind: 0,
         base: "b".into(),
         base_subject: "s".into(),
+        // 要件96 ステージ3 の既存テストの書き換え 1(2026-12-09 由谷承認): 本当の出元と取り込んだ所を足す(足すだけ)。
+        origin: "b".into(),
+        trunk_merges: Vec::new(),
         // 要件96 段階2 の要件側更新 3(2026-12-07 由谷承認): 先頭のコミットの件名を足す(足すだけ)。
         subject: "t".into(),
         base_committed_at: base_at,
@@ -978,8 +981,10 @@ fn ac96_12_the_five_commands_follow_tmux_rename_session_in_both_handler_lists() 
         assert_eq!(&list[anchor + 1..anchor + 1 + BRANCHES_COMMANDS.len()], &BRANCHES_COMMANDS.map(String::from), "{which}: the 5 follow tmux_rename_session in this order");
     }
     // 要件95 の 72 / 71 に 5 つ足して 77 / 76(要件側更新の承認 2・2026-12-06)。
-    assert_eq!(lists[0].len(), 77, "webdriver list: 72 + 5 branches commands: {:?}", lists[0]);
-    assert_eq!(lists[1].len(), 76, "default list: 71 + 5 branches commands: {:?}", lists[1]);
+    // main の取り込み(2026-12-07・由谷承認): 要件94 の agents の 9 command(段階1 の 7 + 段階2 の 2)を一覧の末尾(branches_startup の直後。webdriver 版は __test_list_windows の前)に足して 86 / 85(位置の検査は変えない)。
+    // 要件76 ステージ2 の main への取り込み(2026-12-10・由谷 OK のあと。main に合わせる): tmux_pane_path を要件94 の 9 command の後(一覧の末尾。webdriver 版は __test_list_windows の前)に足して 87 / 86。
+    assert_eq!(lists[0].len(), 87, "webdriver list: 72 + 5 branches commands + 9 agents commands (要件94) + tmux_pane_path (要件76 ステージ2): {:?}", lists[0]);
+    assert_eq!(lists[1].len(), 86, "default list: 71 + 5 branches commands + 9 agents commands (要件94) + tmux_pane_path (要件76 ステージ2): {:?}", lists[1]);
     assert_eq!(lists[0].last().map(String::as_str), Some("__test_list_windows"), "the webdriver helper stays last");
 }
 

@@ -155,6 +155,111 @@ pub fn notify_pointer_down<R: Runtime>(app: &AppHandle<R>, watch: &PointerWatch,
     true
 }
 
+/// Issue #958: the kind of a Command + key offered to a webview before the
+/// menu (read from the key event's characters and modifier flags).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeyEquivalentKind {
+    /// Command + Z.
+    Undo,
+    /// Shift + Command + Z.
+    Redo,
+    /// Any other key (Command + S / C / V …): the menu first, as now.
+    Other,
+}
+
+/// NSEventModifierFlags bits that make the shortcut (device-independent).
+const MODIFIER_SHIFT: usize = 1 << 17;
+const MODIFIER_CONTROL: usize = 1 << 18;
+const MODIFIER_OPTION: usize = 1 << 19;
+const MODIFIER_COMMAND: usize = 1 << 20;
+
+/// Issue #958: the kind of a key from the event's characters ignoring
+/// modifiers (UTF-8) and its modifier flags (the NSEventModifierFlags number).
+/// Only Command / Shift / Option / Control count: Caps Lock, the numeric pad,
+/// Help, Function and the device-dependent low 16 bits are ignored. Exactly
+/// "z" / "Z" with Command and neither Option nor Control: Shift tells redo
+/// from undo (not the case of the letter). Anything else is `Other`.
+pub fn key_equivalent_kind(chars_ignoring_modifiers: &str, modifier_flags: usize) -> KeyEquivalentKind {
+    let mut chars = chars_ignoring_modifiers.chars();
+    let is_z = matches!((chars.next(), chars.next()), (Some('z' | 'Z'), None));
+    let command = modifier_flags & MODIFIER_COMMAND != 0;
+    let other_modifier = modifier_flags & (MODIFIER_OPTION | MODIFIER_CONTROL) != 0;
+    if !is_z || !command || other_modifier {
+        KeyEquivalentKind::Other
+    } else if modifier_flags & MODIFIER_SHIFT != 0 {
+        KeyEquivalentKind::Redo
+    } else {
+        KeyEquivalentKind::Undo
+    }
+}
+
+/// Issue #958: which implementation a Command + key (offered to a webview
+/// before the menu) goes to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeyEquivalentRoute {
+    /// WKWebView's own (the parent of wry's class): the page gets the keydown
+    /// first. Undo / redo of the app's own webview once the native Edit ▸
+    /// Undo / Redo cannot run (the editor's own history takes over).
+    PageFirst,
+    /// wry's (NO for a child webview): the menu first. Every other case.
+    MenuFirst,
+}
+
+/// Issue #958: the route of a Command + key of `kind` offered to `view` (a
+/// WKWebView's address, a number never followed). A watched Web tab and any
+/// key but undo / redo keep the menu first (without asking `native_can`). For
+/// undo / redo of the app's own webview, `native_can` (whether the native
+/// Edit ▸ Undo / Redo can run on that view) is asked once: yes → the menu
+/// first (as now: the menu → WebKit → the page's history), no → the page first.
+pub fn key_equivalent_route(
+    watch: &PointerWatch,
+    view: usize,
+    kind: KeyEquivalentKind,
+    native_can: impl FnOnce() -> bool,
+) -> KeyEquivalentRoute {
+    if watch.pressed(view).is_some() || kind == KeyEquivalentKind::Other || native_can() {
+        KeyEquivalentRoute::MenuFirst
+    } else {
+        KeyEquivalentRoute::PageFirst
+    }
+}
+
+/// Issue #958: wrap the webview class's Command + key handling (once per run)
+/// through `webview`, so the app's own webview gets Command + Z / Shift +
+/// Command + Z as a keydown before the menu once the native Edit ▸ Undo / Redo
+/// cannot run, while every other key and a Web tab keep the menu first. Every
+/// webview of the app is of that one class, so one wrap serves every window
+/// made later.
+#[cfg(target_os = "macos")]
+pub fn ensure_key_routing<R: Runtime>(webview: &tauri::Webview<R>) {
+    if native::key_equivalent::tried() || is_web_tab_label(webview.label()) {
+        return;
+    }
+    let Some(tabs) = webview.app_handle().try_state::<WebTabs>() else {
+        return;
+    };
+    let watch = tabs.pointers.clone();
+    let webview = webview.clone();
+    // Off the caller's thread, as in `send_state` (a page-load callback may run
+    // inside wry's own calls; `with_webview` then goes through the event loop).
+    std::thread::spawn(move || {
+        let label = webview.label().to_string();
+        let _ = webview.with_webview(move |pw| {
+            let wk: *mut objc2::runtime::AnyObject = pw.inner().cast();
+            // SAFETY: `with_webview` runs this on the main thread with the live WKWebView.
+            let installed = unsafe {
+                native::key_equivalent::install_from(wk, move |view, kind, can| key_equivalent_route(&watch, view, kind, can))
+            };
+            if !installed {
+                tracing::warn!(
+                    "web_tab: Command + Z of {} stays with the menu even when Edit ▸ Undo cannot run (Issue #958)",
+                    label
+                );
+            }
+        });
+    });
+}
+
 /// The first seconds after a tab is made, the state is sent even when it did
 /// not change: one sent before the page learnt the tab's label was dropped
 /// there (as the three early reads did before).

@@ -228,6 +228,14 @@ pub const NEXT_TAB_ACCELERATOR: &str = "CmdOrCtrl+Shift+]";
 /// 契約17 の 3).
 pub const MOVE_TAB_TO_NEW_WINDOW_ITEM_ID: &str = "move-tab-to-new-window";
 
+/// Stable identifier for Window ▸ Agents (requirements.md #94 契約1): show or
+/// hide the one Agents window. A check item: checked while the window is shown.
+pub const AGENTS_ITEM_ID: &str = "agents";
+
+/// Accelerator for Window ▸ Agents: Shift + Command + A (requirements.md #94
+/// 契約1 (a-2)). Only while Vellis is in front; no global shortcut.
+pub const AGENTS_ACCELERATOR: &str = "CmdOrCtrl+Shift+A";
+
 /// Event emitted to the focused window when Move Tab to New Window is clicked
 /// (requirements.md #92 契約17 の 3). The window opens its current tab's
 /// document in a new window on the same root (`new_window`) and closes the tab
@@ -1230,6 +1238,12 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
     let focus_group_right_item = MenuItem::with_id(app, FOCUS_GROUP_RIGHT_ITEM_ID, "Focus Group Right", true, Some(FOCUS_GROUP_RIGHT_ACCELERATOR))?;
     let focus_group_above_item = MenuItem::with_id(app, FOCUS_GROUP_ABOVE_ITEM_ID, "Focus Group Above", true, Some(FOCUS_GROUP_ABOVE_ACCELERATOR))?;
     let focus_group_below_item = MenuItem::with_id(app, FOCUS_GROUP_BELOW_ITEM_ID, "Focus Group Below", true, Some(FOCUS_GROUP_BELOW_ACCELERATOR))?;
+    // The one Agents window (requirements.md #94 契約1), behind a separator,
+    // at the very bottom of the Window menu (after the Focus Group items).
+    // The check follows whether the window is shown (sync_agents_item); it
+    // starts unchecked, and the launch puts it right.
+    let agents_sep = PredefinedMenuItem::separator(app)?;
+    let agents_item = CheckMenuItem::with_id(app, AGENTS_ITEM_ID, "Agents", true, false, Some(AGENTS_ACCELERATOR))?;
     let window_menu = Submenu::with_id_and_items(
         app,
         WINDOW_MENU_ID,
@@ -1248,6 +1262,7 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
         window_menu.append(&focus_group_item(app, n)?)?;
     }
     window_menu.append_items(&[&direction_sep, &focus_group_left_item, &focus_group_right_item, &focus_group_above_item, &focus_group_below_item])?;
+    window_menu.append_items(&[&agents_sep, &agents_item])?;
 
     // View menu — the zoom items (requirements.md #36) sit at the top, the way
     // macOS browsers arrange them, with Toggle Developer Tools kept at the
@@ -2122,6 +2137,18 @@ pub fn revert_check_toggle(app: &AppHandle<Wry>, id: &str) {
     }
 }
 
+/// Put the check of Window ▸ Agents on whether the Agents window is shown
+/// (requirements.md #94 契約1). muda's flip on a click is undone first
+/// (`revert_check_toggle`), so only this function moves the check.
+pub fn sync_agents_item(app: &AppHandle<Wry>, shown: bool) {
+    let Some(item) = app.menu().and_then(|menu| find_check_menu_item(&menu, AGENTS_ITEM_ID)) else {
+        return;
+    };
+    if let Err(e) = item.set_checked(shown) {
+        tracing::warn!("failed to set the check of Agents to {}: {}", shown, e);
+    }
+}
+
 /// Whether a `raw_source_state` report from the window `label` moves the check
 /// of View ▸ Raw Source: only the front window's value does (判断 9).
 pub fn raw_check_applies(front: Option<&str>, label: &str) -> bool {
@@ -2336,10 +2363,16 @@ pub enum CloseTarget {
 /// print window (reviewer P2-2):
 /// - a focused document window → `Tab` / `Window` of it;
 /// - a focused print window → `Window` of it with either key (it has no tabs);
+/// - the focused Agents window → `Window` of it with either key: its close is
+///   a hide (requirements.md #94 契約1);
 /// - nothing focused, or no window at all → `KeyWindowPerformClose`.
 pub fn close_target(windows: &[(&str, bool)], close_window: bool) -> CloseTarget {
     match windows.iter().find(|(_, focused)| *focused) {
-        Some((label, _)) if close_window || crate::print::is_print_window(label) => {
+        Some((label, _))
+            if close_window
+                || crate::print::is_print_window(label)
+                || crate::agents::is_agents_window(label) =>
+        {
             CloseTarget::Window(label.to_string())
         }
         Some((label, _)) => CloseTarget::Tab(label.to_string()),

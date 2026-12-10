@@ -19,13 +19,13 @@ use super::terminal::TerminalStarted;
 use super::AppState;
 use crate::terminal::session::{SpawnSpec, TerminalManager};
 use crate::terminal::{
-    account_shell, apple_locale, available_locales, default_lang, resolve_login_shell, terminal_allowed,
-    terminal_env, validate_terminal_cwd, TerminalEnvContext,
+    account_shell, apple_locale, available_locales, default_lang, local_host_name, resolve_login_shell,
+    terminal_allowed, terminal_env, validate_terminal_cwd, TerminalEnvContext,
 };
 use crate::tmux::{
-    attach_args, build_rows, default_tmux_session_name, sanitize_tmux_session_name, session_exists_message,
-    session_gone_message, ScrollDirection, TmuxClient, TmuxLaunch, TmuxRevealTab, TmuxSessionRenamed, TmuxSessionRow,
-    TmuxState, TMUX_EMPTY_NAME_MESSAGE, TMUX_NOT_INSTALLED_MESSAGE, TMUX_REMOTE_ROOT_MESSAGE, TMUX_REVEAL_TAB_EVENT,
+    attach_args_with_features, build_rows, default_tmux_session_name, sanitize_tmux_session_name, session_exists_message,
+    session_gone_message, tmux_takes_client_features, ScrollDirection, TmuxClient, TmuxLaunch, TmuxRevealTab, TmuxSessionRenamed, TmuxSessionRow,
+    TmuxState, TMUX_CLIENT_FEATURES, TMUX_EMPTY_NAME_MESSAGE, TMUX_NOT_INSTALLED_MESSAGE, TMUX_REMOTE_ROOT_MESSAGE, TMUX_REVEAL_TAB_EVENT,
     TMUX_SESSION_RENAMED_EVENT,
 };
 
@@ -239,9 +239,12 @@ pub async fn tmux_open(
     let client = client(&window, &tmux).await.ok_or_else(|| TMUX_NOT_INSTALLED_MESSAGE.to_string())?;
     let tmux_path = client.path().to_path_buf();
     let name = session.clone();
-    let session_id = blocking(move || client.session_id_by_name(&name))
-        .await?
-        .ok_or_else(|| session_gone_message(&session))?;
+    let (session_id, takes_features) =
+        blocking(move || Ok((client.session_id_by_name(&name)?, tmux_takes_client_features(&client.version()))))
+            .await?;
+    let session_id = session_id.ok_or_else(|| session_gone_message(&session))?;
+    // OSC 8 hyperlinks reach the tab only when the client has the feature (Issue #978).
+    let features: &[&str] = if takes_features { TMUX_CLIENT_FEATURES } else { &[] };
 
     // The same PTY and environment as a terminal tab (契約6 の 3).
     let cwd_str = cwd.to_string_lossy().into_owned();
@@ -253,7 +256,7 @@ pub async fn tmux_open(
     );
     let spec = SpawnSpec {
         program: PathBuf::from(login_shell()),
-        args: attach_args(&tmux_path, None, &session_id, detach_others),
+        args: attach_args_with_features(&tmux_path, None, &session_id, detach_others, features),
         cwd,
         env,
         cols,
@@ -292,7 +295,15 @@ pub async fn tmux_open(
     if exited.load(Ordering::SeqCst) {
         tmux.forget_terminal(&label, id);
     }
-    Ok(TerminalStarted { id, notice: None })
+    Ok(TerminalStarted {
+        id,
+        notice: None,
+        // A tmux tab's link base is its pane's current folder, asked on each
+        // click (`tmux_pane_path`); the page falls back to the root.
+        base_dir: None,
+        home: Some(home_dir().to_string_lossy().into_owned()),
+        host_name: local_host_name(),
+    })
 }
 
 /// End the listed session named exactly `session` (契約9・契約11 の 5).
@@ -326,6 +337,23 @@ pub async fn tmux_scroll(
         .ok_or_else(|| format!("terminal session {id} is not attached to tmux"))?;
     let client = client(&window, &tmux).await.ok_or_else(|| TMUX_NOT_INSTALLED_MESSAGE.to_string())?;
     blocking(move || client.scroll(&session_id, direction, lines)).await
+}
+
+/// 要件76 (s2-b): the current folder of the active pane of the tmux session
+/// the terminal session `id` of the calling window is attached to — the base
+/// of a relative path link in a tmux tab. `Ok(None)` when tmux cannot tell
+/// (the page then uses the root).
+#[tauri::command]
+pub async fn tmux_pane_path(id: u32, window: Window, tmux: State<'_, TmuxState>) -> Result<Option<String>, String> {
+    let label = caller(&window)?;
+    let session_id = tmux
+        .session_of(&label, id)
+        .ok_or_else(|| format!("terminal session {id} is not attached to tmux"))?;
+    let Some(client) = client(&window, &tmux).await else {
+        return Ok(None);
+    };
+    let path = blocking(move || Ok(client.pane_current_path(&session_id).ok().flatten())).await?;
+    Ok(path.map(|p| p.to_string_lossy().into_owned()))
 }
 
 /// 契約6 の 1: a session already open in a tab of some Vellis window — bring

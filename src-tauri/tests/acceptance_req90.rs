@@ -559,7 +559,8 @@ fn ac90_1_lib_rs_dispatches_a_kind_item_as_toggle_kind_with_the_kind_as_payload(
         squash(block).contains("menu::emit_to_focused(app_handle,menu::MENU_ALERTS_TOGGLE_KIND_EVENT"),
         "the kind arm emits through emit_to_focused(app_handle, menu::MENU_ALERTS_TOGGLE_KIND_EVENT, <kind>) with the kind as payload"
     );
-    assert_eq!(block.matches("revert_check_toggle(").count(), 2, "the kind items do not revert the check (the window's alerts_state sets it)");
+    // 要件94 で更新(2026-12-04 由谷承認): Window ▸ Agents の腕が revert_check_toggle を呼ぶので 2 → 3(種類の腕は呼ばない、は変わらない)。
+    assert_eq!(block.matches("revert_check_toggle(").count(), 3, "the kind items do not revert the check (the window's alerts_state sets it); the three reverting arms are Raw Source, Show Formatting Toolbar and Window ▸ Agents");
 }
 
 // ---------------------------------------------------------------------------

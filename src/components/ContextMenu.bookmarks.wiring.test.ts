@@ -272,10 +272,12 @@ describe('AC-83-25: Explorer のファイルの行の Pin to Bookmarks / Unpin f
 
 		await rightClick(rowOf(DIR_A));
 		// 要件93 契約2 の 5(2026-12-03 承認(案)4 の要件側更新): Open in New Window の直後に Open on Web(灰色)。
+		// 要件76 ステージ2 で改めた(2026-12-01 由谷承認・契約19): Open on Web の直後に Open in Terminal。
 		expect(menuLabels()).toEqual([
 			'Reveal in Finder',
 			'Open in New Window',
 			'Open on Web',
+			'Open in Terminal',
 			'Reload Folder',
 			'Copy Path',
 			'Pin to Bookmarks',
@@ -288,7 +290,7 @@ describe('AC-83-25: Explorer のファイルの行の Pin to Bookmarks / Unpin f
 		emitBookmarksChanged([{ uri: DIR_A, kind: 'folder' }]);
 		await tick();
 		await rightClick(rowOf(DIR_A));
-		expect(menuLabels()[5]).toBe('Unpin from Bookmarks');
+		expect(menuLabels()[6]).toBe('Unpin from Bookmarks'); // 要件76 ステージ2 で改めた(2026-12-01 由谷承認・契約19): Open in Terminal で 1 つ後ろ
 		await clickItem('Unpin from Bookmarks');
 		expect(callsOf('remove_bookmark')).toHaveLength(1);
 		expect(argsOf('remove_bookmark')[0]).toEqual({ uri: DIR_A });

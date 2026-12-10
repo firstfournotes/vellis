@@ -82,7 +82,8 @@
 	import { findTmuxTab, renameTmuxTabs, resetTmuxTab, tabOfTerminal } from '$lib/layout/tmux-tabs';
 	import { TMUX_REVEAL_TAB_EVENT, TMUX_SESSION_RENAMED_EVENT, shouldPollTmux, type TmuxSessionRenamed } from '$lib/tmux-panel';
 	import { announceTabState, registerTabStateReporter } from '$lib/layout/tab-state';
-	import { keepsMounted } from '$lib/layout/tab-content';
+	import { contentTitle, keepsMounted } from '$lib/layout/tab-content';
+	import { AGENTS_SHOW_TERMINAL_EVENT } from '$lib/agents/snapshot';
 	import { confirmClosingTerminals, handleCloseRequestedWithTerminals } from '$lib/terminal-close';
 	import { loadWorkspaceSnapshot, saveWorkspaceSnapshot } from '$lib/layout/workspace-persist';
 	import { viewOf, viewsFromScrollPositions } from '$lib/layout/tab-view';
@@ -91,6 +92,9 @@
 	import { featureFlags } from '$lib/flags.svelte';
 	import { legacyUi } from '$lib/legacy-features';
 	import { saveFileEditor } from '../editor/file-editor';
+	import { revealRequests } from '../editor/reveal-requests.svelte';
+	import { openTerminalLink } from '$lib/terminal-open-link';
+	import type { TerminalLinkPlan } from '$lib/terminal-links';
 	import { MENU_FORMAT_EVENT, runFormatCommand, type FormatItemId } from '../editor/commands';
 	import { detectFileType, renderForDisplay, type FileType } from '$lib/file-type';
 	import {
@@ -1808,6 +1812,14 @@
 
 	/** タブの id → セッション ID(TerminalView の onStarted)。terminal_busy に渡す。 */
 	const terminalSessions = new Map<TabId, number>();
+	/** terminalSessions の変わった回数(Map は反応しないので、表のターミナルの知らせ=要件94 契約5 の $effect がこれを読む)。 */
+	let terminalSessionsVersion = $state(0);
+
+	/** onStarted: セッション ID を控える。 */
+	function rememberTerminalSession(tabId: TabId, sessionId: number) {
+		terminalSessions.set(tabId, sessionId);
+		terminalSessionsVersion += 1;
+	}
 
 	/** 契約10: ベルの印のあるタブ(表でないターミナルが BEL を受けた)。 */
 	let terminalBells = $state.raw<BellMarks>(new Set());
@@ -1839,6 +1851,46 @@
 		terminalViews[id]?.focus();
 	});
 
+	// 要件94 契約5: この窓の表のタブのターミナル(表がターミナルでない・Dashboard の間は null)を Rust に知らせる。
+	// 完了の既読は「そのタブが表で、窓が前面」のとき(前面の判定は Rust)。前面になったときも知らせ直す(下の onMount)。
+	$effect(() => {
+		void terminalSessionsVersion;
+		announceShownTerminal(workspace.activeTabId, rootPicker.open);
+	});
+
+	function announceShownTerminal(tabId: TabId, dashboardOpen: boolean) {
+		const sessionId = dashboardOpen ? null : (terminalSessions.get(tabId) ?? null);
+		void invoke('agents_terminal_shown', { sessionId }).catch(() => {});
+	}
+
+	// 要件94 契約7: Agents の窓で選んだ行のターミナルのタブを表にする(窓を前面にするのは Rust)。フォーカスは表になった
+	// タブへ当てる(既存の $effect は表が変わったときだけ当てるので、もう表のタブにも当てる)。前面になったときの知らせ(契約5)も。
+	onMount(() => {
+		const offs: Array<() => void> = [];
+		let disposed = false;
+		const keep = (off: () => void) => {
+			if (disposed) off();
+			else offs.push(off);
+		};
+		listen(AGENTS_SHOW_TERMINAL_EVENT, (e: { payload: { session_id: number } }) => {
+			const sessionId = e.payload.session_id;
+			for (const [tabId, id] of terminalSessions) {
+				if (id !== sessionId) continue;
+				if (rootPicker.open && rootPicker.returnable) closeDashboard();
+				activateTab(tabId);
+				void tick().then(() => terminalViews[tabId]?.focus());
+				break;
+			}
+		})
+			.then(keep)
+			.catch(() => {});
+		// 前面になったときの知らせ(契約5)は、窓の onFocusChanged の受け手(要件93 / 95 の onMount)が一緒に出す。
+		return () => {
+			disposed = true;
+			for (const off of offs) off();
+		};
+	});
+
 	/**
 	 * 要件92 第3段a: View ▸ Split Right / Down の有効(中央領域の大きさで変わる)。窓の大きさを変えている間に毎回は知らせない
 	 * よう、有効が変わったときだけ下の effect を動かす。
@@ -1868,6 +1920,46 @@
 	function openNewTerminalTab() {
 		if (rootPicker.open || !windowState.root) return;
 		workspace.newTerminalTab();
+	}
+
+	/**
+	 * 要件76 ステージ2(AC-76-33): ツリーのフォルダの右クリック Open in Terminal。そのフォルダで始まるターミナルのタブを今のタブの
+	 * 右隣に開く。root の無い窓(Dashboard の間)では何もしない。ssh の root でも同じ(root の配下かは Rust が確かめる=契約5)。
+	 */
+	function openFolderInTerminal(folder: string) {
+		if (rootPicker.open || !windowState.root) return;
+		workspace.openInTerminal(folder);
+	}
+
+	/**
+	 * 要件76 ステージ2(AC-76-32・35): ターミナル(と tmux)のタブのリンクを開く(Command + クリック)。開き方の規則は
+	 * `openTerminalLink`。ファイルは要件92 の開き方(既に開いていればそのタブを表に・無ければ今のタブの右)で、コードと plain text は
+	 * 行の頼みを積む。見つからない・開けないは alert で 1 回。Go to バーは出さない・ターミナルには書かない。
+	 */
+	function openLinkFromTerminal(plan: TerminalLinkPlan) {
+		const rootUri = windowState.root;
+		if (rootPicker.open || !rootUri) return;
+		void openTerminalLink(plan, {
+			rootUri,
+			listDir: (uri) => invoke<Entry[]>('list_dir', { uri }),
+			setChildEntries: (uri, entries) => windowState.setChildEntries(uri, entries),
+			getExpandedDirs: () => windowState.expandedDirs,
+			setExpandedDirs: (uris) => windowState.setExpandedDirs(uris),
+			selectTreeItem: (uri) => windowState.selectTreeItem(uri),
+			revealInTree: async (uri) => {
+				revealPanel('explorer');
+				await tick();
+				scrollTreeItemIntoView(uri);
+			},
+			openFile: async (uri, position) => {
+				const doc = await openForDisplay(uri);
+				if (position) revealRequests.request(doc.uri, position);
+				workspace.openDocument(doc, 'new-tab');
+			},
+			newWindow: (args) => openInNewWindow({ command: 'new-window', path: args.path, root: args.root }),
+			detectFileType,
+			notify: (message) => alert(message)
+		});
 	}
 
 	// --- ブランチのツリーのタブ(要件96) ---------------------------------------------
@@ -2140,6 +2232,8 @@
 				.onFocusChanged((event) => {
 					windowFocused = event.payload;
 					if (event.payload) untrack(() => reportWebMenuState());
+					// 要件94 契約5: 前面になったら、表のタブのターミナルを Rust に知らせ直す(完了の既読)。
+					if (event.payload) untrack(() => announceShownTerminal(workspace.activeTabId, rootPicker.open));
 				})
 				.then(keep)
 				.catch(() => {});
@@ -3336,9 +3430,14 @@
 							<TerminalView
 								bind:this={terminalViews[tab.id]}
 								zoom={zoomLevel}
+								folder={tab.content.folder}
+								rootUri={windowState.root ?? undefined}
+								onOpenLink={openLinkFromTerminal}
 								onClose={() => void workspace.close([tab.id])}
 								onBell={() => (terminalBells = ringBell(terminalBells, tab.id, workspace.activeTabId))}
-								onStarted={(id) => terminalSessions.set(tab.id, id)}
+								onStarted={(id) => rememberTerminalSession(tab.id, id)}
+								tabTitle={contentTitle(tab.content)}
+								rootName={windowTitleFor(windowState.root || null)}
 							/>
 						{/await}
 					{:else if tab.content.kind === 'tmux'}
@@ -3349,10 +3448,14 @@
 								zoom={zoomLevel}
 								tmux={{ session: tab.content.session, detachOthers: tmuxDetach[tab.id] ?? false }}
 								front={isFront}
+								rootUri={windowState.root ?? undefined}
+								onOpenLink={openLinkFromTerminal}
 								onClose={() => void workspace.close([tab.id])}
 								onBell={() => (terminalBells = ringBell(terminalBells, tab.id, workspace.activeTabId))}
-								onStarted={(id) => terminalSessions.set(tab.id, id)}
+								onStarted={(id) => rememberTerminalSession(tab.id, id)}
 								onTmuxFailed={(message) => tmuxAttachFailed(tab.id, message)}
+								tabTitle={contentTitle(tab.content)}
+								rootName={windowTitleFor(windowState.root || null)}
 							/>
 						{/await}
 					{:else if tab.content.kind === 'branches'}
@@ -3462,6 +3565,7 @@
 				onReloadFile={reloadCurrentFile}
 				onReloadFolder={(uri) => void explorer?.reloadFolder(uri)}
 				onOpenOnWeb={(uri, dir) => void openOnWeb(uri, dir)}
+				onOpenInTerminal={openFolderInTerminal}
 			/>
 		{/if}
 	</div>

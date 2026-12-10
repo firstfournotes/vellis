@@ -45,6 +45,22 @@ fn main() {
         self_check::run(file);
     }
 
+    // `--statusline-relay -- <command…>` (requirements.md #94 契約8) is a
+    // status line command Claude Code runs every few hundred milliseconds:
+    // it branches off before the IPC probe (never starts or wakes the app,
+    // never opens a window), sends the status line to a running Vellis if
+    // there is one and runs the wrapped command, exiting with its code.
+    if cli.statusline_relay {
+        let mut stdin = Vec::new();
+        let _ = std::io::Read::read_to_end(&mut std::io::stdin(), &mut stdin);
+        let code = vellis_lib::agents::relay::relay_statusline(
+            &stdin,
+            &cli.relay_command,
+            &default_socket_path(),
+        );
+        std::process::exit(code);
+    }
+
     // `--install-helper <DIR>` (要件96 判断 17): the installer Vellis starts
     // before it quits. No IPC, no window: it replaces the app and exits.
     if let Some(ref dir) = cli.install_helper {

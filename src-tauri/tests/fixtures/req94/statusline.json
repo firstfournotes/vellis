@@ -1,0 +1,17 @@
+{
+  "hook_event_name": "Status",
+  "session_id": "6ee1d7c9-6034-4180-8db9-0701bff08131",
+  "transcript_path": "/Users/someone/.claude/projects/-Users-someone-work-project/6ee1d7c9-6034-4180-8db9-0701bff08131.jsonl",
+  "cwd": "/Users/someone/work/project",
+  "model": {"id": "claude-haiku-5-5", "display_name": "Haiku 5.5"},
+  "workspace": {"current_dir": "/Users/someone/work/project", "project_dir": "/Users/someone/work/project"},
+  "version": "2.1.335",
+  "output_style": {"name": "default"},
+  "cost": {"total_cost_usd": 0.0421, "total_duration_ms": 45000, "total_api_duration_ms": 2300, "total_lines_added": 3, "total_lines_removed": 1},
+  "context_window": {"total_input_tokens": 12000, "total_output_tokens": 800, "context_window_size": 200000, "used_percentage": 6.4, "current_usage": {"input_tokens": 9000, "output_tokens": 400}},
+  "rate_limits": {
+    "five_hour": {"used_percentage": 37.5, "resets_at": 1796335200},
+    "seven_day": {"used_percentage": 12, "resets_at": 1796800000}
+  },
+  "exceeds_200k_tokens": false
+}

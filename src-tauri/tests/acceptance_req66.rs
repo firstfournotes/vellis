@@ -1213,8 +1213,13 @@ fn tauri_commands_are_not_added() {
     // reviewer P2(2026-12-05・承認 3 の範囲): `tmux_reveal` を足して 6 個 → 71 / 70。
     // 要件95 契約14(#934・2026-12-06): `tmux_rename_session` を足して 7 個 → 72 / 71。
     // 要件96 段階1(2026-12-06 要件側更新の承認 2): branches_* の 5 command を tmux_rename_session の直後に足して 77 / 76(中身の固定は acceptance_req96.rs)。
-    assert_eq!(blocks[0].len(), 77, "{:?}", blocks[0]);
-    assert_eq!(blocks[1].len(), 76, "{:?}", blocks[1]);
+    // 要件94 で更新(2026-12-04 由谷承認): Agents の窓の command 7 つ(agents_snapshot / agents_focus_session / agents_set_always_on_top /
+    // agents_mark_read / agents_show_window / agents_report_records / agents_terminal_shown)が増えて 58・57(契約1・契約3・契約5・契約7・契約10)。
+    // 要件94 段階2 で更新(2026-12-07 由谷承認): リモートのマシンの command 2 つ(agents_ssh_hosts / agents_set_remote_hosts)が増えて 60・59(契約15)。
+    // main の取り込み(2026-12-07・由谷「最新のmainを取り込んでください」「末尾に並べる」): 要件94 の agents の 9 command(段階1 の 7 + 段階2 の 2)を branches_startup の直後に並べて 77 / 76 + 9 → 86 / 85。
+    // 要件76 ステージ2 の main への取り込み(2026-12-10・由谷 OK のあと。main に合わせる): tmux_pane_path を要件94 の 9 command の後(一覧の末尾。webdriver 版は __test_list_windows の前)に足して 87 / 86。
+    assert_eq!(blocks[0].len(), 87, "{:?}", blocks[0]);
+    assert_eq!(blocks[1].len(), 86, "{:?}", blocks[1]);
 }
 
 /// 42. Rust の `INVALID_PATTERN_MESSAGE` と TS の `FIND_IN_FOLDER_INVALID_REGEX` が同じ値。

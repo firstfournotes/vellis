@@ -34,6 +34,7 @@
 		onReloadFile,
 		onReloadFolder,
 		onOpenOnWeb,
+		onOpenInTerminal,
 		onDashboardItem
 	}: {
 		/**
@@ -73,6 +74,11 @@
 		 * Web のタブで開くのはページ側の実行列。省略時は何もしない。
 		 */
 		onOpenOnWeb?: (uri: string, dir: boolean) => void;
+		/**
+		 * 「Open in Terminal」(要件76 契約2・5)。フォルダの行の URI(作業ディレクトリ)を渡すだけで、ターミナルのタブを
+		 * 開くのはページ側の実行列。省略時は何もしない。
+		 */
+		onOpenInTerminal?: (cwd: string) => void;
 		/**
 		 * Dashboard のメニューの項目(要件#83 契約 14・7)。押した項目と、メニューを開いた対象
 		 * (タイル・行・Add Bookmark…)を渡すだけで、実行は Dashboard 側。省略時は何もしない。
@@ -184,6 +190,8 @@
 				onReloadFolder?.(action.uri);
 			} else if (action.command === 'open-on-web') {
 				onOpenOnWeb?.(action.uri, action.dir);
+			} else if (action.command === 'open-in-terminal') {
+				onOpenInTerminal?.(action.cwd);
 			} else if (action.command === 'reveal_item_in_dir') {
 				await revealItemInDir(action.path);
 			} else if (action.command === 'open_path') {

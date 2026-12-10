@@ -981,6 +981,19 @@ describe('AC-60-20: 依存追加ゼロ・Tauri command 追加ゼロ・不変フ�
 			'branches_install',
 			'branches_install_answer',
 			'branches_startup',
+			// 要件94 で更新(2026-12-04 由谷承認): Agents の窓の command 7 つ(契約1・3・5・7・10。両方の一覧に 1 回ずつ)。main の取り込み(2026-12-07・由谷「末尾に並べる」): branches_startup の直後へ。
+			'agents_snapshot',
+			'agents_focus_session',
+			'agents_set_always_on_top',
+			'agents_mark_read',
+			'agents_show_window',
+			'agents_report_records',
+			'agents_terminal_shown',
+			// 要件94 段階2 で更新(2026-12-07 由谷承認): リモートのマシンの command 2 つ(契約15。agents_terminal_shown の直後・両方の一覧に 1 回ずつ)。
+			'agents_ssh_hosts',
+			'agents_set_remote_hosts',
+			// 要件76 ステージ2(2026-12-01 由谷承認・契約19。main への取り込み 2026-12-10 で要件94 の 9 command の後へ): tmux の作業中のペインの今のフォルダ(中身の固定は src-tauri/tests/acceptance_req76f.rs)。
+			'tmux_pane_path',
 		];
 		// webdriver ブランチはテストヘルパ1つだけ多い(lib.rs のコメントどおり)。
 		expect(blocks).toHaveLength(2);

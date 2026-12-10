@@ -1,3 +1,4 @@
+pub mod agents;
 pub mod annotation;
 pub mod app;
 pub mod asset;
@@ -7,6 +8,7 @@ pub mod build_info;
 pub mod dashboard;
 pub mod dir_watch;
 pub mod document;
+pub mod gate;
 pub mod history;
 pub mod list;
 pub mod print;

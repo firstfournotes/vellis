@@ -3,6 +3,7 @@
 	import { windowState } from '../stores/window-state.svelte';
 	import { getBuildInfo, type BuildInfo } from '../lib/buildInfo';
 	import Icon from './Icon.svelte';
+	import WaitingCount from './agents/WaitingCount.svelte';
 
 	let buildInfo = $state<BuildInfo | null>(null);
 
@@ -40,6 +41,8 @@
 	{#if rootDisplay}<span class="status-icon"><Icon name="folder" size={13} /></span>{/if}
 	<span class="status-root" title={windowState.root}>{rootDisplay}</span>
 	<span class="status-spacer"></span>
+	<!-- 要件94 契約10: 待っているセッションの数(0 なら何も描かない)。 -->
+	<WaitingCount />
 	{#if fileName}
 		<span class="status-file" title={windowState.currentDocument?.uri}>{fileName}</span>
 	{/if}

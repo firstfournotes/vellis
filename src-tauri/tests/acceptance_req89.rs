@@ -639,6 +639,10 @@ fn ac89_1_generate_handler_lists_register_save_document_as_after_save_document()
     // reviewer P2(2026-12-05・承認 3 の範囲): `tmux_reveal` を足して 6 個 → 71 / 70。
     // 要件95 契約14(#934・2026-12-06): `tmux_rename_session` を足して 7 個 → 72 / 71。
     // 要件96 段階1(2026-12-06 要件側更新の承認 2): branches_* の 5 command を tmux_rename_session の直後に足して 77 / 76(中身の固定は acceptance_req96.rs)。
-    assert_eq!(lists[0].len(), 77, "webdriver list: 51 (要件92・要件76) + 13 web_tab commands (要件93 段階1) + terminal_dropped_paths (#908) + 7 tmux commands (要件95)");
-    assert_eq!(lists[1].len(), 76, "default list: 50 (要件92・要件76) + 13 web_tab commands (要件93 段階1) + terminal_dropped_paths (#908) + 7 tmux commands (要件95)");
+    // 要件94 で更新(2026-12-04 由谷承認): Agents の窓の command 7 つが増えて 58 / 57。
+    // 要件94 段階2 で更新(2026-12-07 由谷承認): リモートのマシンの command 2 つが増えて 60 / 59。
+    // main の取り込み(2026-12-07・由谷「最新のmainを取り込んでください」「末尾に並べる」): 要件94 の agents の 9 command(段階1 の 7 + 段階2 の 2)を branches_startup の直後に並べて 77 / 76 + 9 → 86 / 85。
+    // 要件76 ステージ2 の main への取り込み(2026-12-10・由谷 OK のあと。main に合わせる): tmux_pane_path を要件94 の 9 command の後(一覧の末尾。webdriver 版は __test_list_windows の前)に足して 87 / 86。
+    assert_eq!(lists[0].len(), 87, "webdriver list: 51 (要件92・要件76) + 13 web_tab commands (要件93 段階1) + terminal_dropped_paths (#908) + 7 tmux commands (要件95) + 9 agents commands (要件94) + tmux_pane_path (要件76 ステージ2)");
+    assert_eq!(lists[1].len(), 86, "default list: 50 (要件92・要件76) + 13 web_tab commands (要件93 段階1) + terminal_dropped_paths (#908) + 7 tmux commands (要件95) + 9 agents commands (要件94) + tmux_pane_path (要件76 ステージ2)");
 }

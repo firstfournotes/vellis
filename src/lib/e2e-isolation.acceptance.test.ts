@@ -126,12 +126,27 @@ function buildEnv(overrides: Record<string, string | undefined>): NodeJS.Process
 	return env;
 }
 
+/** 起動 1 回の上限。超えると spawnSync が子プロセスを止め、`runLaunch` が ETIMEDOUT を投げる。 */
+const LAUNCH_SPAWN_TIMEOUT_MS = 10_000;
+
+/**
+ * `runLaunch` を通るテストの上限(Issue #950)。起動の上限より必ず長くする(そのため式で導く)。
+ *
+ * spawnSync は同期なので、vitest はテストを途中で止められず、テストの関数が戻ったあとで
+ * かかった時間を上限と比べる。上限が起動の上限より短いと(vitest の既定は 5000ms)、負荷で
+ * 起動が遅れただけの回が、アサーションが全部通っていても「Test timed out」で落ちる。
+ * 長くしておけば、遅すぎる起動は spawnSync の ETIMEDOUT としてだけ落ちる。
+ * 足している分は、spawnSync の計時に入らない、呼び出しの前後の処理(環境変数の組み立て・
+ * 書き出しの読み取り・アサーション)の余裕。
+ */
+const LAUNCH_TEST_TIMEOUT_MS = LAUNCH_SPAWN_TIMEOUT_MS + 5_000;
+
 function runLaunch(args: string[], env: NodeJS.ProcessEnv) {
 	const result = spawnSync('bash', [launchScript, ...args], {
 		env,
 		cwd: sandbox.dir,
 		encoding: 'utf8',
-		timeout: 10_000,
+		timeout: LAUNCH_SPAWN_TIMEOUT_MS,
 	});
 	if (result.error) throw result.error;
 	return result;
@@ -148,7 +163,9 @@ function readFakeLaunch(): FakeLaunch {
 	return launch;
 }
 
-describe('scripts/e2e-launch.sh — ssh でないときアプリにだけ一時の家を渡す(backlog 335 契約2)', () => {
+// この describe のテストはどれも `runLaunch` で bash を起動する。上限は describe に付け、中のテスト
+// (test.each の 4 件を含む 6 件。あとから足すテストも)に引き継がせる。
+describe('scripts/e2e-launch.sh — ssh でないときアプリにだけ一時の家を渡す(backlog 335 契約2)', { timeout: LAUNCH_TEST_TIMEOUT_MS }, () => {
 	test('引数なし(tauri-webdriver の経路): VELLIS_E2E_INITIAL_ROOT を引数に、HOME と CFFIXED_USER_HOME を VELLIS_E2E_APP_HOME にして起動する', () => {
 		const result = runLaunch([], buildEnv({ VELLIS_E2E_INITIAL_ROOT: '/some/root' }));
 

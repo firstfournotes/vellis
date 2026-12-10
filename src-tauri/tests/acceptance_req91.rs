@@ -372,7 +372,8 @@ fn ac91_8_show_audio_spectrum_is_the_fourth_check_item() {
     let code = menu_rs_code();
     let checks: Vec<usize> = code.match_indices("CheckMenuItem::with_id(").map(|(i, _)| i).collect();
     // 要件92 第1段で改めた(2026-11-30 由谷承認): Show Left / Right Sidebar and the panels' helper `panel_item` are CheckMenuItems too. 4 → 7.
-    assert_eq!(checks.len(), 7, "Raw Source, Show Formatting Toolbar, alert_kind_item, Show Audio Spectrum, Show Left / Right Sidebar and panel_item are the CheckMenuItems");
+    // 要件94 で更新(2026-12-04 由谷承認): Window ▸ Agents も CheckMenuItem。7 → 8。
+    assert_eq!(checks.len(), 8, "Raw Source, Show Formatting Toolbar, alert_kind_item, Show Audio Spectrum, Show Left / Right Sidebar, panel_item and Window ▸ Agents (要件94) are the CheckMenuItems");
     let calls: Vec<&str> = checks.iter().map(|&at| balanced_call(&code, at)).collect();
     assert!(calls.iter().any(|c| c.contains("SHOW_SPECTRUM_ITEM_ID")), "one of them is Show Audio Spectrum: {calls:?}");
 }
@@ -394,7 +395,8 @@ fn ac91_8_lib_rs_dispatches_the_item_to_the_focused_window_without_reverting_the
     );
     assert!(!body.contains("revert_check_toggle("), "the spectrum arm does not revert the check ({body})");
     assert_eq!(block.matches("menu::SHOW_SPECTRUM_ITEM_ID").count(), 1, "on_menu_event dispatches the id exactly once");
-    assert_eq!(block.matches("revert_check_toggle(").count(), 2, "Raw Source and Show Formatting Toolbar remain the only reverting arms");
+    // 要件94 で更新(2026-12-04 由谷承認): Window ▸ Agents の腕も revert_check_toggle を呼ぶ(印は窓の出し入れに合わせる)。2 → 3。
+    assert_eq!(block.matches("revert_check_toggle(").count(), 3, "Raw Source, Show Formatting Toolbar and Window ▸ Agents (要件94) are the only reverting arms");
 }
 
 /// 7. `listen_spectrum_state` reads { label, shown, available }: the check follows `shown` (app-wide), the enabled state follows

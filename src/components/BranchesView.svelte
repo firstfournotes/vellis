@@ -10,6 +10,8 @@
 	 * - 文言は英語(要件51)
 	 * - 段階2(契約11〜13): 行の並び・列・色は純関数 layoutBranchGraph のまま。行ごとに SVG を 1 つ(同じ viewBox の幅)置き、
 	 *   線と点の色は var(--color-graph-<n>) だけ。マージ済みの枝の線は stroke-dasharray。札は .branches-badge[data-badge]
+	 * - ステージ3(契約15): main を取り込んだ所の幹の点の行に、その行の merges ごとに合流の線(点から上の枝の列へ入る曲線。
+	 *   data-merge-from=その点の短い SHA・data-merge-to=枝の名前・色は枝の色・マージ済みの枝なら点線)
 	 */
 	import { onMount, untrack } from 'svelte';
 	import { listen } from '@tauri-apps/api/event';
@@ -253,6 +255,19 @@
 		const mid = DOT_Y / 2;
 		return `M ${from} 0 C ${from} ${mid} ${to} ${mid} ${to} ${DOT_Y}`;
 	}
+
+	/** 合流の線: この行の幹の点(列 0)から、上の行へ続く toLane の枝の線へ入る曲線(契約15 の 3)。 */
+	function mergePath(toLane: number): string {
+		const from = laneX(0);
+		const to = laneX(toLane);
+		const mid = DOT_Y / 2;
+		return `M ${from} ${DOT_Y} C ${from} ${mid} ${to} ${mid} ${to} 0`;
+	}
+
+	/** 合流の線の data-merge-from(幹の点の行の短い SHA)。 */
+	function mergeFrom(g: GraphRow): string {
+		return g.kind === 'trunk-tip' || g.kind === 'trunk-point' ? shortSha(g.sha) : '';
+	}
 </script>
 
 <svelte:window onpointerdown={onWindowPointerDown} onkeydown={onWindowKeyDown} />
@@ -312,6 +327,19 @@
 					style:stroke={graphColor(e.color)}
 					stroke-dasharray={e.dashed ? DASH : undefined}
 					vector-effect="non-scaling-stroke"
+				/>
+			{/each}
+			{#each g.merges as m (m.branch)}
+				<path
+					class="branches-graph-line branches-graph-merge"
+					class:dashed={m.dashed}
+					d={mergePath(m.toLane)}
+					fill="none"
+					style:stroke={graphColor(m.color)}
+					stroke-dasharray={m.dashed ? DASH : undefined}
+					vector-effect="non-scaling-stroke"
+					data-merge-from={mergeFrom(g)}
+					data-merge-to={m.branch}
 				/>
 			{/each}
 			{#if g.continues}

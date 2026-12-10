@@ -309,12 +309,14 @@ describe('buildContextMenu — local アイテムの項目構成', () => {
 	// 要件#80 契約12: open-in-new-window の直後に reload-folder が増えて 4項目→5項目。
 	// 要件#83 契約 7(承認 3): copy-path の直後に pin-to-bookmarks が増えて 5項目→6項目。
 	// 要件93 段階1(2026-12-03 由谷承認): open-in-new-window の直後に open-on-web が増えて 6項目→7項目。
-	test('local フォルダ → reveal・open-in-new-window・open-on-web・reload-folder・copy-path・pin-to-bookmarks・duplicate-window の7項目(open は出さない)・すべて有効', () => {
+	// 要件76 ステージ2 で改めた(2026-12-01 由谷承認・契約19): open-on-web の直後に open-in-terminal(常に有効)が増えて 7項目→8項目。
+	test('local フォルダ → reveal・open-in-new-window・open-on-web・open-in-terminal・reload-folder・copy-path・pin-to-bookmarks・duplicate-window の8項目(open は出さない)・すべて有効', () => {
 		const items = buildContextMenu(localDir, null, false, true);
 		expect(items.map((i) => i.id)).toEqual([
 			'reveal',
 			'open-in-new-window',
 			'open-on-web',
+			'open-in-terminal',
 			'reload-folder',
 			'copy-path',
 			'pin-to-bookmarks',
@@ -385,18 +387,20 @@ describe('buildContextMenu — ssh リモートは reveal / open をグレーア
 
 	// 要件#80 契約12: reload-folder(3番目・ssh でも有効)が増えて 5項目。要件#83 契約 7(承認 3): pin-to-bookmarks が増えて 6項目。
 	// 要件93 段階1(2026-12-03 由谷承認): open-on-web(3番目・ssh では灰色)が増えて 7項目。
-	test('ssh フォルダ → reveal(disabled)+open-in-new-window・open-on-web(disabled)・reload-folder・copy-path・pin-to-bookmarks・duplicate-window の7項目', () => {
+	// 要件76 ステージ2 で改めた(2026-12-01 由谷承認・契約19): open-in-terminal(4番目・ssh でも有効)が増えて 8項目。
+	test('ssh フォルダ → reveal(disabled)+open-in-new-window・open-on-web(disabled)・open-in-terminal・reload-folder・copy-path・pin-to-bookmarks・duplicate-window の8項目', () => {
 		const items = buildContextMenu(sshDir);
 		expect(items.map((i) => i.id)).toEqual([
 			'reveal',
 			'open-in-new-window',
 			'open-on-web',
+			'open-in-terminal',
 			'reload-folder',
 			'copy-path',
 			'pin-to-bookmarks',
 			'duplicate-window',
 		]);
-		expect(items.map((i) => i.enabled)).toEqual([false, true, false, true, true, true, true]);
+		expect(items.map((i) => i.enabled)).toEqual([false, true, false, true, true, true, true, true]);
 	});
 
 	test('ssh symlink もファイル同等(11項目・reveal / open / open-with / open-on-web disabled)=一貫性', () => {
@@ -696,11 +700,12 @@ describe('要件#62 AC-62-12: buildContextMenu — "Open in New Tab" はファ�
 	// 要件#83 契約 7(2026-11-05 承認 3): pin-to-bookmarks が増えて 5項目→6項目。
 	// 要件93 段階1(2026-12-03 由谷承認・契約2 の 5): open-on-web が増えて 6項目→7項目。
 	// open-in-new-tab がフォルダに無いことの assert はそのまま。
-	test('フォルダには出さない(local / ssh とも7項目のまま)', () => {
+	// 要件76 ステージ2 で改めた(2026-12-01 由谷承認・契約19): open-in-terminal が増えて 7項目→8項目。
+	test('フォルダには出さない(local / ssh とも8項目のまま)', () => {
 		expect(newTabIndex(localDir)).toBe(-1);
 		expect(newTabIndex(sshDir)).toBe(-1);
-		expect(buildContextMenu(localDir)).toHaveLength(7);
-		expect(buildContextMenu(sshDir)).toHaveLength(7);
+		expect(buildContextMenu(localDir)).toHaveLength(8);
+		expect(buildContextMenu(sshDir)).toHaveLength(8);
 	});
 
 	test('ssh のファイル / symlink でも enabled: true(アプリの中で完結する=契約#59⑥と同じ理由)', () => {
@@ -898,18 +903,19 @@ describe('要件#80 AC-80-15: buildContextMenu(dir) / buildTreePaneMenu() — "R
 	// 要件#83 契約 7(2026-11-05 承認 3 の要件側更新): copy-path の直後に pin-to-bookmarks(常に有効)が増えて 6つ。
 	// 要件93 契約2 の 5(2026-12-03 承認(案)4 の要件側更新): open-in-new-window の直後に open-on-web が増えて 7 つ
 	// (第4引数 webOpenable を渡さなければ灰色・ssh は常に灰色)。
-	const DIR_IDS = ['reveal', 'open-in-new-window', 'open-on-web', 'reload-folder', 'copy-path', 'pin-to-bookmarks', 'duplicate-window'];
+	// 要件76 ステージ2 で改めた(2026-12-01 由谷承認・契約19): open-on-web の直後に open-in-terminal(常に有効・ssh でも)が増えて 8 つ。
+	const DIR_IDS = ['reveal', 'open-in-new-window', 'open-on-web', 'open-in-terminal', 'reload-folder', 'copy-path', 'pin-to-bookmarks', 'duplicate-window'];
 
-	test('1. local のフォルダ → 7 つ・この順・open-on-web(webOpenable 無し)以外すべて有効', () => {
+	test('1. local のフォルダ → 8 つ・この順・open-on-web(webOpenable 無し)以外すべて有効', () => {
 		const items = buildContextMenu(localDir);
 		expect(items.map((i) => i.id)).toEqual(DIR_IDS);
-		expect(items.map((i) => i.enabled)).toEqual([true, true, false, true, true, true, true]);
+		expect(items.map((i) => i.enabled)).toEqual([true, true, false, true, true, true, true, true]);
 	});
 
-	test('2. ssh のフォルダ → 同じ7 つで、enabled が [false, true, false, true, true, true, true]', () => {
+	test('2. ssh のフォルダ → 同じ8 つで、enabled が [false, true, false, true, true, true, true, true]', () => {
 		const items = buildContextMenu(sshDir);
 		expect(items.map((i) => i.id)).toEqual(DIR_IDS);
-		expect(items.map((i) => i.enabled)).toEqual([false, true, false, true, true, true, true]);
+		expect(items.map((i) => i.enabled)).toEqual([false, true, false, true, true, true, true, true]);
 	});
 
 	test('3. フォルダの行は第2引数(開いている文書の URI)に左右されない(そのフォルダの URI・別の URI・省略・null で同じ)', () => {
@@ -918,11 +924,11 @@ describe('要件#80 AC-80-15: buildContextMenu(dir) / buildTreePaneMenu() — "R
 		const ssh = variants.map((v) => buildContextMenu(sshDir, v));
 		for (const items of local) {
 			expect(items.map((i) => i.id)).toEqual(DIR_IDS);
-			expect(items.map((i) => i.enabled)).toEqual([true, true, false, true, true, true, true]);
+			expect(items.map((i) => i.enabled)).toEqual([true, true, false, true, true, true, true, true]);
 		}
 		for (const items of ssh) {
 			expect(items.map((i) => i.id)).toEqual(DIR_IDS);
-			expect(items.map((i) => i.enabled)).toEqual([false, true, false, true, true, true, true]);
+			expect(items.map((i) => i.enabled)).toEqual([false, true, false, true, true, true, true, true]);
 		}
 	});
 
@@ -1070,7 +1076,8 @@ describe('要件#83 AC-83-22: buildContextMenu(entry, openDocUri, pinned) / buil
 		'duplicate-window',
 	];
 	const FILE_IDS_PINNED = FILE_IDS.map((id) => (id === 'pin-to-bookmarks' ? 'unpin-from-bookmarks' : id));
-	const DIR_IDS = ['reveal', 'open-in-new-window', 'open-on-web', 'reload-folder', 'copy-path', 'pin-to-bookmarks', 'duplicate-window'];
+	// 要件76 ステージ2 で改めた(2026-12-01 由谷承認・契約19): フォルダは open-on-web の直後に open-in-terminal が増えて 8 項目。Pin の位置はフォルダ 6。
+	const DIR_IDS = ['reveal', 'open-in-new-window', 'open-on-web', 'open-in-terminal', 'reload-folder', 'copy-path', 'pin-to-bookmarks', 'duplicate-window'];
 	const DIR_IDS_PINNED = DIR_IDS.map((id) => (id === 'pin-to-bookmarks' ? 'unpin-from-bookmarks' : id));
 	const pinItem = (items: ReturnType<typeof buildContextMenu>) =>
 		items.find((i) => i.id === 'pin-to-bookmarks' || i.id === 'unpin-from-bookmarks');
@@ -1091,16 +1098,16 @@ describe('要件#83 AC-83-22: buildContextMenu(entry, openDocUri, pinned) / buil
 		expect(buildContextMenu(localFile, null, undefined).map((i) => i.id)).toEqual(FILE_IDS);
 	});
 
-	test('2. local のフォルダ → 7 つ・すべて有効(webOpenable=true)。true → unpin-from-bookmarks', () => {
+	test('2. local のフォルダ → 8 つ・すべて有効(webOpenable=true)。true → unpin-from-bookmarks', () => {
 		const items = buildContextMenu(localDir, null, false, true);
 		expect(items.map((i) => i.id)).toEqual(DIR_IDS);
 		expect(items.every((i) => i.enabled)).toBe(true);
-		expect(items[5]).toMatchObject({ id: 'pin-to-bookmarks', label: 'Pin to Bookmarks', enabled: true });
+		expect(items[6]).toMatchObject({ id: 'pin-to-bookmarks', label: 'Pin to Bookmarks', enabled: true }); // 要件76 ステージ2 で 1 つ後ろ(契約19)
 
 		const pinned = buildContextMenu(localDir, null, true, true);
 		expect(pinned.map((i) => i.id)).toEqual(DIR_IDS_PINNED);
 		expect(pinned.every((i) => i.enabled)).toBe(true);
-		expect(pinned[5]).toMatchObject({ id: 'unpin-from-bookmarks', label: 'Unpin from Bookmarks', enabled: true });
+		expect(pinned[6]).toMatchObject({ id: 'unpin-from-bookmarks', label: 'Unpin from Bookmarks', enabled: true });
 		expect(buildContextMenu(localDir).map((i) => i.id)).toEqual(DIR_IDS);
 	});
 

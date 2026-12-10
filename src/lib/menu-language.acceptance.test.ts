@@ -179,11 +179,13 @@ describe('契約①: コンテキストメニューのラベルは英語の推�
 		});
 	});
 
-	test('フォルダも同じ対応表(reveal / open-in-new-window / open-on-web / reload-folder / copy-path / pin-to-bookmarks / duplicate-window の7件)', () => {
+	// 要件76 ステージ2 で改めた(2026-12-01 由谷承認・契約19): フォルダの行の Open on Web の直後に open-in-terminal / 'Open in Terminal' が増えた(フォルダ8項目)。
+	test('フォルダも同じ対応表(reveal / open-in-new-window / open-on-web / open-in-terminal / reload-folder / copy-path / pin-to-bookmarks / duplicate-window の8件)', () => {
 		expect(buildContextMenu(localDir).map((i) => i.label)).toEqual([
 			'Reveal in Finder',
 			'Open in New Window',
 			'Open on Web',
+			'Open in Terminal',
 			'Reload Folder',
 			'Copy Path',
 			'Pin to Bookmarks',
@@ -208,7 +210,8 @@ describe('契約①+機械判定: ラベルに日本語(CJK)が残らない・�
 		}
 	});
 
-	test('項目の出し分け・順序は従来どおり(ファイル11項目・フォルダ7項目=要件#59/#62/#80/#83/#92/#93 の追加を除き英語化は label のみ)', () => {
+	// 要件76 ステージ2 で改めた(2026-12-01 由谷承認・契約19): フォルダに open-in-terminal が増えて 8項目。
+	test('項目の出し分け・順序は従来どおり(ファイル11項目・フォルダ8項目=要件#59/#62/#80/#83/#92/#93/#76 の追加を除き英語化は label のみ)', () => {
 		expect(buildContextMenu(localFile).map((i) => i.id)).toEqual([
 			'reveal',
 			'open',
@@ -226,6 +229,7 @@ describe('契約①+機械判定: ラベルに日本語(CJK)が残らない・�
 			'reveal',
 			'open-in-new-window',
 			'open-on-web',
+			'open-in-terminal',
 			'reload-folder',
 			'copy-path',
 			'pin-to-bookmarks',

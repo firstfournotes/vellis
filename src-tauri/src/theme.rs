@@ -1231,6 +1231,12 @@ fn reconcile(app: &AppHandle<Wry>, last: Snapshot) -> Snapshot {
             settings::announce_changed(app, &path);
         }
     }
+    // The Agents window's ssh hosts follow `settings.json` edited in another
+    // app too (requirements.md #94 契約15 (s1)); following it twice after a
+    // save inside Vellis changes nothing.
+    if last.inputs.settings != inputs.settings {
+        crate::agents::remote::remote_hosts_changed(app);
+    }
     let mut warnings = Vec::new();
     if inputs != last.inputs {
         warnings.extend(theme.warnings.iter().cloned());

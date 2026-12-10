@@ -332,8 +332,9 @@ fn export_default_theme_item_is_fixed() {
     // 要件90(2026-11-26)で改めた(docs/requirements/req-90.md「要件側の更新」): View ▸ Alerts の種類のチェック項目を helper `alert_kind_item` 1 か所で作るので 3 つ。
     // 要件91(2026-11-27)で改めた(docs/requirements/req-91.md「要件側の更新」): View ▸ Show Audio Spectrum(SHOW_SPECTRUM_ITEM_ID)も CheckMenuItem なので 4 つ。
     // 要件92 第1段で改めた(2026-11-30 由谷承認): View ▸ Show Left Sidebar / Show Right Sidebar と View ▸ Panels の helper `panel_item` も CheckMenuItem なので 7 つ。
+    // 要件94 で更新(2026-12-04 由谷承認): Window ▸ Agents(AGENTS_ITEM_ID)も CheckMenuItem なので 8 つ。
     let checks: Vec<usize> = code.match_indices("CheckMenuItem::with_id(").map(|(i, _)| i).collect();
-    assert_eq!(checks.len(), 7, "the only check marks in menu.rs are View ▸ Raw Source (要件74 契約23), View ▸ Show Formatting Toolbar (要件74 4-2・決定 4-5), the alert kinds' helper alert_kind_item (要件90), View ▸ Show Audio Spectrum (要件91), View ▸ Show Left / Right Sidebar and the panels' helper panel_item (要件92 第1段)");
+    assert_eq!(checks.len(), 8, "the only check marks in menu.rs are View ▸ Raw Source (要件74 契約23), View ▸ Show Formatting Toolbar (要件74 4-2・決定 4-5), the alert kinds' helper alert_kind_item (要件90), View ▸ Show Audio Spectrum (要件91), View ▸ Show Left / Right Sidebar and the panels' helper panel_item (要件92 第1段), Window ▸ Agents (要件94)");
     let check_calls: Vec<&str> = checks.iter().map(|&at| &code[at..code[at..].find(')').unwrap() + at]).collect();
     assert!(check_calls.iter().any(|c| c.contains("RAW_SOURCE_ITEM_ID")), "one CheckMenuItem is Raw Source: {check_calls:?}");
     assert!(check_calls.iter().any(|c| c.contains("SHOW_FORMAT_TOOLBAR_ITEM_ID")), "the other CheckMenuItem is Show Formatting Toolbar: {check_calls:?}");

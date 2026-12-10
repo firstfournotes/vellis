@@ -52,6 +52,8 @@
 		type TextDocument,
 	} from '../editor/text-document';
 	import { sharedDocuments, type SharedFace } from '../editor/shared-document.svelte';
+	import { revealRequests } from '../editor/reveal-requests.svelte';
+	import { lineColumnToOffset, type TextPosition } from '../editor/line-position';
 	import { CODE_KEYMAP } from '../editor/code-keymap';
 	import { languageSupportFor } from '../editor/code-languages';
 	import {
@@ -611,6 +613,30 @@
 			windowState.fileEditor = null;
 		}
 	});
+
+	/**
+	 * 要件76 ステージ2(AC-76-35): ターミナルのリンクの行と桁の頼み(`revealRequests`)を、フォーカス中のグループの表の面だけが
+	 * 取って、その位置にカーソルを置き、見える所までスクロールする。取った頼みは消える(一度だけ)。focused が偽の面は取らずに残す。
+	 */
+	$effect(() => {
+		if (!mounted || !focused) return;
+		const position = revealRequests.peek(uri);
+		if (position === null) return;
+		untrack(() => {
+			revealRequests.take(uri);
+			revealPosition(position);
+		});
+	});
+
+	function revealPosition(position: TextPosition) {
+		if (!view) return;
+		const at = lineColumnToOffset(view.state.doc, position.line, position.column);
+		view.dispatch({
+			selection: EditorSelection.cursor(at),
+			effects: EditorView.scrollIntoView(at, { y: 'center' }),
+		});
+		view.focus();
+	}
 
 	/**
 	 * 要件92 第3段b: 同じ文書の面がもうあれば、その今の文字列(未保存の編集を含む)で開く(ディスクの中身ではない)。

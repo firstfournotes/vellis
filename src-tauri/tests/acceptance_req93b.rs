@@ -446,8 +446,10 @@ fn commands_the_thirteen_web_tab_commands_follow_terminal_dropped_paths_in_both_
     // reviewer P2(2026-12-05・承認 3 の範囲): `tmux_reveal` を足して 6 個 → 71 / 70。
     // 要件95 契約14(#934・2026-12-06): `tmux_rename_session` を足して 7 個 → 72 / 71。
     // 要件96 段階1(2026-12-06 要件側更新の承認 2): branches_* の 5 command を tmux_rename_session の直後に足して 77 / 76(中身の固定は acceptance_req96.rs)。
-    assert_eq!(lists[0].len(), 77, "webdriver list: 51 + terminal_dropped_paths (#908) + 13 + 7 tmux commands (要件95)");
-    assert_eq!(lists[1].len(), 76, "default list: 50 + terminal_dropped_paths (#908) + 13 + 7 tmux commands (要件95)");
+    // main の取り込み(2026-12-07・由谷承認): 要件94 の agents の 9 command(段階1 の 7 + 段階2 の 2)を一覧の末尾(branches_startup の直後。webdriver 版は __test_list_windows の前)に足して 86 / 85(位置の検査は変えない)。
+    // 要件76 ステージ2 の main への取り込み(2026-12-10・由谷 OK のあと。main に合わせる): tmux_pane_path を要件94 の 9 command の後(一覧の末尾。webdriver 版は __test_list_windows の前)に足して 87 / 86。
+    assert_eq!(lists[0].len(), 87, "webdriver list: 51 + terminal_dropped_paths (#908) + 13 + 7 tmux commands (要件95) + 9 agents commands (要件94) + tmux_pane_path (要件76 ステージ2)");
+    assert_eq!(lists[1].len(), 86, "default list: 50 + terminal_dropped_paths (#908) + 13 + 7 tmux commands (要件95) + 9 agents commands (要件94) + tmux_pane_path (要件76 ステージ2)");
 }
 
 #[test]
@@ -540,7 +542,9 @@ fn ac93_13_capabilities_do_not_reach_web_tab_labels() {
         let json: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&file).expect("read")).expect("json");
         let windows = json.get("windows").and_then(|w| w.as_array()).unwrap_or_else(|| panic!("{}: windows", file.display()));
         let patterns: Vec<&str> = windows.iter().filter_map(|w| w.as_str()).collect();
-        assert_eq!(patterns, ["main", "vellis-*"], "{}: the window list is unchanged", file.display());
+        // main の取り込み(2026-12-07・由谷承認): 要件94 の capabilities/agents.json(Agents の窓)だけは ["agents"] を認める(ファイル名で分ける)。ほかのファイルは今までどおり ["main", "vellis-*"]。Web のタブのラベルに当たらない検査はすべてのファイルで残す。
+        let expected: &[&str] = if file.file_name().is_some_and(|n| n == "agents.json") { &["agents"] } else { &["main", "vellis-*"] };
+        assert_eq!(patterns, expected, "{}: the window list is unchanged", file.display());
         for label in ["web-1", "web-12"] {
             assert!(
                 !patterns.iter().any(|p| glob_matches(p, label)),

@@ -1,0 +1,10 @@
+[
+  {"id": "s1", "pid": 4101, "cwd": "/Users/someone/work/alpha", "kind": "interactive", "startedAt": 1796328000000, "sessionId": "11111111-1111-4111-8111-111111111111", "name": "alpha-busy", "status": "busy", "futureField": {"nested": true}},
+  {"id": "s2", "pid": 4102, "cwd": "/Users/someone/work/beta", "kind": "interactive", "startedAt": 1796328100000, "sessionId": "22222222-2222-4222-8222-222222222222", "name": "beta-perm", "status": "waiting", "waitingFor": "permission prompt"},
+  {"id": "bg1", "cwd": "/Users/someone/work/gamma", "kind": "background", "startedAt": 1796328200000, "sessionId": "33333333-3333-4333-8333-333333333333", "name": "gamma-bg", "state": "blocked"},
+  {"id": "bg2", "pid": 4104, "cwd": "/Users/someone/work/delta", "kind": "background", "startedAt": 1796328300000, "sessionId": "44444444-4444-4444-8444-444444444444", "name": "delta-bg", "state": "working", "status": "busy"},
+  {"id": "s5", "pid": 4105, "cwd": "/Users/someone/work/epsilon", "kind": "interactive", "startedAt": 1796328400000, "sessionId": "55555555-5555-4555-8555-555555555555", "status": "daydreaming", "waitingFor": "coffee break"},
+  {"id": "s6", "pid": "not-a-number", "cwd": "/Users/someone/work/zeta", "kind": "mysterious", "startedAt": "soon", "sessionId": "66666666-6666-4666-8666-666666666666", "name": "zeta", "status": "idle", "state": "levitating"},
+  "a stray string entry",
+  42
+]

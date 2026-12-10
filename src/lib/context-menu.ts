@@ -28,6 +28,8 @@ export type ContextMenuItemId =
 	| 'open-in-new-window'
 	/** 右クリックした項目の Web のページ(GitHub / GitLab)を新しい Web のタブで開く(要件93 契約2 の 5)。 */
 	| 'open-on-web'
+	/** 右クリックしたフォルダを作業ディレクトリにしたターミナルのタブを開く(要件76 契約2・5)。フォルダの行だけ。 */
+	| 'open-in-terminal'
 	/** 今の窓で開いている文書を読み直す(要件#80 契約 9)。ファイルの行と本文のメニュー。 */
 	| 'reload-file'
 	/** フォルダの一覧を読み直す(要件#80 契約 14)。フォルダの行とツリーの空白のメニュー。 */
@@ -110,6 +112,12 @@ export type BookmarkAction =
  */
 export type OpenOnWebAction = { command: 'open-on-web'; uri: string; dir: boolean };
 
+/**
+ * フォルダを作業ディレクトリにしたターミナルのタブを開く計画(要件76 契約2・5・ステージ2 の見直しの 8)。`cwd` は行の URI のまま
+ * (符号化も復号もしない)。root の配下かは Rust が窓のセッションの root で確かめる(契約5・16-4)ので、root は持たない。
+ */
+export type OpenInTerminalAction = { command: 'open-in-terminal'; cwd: string };
+
 export type ContextAction =
 	| { command: 'reveal_item_in_dir'; path: string }
 	| { command: 'open_path'; path: string }
@@ -126,7 +134,8 @@ export type ContextAction =
 	| SideAction
 	| ReloadAction
 	| BookmarkAction
-	| OpenOnWebAction;
+	| OpenOnWebAction
+	| OpenInTerminalAction;
 
 /** ダイアログで選んだ .app で開く計画(要件#21 第2段)。 */
 export type OpenWithAction = { command: 'open_path'; path: string; with: string };
@@ -140,6 +149,7 @@ const LABELS: Record<ContextMenuItemId, string> = {
 	'open-to-the-side': 'Open to the Side',
 	'open-in-new-window': 'Open in New Window',
 	'open-on-web': 'Open on Web',
+	'open-in-terminal': 'Open in Terminal',
 	'reload-file': RELOAD_FILE_LABEL,
 	'reload-folder': RELOAD_FOLDER_LABEL,
 	'copy-path': 'Copy Path',
@@ -212,6 +222,7 @@ function newWindowRoot(entry: ContextMenuEntry): string | null {
  * - Open on Web(要件93 契約2 の 5)は Open in New Window の直後(ファイル・symlink・フォルダの行)。有効なのは
  *   `webOpenable`(その行のページの URL を作れる=root が GitHub / GitLab のリポジトリで行がその中。呼ぶ側が決める)の
  *   ときだけ。省略= false。ssh の行は段階1 では常に灰色(契約12)
+ * - Open in Terminal(要件76 契約2)は Open on Web の直後(フォルダの行だけ)。常に有効(ssh でも=ssh -t で開く。契約6)
  */
 export function buildContextMenu(
 	entry: ContextMenuEntry,
@@ -222,7 +233,7 @@ export function buildContextMenu(
 	const local = !isRemote(entry.uri);
 	const pin: ContextMenuItemId = pinned ? 'unpin-from-bookmarks' : 'pin-to-bookmarks';
 	const ids: ContextMenuItemId[] = isDirEntry(entry)
-		? ['reveal', 'open-in-new-window', 'open-on-web', 'reload-folder', 'copy-path', pin, 'duplicate-window']
+		? ['reveal', 'open-in-new-window', 'open-on-web', 'open-in-terminal', 'reload-folder', 'copy-path', pin, 'duplicate-window']
 		: [
 				'reveal',
 				'open',
@@ -240,6 +251,8 @@ export function buildContextMenu(
 		if (id === 'copy-path' || id === 'duplicate-window' || id === 'open-in-new-tab' || id === 'open-to-the-side') return true;
 		if (id === 'pin-to-bookmarks' || id === 'unpin-from-bookmarks') return true;
 		if (id === 'reload-folder') return true;
+		// 要件76: ssh の行でも有効(ssh の root では ssh -t で開く=契約6)。
+		if (id === 'open-in-terminal') return true;
 		if (id === 'reload-file') return openDocUri != null && openDocUri === entry.uri;
 		if (id === 'open-in-new-window') return newWindowRoot(entry) !== null;
 		// 要件93: 作れるとき(呼ぶ側が root のリポジトリから決める)だけ。ssh の行は段階1 では灰色(契約12)。
@@ -408,6 +421,9 @@ export function pathForReveal(uri: string): string {
  *
  * Bookmark の Pin / Unpin(要件#83 契約 7)も同じ理由でリモート判定より手前。フォルダの行は
  * folder・ファイルと symlink の行は file。Dashboard のメニューの項目は行の計画に落とさない(null)。
+ *
+ * Open in Terminal(要件76 契約2・6)も同じ理由でリモート判定より手前(ssh の root では ssh -t で開く)。
+ * フォルダの行だけ・URI はそのまま `cwd` に。ファイル・symlink の行では null(出さない項目の安全網)。
  */
 export function planContextAction(
 	id: ContextMenuItemId,
@@ -423,6 +439,7 @@ export function planContextAction(
 	if (id === 'open-to-the-side') return isDirEntry(entry) ? null : { command: 'side', path: entry.uri };
 	if (id === 'reload-file') return { command: 'reload-file', uri: entry.uri };
 	if (id === 'reload-folder') return { command: 'reload-folder', uri: entry.uri };
+	if (id === 'open-in-terminal') return isDirEntry(entry) ? { command: 'open-in-terminal', cwd: entry.uri } : null;
 	if (id === 'open-in-new-window') {
 		const root = newWindowRoot(entry);
 		if (root === null) return null;

@@ -401,11 +401,29 @@ async function rectOf(selector: string): Promise<Rect | null> {
 		return { x: r.x, y: r.y, width: r.width, height: r.height };
 	}, selector);
 }
+/** The part of the window where the face is seen (viewport px): see `charPoint`. */
+interface FaceBox {
+	top: number;
+	bottom: number;
+	left: number;
+	right: number;
+}
 /**
  * The viewport point of character `col` (0 based, the caret BEFORE that character) of the
  * drawn line `lineIndex` (0 based): a Range on the line's text, clamped to the line's length.
+ *
+ * `inside` = the point is where the face is seen (Issue #958, 2026-12-09 由谷承認): inside the window AND inside
+ * `box`, the face's visible part. `box` is the window cut by every ancestor of the line that clips and overflows
+ * (the same rule as CodeMirror's own `visiblePixelRange`: on the code face `.cm-scroller` is `overflow: visible`
+ * (CodeEditor.svelte), so the one that cuts is the scroll container `article.viewer` (`overflow-y: auto`,
+ * Viewer.svelte)), and below the bands that stick to the top of that scroll container (`position: sticky`
+ * children before the face: the toolbar, the find bar, the conflict / merged / removed bands, Viewer.svelte). Until
+ * then `inside` was only "inside the window", and since 要件92 第2段 (the tab strip in the Main Area) a line drawn
+ * below the face's scroll range (CodeMirror draws a margin of lines out of view) counted as inside, so the real
+ * click hit the status bar (gate 6: line 31 of notes.txt). `lineTop` / `lineBottom` are the line's rectangle,
+ * `docLine` its line number in the document (1 based; null when the view is not reachable), for `clickAt`.
  */
-async function charPoint(lineIndex: number, col: number): Promise<{ x: number; y: number; text: string; inside: boolean } | null> {
+async function charPoint(lineIndex: number, col: number): Promise<{ x: number; y: number; text: string; inside: boolean; box: FaceBox; lineTop: number; lineBottom: number; docLine: number | null } | null> {
 	return browser.execute(
 		(sel, li, c) => {
 			const line = document.querySelectorAll<HTMLElement>(sel)[li];
@@ -435,8 +453,42 @@ async function charPoint(lineIndex: number, col: number): Promise<{ x: number; y
 			const lr = line.getBoundingClientRect();
 			const x = Math.round(r.x || lr.x + lr.width);
 			const y = Math.round((r.height ? r.y + r.height / 2 : lr.y + lr.height / 2));
-			const inside = x > 0 && y > 0 && x < window.innerWidth && y < window.innerHeight;
-			return { x, y, text: line.textContent ?? '', inside };
+			// The face's visible part (see the comment above): the window, cut by the clipping ancestors that overflow
+			// (their client box: no border, no scroll bar), then by the sticky bands of the nearest scroll container.
+			const box = { top: 0, bottom: window.innerHeight, left: 0, right: window.innerWidth };
+			let scroller: HTMLElement | null = null;
+			for (let el = line.parentElement; el && el !== document.body && el !== document.documentElement; el = el.parentElement) {
+				const cs = getComputedStyle(el);
+				if (cs.overflowX === 'visible' && cs.overflowY === 'visible') continue;
+				if (el.scrollHeight <= el.clientHeight && el.scrollWidth <= el.clientWidth) continue;
+				const er = el.getBoundingClientRect();
+				const t = er.top + el.clientTop;
+				const l = er.left + el.clientLeft;
+				box.top = Math.max(box.top, t);
+				box.left = Math.max(box.left, l);
+				box.bottom = Math.min(box.bottom, t + el.clientHeight);
+				box.right = Math.min(box.right, l + el.clientWidth);
+				if (!scroller && el.scrollHeight > el.clientHeight && /auto|scroll|overlay/.test(cs.overflowY)) scroller = el;
+			}
+			if (scroller) {
+				const holder = Array.from(scroller.children).findIndex((ch) => ch.contains(line));
+				for (const ch of Array.from(scroller.children).slice(0, Math.max(0, holder))) {
+					if (getComputedStyle(ch).position !== 'sticky') continue;
+					const sr = ch.getBoundingClientRect();
+					if (sr.height > 0 && sr.bottom > box.top && sr.bottom < box.bottom) box.top = sr.bottom;
+				}
+			}
+			const inside = x > 0 && y > 0 && x < window.innerWidth && y < window.innerHeight && x >= box.left && x < box.right && y >= box.top && y < box.bottom;
+			// The line's number in the document, from the EditorView (`.cm-content` carries its tile, as docText).
+			let docLine: number | null = null;
+			try {
+				const content = line.closest('.cm-content') as unknown as { cmTile?: { root?: { view?: { posAtDOM(n: Node, o?: number): number; state: { doc: { lineAt(p: number): { number: number } } } } } } } | null;
+				const view = content?.cmTile?.root?.view;
+				if (view) docLine = view.state.doc.lineAt(view.posAtDOM(line, 0)).number;
+			} catch {
+				docLine = null;
+			}
+			return { x, y, text: line.textContent ?? '', inside, box, lineTop: lr.top, lineBottom: lr.bottom, docLine };
 		},
 		LINE,
 		lineIndex,
@@ -696,10 +748,28 @@ async function realClick(clientX: number, clientY: number, mods: string[] = [], 
  * notes.txt). The shift is +3 px, but kept left of the middle of characters 0 and 1 (less than half a character), so
  * the click still lands on column 0; on an empty line any point right of the caret is column 0. What is judged is
  * unchanged.
+ *
+ * A drawn line out of the face's visible part is first scrolled in (Issue #958, 2026-12-09 由谷承認: gate 6 (6) clicks
+ * line 31 of notes.txt, which since 要件92 第2段 is drawn below the face's scroll range): `scrollLineIntoFace` moves
+ * the face's scroll container by the least that brings the line in with a margin, then the point is measured again.
+ * `lineIndex` stays the index among the drawn lines (as `faceLines` / `waitFaceLine`): if the scroll changed which
+ * document line sits at that index (CodeMirror drew a different run of lines), the click is not sent. A point still
+ * outside after that is not clicked (`click: null`, the caller's environment row), as before. A line already in view
+ * is clicked at the same point as before (no scroll).
  */
-async function clickAt(lineIndex: number, col: number): Promise<{ point: { x: number; y: number } | null; click: Awaited<ReturnType<typeof realClick>> | null }> {
-	const p = await charPoint(lineIndex, col);
-	if (!p || !p.inside) return { point: p ? { x: p.x, y: p.y } : null, click: null };
+async function clickAt(lineIndex: number, col: number): Promise<{ point: { x: number; y: number } | null; click: Awaited<ReturnType<typeof realClick>> | null; scrolled?: Record<string, unknown> }> {
+	let p = await charPoint(lineIndex, col);
+	let scrolled: Record<string, unknown> | undefined;
+	if (p && !p.inside && p.x > 0 && p.x < p.box.right && p.x >= p.box.left) {
+		const before = p;
+		const moved = await scrollLineIntoFace(lineIndex, before);
+		await browser.pause(300); // CodeMirror measures and draws again after the scroll event
+		p = await charPoint(lineIndex, col);
+		const same = !!p && (before.docLine !== null && p.docLine !== null ? before.docLine === p.docLine : before.text === p.text);
+		scrolled = { by: moved, before: { x: before.x, y: before.y, docLine: before.docLine, box: before.box }, after: p ? { x: p.x, y: p.y, docLine: p.docLine, box: p.box, inside: p.inside } : null, same_line: same };
+		if (!p || !same) return { point: p ? { x: p.x, y: p.y } : null, click: null, scrolled };
+	}
+	if (!p || !p.inside) return { point: p ? { x: p.x, y: p.y } : null, click: null, ...(scrolled ? { scrolled } : {}) };
 	let x = p.x;
 	if (col === 0) {
 		let shift = 3;
@@ -712,7 +782,38 @@ async function clickAt(lineIndex: number, col: number): Promise<{ point: { x: nu
 	}
 	const click = await realClick(x, p.y);
 	await browser.pause(200);
-	return { point: { x, y: p.y }, click };
+	return { point: { x, y: p.y }, click, ...(scrolled ? { scrolled } : {}) };
+}
+/**
+ * Scroll the drawn line `lineIndex` into the face's visible part `at.box` (from `charPoint`): the line's nearest
+ * scroll container that overflows (`article.viewer` on the code face) moves by the least that puts the whole line
+ * inside, a margin of two line heights (at most a quarter of the box) from the edge. Only that container's
+ * `scrollTop` is moved (not `scrollIntoView`, which would also move its ancestors). Returns the px actually moved.
+ */
+async function scrollLineIntoFace(lineIndex: number, at: { box: FaceBox; lineTop: number; lineBottom: number }): Promise<number> {
+	const h = Math.max(1, at.lineBottom - at.lineTop);
+	const margin = Math.min(2 * h, Math.max(0, (at.box.bottom - at.box.top) / 4));
+	let delta = 0;
+	if (at.lineBottom > at.box.bottom - margin) delta = at.lineBottom - (at.box.bottom - margin);
+	else if (at.lineTop < at.box.top + margin) delta = at.lineTop - (at.box.top + margin);
+	delta = Math.round(delta);
+	if (delta === 0) return 0;
+	return browser.execute(
+		(sel, li, d) => {
+			const line = document.querySelectorAll<HTMLElement>(sel)[li];
+			for (let el = line?.parentElement ?? null; el && el !== document.body && el !== document.documentElement; el = el.parentElement) {
+				if (el.scrollHeight > el.clientHeight && /auto|scroll|overlay/.test(getComputedStyle(el).overflowY)) {
+					const was = el.scrollTop;
+					el.scrollTop = was + d;
+					return el.scrollTop - was;
+				}
+			}
+			return 0;
+		},
+		LINE,
+		lineIndex,
+		delta,
+	);
 }
 
 // --- judgement --------------------------------------------------------------------------------

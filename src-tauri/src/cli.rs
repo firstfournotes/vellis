@@ -88,6 +88,17 @@ pub struct Cli {
         ]
     )]
     pub self_check: Option<std::path::PathBuf>,
+
+    /// Relay a Claude Code status line to Vellis' Agents window, then run the
+    /// status line command given after `--` on the same input and pass its
+    /// output and exit code through: `vellis --statusline-relay -- <command…>`
+    /// (requirements.md #94 契約8).
+    #[arg(long = "statusline-relay")]
+    pub statusline_relay: bool,
+
+    /// Everything after `--`: the original status line command.
+    #[arg(last = true, value_name = "COMMAND")]
+    pub relay_command: Vec<String>,
 }
 
 /// The argument ids of the current AI integration's options (要件84 契約6).

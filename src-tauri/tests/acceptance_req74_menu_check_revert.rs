@@ -256,10 +256,11 @@ fn ac74_b3_show_format_toolbar_arm_reverts_the_check_before_emitting() {
 fn ac74_b4_only_the_two_check_items_revert() {
     let lib = lib_rs_code();
     let block = on_menu_event_block(&lib);
+    // 要件94 で更新(2026-12-04 由谷承認): Window ▸ Agents(CheckMenuItem・印は窓の出し入れに合わせる)の腕も revert_check_toggle を呼ぶ。2 → 3。
     assert_eq!(
         block.matches("revert_check_toggle(").count(),
-        2,
-        "exactly the two CheckMenuItem arms call revert_check_toggle"
+        3,
+        "exactly the three CheckMenuItem arms (Raw Source, Show Formatting Toolbar, Window ▸ Agents) call revert_check_toggle"
     );
     // チェック印の正本は窓の報告(既存の listen_*_state)。戻す関数が listen の中に入り込んでいない。
     let code = menu_rs_code();

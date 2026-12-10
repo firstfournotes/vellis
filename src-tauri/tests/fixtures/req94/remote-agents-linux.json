@@ -1,0 +1,9 @@
+[
+  {"id": "r1", "pid": 2401, "cwd": "/home/someone/projects/render-farm", "kind": "interactive", "startedAt": 1796328000000, "sessionId": "aaaaaaaa-1111-4111-8111-111111111111", "name": "render-farm", "status": "waiting", "waitingFor": "permission prompt"},
+  {"id": "r2", "pid": 2402, "cwd": "/home/someone/projects/scraper", "kind": "interactive", "startedAt": 1796328100000, "sessionId": "bbbbbbbb-2222-4222-8222-222222222222", "name": "scraper", "status": "idle"},
+  {"id": "nightly", "pid": 3101, "cwd": "/home/someone/jobs/nightly-report", "kind": "background", "startedAt": 1796328200000, "sessionId": "cccccccc-3333-4333-8333-333333333333", "name": "nightly-report", "state": "working", "status": "busy"},
+  {"id": "ghost", "pid": 9999, "cwd": "/home/someone/gone", "kind": "interactive", "startedAt": 1796328300000, "sessionId": "dddddddd-4444-4444-8444-444444444444", "name": "gone", "status": "busy"},
+  {"id": "queue", "cwd": "/home/someone/jobs/queue", "kind": "background", "startedAt": 1796328400000, "sessionId": "eeeeeeee-5555-4555-8555-555555555555", "name": "queue", "state": "blocked"},
+  {"id": "r6", "pid": 4201, "cwd": "/home/someone/src/ci-fix", "kind": "interactive", "startedAt": 1796328500000, "sessionId": "ffffffff-6666-4666-8666-666666666666", "name": "ci-fix", "status": "busy", "futureField": {"nested": true}},
+  {"id": "r7", "pid": 5201, "cwd": "/home/someone/src/old-node", "kind": "interactive", "startedAt": 1796328600000, "sessionId": "99999999-7777-4777-8777-777777777777", "name": "old-node", "status": "idle"}
+]

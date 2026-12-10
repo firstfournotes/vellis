@@ -16,6 +16,10 @@ pub enum Request {
     ShowChanged,
     Ping,
     Shutdown,
+    /// `vellis --statusline-relay` (requirements.md #94 契約8): the agreed
+    /// fields of a Claude Code status line. JSON:
+    /// `{"type":"AgentStatus","report":{…}}`.
+    AgentStatus { report: crate::agents::usage::AgentStatusReport },
 }
 
 /// Response sent from Main Process to CLI.

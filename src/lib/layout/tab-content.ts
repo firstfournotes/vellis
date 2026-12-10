@@ -16,8 +16,10 @@ export type EmptyContent = { kind: 'empty' };
 /**
  * 要件76 のターミナル。セッション ID は持たない(spawn の後に決まり、reload では復元しない。タブの id ↔ セッションの対応は
  * ページが持つ)。
+ * 要件76 ステージ2(AC-76-33): folder=Open in Terminal で右クリックしたフォルダの URI(file:// か ssh://。変形しない)。
+ * New Terminal Tab では鍵ごと無い(起動するフォルダは root)。reload では今のとおり空のタブに戻す。
  */
-export type TerminalContent = { kind: 'terminal' };
+export type TerminalContent = { kind: 'terminal'; folder?: string };
 /**
  * 要件93 の Web のタブ(契約1 の 1)。url=今の URL(空=まだ開いていない Open URL… のタブ)・title=ページのタイトル。
  */

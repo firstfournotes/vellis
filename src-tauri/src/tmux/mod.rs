@@ -74,6 +74,9 @@ pub const LIST_SESSIONS_FORMAT: &str =
 /// `list-panes -a -F`. The title comes last: it may hold tabs.
 pub const LIST_PANES_FORMAT: &str =
     "#{session_id}\t#{pane_current_path}\t#{window_active}\t#{pane_active}\t#{pane_title}";
+/// `list-panes -a -F` for the Agents window (Issue #963): the pane's process
+/// and the name of its session. The name comes last: it may hold spaces.
+pub const PANE_SESSIONS_FORMAT: &str = "#{pane_pid} #{session_name}";
 
 /// `A session named <name> already exists.` (契約5 の 2).
 pub fn session_exists_message(name: &str) -> String {
@@ -250,6 +253,21 @@ pub fn parse_list_panes(out: &str) -> Vec<TmuxPaneInfo> {
                 title: title.to_string(),
                 active: window_active && pane_active,
             })
+        })
+        .collect()
+}
+
+/// The output of `list-panes -a -F PANE_SESSIONS_FORMAT` (Issue #963): pane
+/// pid → session name. Each line is cut at its first space (the name may
+/// hold spaces); a line whose pid is not a number, or with no name, is
+/// skipped.
+pub fn parse_pane_sessions(out: &str) -> HashMap<i32, String> {
+    out.lines()
+        .filter_map(|line| {
+            let (pid, name) = line.split_once(' ')?;
+            let pid = pid.parse::<i32>().ok()?;
+            let name = name.trim_end_matches('\r');
+            (!name.trim().is_empty()).then(|| (pid, name.to_string()))
         })
         .collect()
 }
@@ -442,6 +460,21 @@ pub fn rename_session_args(id: &str, name: &str) -> Vec<String> {
     strings(&["rename-session", "-t", id, name])
 }
 
+/// 要件76 (s2-b): `display-message -p -t <id> '#{pane_current_path}'` — the
+/// current folder of the session's active pane (the base of a relative path
+/// link in a tmux tab).
+pub fn pane_current_path_args(id: &str) -> Vec<String> {
+    strings(&["display-message", "-p", "-t", id, "#{pane_current_path}"])
+}
+
+/// The answer of [`pane_current_path_args`]: one absolute path (the trailing
+/// newline dropped). Empty or not absolute → None.
+pub fn parse_pane_current_path(out: &str) -> Option<PathBuf> {
+    let line = out.strip_suffix('\n').unwrap_or(out);
+    let line = line.strip_suffix('\r').unwrap_or(line);
+    (line.starts_with('/')).then(|| PathBuf::from(line))
+}
+
 /// 契約6 の 6: up enters copy-mode (`-e`: leaving it at the bottom) and
 /// scrolls; down scrolls only inside copy-mode. `lines` is capped at
 /// [`TMUX_SCROLL_MAX_LINES`]; 0 sends nothing.
@@ -470,9 +503,30 @@ fn shell_quote(s: &str) -> String {
 /// 契約6 の 3: the login shell's arguments for the attach. Every variable
 /// word is single-quoted (`$4` would otherwise be a positional parameter).
 pub fn attach_args(tmux_path: &Path, socket: Option<&str>, session_id: &str, detach_others: bool) -> Vec<String> {
+    attach_args_with_features(tmux_path, socket, session_id, detach_others, &[])
+}
+
+/// The terminal features the attach gives its client (Issue #978): xterm.js
+/// shows OSC 8 hyperlinks, but tmux passes them on only to a client with the
+/// `hyperlinks` feature, which `TERM=xterm-256color` alone does not give.
+pub const TMUX_CLIENT_FEATURES: &[&str] = &["hyperlinks"];
+
+/// [`attach_args`] with `-T <features>` (the client's terminal features, tmux
+/// 3.2 and later) when `features` is not empty. Only this client gets them:
+/// the server's options are not changed (契約12 の 4).
+pub fn attach_args_with_features(
+    tmux_path: &Path,
+    socket: Option<&str>,
+    session_id: &str,
+    detach_others: bool,
+    features: &[&str],
+) -> Vec<String> {
     let mut line = format!("exec {}", shell_quote(&tmux_path.to_string_lossy()));
     if let Some(socket) = socket {
         line.push_str(&format!(" -L {} -f /dev/null", shell_quote(socket)));
+    }
+    if !features.is_empty() {
+        line.push_str(&format!(" -T {}", shell_quote(&features.join(","))));
     }
     line.push_str(" attach-session");
     if detach_others {
@@ -480,6 +534,24 @@ pub fn attach_args(tmux_path: &Path, socket: Option<&str>, session_id: &str, det
     }
     line.push_str(&format!(" -t {}", shell_quote(session_id)));
     vec!["-l".to_string(), "-c".to_string(), line]
+}
+
+/// Whether the tmux of `tmux -V`'s answer (`tmux 3.8`, `tmux 3.3a`,
+/// `tmux next-3.6`) takes `-T` (3.2 and later; a feature it does not know,
+/// such as `hyperlinks` before 3.4, is ignored). An answer that cannot be
+/// read (`tmux master`, empty) is false, so the attach stays as it was.
+pub fn tmux_takes_client_features(version_output: &str) -> bool {
+    let Some(word) = version_output.split_whitespace().nth(1) else {
+        return false;
+    };
+    let number = word.strip_prefix("next-").unwrap_or(word);
+    let mut parts = number.split('.');
+    let major = parts.next().and_then(|p| p.parse::<u32>().ok());
+    let minor = parts.next().map(|p| p.trim_end_matches(|c: char| !c.is_ascii_digit())).and_then(|p| p.parse::<u32>().ok());
+    match (major, minor) {
+        (Some(major), Some(minor)) => major > 3 || (major == 3 && minor >= 2),
+        _ => false,
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -628,6 +700,14 @@ impl TmuxClient {
         Ok(())
     }
 
+    /// `tmux -V`'s answer (`tmux 3.8`); empty when tmux could not tell.
+    pub fn version(&self) -> String {
+        match self.output(&strings(&["-V"])) {
+            Ok(out) if out.status.success() => String::from_utf8_lossy(&out.stdout).trim().to_string(),
+            _ => String::new(),
+        }
+    }
+
     /// Every session. No server → empty.
     pub fn list_sessions(&self) -> Result<Vec<TmuxSessionInfo>, String> {
         let out = self.output(&strings(&["list-sessions", "-F", LIST_SESSIONS_FORMAT]))?;
@@ -647,6 +727,19 @@ impl TmuxClient {
             Ok(parse_list_panes(&String::from_utf8_lossy(&out.stdout)))
         } else if is_no_server(&out) {
             Ok(Vec::new())
+        } else {
+            Err(stderr_text(&out))
+        }
+    }
+
+    /// Every pane's process → its session's name (Issue #963). No server →
+    /// empty.
+    pub fn list_pane_sessions(&self) -> Result<HashMap<i32, String>, String> {
+        let out = self.output(&strings(&["list-panes", "-a", "-F", PANE_SESSIONS_FORMAT]))?;
+        if out.status.success() {
+            Ok(parse_pane_sessions(&String::from_utf8_lossy(&out.stdout)))
+        } else if is_no_server(&out) {
+            Ok(HashMap::new())
         } else {
             Err(stderr_text(&out))
         }
@@ -780,6 +873,13 @@ impl TmuxClient {
     pub fn display(&self, id: &str, format: &str) -> Result<String, String> {
         require_id(id)?;
         self.run(&strings(&["display-message", "-p", "-t", id, format]))
+    }
+
+    /// 要件76 (s2-b): the current folder of the session's active pane; None
+    /// when tmux answers no absolute path.
+    pub fn pane_current_path(&self, id: &str) -> Result<Option<PathBuf>, String> {
+        require_id(id)?;
+        Ok(parse_pane_current_path(&self.run(&pane_current_path_args(id))?))
     }
 
     /// End the server (tests clean up their own `-L` server with this).

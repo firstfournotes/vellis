@@ -1,3 +1,4 @@
+pub mod agents;
 pub mod annotation;
 pub mod audio_extract;
 pub mod bookmarks;
@@ -12,6 +13,7 @@ pub mod dashboard;
 pub mod errors;
 pub mod exclude;
 pub mod fs;
+pub mod git_root;
 pub mod history;
 pub mod ipc;
 pub mod menu;
@@ -44,6 +46,11 @@ use tauri::{Listener, Manager};
 use tokio::sync::Mutex;
 use tracing;
 
+use commands::agents::{
+    agents_focus_session, agents_mark_read, agents_report_records, agents_set_always_on_top,
+    agents_set_remote_hosts, agents_show_window, agents_snapshot, agents_ssh_hosts,
+    agents_terminal_shown,
+};
 use commands::annotation::{
     add_mark, diff_against_snapshot, generate_inbox, list_marks, list_snapshots,
     rebind_marks_for_file, remove_mark, revert_to_snapshot, update_mark,
@@ -178,6 +185,9 @@ pub(crate) fn run_app(
         .manage(theme::ThemeState::load())
         // The built-in terminal's PTY sessions, owned by window label (要件76).
         .manage(terminal::session::TerminalManager::new())
+        // The Agents window's table: the terminals' OSC 7501 records, the last
+        // `claude agents --json` and the relayed usage, in memory only (要件94).
+        .manage(agents::AgentsState::default())
         .manage(web_tab::WebTabs::default())
         // tmux's path and the terminals attached to tmux sessions (要件95).
         .manage(tmux::TmuxState::default())
@@ -187,6 +197,10 @@ pub(crate) fn run_app(
         // A reloaded page has lost its terminals' state, so its sessions end
         // (要件76 契約7).
         .on_page_load(|webview, payload| {
+            // The app's webview gets Command + keys before the menu, as before
+            // 要件93 (Issue #958). Once per run; the first page load of `main`.
+            #[cfg(target_os = "macos")]
+            web_tab::ensure_key_routing(webview);
             if payload.event() == tauri::webview::PageLoadEvent::Started {
                 if let Some(terminals) =
                     webview.app_handle().try_state::<terminal::session::TerminalManager>()
@@ -334,6 +348,14 @@ pub(crate) fn run_app(
                     });
                 }
             }
+            // The Agents window's close button and Command + W hide it: it is
+            // never destroyed while the app runs (要件94 契約1).
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                if agents::is_agents_window(window.label()) {
+                    api.prevent_close();
+                    agents::window::hide_agents_window(window.app_handle());
+                }
+            }
         })
         .register_asynchronous_uri_scheme_protocol(
             "vellis-asset",
@@ -371,8 +393,12 @@ pub(crate) fn run_app(
     // the same list. The `cfg`-gated branches duplicate the production
     // command list to keep the test surface out of release builds. If
     // you add a new production command, update **both** branches.
+    //
+    // Both lists go through `commands::gate::gated`, which decides by the
+    // calling window's label which of the app's commands it may call: the
+    // Agents window only its own (requirements.md #94 契約1).
     #[cfg(feature = "webdriver")]
-    let handler = web_tab::typed_handler(tauri::generate_handler![
+    let handler = web_tab::typed_handler(commands::gate::gated(tauri::generate_handler![
         init_window,
         open_document,
         open_binary_document,
@@ -449,8 +475,18 @@ pub(crate) fn run_app(
         commands::branches::branches_install,
         commands::branches::branches_install_answer,
         commands::branches::branches_startup,
+        agents_snapshot,
+        agents_focus_session,
+        agents_set_always_on_top,
+        agents_mark_read,
+        agents_show_window,
+        agents_report_records,
+        agents_terminal_shown,
+        agents_ssh_hosts,
+        agents_set_remote_hosts,
+        commands::tmux::tmux_pane_path,
         commands::test_helpers::__test_list_windows,
-    ]);
+    ]));
     // 要件93 契約11 の 1: Web のタブ(web-*)からの呼び出しは、どの command にも届く前に断る。
     #[cfg(feature = "webdriver")]
     let builder = builder.invoke_handler(move |invoke: tauri::ipc::Invoke<tauri::Wry>| match web_tab::admit(invoke) {
@@ -458,7 +494,7 @@ pub(crate) fn run_app(
         None => true,
     });
     #[cfg(not(feature = "webdriver"))]
-    let handler = web_tab::typed_handler(tauri::generate_handler![
+    let handler = web_tab::typed_handler(commands::gate::gated(tauri::generate_handler![
         init_window,
         open_document,
         open_binary_document,
@@ -535,7 +571,17 @@ pub(crate) fn run_app(
         commands::branches::branches_install,
         commands::branches::branches_install_answer,
         commands::branches::branches_startup,
-    ]);
+        agents_snapshot,
+        agents_focus_session,
+        agents_set_always_on_top,
+        agents_mark_read,
+        agents_show_window,
+        agents_report_records,
+        agents_terminal_shown,
+        agents_ssh_hosts,
+        agents_set_remote_hosts,
+        commands::tmux::tmux_pane_path,
+    ]));
     // 要件93 契約11 の 1: Web のタブ(web-*)からの呼び出しは、どの command にも届く前に断る。
     #[cfg(not(feature = "webdriver"))]
     let builder = builder.invoke_handler(move |invoke: tauri::ipc::Invoke<tauri::Wry>| match web_tab::admit(invoke) {
@@ -690,6 +736,12 @@ pub(crate) fn run_app(
                 id if id == menu::MOVE_TAB_TO_NEW_WINDOW_ITEM_ID => {
                     // 新しい窓(new_window)を開き、元のタブを閉じるのは窓の側(要件92 契約17 の 3)。
                     menu::handle_menu_open_click(app_handle, menu::MENU_MOVE_TAB_TO_NEW_WINDOW_EVENT);
+                }
+                id if id == menu::AGENTS_ITEM_ID => {
+                    // Window > Agents shows or hides the one Agents window (requirement 94).
+                    // The check follows the window, not muda's flip on the click.
+                    menu::revert_check_toggle(app_handle, menu::AGENTS_ITEM_ID);
+                    agents::window::toggle_agents_window(app_handle);
                 }
                 id if id == menu::DUPLICATE_WINDOW_ITEM_ID => {
                     // 複製の中身(root・文書・展開)は窓しか知らないので、
@@ -1009,6 +1061,18 @@ pub(crate) fn run_app(
                     wm.register_window("main".into(), initial_args_clone);
                 });
                 open_in_new_windows(app.handle(), to_new_windows);
+            }
+
+            // --- Agents window (要件94) ---
+            // One thread runs `claude agents --json` for every window, and the
+            // window comes back when it was shown at the last quit. Not for
+            // `--self-check` (要件#72 契約8): nothing kept running, no window.
+            if self_check_session.is_none() {
+                agents::start_poller(app.handle().clone());
+                // 段階2: one task per ssh host of `agents.remoteHosts`, apart
+                // from the poller above (契約15 (s3)).
+                agents::remote::start_remote_pollers(app.handle().clone());
+                agents::window::restore_agents_window_at_launch(app.handle());
             }
 
             // Hook into window creation events for tracking.

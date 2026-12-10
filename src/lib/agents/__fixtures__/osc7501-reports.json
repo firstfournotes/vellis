@@ -1,0 +1,58 @@
+{
+  "_source": "scripts/req94/osc7501-probe.py の周回0 の記録(2026-12-04・Claude Code 2.1.335)。body = `ESC ] 7501 ;` と ST の間の文字列。パスは汎用に置き換え済み",
+  "run1": [
+    {"body": "?", "expected": {"kind": "query"}},
+    {"body": "state=blocked:app=claude-code:kind=permission:msg=dHJ1c3QgdGhpcyBmb2xkZXI=", "expected": {"state": "blocked", "id": null, "kind": "permission", "progress": null, "app": "claude-code", "title": null, "msg": "trust this folder"}},
+    {"body": "state=clear", "expected": {"state": "clear", "id": null, "kind": null, "progress": null, "app": null, "title": null, "msg": null}},
+    {"body": "state=idle:app=claude-code", "expected": {"state": "idle", "id": null, "kind": null, "progress": null, "app": "claude-code", "title": null, "msg": null}},
+    {"body": "state=working:app=claude-code", "expected": {"state": "working", "id": null, "kind": null, "progress": null, "app": "claude-code", "title": null, "msg": null}},
+    {"body": "state=working:app=claude-code:msg=Q3JlYXRpbmcgZW1wdHkgZmlsZSBwcm9iZS1wZXJtLnR4dCBpbiB3b3JraW5nIGRpcmVjdG9yeQ==", "expected": {"state": "working", "id": null, "kind": null, "progress": null, "app": "claude-code", "title": null, "msg": "Creating empty file probe-perm.txt in working directory"}},
+    {"body": "state=done:app=claude-code", "expected": {"state": "done", "id": null, "kind": null, "progress": null, "app": "claude-code", "title": null, "msg": null}},
+    {"body": "state=done:app=claude-code:msg=dG91Y2ggcHJvYmUtcGVybS50eHQg5a6f6KGM5a6M5LqG44CB56m644OV44Kh44Kk44Or5L2c5oiQ", "expected": {"state": "done", "id": null, "kind": null, "progress": null, "app": "claude-code", "title": null, "msg": "touch probe-perm.txt 実行完了、空ファイル作成"}},
+    {"body": "state=blocked:app=claude-code:kind=question:msg=YW5zd2VyOiDotaTjgajpnZLjgIHjganjgaHjgonjgYzlpb3jgb/jgafjgZnjgYvvvJ8gKOi1pCDCtyDpnZIp", "expected": {"state": "blocked", "id": null, "kind": "question", "progress": null, "app": "claude-code", "title": null, "msg": "answer: 赤と青、どちらが好みですか？ (赤 · 青)"}},
+    {"body": "state=working:app=claude-code:id=a9aeeda4f2c9349db:title=UmVwbHkgd2l0aCBvaw==", "expected": {"state": "working", "id": "a9aeeda4f2c9349db", "kind": null, "progress": null, "app": "claude-code", "title": "Reply with ok", "msg": null}},
+    {"body": "state=clear:id=a9aeeda4f2c9349db", "expected": {"state": "clear", "id": "a9aeeda4f2c9349db", "kind": null, "progress": null, "app": null, "title": null, "msg": null}},
+    {"body": "state=done:app=claude-code:msg=c3ViYWdlbnQgbGF1bmNoZWQ7IHJlcGxpZWQgIm9rIiBhcyByZXF1ZXN0ZWQ=", "expected": {"state": "done", "id": null, "kind": null, "progress": null, "app": "claude-code", "title": null, "msg": "subagent launched; replied \"ok\" as requested"}}
+  ],
+  "run2": [
+    {"body": "state=working:app=claude-code:msg=Q3JlYXRpbmcgZW1wdHkgZmlsZSBwcm9iZS1wZXJtLnR4dCB2aWEgdG91Y2g=", "expected": {"state": "working", "id": null, "kind": null, "progress": null, "app": "claude-code", "title": null, "msg": "Creating empty file probe-perm.txt via touch"}},
+    {"body": "state=blocked:app=claude-code:kind=permission:msg=YXBwcm92ZSBCYXNoOiB0b3VjaCBwcm9iZS1wZXJtLnR4dA==", "expected": {"state": "blocked", "id": null, "kind": "permission", "progress": null, "app": "claude-code", "title": null, "msg": "approve Bash: touch probe-perm.txt"}},
+    {"body": "state=done:app=claude-code:msg=dG91Y2ggcHJvYmUtcGVybS50eHQgc3VjY2VlZGVkOyBubyBwZXJtaXNzaW9uIHByb21wdA==", "expected": {"state": "done", "id": null, "kind": null, "progress": null, "app": "claude-code", "title": null, "msg": "touch probe-perm.txt succeeded; no permission prompt"}},
+    {"body": "state=blocked:app=claude-code:kind=permission:msg=YXBwcm92ZSBCYXNoOiBybSBwcm9iZS1wZXJtLnR4dA==", "expected": {"state": "blocked", "id": null, "kind": "permission", "progress": null, "app": "claude-code", "title": null, "msg": "approve Bash: rm probe-perm.txt"}}
+  ],
+  "sequence_run1": [
+    "state=blocked:app=claude-code:kind=permission:msg=dHJ1c3QgdGhpcyBmb2xkZXI=",
+    "state=clear",
+    "state=idle:app=claude-code",
+    "state=working:app=claude-code",
+    "state=working:app=claude-code:msg=Q3JlYXRpbmcgZW1wdHkgZmlsZSBwcm9iZS1wZXJtLnR4dCBpbiB3b3JraW5nIGRpcmVjdG9yeQ==",
+    "state=done:app=claude-code",
+    "state=done:app=claude-code:msg=dG91Y2ggcHJvYmUtcGVybS50eHQg5a6f6KGM5a6M5LqG44CB56m644OV44Kh44Kk44Or5L2c5oiQ",
+    "state=working:app=claude-code",
+    "state=blocked:app=claude-code:kind=question:msg=YW5zd2VyOiDotaTjgajpnZLjgIHjganjgaHjgonjgYzlpb3jgb/jgafjgZnjgYvvvJ8gKOi1pCDCtyDpnZIp",
+    "state=working:app=claude-code",
+    "state=done:app=claude-code",
+    "state=done:app=claude-code:msg=dXNlciBjaG9zZSByZWQgaW4gQXNrVXNlclF1ZXN0aW9uOyBubyBvdGhlciB3b3JrIGRvbmU=",
+    "state=working:app=claude-code",
+    "state=working:app=claude-code:msg=UmVwbHlpbmcgd2l0aCBvaw==",
+    "state=working:app=claude-code:id=a9aeeda4f2c9349db:title=UmVwbHkgd2l0aCBvaw==",
+    "state=working:app=claude-code",
+    "state=clear:id=a9aeeda4f2c9349db",
+    "state=done:app=claude-code",
+    "state=done:app=claude-code:msg=c3ViYWdlbnQgbGF1bmNoZWQ7IHJlcGxpZWQgIm9rIiBhcyByZXF1ZXN0ZWQ=",
+    "state=clear",
+    "state=clear"
+  ],
+  "sequence_run2_killed": [
+    "state=idle:app=claude-code",
+    "state=working:app=claude-code",
+    "state=working:app=claude-code:msg=Q3JlYXRpbmcgZW1wdHkgZmlsZSBwcm9iZS1wZXJtLnR4dCB2aWEgdG91Y2g=",
+    "state=blocked:app=claude-code:kind=permission:msg=YXBwcm92ZSBCYXNoOiB0b3VjaCBwcm9iZS1wZXJtLnR4dA==",
+    "state=working:app=claude-code",
+    "state=done:app=claude-code",
+    "state=done:app=claude-code:msg=dG91Y2ggcHJvYmUtcGVybS50eHQgc3VjY2VlZGVkOyBubyBwZXJtaXNzaW9uIHByb21wdA==",
+    "state=working:app=claude-code",
+    "state=working:app=claude-code:msg=RGVsZXRpbmcgcHJvYmUtcGVybS50eHQgZnJvbSB0aGUgd29ya2luZyBkaXJlY3Rvcnk=",
+    "state=blocked:app=claude-code:kind=permission:msg=YXBwcm92ZSBCYXNoOiBybSBwcm9iZS1wZXJtLnR4dA=="
+  ]
+}

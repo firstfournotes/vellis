@@ -105,11 +105,12 @@ describe('契約8 の 3: buildContextMenu — ファイル・symlink の行に "
 		expect(ids(items)[idx + 1]).toBe('open-in-new-window');
 	});
 
-	test('フォルダには出さない(local / ssh とも 7 項目のまま=要件93 の open-on-web だけが増えた)', () => {
+	// 要件76 ステージ2 で改めた(2026-12-01 由谷承認・契約19): フォルダの行に open-in-terminal が増えて 7 → 8 項目。
+	test('フォルダには出さない(local / ssh とも 8 項目のまま=要件93 の open-on-web と要件76 の open-in-terminal だけが増えた)', () => {
 		expect(ids(buildContextMenu(localDir))).not.toContain('open-to-the-side');
 		expect(ids(buildContextMenu(sshDir))).not.toContain('open-to-the-side');
-		expect(buildContextMenu(localDir)).toHaveLength(7);
-		expect(buildContextMenu(sshDir)).toHaveLength(7);
+		expect(buildContextMenu(localDir)).toHaveLength(8);
+		expect(buildContextMenu(sshDir)).toHaveLength(8);
 	});
 
 	test('ssh のファイル / symlink でも有効(アプリの中で完結する=Open in New Tab と同じ理由)。reveal / open / open-with の無効は変わらない', () => {

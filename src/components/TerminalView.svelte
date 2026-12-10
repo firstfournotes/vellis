@@ -32,12 +32,22 @@
 	(`onTmuxFailed`). The wheel goes to tmux's copy-mode (`tmux_scroll`) while
 	the terminal does not ask for mouse reports (契約6 の 6): xterm.js would
 	turn it into arrow keys inside tmux's alternate screen.
+
+	Links (契約13・要件76 ステージ2): URLs open in the browser and paths (and
+	the `file://` of OSC 8 hyperlinks) become a plan for the parent
+	(`onOpenLink`), only on Command + click. A relative path starts from the
+	folder the terminal started in (the start answer's `baseDir`), or in a
+	tmux tab from its pane's current folder, asked on each click
+	(`tmux_pane_path`); the root's path when neither is known. Open in
+	Terminal passes its folder (`folder`) to `terminal_spawn`; Rust checks it
+	is under the root.
 -->
 <script lang="ts">
 	import { onMount, tick } from 'svelte';
 	import { openUrl } from '@tauri-apps/plugin-opener';
 	import { invoke } from '$lib/ipc';
 	import Icon from './Icon.svelte';
+	import { attachProgramStatus, ProgramStatusRecords } from '$lib/agents/program-status';
 	import { tmuxWheelAction } from '$lib/tmux-panel';
 	import {
 		TERMINAL_FONT_FAMILY,
@@ -52,9 +62,13 @@
 		matchesDroppedNames,
 		pasteToTerminal,
 		terminalFontSize,
+		terminalLinkRange,
+		type TerminalLink,
 		terminalTheme,
 		type XtermModules
 	} from '$lib/terminal';
+	import { classifyOsc8Link, resolveTerminalLink, type TerminalLinkPlan } from '$lib/terminal-links';
+	import { parseUri, stripTrailingSlashes } from '$lib/go-to-path';
 	import type { Terminal } from '@xterm/xterm';
 	import type { FitAddon } from '@xterm/addon-fit';
 	import type { SearchAddon } from '@xterm/addon-search';
@@ -74,9 +88,48 @@
 		front?: boolean;
 		/** `tmux_open` failed (the session is gone, tmux is missing): the message, for the parent. */
 		onTmuxFailed?: (message: string) => void;
+		/** The window's root (`file://` or `ssh://`): where path links open (要件76 ステージ2). */
+		rootUri?: string;
+		/** Open in Terminal: the folder (a URI under the root) to start in. Rust checks it (契約5). */
+		folder?: string;
+		/** A path link (or an OSC 8 `file://`) was Command + clicked: where it opens, for the parent. */
+		onOpenLink?: (plan: TerminalLinkPlan) => void;
+		/** The title of the tab, sent with the OSC 7501 records (req 94 contract 3). */
+		tabTitle?: string;
+		/** The name of the window's root, sent with the OSC 7501 records (req 94 contract 3). */
+		rootName?: string;
 	}
 
-	let { zoom = 100, onClose, onBell, onStarted, tmux, front = true, onTmuxFailed }: Props = $props();
+	let {
+		zoom = 100,
+		onClose,
+		onBell,
+		onStarted,
+		tmux,
+		front = true,
+		onTmuxFailed,
+		rootUri,
+		folder,
+		onOpenLink,
+		tabTitle = 'Terminal',
+		rootName = ''
+	}: Props = $props();
+
+	/** What `terminal_spawn` and `tmux_open` answer (older answers lack the link fields). */
+	interface TerminalStarted {
+		id: number;
+		notice: string | null;
+		baseDir?: string | null;
+		home?: string | null;
+		hostName?: string;
+	}
+
+	/** What path links are resolved against, from the start answer. */
+	let linkBase: { baseDir: string | null; home: string | null; hostName: string } = {
+		baseDir: null,
+		home: null,
+		hostName: ''
+	};
 
 	let container: HTMLDivElement | undefined = $state();
 	let searchInput: HTMLInputElement | undefined = $state();
@@ -85,6 +138,11 @@
 	let search: SearchAddon | null = null;
 	let sessionId: number | null = null;
 	let exited = false;
+	/**
+	 * The link under the pointer, as xterm.js's hover / leave of the link provider and OSC 8 last told: `key` is
+	 * its text and range (what xterm.js compares links by), `open` opens it.
+	 */
+	let hoveredLink: { key: string; open: (event: MouseEvent) => void } | null = null;
 	/** Starts the session once xterm.js is ready (set in onMount). */
 	let startSession: (() => Promise<void>) | null = null;
 	let ready = $state(false);
@@ -120,6 +178,70 @@
 				// hidden or zero-sized: the next resize fits again
 			}
 		});
+	}
+
+	/** The root's path on the terminal's side (relative links start there when nothing better is known). */
+	function rootPath(root: string): string {
+		return parseUri(stripTrailingSlashes(root))?.path ?? '/';
+	}
+
+	/**
+	 * Command + click on a path (契約13・AC-76-32): the plan goes to the parent.
+	 * A tmux tab asks its pane's current folder at each click ((s2-b)).
+	 */
+	async function openPathLink(target: { path: string; line?: number; column?: number }) {
+		const root = rootUri;
+		if (!root || !onOpenLink) return;
+		let baseDir = (tmux ? null : linkBase.baseDir) ?? rootPath(root);
+		const relative = !target.path.startsWith('/') && target.path !== '~' && !target.path.startsWith('~/');
+		if (tmux && relative && sessionId !== null) {
+			try {
+				const pane = await invoke<string | null>('tmux_pane_path', { id: sessionId });
+				if (pane) baseDir = pane;
+			} catch {
+				// tmux could not tell: the root's path
+			}
+		}
+		onOpenLink?.(resolveTerminalLink(target, { rootUri: root, baseDir, home: linkBase.home }));
+	}
+
+	function activateLink(link: TerminalLink, event: MouseEvent) {
+		if (!event.metaKey) return;
+		if (link.kind === 'path') {
+			void openPathLink({ path: link.path, line: link.line, column: link.column });
+		} else {
+			void openUrl(link.text).catch(() => {});
+		}
+	}
+
+	/** A link's identity: its text and range, as xterm.js compares links. */
+	function terminalLinkKey(text: string, range: { start: { x: number; y: number }; end: { x: number; y: number } }) {
+		return `${range.start.x},${range.start.y}-${range.end.x},${range.end.y} ${text}`;
+	}
+
+	/**
+	 * Makes xterm.js's link handling look again at the cell under `event`, so that `hoveredLink` is the link there
+	 * (or null). xterm.js asks the link providers only when the pointer moves to another cell, and reuses what a row
+	 * gave while the pointer stays on it: the pointer goes to the first row, then to the last, then to the cell, so
+	 * the cell's row is asked afresh. The moves do not bubble to `.xterm`, so none is reported to the program.
+	 */
+	function lookForLinkAt(screen: HTMLElement, event: MouseEvent) {
+		const rect = screen.getBoundingClientRect();
+		const far = 100_000;
+		for (const clientY of [rect.top - far, rect.bottom + far, event.clientY]) {
+			screen.dispatchEvent(new MouseEvent('mousemove', { clientX: event.clientX, clientY, metaKey: event.metaKey }));
+		}
+	}
+
+	/** An OSC 8 hyperlink (AC-76-34): opened only on Command + click; unknown schemes and hosts do nothing. */
+	function activateOsc8(event: MouseEvent, uri: string) {
+		if (!event.metaKey) return;
+		const target = classifyOsc8Link(uri, { localHostName: linkBase.hostName });
+		if (target.kind === 'browser') {
+			void openUrl(target.url).catch(() => {});
+		} else if (target.kind === 'path') {
+			void openPathLink({ path: target.path, line: target.line, column: target.column });
+		}
 	}
 
 	function searchOptions() {
@@ -240,7 +362,17 @@
 				macOptionClickForcesSelection: true,
 				allowProposedApi: true,
 				minimumContrastRatio: TERMINAL_MINIMUM_CONTRAST_RATIO,
-				theme: terminalTheme(readVar)
+				theme: terminalTheme(readVar),
+				// OSC 8 hyperlinks: every scheme reaches the handler, which keeps only
+				// http(s) and this Mac's file:// (classifyOsc8Link).
+				linkHandler: {
+					activate: (event, uri) => activateOsc8(event, uri),
+					hover: (_event, uri, range) => {
+						hoveredLink = { key: terminalLinkKey(uri, range), open: (event) => activateOsc8(event, uri) };
+					},
+					leave: () => (hoveredLink = null),
+					allowNonHttpProtocols: true
+				}
 			});
 			term = t;
 			fit = new x.FitAddon();
@@ -291,24 +423,107 @@
 				return true;
 			});
 
-			// URLs open in the browser on Command + click (契約13・段階1).
+			// URLs open in the browser and paths go to the parent, on Command + click
+			// (契約13). Nothing is asked of Rust until the click.
+			// The range is in cells: a wide character before the link takes two (Issue #978).
 			const linkProvider = t.registerLinkProvider({
 				provideLinks(y, callback) {
-					const line = t.buffer.active.getLine(y - 1)?.translateToString(true) ?? '';
-					const links = findTerminalLinks(line).map((link) => ({
-						range: {
-							start: { x: link.start + 1, y },
-							end: { x: link.start + link.text.length, y }
-						},
-						text: link.text,
-						activate(event: MouseEvent, text: string) {
-							if (event.metaKey) void openUrl(text).catch(() => {});
-						}
-					}));
+					const bufferLine = t.buffer.active.getLine(y - 1);
+					const line = bufferLine?.translateToString(true) ?? '';
+					const links = findTerminalLinks(line).map((link) => {
+						const cells = terminalLinkRange(line, link, bufferLine);
+						const range = {
+							start: { x: cells.start, y },
+							end: { x: cells.end, y }
+						};
+						return {
+							range,
+							text: link.text,
+							activate(event: MouseEvent) {
+								activateLink(link, event);
+							},
+							hover: () => {
+								hoveredLink = { key: terminalLinkKey(link.text, range), open: (event) => activateLink(link, event) };
+							},
+							leave: () => (hoveredLink = null)
+						};
+					});
 					callback(links.length ? links : undefined);
 				}
 			});
 			cleanups.push(() => linkProvider.dispose());
+
+			// Command + click on a link opens it and does not reach the program, even
+			// when the program asked for the mouse (Claude Code: ?1003h ?1006h), as in
+			// iTerm2 (Issue #978 (A)). xterm.js reports the press from `.xterm`, so the
+			// press and its release stop at the screen, after xterm.js's link handling
+			// there has seen them. Other clicks go on as before.
+			// The link is the one under the press itself, not only the one xterm.js last
+			// hovered: xterm.js looks for a link only when the pointer moves to another
+			// cell, so a press with no move to its cell first (the pointer came back
+			// without moving over the terminal, or the link was drawn under a resting
+			// pointer) found none and went to the program (Issue #978, the tmux tab).
+			const screen = t.element?.querySelector<HTMLElement>('.xterm-screen');
+			if (screen) {
+				let pressed: { key: string; openOnRelease: boolean } | null = null;
+				const onPress = (event: MouseEvent) => {
+					pressed = null;
+					if (!event.metaKey || (t.modes?.mouseTrackingMode ?? 'none') === 'none') return;
+					// What xterm.js's link handling took for this press (it opens that link on the release).
+					const seen = hoveredLink?.key ?? null;
+					lookForLinkAt(screen, event);
+					const link = hoveredLink;
+					if (!link) return;
+					// xterm.js opens it when it took the same link; otherwise the release here does.
+					pressed = { key: link.key, openOnRelease: link.key !== seen };
+					event.preventDefault();
+					event.stopPropagation();
+					t.focus();
+				};
+				const onRelease = (event: MouseEvent) => {
+					const kept = pressed;
+					if (!kept) return;
+					pressed = null;
+					event.stopPropagation();
+					if (kept.openOnRelease && hoveredLink?.key === kept.key) hoveredLink.open(event);
+				};
+				screen.addEventListener('mousedown', onPress);
+				screen.addEventListener('mouseup', onRelease);
+				cleanups.push(() => {
+					screen.removeEventListener('mousedown', onPress);
+					screen.removeEventListener('mouseup', onRelease);
+				});
+			}
+
+			// OSC 7501 (req 94 contract 3): answer the query and keep the table of records, even while
+			// the tab is not in front. The table goes to Rust whenever it changes (once the session id
+			// is known).
+			const records = new ProgramStatusRecords();
+			let recordsPending = false;
+			const reportRecords = () => {
+				if (sessionId === null) {
+					recordsPending = true;
+					return;
+				}
+				recordsPending = false;
+				void invoke('agents_report_records', {
+					sessionId,
+					records: records.snapshot(),
+					tabTitle,
+					rootName
+				}).catch(() => {});
+			};
+			try {
+				const programStatus = attachProgramStatus(t, {
+					send,
+					onReport: (report) => {
+						if (records.apply(report)) reportRecords();
+					}
+				});
+				cleanups.push(() => programStatus.dispose());
+			} catch {
+				// no OSC parser to hook into: the terminal still works without the records
+			}
 
 			// Files dropped onto the terminal go in as their paths (Issue #908).
 			// Only a real drop of files reads the drag pasteboard, and only paths
@@ -349,6 +564,8 @@
 			onExit.onmessage = (code) => {
 				if (disposed || exited) return;
 				exited = true;
+				// The shell ended: working / blocked records go, done / error / idle stay (req 94 contract 3).
+				if (records.onProcessExit()) reportRecords();
 				if (code === 0) {
 					onClose?.();
 				} else {
@@ -409,7 +626,7 @@
 				const attach = tmux;
 				try {
 					const started = attach
-						? await invoke<{ id: number; notice: string | null }>('tmux_open', {
+						? await invoke<TerminalStarted>('tmux_open', {
 								session: attach.session,
 								detachOthers: attach.detachOthers,
 								cols: t.cols,
@@ -417,23 +634,31 @@
 								onOutput,
 								onExit
 							})
-						: await invoke<{ id: number; notice: string | null }>('terminal_spawn', {
+						: await invoke<TerminalStarted>('terminal_spawn', {
 								cols: t.cols,
 								rows: t.rows,
 								onOutput,
-								onExit
+								onExit,
+								// Open in Terminal only; a New Terminal Tab sends no folder.
+								...(folder ? { folder } : {})
 							});
 					if (disposed) {
 						void invoke('terminal_kill', { id: started.id }).catch(() => {});
 						return;
 					}
 					sessionId = started.id;
+					linkBase = {
+						baseDir: started.baseDir ?? null,
+						home: started.home ?? null,
+						hostName: started.hostName ?? ''
+					};
 					if (started.notice) t.write(`${started.notice}\r\n`);
 					if (pendingAck > 0) {
 						const n = pendingAck;
 						pendingAck = 0;
 						ack(n);
 					}
+					if (recordsPending) reportRecords();
 					onStarted?.(started.id);
 				} catch (err) {
 					const reason = err instanceof Error ? err.message : String(err);

@@ -4,6 +4,7 @@ pub mod provider;
 pub mod registry;
 #[cfg(feature = "provider-ssh")]
 pub mod ssh;
+pub mod ssh_config;
 #[cfg(feature = "provider-ssh")]
 pub mod ssh_pool;
 pub mod uri;

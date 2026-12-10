@@ -49,13 +49,33 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
  *    handle (the product's handlers call `setPointerCapture`, which is wrapped
  *    so a synthetic pointer id cannot abort the drag with NotFoundError).
  *
- * The display may be off while CI runs (req-69 追補a, #745): WKWebView then
- * runs no rendering updates, and `scroll` / `resize` events (and
- * `requestAnimationFrame`) are delivered from those updates. Every wait on
- * such an event is capped at 2 s; when the event did not arrive at all, the
- * same event is dispatched synthetically and `synthetic: true` is recorded,
- * so the product's reaction is still checked while the stall is visible in
- * the report. Layout reads work with the display off.
+ * Rendering may be held back while CI runs. Two states were measured, and
+ * they differ in what still arrives:
+ *  - the display is off (req-69 追補a, #745): WKWebView runs no rendering
+ *    updates, and neither `scroll` / `resize` events nor
+ *    `requestAnimationFrame` callbacks arrive;
+ *  - the screen is locked (Issue #900, measured 2026-12-07,
+ *    `document.visibilityState` 'hidden'): no `requestAnimationFrame` callback
+ *    came in 2 s (`framesStalled: true`, `frames: 0`), yet the real `scroll`
+ *    events (gate 19b) and `resize` events (gate 9a: `synthetic: false,
+ *    eventsSeen: 1`) did arrive, within about 0.2 s.
+ * So `framesStalled` / `stalled` / `frames` in the report are about animation
+ * frame callbacks and nothing else: they do not say whether a `scroll` or a
+ * `resize` event gets through. Every wait on such an event is capped at 2 s;
+ * when the event did not arrive at all, the same event is dispatched
+ * synthetically and `synthetic: true` is recorded, so the product's reaction
+ * is still checked while the stall is visible in the report. Layout reads
+ * work in both states.
+ *
+ * Gate 19b's setup (Issue #900): the row to right-click is chosen by where it
+ * is, so no row has to be scrolled into view before the contextmenu (a scroll
+ * made by a script is announced by a `scroll` event at the next rendering
+ * update, and the product closes the menu on any scroll) — when no fixture row
+ * is wholly inside the list, the gate fails saying so; the tree is waited for
+ * until it has settled; ONE contextmenu is sent, never a second one; and the
+ * probe keeps a log from which a failure says whether the menu was never
+ * rendered or was rendered and closed, and by what. See "the context menu of
+ * gate 19b" below.
  *
  * Premise (要件95・2026-12): the TMUX panel sits on the right and is shown by
  * default, so a fresh profile opens the Right Sidebar as well. Gate 9a is about
@@ -116,6 +136,46 @@ function buildFixture(): void {
 
 // --- in-page instrumentation ------------------------------------------------
 
+type ProbeKind =
+	| 'scroll'
+	| 'pointerdown'
+	| 'keydown'
+	| 'contextmenu'
+	| 'menu-added'
+	| 'menu-removed'
+	| 'explorer-added'
+	| 'explorer-removed'
+	| 'error';
+
+/**
+ * One thing the probe saw, in the order it saw it (Issue #900). Kept so that a
+ * context menu that did not open — or opened and was closed again — can be told
+ * from the report. What the product closes the menu on: a `scroll` anywhere in
+ * the window outside the menu, a `pointerdown` outside it, Escape, the Explorer
+ * being torn down (`Explorer.svelte` `onDestroy`), the Dashboard opening / closing.
+ */
+interface ProbeEntry {
+	seq: number;
+	/** `performance.now()` of the page when the probe saw it. */
+	t: number;
+	kind: ProbeKind;
+	/** The event's target (`tag#id.class[data-testid]`), the key, the error text, or the node added / removed. */
+	what: string;
+	/**
+	 * Events only: `Event.timeStamp`, when the event was created. Older than `t`
+	 * by whatever ran before the probe's own listener (the product's listeners
+	 * are registered first, and for a real event the microtasks they queue —
+	 * Svelte's render — run before the next listener).
+	 */
+	ev?: number;
+	/** Events only: dispatched by the browser (false: synthesised by a spec). */
+	trusted?: boolean;
+	/** scroll: the target is the tree's list (`nav.explorer-list`). */
+	onTree?: boolean;
+	/** scroll / pointerdown: the target is inside the context menu (the product does not close on those). */
+	inMenu?: boolean;
+}
+
 interface Probe {
 	events: { scroll: number; resize: number };
 	captureThrew: string[];
@@ -125,32 +185,121 @@ interface Probe {
 	};
 	onScroll: (e: Event) => void;
 	onResize: () => void;
+	// Issue #900: what happened around the context menu.
+	seq: number;
+	/** The last entries (the oldest are dropped, counted in `dropped`). */
+	log: ProbeEntry[];
+	dropped: number;
+	/** Never reset (`events` is, by `resetEvents`). */
+	totals: { scroll: number; treeMutations: number };
+	/** `performance.now()` of the last scroll event / change of the tree's rows (of the install until one is seen). */
+	lastActivityAt: number;
+	onPointerDown: (e: Event) => void;
+	onKeyDown: (e: Event) => void;
+	onContextMenu: (e: Event) => void;
+	onError: (e: Event) => void;
+	observer: MutationObserver;
 }
+
+/** Entries the probe keeps (a gate reads a few dozen around its own contextmenu). */
+const PROBE_LOG_KEEP = 600;
 
 /**
  * Count `scroll` (capture, so the tree's own scroll is seen) and `resize`
  * events, and keep `setPointerCapture` / `releasePointerCapture` from throwing
  * on a synthetic pointer id (recorded, not hidden). Idempotent.
+ *
+ * Issue #900: the probe also keeps a log (`ProbeEntry`) of every `scroll`
+ * with its target, of `pointerdown` / `keydown` / `contextmenu` (window,
+ * capture), of script errors, and — through a MutationObserver, whose
+ * callbacks are microtasks and so run with the display off too — of
+ * `.context-menu` and `aside.explorer` entering and leaving the DOM. Read-only:
+ * nothing the page does is changed by it.
  */
 async function installProbe(): Promise<void> {
-	await browser.execute(() => {
+	await browser.execute((keep) => {
 		const w = window as unknown as { __b736?: Probe };
 		if (w.__b736) return;
 		const proto = Element.prototype;
+		const label = (n: unknown): string => {
+			if (n === window) return 'window';
+			if (n === document) return 'document';
+			if (!(n instanceof Element)) return n instanceof Node ? n.nodeName : String(n);
+			const id = n.id ? `#${n.id}` : '';
+			const classes = Array.from(n.classList)
+				.filter((c) => !c.startsWith('svelte-'))
+				.slice(0, 3)
+				.map((c) => `.${c}`)
+				.join('');
+			const testid = n.getAttribute('data-testid');
+			return `${n.tagName.toLowerCase()}${id}${classes}${testid ? `[${testid}]` : ''}`;
+		};
+		const inMenu = (n: unknown): boolean => n instanceof Node && (document.querySelector('.context-menu')?.contains(n) ?? false);
+		const holds = (n: Node, selector: string): boolean => n instanceof Element && (n.matches(selector) || n.querySelector(selector) !== null);
+		const push = (kind: ProbeKind, what: string, more: Partial<ProbeEntry> = {}) => {
+			probe.seq += 1;
+			probe.log.push({ seq: probe.seq, t: performance.now(), kind, what, ...more });
+			if (probe.log.length > keep) {
+				probe.log.shift();
+				probe.dropped += 1;
+			}
+		};
 		const probe: Probe = {
 			events: { scroll: 0, resize: 0 },
 			captureThrew: [],
 			originals: { set: proto.setPointerCapture, release: proto.releasePointerCapture },
-			onScroll: () => {
+			onScroll: (e) => {
 				probe.events.scroll += 1;
+				probe.totals.scroll += 1;
+				probe.lastActivityAt = performance.now();
+				push('scroll', label(e.target), {
+					ev: e.timeStamp,
+					trusted: e.isTrusted,
+					onTree: e.target === document.querySelector('nav.explorer-list'),
+					inMenu: inMenu(e.target),
+				});
 			},
 			onResize: () => {
 				probe.events.resize += 1;
 			},
+			seq: 0,
+			log: [],
+			dropped: 0,
+			totals: { scroll: 0, treeMutations: 0 },
+			lastActivityAt: performance.now(),
+			onPointerDown: (e) => push('pointerdown', label(e.target), { ev: e.timeStamp, trusted: e.isTrusted, inMenu: inMenu(e.target) }),
+			onKeyDown: (e) => push('keydown', e instanceof KeyboardEvent ? e.key : e.type, { ev: e.timeStamp, trusted: e.isTrusted }),
+			onContextMenu: (e) => push('contextmenu', label(e.target), { ev: e.timeStamp, trusted: e.isTrusted }),
+			onError: (e) => {
+				const text = e instanceof ErrorEvent ? e.message : 'reason' in e ? String((e as PromiseRejectionEvent).reason) : e.type;
+				push('error', text.slice(0, 200));
+			},
+			observer: new MutationObserver((records) => {
+				for (const r of records) {
+					if (r.target instanceof Element && r.target.closest('nav.explorer-list')) {
+						probe.totals.treeMutations += 1;
+						probe.lastActivityAt = performance.now();
+					}
+					for (const n of Array.from(r.addedNodes)) {
+						if (holds(n, '.context-menu')) push('menu-added', label(n));
+						if (holds(n, 'aside.explorer')) push('explorer-added', label(n));
+					}
+					for (const n of Array.from(r.removedNodes)) {
+						if (holds(n, '.context-menu')) push('menu-removed', label(n));
+						if (holds(n, 'aside.explorer')) push('explorer-removed', label(n));
+					}
+				}
+			}),
 		};
 		w.__b736 = probe;
 		window.addEventListener('scroll', probe.onScroll, true);
 		window.addEventListener('resize', probe.onResize);
+		window.addEventListener('pointerdown', probe.onPointerDown, true);
+		window.addEventListener('keydown', probe.onKeyDown, true);
+		window.addEventListener('contextmenu', probe.onContextMenu, true);
+		window.addEventListener('error', probe.onError);
+		window.addEventListener('unhandledrejection', probe.onError);
+		probe.observer.observe(document.documentElement, { childList: true, subtree: true });
 		proto.setPointerCapture = function (this: Element, id: number) {
 			try {
 				probe.originals.set.call(this, id);
@@ -165,7 +314,7 @@ async function installProbe(): Promise<void> {
 				probe.captureThrew.push(`release:${String(e)}`);
 			}
 		};
-	});
+	}, PROBE_LOG_KEEP);
 }
 
 async function removeProbe(): Promise<string[]> {
@@ -175,6 +324,12 @@ async function removeProbe(): Promise<string[]> {
 		if (!p) return [];
 		window.removeEventListener('scroll', p.onScroll, true);
 		window.removeEventListener('resize', p.onResize);
+		window.removeEventListener('pointerdown', p.onPointerDown, true);
+		window.removeEventListener('keydown', p.onKeyDown, true);
+		window.removeEventListener('contextmenu', p.onContextMenu, true);
+		window.removeEventListener('error', p.onError);
+		window.removeEventListener('unhandledrejection', p.onError);
+		p.observer.disconnect();
 		Element.prototype.setPointerCapture = p.originals.set;
 		Element.prototype.releasePointerCapture = p.originals.release;
 		delete w.__b736;
@@ -194,11 +349,14 @@ async function eventCount(kind: 'scroll' | 'resize'): Promise<number> {
 }
 
 /**
- * Does WKWebView run rendering updates right now? `requestAnimationFrame` is
- * waited for at most 2 s (req-69 追補a). Only recorded; nothing is decided
- * on it except the Recent Files height check (its upper bound comes from a
- * `bind:clientHeight`, i.e. a ResizeObserver, which is delivered by the same
- * rendering updates).
+ * Does WKWebView run rendering updates right now? Answered by one thing only:
+ * whether a `requestAnimationFrame` callback comes within 2 s (req-69 追補a).
+ * `true` therefore means "no animation frame callback", not "no `scroll` /
+ * `resize` event": with the display off (#745) those did not arrive either,
+ * with the screen locked (Issue #900, 2026-12-07) they did (see the header).
+ * Only recorded; nothing is decided on it except the Recent Files height check
+ * (its upper bound comes from a `bind:clientHeight`, i.e. a ResizeObserver,
+ * which is delivered by the same rendering updates).
  */
 async function framesStalled(): Promise<boolean> {
 	return browser.executeAsync<boolean, []>((done) => {
@@ -404,6 +562,523 @@ async function safeShot(name: string): Promise<string | null> {
 	}
 }
 
+// --- the context menu of gate 19b (Issue #900) --------------------------------
+//
+// Gate 19b used to put the tree where it wanted it (`scrollTop = 0`, then
+// `scrollIntoView` on a fixed row) and send the contextmenu in the next
+// command. A scroll made by a script is announced by a `scroll` event at the
+// next rendering update, not at once; if that update comes after the
+// contextmenu, the product — which closes the menu on any scroll, the very
+// thing this gate checks — closes the menu the gate has just opened. That is
+// the likely reading of `context menu did not open` in CI run 46803355617
+// (first attempt). What backs it: in the layout of v0.7.5–0.7.7 the list was
+// 311px high and the old setup's `scrollIntoView` did move it, by 5px — the
+// 19b report line of the runs that were green in that layout has
+// `scrollTopBefore: 5`. It was not reproduced with rendering running (animation
+// frame callbacks coming), and the setup below does not rest on it: it also
+// covers a scroll from elsewhere in the window and a tree that is still being
+// rebuilt.
+//
+// The setup now (a) scrolls no row into view: the row is chosen by where it is,
+// among the fixture rows wholly inside the list, and when there is none the
+// gate fails saying so; (b) makes one scroll only when it has to — the list
+// back to its top, when it cannot be scrolled down by `TREE_SCROLL_BY` from
+// where it is — and waits for the `scroll` event of that scroll; (c) waits
+// until the tree has settled — the same row / list / Explorer elements in the
+// same place over two animation frame callbacks (over 2 s when they do not
+// come), with no scroll event and no change of the rows in that time nor in the
+// `QUIET_MS` before, the row still wholly inside the list, and no menu already
+// open; (d) sends ONE contextmenu and never a second one. Whatever happens next
+// is read back from the probe's log, so a failure says whether the menu was
+// never rendered or was rendered and closed, and by what.
+
+/** How far gate 19b scrolls the tree while the menu is open. */
+const TREE_SCROLL_BY = 120;
+/** No scroll event and no change of the tree's rows for this long before the contextmenu is sent. */
+const QUIET_MS = 200;
+const QUIET_TIMEOUT_MS = 10_000;
+
+const ms1 = (v: number) => Math.round(v * 10) / 10;
+
+interface ProbeReading {
+	/** `performance.now()` of the page at the read. */
+	now: number;
+	/** `seq` of the newest entry so far. */
+	seq: number;
+	dropped: number;
+	totals: Probe['totals'];
+	sinceActivityMs: number;
+	entries: ProbeEntry[];
+}
+
+/** The probe's log after entry `afterSeq` (0 = all it still keeps). */
+async function readProbe(afterSeq = 0): Promise<ProbeReading> {
+	return browser.execute((after) => {
+		const p = (window as unknown as { __b736?: Probe }).__b736;
+		if (!p) throw new Error('the probe is not installed');
+		const now = performance.now();
+		return {
+			now,
+			seq: p.seq,
+			dropped: p.dropped,
+			totals: { ...p.totals },
+			sinceActivityMs: now - p.lastActivityAt,
+			entries: p.log.filter((e) => e.seq > after).map((e) => ({ ...e })),
+		};
+	}, afterSeq);
+}
+
+/** The scroll events of a reading, per target: how many, how many of them real, and how long ago the last one was. */
+function scrollsByTarget(reading: ProbeReading): Array<{ what: string; n: number; real: number; lastAgoMs: number }> {
+	const out = new Map<string, { what: string; n: number; real: number; lastAgoMs: number }>();
+	for (const e of reading.entries) {
+		if (e.kind !== 'scroll') continue;
+		const row = out.get(e.what) ?? { what: e.what, n: 0, real: 0, lastAgoMs: 0 };
+		row.n += 1;
+		if (e.trusted) row.real += 1;
+		row.lastAgoMs = ms1(reading.now - e.t);
+		out.set(e.what, row);
+	}
+	return [...out.values()];
+}
+
+/** Has the tree's own (real) `scroll` event arrived since entry `afterSeq`? Waits up to `timeout`. */
+async function treeScrollSeen(afterSeq: number, timeout: number): Promise<boolean> {
+	return browser
+		.waitUntil(
+			async () =>
+				browser.execute((after) => {
+					const p = (window as unknown as { __b736?: Probe }).__b736;
+					return !!p && p.log.some((e) => e.seq > after && e.kind === 'scroll' && e.onTree === true && e.trusted === true);
+				}, afterSeq),
+			{ timeout, interval: 50 },
+		)
+		.then(
+			() => true,
+			() => false,
+		);
+}
+
+interface RowPick {
+	/** The list's box in the viewport and its scroll state (null: no `nav.explorer-list`). */
+	list: { top: number; bottom: number; scrollTop: number; scrollHeight: number; clientHeight: number } | null;
+	/** Pixels the list can still scroll down from where it is. */
+	room: number;
+	/** Fixture rows in the tree / of them wholly inside the list's box. */
+	rows: number;
+	wholeRows: number;
+	/** The chosen row — always one of the `wholeRows` (null: there is none). */
+	uri: string | null;
+	name: string | null;
+	rect: Rect | null;
+}
+
+/**
+ * Choose the row to right-click by where it is, without scrolling: among the
+ * rows whose `title` starts with `prefix`, the one wholly inside the list's
+ * box (by 1px or more on both edges) that is nearest its middle. A row of
+ * which only a part shows is never chosen.
+ */
+async function pickRow(prefix: string): Promise<RowPick> {
+	return browser.execute((p) => {
+		const l = document.querySelector<HTMLElement>('nav.explorer-list');
+		if (!l) return { list: null, room: 0, rows: 0, wholeRows: 0, uri: null, name: null, rect: null };
+		const box = l.getBoundingClientRect();
+		const middle = (box.top + box.bottom) / 2;
+		const seen = Array.from(document.querySelectorAll<HTMLElement>('.explorer-item'))
+			.filter((row) => row.title.startsWith(p))
+			.map((row) => {
+				const r = row.getBoundingClientRect();
+				return {
+					row,
+					r,
+					whole: r.height > 0 && r.top >= box.top + 1 && r.bottom <= box.bottom - 1,
+					offMiddle: Math.abs((r.top + r.bottom) / 2 - middle),
+				};
+			});
+		const whole = seen.filter((s) => s.whole).sort((a, b) => a.offMiddle - b.offMiddle);
+		const chosen = whole[0] ?? null;
+		return {
+			list: { top: box.top, bottom: box.bottom, scrollTop: l.scrollTop, scrollHeight: l.scrollHeight, clientHeight: l.clientHeight },
+			room: l.scrollHeight - l.clientHeight - l.scrollTop,
+			rows: seen.length,
+			wholeRows: whole.length,
+			uri: chosen ? chosen.row.title : null,
+			name: chosen ? (chosen.row.querySelector('.name')?.textContent ?? null) : null,
+			rect: chosen ? { x: chosen.r.x, y: chosen.r.y, width: chosen.r.width, height: chosen.r.height } : null,
+		};
+	}, prefix);
+}
+
+interface SetupScroll {
+	why: string;
+	from: number;
+	to: number;
+	/** The tree's own `scroll` event for it arrived (null: nothing moved, so none was due). */
+	delivered: boolean | null;
+	/**
+	 * Only when it did not arrive within 2 s (null otherwise): what
+	 * `framesStalled()` said then, i.e. whether animation frame callbacks had
+	 * stopped as well. With the display off (#745) both stop, and the event stays
+	 * pending until rendering resumes. It does not mean "a scroll event cannot
+	 * arrive": with the screen locked the callbacks stop and the event arrives
+	 * all the same (see the header) — that is `delivered: true`.
+	 */
+	stalled: boolean | null;
+	ms: number;
+}
+
+/**
+ * The one scroll the setup cannot always avoid: the tree back to its top.
+ * Only the list's own `scrollTop` is set, so nothing outside the list moves.
+ * Waits for the `scroll` event it causes — the event that would otherwise
+ * arrive after the contextmenu and close the menu — for at most 2 s, and
+ * records whether it came.
+ */
+async function setupScroll(why: string): Promise<SetupScroll> {
+	const t0 = Date.now();
+	const moved = await browser.execute(() => {
+		const p = (window as unknown as { __b736?: Probe }).__b736;
+		const l = document.querySelector<HTMLElement>('nav.explorer-list')!;
+		const seq = p ? p.seq : 0;
+		const from = l.scrollTop;
+		l.scrollTop = 0;
+		return { seq, from, to: l.scrollTop };
+	});
+	if (moved.to === moved.from) return { why, from: moved.from, to: moved.to, delivered: null, stalled: null, ms: Date.now() - t0 };
+	const delivered = await treeScrollSeen(moved.seq, 2_000);
+	const stalled = delivered ? null : await framesStalled();
+	return { why, from: moved.from, to: moved.to, delivered, stalled, ms: Date.now() - t0 };
+}
+
+interface QuietSample {
+	quiet: boolean;
+	/** Why not (empty when quiet). */
+	why: string[];
+	/** Animation frame callbacks the sample spanned: 2, or fewer when they did not come within 2 s. */
+	frames: number;
+	/**
+	 * `frames < 2`: the sample ended on its 2 s timer instead. About animation
+	 * frame callbacks only — it does not say that scroll events were held back:
+	 * with the screen locked this is true and real scroll events still arrive
+	 * (see the header). One that arrives during the sample makes it not quiet
+	 * (`why`), stalled or not.
+	 */
+	stalled: boolean;
+	sampleMs: number;
+	/** Since the last scroll event / change of the tree's rows the probe saw. */
+	sinceActivityMs: number;
+	/**
+	 * Svelte keeps a delegated handler on the element under a `Symbol('events')`
+	 * (svelte/src/internal/client/dom/elements/events.js). Recorded only — an
+	 * internal of the framework, 'unknown' when it is not laid out like that.
+	 */
+	rowHandler: 'present' | 'missing' | 'unknown';
+}
+
+/**
+ * One look at whether the tree has settled around `rowUri`: the state before
+ * and after two animation frame callbacks (the `scroll` events pending at the
+ * start of a rendering update are dispatched in it before its animation frame
+ * callbacks, so two callbacks later nothing scrolled before the sample is
+ * still undelivered). When those callbacks do not come, the sample ends after
+ * 2 s and compares the same things over that time (`stalled: true`). That
+ * happens in two states (see the header): with the screen locked, scroll
+ * events arrive all the same (measured 2026-12-07: within about 0.2 s of the
+ * scroll), so the 2 s cover one that was pending; with the display off (#745)
+ * a pending one stays pending, and the sample cannot see it.
+ */
+async function quietSample(rowUri: string): Promise<QuietSample> {
+	return browser.executeAsync<QuietSample, [string, number]>(
+		(u, quietMs, done) => {
+			const p = (window as unknown as { __b736?: Probe }).__b736;
+			const look = () => {
+				const list = document.querySelector<HTMLElement>('nav.explorer-list');
+				const explorer = document.querySelector('aside.explorer');
+				const row = Array.from(document.querySelectorAll<HTMLElement>('.explorer-item')).find((r) => r.title === u) ?? null;
+				const rr = row ? row.getBoundingClientRect() : null;
+				const lr = list ? list.getBoundingClientRect() : null;
+				const where = [rr?.x, rr?.y, rr?.width, rr?.height, lr?.x, lr?.y, lr?.width, lr?.height, list?.scrollTop, list?.scrollHeight];
+				return {
+					list,
+					explorer,
+					row,
+					where: where.map((v) => (v === undefined ? '-' : v.toFixed(2))).join(' '),
+					whole: !!rr && !!lr && rr.height > 0 && rr.top >= lr.top + 1 && rr.bottom <= lr.bottom - 1,
+					rows: document.querySelectorAll('.explorer-item').length,
+					menu: document.querySelector('.context-menu') !== null,
+					scrolls: p ? p.totals.scroll : -1,
+					treeMutations: p ? p.totals.treeMutations : -1,
+				};
+			};
+			const handlerOf = (row: HTMLElement | null): 'present' | 'missing' | 'unknown' => {
+				if (!row) return 'unknown';
+				const key = Object.getOwnPropertySymbols(row).find((s) => s.description === 'events');
+				if (!key) return 'unknown';
+				const handlers = (row as unknown as Record<symbol, Record<string, unknown> | undefined>)[key];
+				return handlers && handlers.contextmenu != null ? 'present' : 'missing';
+			};
+			const a = look();
+			const t0 = performance.now();
+			let frames = 0;
+			let finished = false;
+			const finish = () => {
+				if (finished) return;
+				finished = true;
+				const b = look();
+				const now = performance.now();
+				const sinceActivityMs = p ? now - p.lastActivityAt : -1;
+				const why: string[] = [];
+				if (!p) why.push('the probe is not installed');
+				if (!b.row) why.push('the row is not in the tree');
+				else if (a.row !== b.row) why.push('the row element was replaced');
+				if (!b.list || a.list !== b.list) why.push('the tree list is missing or was replaced');
+				if (!b.explorer || a.explorer !== b.explorer) why.push('the Explorer is missing or was replaced');
+				if (a.where !== b.where) why.push(`the row / the list moved (${a.where} -> ${b.where})`);
+				if (a.rows !== b.rows) why.push(`the tree went from ${a.rows} to ${b.rows} rows`);
+				if (a.scrolls !== b.scrolls) why.push(`${b.scrolls - a.scrolls} scroll event(s) arrived`);
+				if (a.treeMutations !== b.treeMutations) why.push(`the tree's rows changed (${b.treeMutations - a.treeMutations} mutation(s))`);
+				if (p && sinceActivityMs < quietMs) why.push(`the last scroll event / change of the rows was ${Math.round(sinceActivityMs)} ms ago`);
+				if (a.menu || b.menu) why.push('a context menu is already open');
+				if (b.row && !b.whole) why.push('the row is no longer wholly inside the list');
+				done({
+					quiet: why.length === 0,
+					why,
+					frames,
+					stalled: frames < 2,
+					sampleMs: Math.round(now - t0),
+					sinceActivityMs: Math.round(sinceActivityMs),
+					rowHandler: handlerOf(b.row),
+				});
+			};
+			const stall = setTimeout(finish, 2_000);
+			const step = () => {
+				frames += 1;
+				if (frames < 2) {
+					requestAnimationFrame(step);
+				} else {
+					clearTimeout(stall);
+					finish();
+				}
+			};
+			requestAnimationFrame(step);
+		},
+		rowUri,
+		QUIET_MS,
+	);
+}
+
+interface QuietOutcome extends QuietSample {
+	samples: number;
+	ms: number;
+	/** What the samples that were not quiet yet reported (the first 20). */
+	waitedFor: string[];
+}
+
+/** Sample until the tree has settled around `rowUri` (see `quietSample`); gives up — and says why — after `QUIET_TIMEOUT_MS`. */
+async function waitForQuiet(rowUri: string): Promise<QuietOutcome> {
+	const t0 = Date.now();
+	const waitedFor: string[] = [];
+	for (let samples = 1; ; samples++) {
+		const s = await quietSample(rowUri);
+		if (s.quiet) return { ...s, samples, ms: Date.now() - t0, waitedFor };
+		for (const w of s.why) if (waitedFor.length < 20) waitedFor.push(w);
+		if (Date.now() - t0 >= QUIET_TIMEOUT_MS) {
+			const recent = (await readProbe()).entries.slice(-20);
+			throw new Error(
+				`the tree did not settle within ${QUIET_TIMEOUT_MS} ms, so no contextmenu was sent: ${s.why.join('; ')} — the probe's last entries: ${JSON.stringify(recent)}`,
+			);
+		}
+	}
+}
+
+interface MenuSetup {
+	rowUri: string;
+	rowName: string | null;
+	pick: RowPick;
+	/** The scroll the setup had to make (empty when the list has room to scroll down where it is). */
+	setupScrolls: SetupScroll[];
+	quiet: QuietOutcome;
+}
+
+/**
+ * Get a row to right-click and a settled tree, scrolling only when there is no
+ * other way: back to the top when the list has less than `TREE_SCROLL_BY` px
+ * left to scroll down — that scroll's own event is waited for (`setupScroll`).
+ * No row is scrolled into view: when no row with `rowPrefix` is wholly inside
+ * the list, this throws, with what `pickRow` saw. Then `waitForQuiet`.
+ */
+async function prepareMenuRow(rowPrefix: string): Promise<MenuSetup> {
+	const setupScrolls: SetupScroll[] = [];
+	let pick = await pickRow(rowPrefix);
+	if (pick.list !== null && pick.room < TREE_SCROLL_BY) {
+		setupScrolls.push(await setupScroll(`the list has ${pick.room}px left to scroll down, ${TREE_SCROLL_BY} are needed: back to the top`));
+		pick = await pickRow(rowPrefix);
+	}
+	if (pick.uri === null || pick.room < TREE_SCROLL_BY) {
+		const reasons: string[] = [];
+		if (pick.list === null) reasons.push('there is no nav.explorer-list');
+		else if (pick.uri === null)
+			reasons.push(`none of the ${pick.rows} fixture row(s) is wholly inside the list (no row is scrolled into view, by design)`);
+		if (pick.list !== null && pick.room < TREE_SCROLL_BY)
+			reasons.push(`the list has ${pick.room}px left to scroll down, ${TREE_SCROLL_BY} are needed`);
+		throw new Error(`no row to right-click and scroll the tree under: ${reasons.join('; ')}: ${JSON.stringify({ pick, setupScrolls })}`);
+	}
+	const quiet = await waitForQuiet(pick.uri);
+	return { rowUri: pick.uri, rowName: pick.name, pick, setupScrolls, quiet };
+}
+
+interface SentContextMenu {
+	/** The probe's `seq` just before the event: what it logged afterwards has a larger one. */
+	seq: number;
+	/** `performance.now()` of the page just before the event. */
+	t: number;
+	/**
+	 * `preventDefault()` was called on it, i.e. some handler took it: the row's
+	 * (`ExplorerItem.svelte` `handleContextMenu`, the item's menu) or, when that
+	 * one did not, the Explorer's (`Explorer.svelte` `handlePaneContextMenu`, the
+	 * menu of the tree's empty part). It does not say which of the two.
+	 */
+	handled: boolean;
+	/** `.context-menu` was in the DOM one task later (Svelte renders it in a microtask after the handler). */
+	menuAfterTask: boolean;
+	point: { x: number; y: number };
+	row: Rect;
+	/** What a real pointer at that point would be over (recorded only: the event is dispatched to the row itself). */
+	hit: string | null;
+	hitInRow: boolean;
+}
+
+/**
+ * ONE `contextmenu` on the row (as req19a does). Not to be called again when
+ * the menu does not show: a second event would hide exactly what gate 19b is
+ * there to see.
+ */
+async function sendContextMenuOnce(rowUri: string): Promise<SentContextMenu> {
+	const sent = await browser.executeAsync<SentContextMenu | null, [string]>((u, done) => {
+		const p = (window as unknown as { __b736?: Probe }).__b736;
+		const row = Array.from(document.querySelectorAll<HTMLElement>('.explorer-item')).find((r) => r.title === u);
+		if (!row) {
+			done(null);
+			return;
+		}
+		const r = row.getBoundingClientRect();
+		const point = { x: r.x + 20, y: r.y + r.height / 2 };
+		const hit = document.elementFromPoint(point.x, point.y);
+		const seq = p ? p.seq : 0;
+		const t = performance.now();
+		const notCancelled = row.dispatchEvent(
+			new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: point.x, clientY: point.y }),
+		);
+		setTimeout(
+			() =>
+				done({
+					seq,
+					t,
+					handled: !notCancelled,
+					menuAfterTask: document.querySelector('.context-menu') !== null,
+					point,
+					row: { x: r.x, y: r.y, width: r.width, height: r.height },
+					hit: hit ? `${hit.tagName.toLowerCase()}.${Array.from(hit.classList).join('.')}` : null,
+					hitInRow: !!hit && row.contains(hit),
+				}),
+			0,
+		);
+	}, rowUri);
+	if (!sent) throw new Error(`row ${rowUri} vanished before the contextmenu`);
+	return sent;
+}
+
+interface MenuStory {
+	/** `contextmenu` events the page saw since the one that was sent, that one included (gate 19b: exactly 1). */
+	contextMenus: number;
+	/** `.context-menu` entered / left the DOM this many times since. */
+	added: number;
+	removed: number;
+	verdict: 'never-rendered' | 'open' | 'closed-after-open';
+	/** ms from the contextmenu to the menu entering the DOM / to it leaving again. */
+	addedAfterMs: number | null;
+	removedAfterMs: number | null;
+	/** What the product closed it on, as far as the probe saw: a scroll / pointerdown outside the menu, Escape, the Explorer leaving the DOM. */
+	closer: ProbeEntry | null;
+	/**
+	 * 'during': the event was already being dispatched when the menu went (its
+	 * entry follows the removal, its `ev` does not). 'before': the last such
+	 * event logged between the menu entering and leaving. null: none was seen —
+	 * the menu was closed by the page itself (Dashboard) or by something the
+	 * probe does not watch.
+	 */
+	closerSeen: 'during' | 'before' | null;
+	/** The probe's entries from the contextmenu to the removal (to the read, when it is still open); `t` / `ev` in ms after the contextmenu. */
+	events: ProbeEntry[];
+}
+
+/** What became of the menu, from the probe's entries logged after the contextmenu (`sent.seq` / `sent.t`). */
+function menuStory(entries: ProbeEntry[], sentAt: number): MenuStory {
+	const rel = (e: ProbeEntry): ProbeEntry => ({ ...e, t: ms1(e.t - sentAt), ...(e.ev === undefined ? {} : { ev: ms1(e.ev - sentAt) }) });
+	const closes = (e: ProbeEntry) =>
+		(e.kind === 'scroll' && !e.inMenu) ||
+		(e.kind === 'pointerdown' && !e.inMenu) ||
+		(e.kind === 'keydown' && e.what === 'Escape') ||
+		e.kind === 'explorer-removed';
+	const added = entries.filter((e) => e.kind === 'menu-added');
+	const removed = entries.filter((e) => e.kind === 'menu-removed');
+	const first = added[0];
+	const gone = first ? removed.find((e) => e.seq > first.seq) : undefined;
+	let closer: ProbeEntry | undefined;
+	let closerSeen: MenuStory['closerSeen'] = null;
+	if (first && gone) {
+		// A real event: the product's listener (registered before the probe's) closes the menu, Svelte removes it in
+		// the microtasks that follow that listener, and the probe's listener for the same event runs after those —
+		// so the event is logged after the removal although it is older. (The Explorer leaving is logged by the same
+		// observer callback as the menu, on either side of it.)
+		closer = entries.find((e) => e.seq > gone.seq && closes(e) && (e.ev === undefined ? e.t - gone.t <= 2 : e.ev <= gone.t));
+		if (closer) {
+			closerSeen = 'during';
+		} else {
+			closer = entries.filter((e) => e.seq > first.seq && e.seq < gone.seq && closes(e)).pop();
+			if (closer) closerSeen = 'before';
+		}
+	}
+	const until = gone ? Math.max(gone.seq, closer ? closer.seq : 0) : Infinity;
+	return {
+		contextMenus: entries.filter((e) => e.kind === 'contextmenu').length,
+		added: added.length,
+		removed: removed.length,
+		verdict: !first ? 'never-rendered' : gone ? 'closed-after-open' : 'open',
+		addedAfterMs: first ? ms1(first.t - sentAt) : null,
+		removedAfterMs: gone ? ms1(gone.t - sentAt) : null,
+		closer: closer ? rel(closer) : null,
+		closerSeen,
+		events: entries
+			.filter((e) => e.seq <= until)
+			.slice(0, 60)
+			.map(rel),
+	};
+}
+
+async function menuStorySince(sent: SentContextMenu): Promise<MenuStory> {
+	return menuStory((await readProbe(sent.seq)).entries, sent.t);
+}
+
+/** A `MenuStory` in one sentence, for a failure message. */
+function tellMenuStory(s: MenuStory): string {
+	if (s.verdict === 'never-rendered') {
+		const errors = s.events.filter((e) => e.kind === 'error').map((e) => e.what);
+		return `.context-menu never entered the DOM (${s.contextMenus} contextmenu event(s) seen${errors.length > 0 ? `; script errors: ${errors.join(' | ')}` : ''})`;
+	}
+	if (s.verdict === 'open') return `.context-menu entered the DOM ${s.addedAfterMs} ms after the contextmenu and is still there`;
+	let by = 'nothing the probe saw (no scroll, pointerdown, Escape or Explorer teardown)';
+	if (s.closer?.kind === 'explorer-removed') {
+		by = `the Explorer leaving the DOM (${s.closer.what})`;
+	} else if (s.closer) {
+		const how = s.closerSeen === 'during' ? 'its dispatch was under way when the menu went' : 'the last such event before the menu went';
+		const on = s.closer.kind === 'keydown' ? `of ${s.closer.what}` : `on ${s.closer.what}`;
+		by = `${s.closer.trusted === false ? 'a synthetic' : 'a'} ${s.closer.kind} ${on} (${how})`;
+	}
+	return `.context-menu entered the DOM ${s.addedAfterMs} ms after the contextmenu and left it at ${s.removedAfterMs} ms, closed by ${by}`;
+}
+
 // --- the gates ---------------------------------------------------------------
 
 describe('PR #736 left pane human gates (req 9 追補a / 19 追補b / 60 追補e / 64 追補g)', () => {
@@ -436,7 +1111,27 @@ describe('PR #736 left pane human gates (req 9 追補a / 19 追補b / 60 追補e
 			innerHeight: window.innerHeight,
 			visibility: document.visibilityState,
 		}));
-		report(REPORT, { gate: 'env', framesStalled: stalledAtStart, ...env, savedStorage, rightSidebarWasShown });
+		// Issue #900: what scrolled while the app started and the fixture was listed (the first gate sends its
+		// contextmenu right after this). Recorded only.
+		const seen = await readProbe();
+		report(REPORT, {
+			gate: 'env',
+			framesStalled: stalledAtStart,
+			...env,
+			savedStorage,
+			rightSidebarWasShown,
+			probe: {
+				seq: seen.seq,
+				dropped: seen.dropped,
+				scrolls: scrollsByTarget(seen),
+				treeMutations: seen.totals.treeMutations,
+				sinceActivityMs: Math.round(seen.sinceActivityMs),
+				other: seen.entries
+					.filter((e) => e.kind !== 'scroll')
+					.slice(0, 40)
+					.map((e) => `${e.kind}:${e.what}`),
+			},
+		});
 	});
 
 	after(async () => {
@@ -457,28 +1152,40 @@ describe('PR #736 left pane human gates (req 9 追補a / 19 追補b / 60 追補e
 	it('gate 19b: the tree context menu closes when the tree scrolls (Issue #417)', async () => {
 		await ensureExplorerVisible();
 		await ensureGateDirExpanded();
-		const rowUri = uri(path.join(gateDir, fileName(10)));
 		// A tall tree: the list has to be scrollable by more than we scroll it.
 		const list = await browser.execute(() => {
 			const l = document.querySelector<HTMLElement>('nav.explorer-list')!;
-			l.scrollTop = 0;
 			return { scrollHeight: l.scrollHeight, clientHeight: l.clientHeight };
 		});
 		expect(list.scrollHeight - list.clientHeight).toBeGreaterThan(200);
-		await browser.execute((u) => {
-			Array.from(document.querySelectorAll<HTMLElement>('.explorer-item'))
-				.find((r) => r.title === u)
-				?.scrollIntoView({ block: 'nearest' });
-		}, rowUri);
-		// Open the menu with a contextmenu event on the row (as req19a does).
-		await browser.execute((u) => {
-			const row = Array.from(document.querySelectorAll<HTMLElement>('.explorer-item')).find((r) => r.title === u)!;
-			const r = row.getBoundingClientRect();
-			row.dispatchEvent(
-				new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: r.x + 20, clientY: r.y + r.height / 2 }),
+		// Issue #900: a row that is wholly inside the list where the tree stands, and a settled tree (see "the
+		// context menu of gate 19b" above). No row is scrolled into view; without such a row this throws.
+		const setup = await prepareMenuRow(`${uri(gateDir)}/f-`).catch((e: unknown) => {
+			report(REPORT, { gate: '19b-setup-failed', error: e instanceof Error ? e.message : String(e) });
+			throw e;
+		});
+		report(REPORT, { gate: '19b-setup', ...setup });
+		// Open the menu with ONE contextmenu event on the row (as req19a does). It is never sent again.
+		const sent = await sendContextMenuOnce(setup.rowUri);
+		const openError = await browser
+			.waitUntil(async () => exists('.context-menu'), { timeout: 5_000, timeoutMsg: 'context menu did not open' })
+			.then(
+				() => null,
+				(e: unknown) => (e instanceof Error ? e.message : String(e)),
 			);
-		}, rowUri);
-		await browser.waitUntil(async () => exists('.context-menu'), { timeout: 5_000, timeoutMsg: 'context menu did not open' });
+		const opened = await menuStorySince(sent);
+		report(REPORT, { gate: '19b-open', rowUri: setup.rowUri, sent, openError, ...opened });
+		if (openError !== null) {
+			// What led up to it: the probe's last entries before the contextmenu (`t` in ms, negative = before it).
+			const earlier = (await readProbe()).entries
+				.filter((e) => e.seq <= sent.seq)
+				.slice(-30)
+				.map((e) => ({ ...e, t: ms1(e.t - sent.t) }));
+			report(REPORT, { gate: '19b-open-failed', beforeTheContextMenu: earlier });
+			throw new Error(
+				`${openError}: ${tellMenuStory(opened)}; the contextmenu ${sent.handled ? 'was' : 'was not'} handled (preventDefault) (see 19b-setup / 19b-open / 19b-open-failed in ${REPORT})`,
+			);
+		}
 		const menuBefore = await rectOf('.context-menu');
 		await safeShot('bundle736-19b-menu-open');
 
@@ -486,9 +1193,13 @@ describe('PR #736 left pane human gates (req 9 追補a / 19 追補b / 60 追補e
 		// dispatch a WheelEvent and scroll nothing).
 		await resetEvents();
 		const scrollTopBefore = await browser.execute(() => document.querySelector<HTMLElement>('nav.explorer-list')!.scrollTop);
-		await browser.execute(() => {
-			document.querySelector<HTMLElement>('nav.explorer-list')!.scrollTop += 120;
-		});
+		// Issue #900: whether the menu is still there is read in the same script as the scroll, so "the scroll closed
+		// it" cannot be satisfied by a menu something else had already closed.
+		const menuOpenAtScroll = await browser.execute((by) => {
+			const open = document.querySelector('.context-menu') !== null;
+			document.querySelector<HTMLElement>('nav.explorer-list')!.scrollTop += by;
+			return open;
+		}, TREE_SCROLL_BY);
 		const scrollTopAfter = await browser.execute(() => document.querySelector<HTMLElement>('nav.explorer-list')!.scrollTop);
 		const outcome = await waitForEffect(
 			'scroll',
@@ -500,6 +1211,7 @@ describe('PR #736 left pane human gates (req 9 追補a / 19 追補b / 60 追補e
 			},
 		);
 		const menuAfter = await rectOf('.context-menu');
+		const story = await menuStorySince(sent);
 		report(REPORT, {
 			gate: '19b',
 			list,
@@ -509,8 +1221,21 @@ describe('PR #736 left pane human gates (req 9 追補a / 19 追補b / 60 追補e
 			menuAfter,
 			closed: menuAfter === null,
 			...outcome,
+			rowUri: setup.rowUri,
+			menuOpenAtScroll,
+			contextMenus: story.contextMenus,
+			menuAdded: story.added,
+			menuRemoved: story.removed,
+			closedBy: story.closer,
+			closerSeen: story.closerSeen,
+			story: tellMenuStory(story),
 		});
 		await safeShot('bundle736-19b-after-scroll');
+		// One contextmenu opened the menu, and it was still open when the tree was scrolled.
+		expect(story.contextMenus).toBe(1);
+		if (!menuOpenAtScroll) {
+			throw new Error(`the context menu was gone before the tree was scrolled: ${tellMenuStory(story)} (see 19b-open / 19b in ${REPORT})`);
+		}
 		expect(scrollTopAfter).toBeGreaterThan(scrollTopBefore);
 		expect(outcome.ok).toBe(true);
 		expect(menuAfter).toBeNull();

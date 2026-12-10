@@ -162,7 +162,8 @@ describe('追補b 契約 1 (#897): 既存の項目の表は変わらない(守�
 	// 要件93 段階1 で改めた(2026-12-03 由谷承認・docs/requirements/req-93.md 契約2 の 5・「要件側更新の承認(案)」4): ツリーの行に
 	// open-on-web が増えた(ファイル 9 → 10・フォルダ 6 → 7)。空白・本文は不変。
 	// main の取り込み(2026-12-04): 要件92 第3段a の open-to-the-side と合わせてファイルは 11 項目。
-	test('buildContextMenu(ファイル)は 11 項目・フォルダは 7 項目・空白は 2 項目・本文は 2 項目のまま', () => {
+	// 要件76 ステージ2 で改めた(2026-12-01 由谷承認・契約19): フォルダの行に open-in-terminal が増えた(7 → 8)。
+	test('buildContextMenu(ファイル)は 11 項目・フォルダは 8 項目・空白は 2 項目・本文は 2 項目のまま', () => {
 		const file: ContextMenuEntry = { uri: FILE, name: 'a.md', kind: 'file' };
 		const dir: ContextMenuEntry = { uri: `${ROOT}/docs`, name: 'docs', kind: 'dir' };
 		expect(buildContextMenu(file, file.uri).map((i) => i.id)).toEqual([
@@ -178,7 +179,7 @@ describe('追補b 契約 1 (#897): 既存の項目の表は変わらない(守�
 			'pin-to-bookmarks',
 			'duplicate-window',
 		]);
-		expect(buildContextMenu(dir).map((i) => i.id)).toEqual(['reveal', 'open-in-new-window', 'open-on-web', 'reload-folder', 'copy-path', 'pin-to-bookmarks', 'duplicate-window']);
+		expect(buildContextMenu(dir).map((i) => i.id)).toEqual(['reveal', 'open-in-new-window', 'open-on-web', 'open-in-terminal', 'reload-folder', 'copy-path', 'pin-to-bookmarks', 'duplicate-window']);
 		expect(buildTreePaneMenu().map((i) => i.id)).toEqual(['reload-folder', 'duplicate-window']);
 		expect(buildViewerMenu().map((i) => i.id)).toEqual(['reload-file', 'pin-to-bookmarks']);
 	});

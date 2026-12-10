@@ -56,7 +56,18 @@ pub async fn dispatch_command(
             app.exit(0);
             Response::Ok
         }
+        Request::AgentStatus { report } => handle_agent_status(app, report),
     }
+}
+
+/// Handle `AgentStatus` (requirements.md #94 契約8・12): check the values,
+/// keep them in memory and send the list to every window. Nothing is written.
+fn handle_agent_status(app: &AppHandle, report: crate::agents::usage::AgentStatusReport) -> Response {
+    if let Some(state) = app.try_state::<crate::agents::AgentsState>() {
+        state.receive_usage(report);
+        crate::agents::publish(app);
+    }
+    Response::Ok
 }
 
 /// Handle `ShowMarks` / `ShowChanged` — emit `show_marks` event to the
@@ -436,6 +447,10 @@ mod tests {
             Request::ShowChanged,
             Request::Ping,
             Request::Shutdown,
+            // 要件94 で更新(2026-12-04 由谷承認): `vellis --statusline-relay` の AgentStatus(契約8)。
+            Request::AgentStatus {
+                report: crate::agents::usage::AgentStatusReport::default(),
+            },
         ];
         for req in requests {
             // Just verify we can match all variants without panic.
@@ -446,6 +461,7 @@ mod tests {
                 Request::ShowChanged => {}
                 Request::Ping => {}
                 Request::Shutdown => {}
+                Request::AgentStatus { .. } => {}
             }
         }
     }

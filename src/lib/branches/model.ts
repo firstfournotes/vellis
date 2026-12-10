@@ -70,6 +70,12 @@ export interface BranchRow {
 	webUrl: string | null;
 	/** 先頭(tip)のコミットの件名(段階2 契約12 の 4)。 */
 	subject: string;
+	/**
+	 * 本当の出元=幹から最初に分かれた所(ステージ3 契約14 の 2)。無い・空なら base として扱う(古い形の答え=契約15 の 7)。
+	 */
+	origin?: string;
+	/** main を取り込んだ所(2 番目の親の SHA。新しい順・契約14 の 1・3)。無ければ空として扱う(契約15 の 7)。 */
+	trunkMerges?: string[];
 }
 
 /**

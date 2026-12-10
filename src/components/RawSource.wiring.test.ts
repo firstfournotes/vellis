@@ -475,7 +475,19 @@ describe('項目 16: raw の間は .markdown-body に zoom を掛けず、CodeMi
 	});
 });
 
-describe('項目 21・契約18: 閾値を超えた Markdown(今の描画)でも Raw Source で raw に入れる', () => {
+/**
+ * 閾値(MARKDOWN_EDIT_LIMIT_BYTES)を超える大きな Markdown を mount するテストの上限(Issue #957・
+ * 2026-12-08 由谷承認)。
+ *
+ * これらは単独でも 1.1〜1.9 秒かかり、負荷の高いフルスイート(load average 約 27)では 3.5〜4.4 倍に
+ * 延びて vitest の既定の 5000ms を超え、アサーションが全部通っていても「Test timed out」で落ちた。
+ * 判定は変えず、時間の上限だけを延ばす(#950 と同じ型)。付けるのは閾値超えの文書(big・big1・big2)を
+ * mount するテストだけで、軽いテストは既定の上限のまま。
+ */
+const BIG_DOC_TEST_TIMEOUT_MS = 15_000;
+
+// この describe のテストはどれも閾値超えの文書を mount する。上限は describe に付け、中のテストに引き継がせる。
+describe('項目 21・契約18: 閾値を超えた Markdown(今の描画)でも Raw Source で raw に入れる', { timeout: BIG_DOC_TEST_TIMEOUT_MS }, () => {
 	it('知らせの窓で Raw Source → raw-source-editor が出て handle(kind markdown・raw true)が登録され、もう一度で今の描画に戻る', async () => {
 		const big = `# Big\n\nfirst paragraph\n\n${'a'.repeat(MARKDOWN_EDIT_LIMIT_BYTES)}\n`;
 		const { container } = await mountMd(big, {}, 'file:///Users/a/notes/big.md');
@@ -530,7 +542,8 @@ describe('判断 9 に依存: raw_source_state を前面の窓の値で送る(pa
 		expect(rawStateCalls().at(-1), '面が消えたら印を消す').toEqual({ label: 'main', raw: false });
 	});
 
-	it('閾値超えの窓で raw に入ったときも true、戻ると false', async () => {
+	// この describe で閾値超えの文書を mount するのはこのテストだけなので、上限はこのテストにだけ付ける。
+	it('閾値超えの窓で raw に入ったときも true、戻ると false', { timeout: BIG_DOC_TEST_TIMEOUT_MS }, async () => {
 		const big = `# Big\n\n${'a'.repeat(MARKDOWN_EDIT_LIMIT_BYTES)}\n`;
 		await mountMd(big, {}, 'file:///Users/a/notes/big.md');
 		await emitRawSource();
@@ -698,7 +711,8 @@ describe('契約17・項目 15: raw の面の検索の件数は全文(見えて�
 // P3 の穴(reviewer 2026-11-17): F7・F9・F15・F16
 // ---------------------------------------------------------------------------
 
-describe('F7・契約18・契約16: 閾値超えの raw で dirty のまま Raw Source を押しても今の描画へ戻らない(未保存の編集を捨てない)', () => {
+// この describe のテストはどれも閾値超えの文書(big)を mount する(上限= BIG_DOC_TEST_TIMEOUT_MS・#957)。
+describe('F7・契約18・契約16: 閾値超えの raw で dirty のまま Raw Source を押しても今の描画へ戻らない(未保存の編集を捨てない)', { timeout: BIG_DOC_TEST_TIMEOUT_MS }, () => {
 	const big = `# Big\n\nfirst paragraph\n\n${'a'.repeat(MARKDOWN_EDIT_LIMIT_BYTES)}\n`;
 	const BIG_URI = 'file:///Users/a/notes/big.md';
 
@@ -740,7 +754,8 @@ describe('F7・契約18・契約16: 閾値超えの raw で dirty のまま Raw 
 	});
 });
 
-describe('F9・判断 10 に依存: 閾値超えの raw のまま別の文書を開くと raw を引き継がない', () => {
+// この describe のテストはどれも閾値超えの文書(big1)を mount する(上限= BIG_DOC_TEST_TIMEOUT_MS・#957)。
+describe('F9・判断 10 に依存: 閾値超えの raw のまま別の文書を開くと raw を引き継がない', { timeout: BIG_DOC_TEST_TIMEOUT_MS }, () => {
 	const big1 = `# Big one\n\nfirst\n\n${'a'.repeat(MARKDOWN_EDIT_LIMIT_BYTES)}\n`;
 	const big2 = `# Big two\n\nsecond\n\n${'b'.repeat(MARKDOWN_EDIT_LIMIT_BYTES)}\n`;
 

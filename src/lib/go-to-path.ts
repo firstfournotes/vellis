@@ -118,16 +118,16 @@ export type GoToDeps = {
 };
 
 /** 末尾の `/` を落とす。URI の比較は「区切りを含めない形」で揃える(契約②)。 */
-function stripTrailingSlashes(uri: string): string {
+export function stripTrailingSlashes(uri: string): string {
 	return uri.replace(/\/+$/, '');
 }
 
 /** `scheme://authority/path` の3つ組。root と入力を同じ土俵に載せるために使う。 */
-type ParsedUri = { scheme: string; authority: string; path: string };
+export type ParsedUri = { scheme: string; authority: string; path: string };
 
 const URI_PATTERN = /^([A-Za-z][A-Za-z0-9+.-]*):\/\/([^/?#]*)(\/[^?#]*)?$/;
 
-function parseUri(uri: string): ParsedUri | null {
+export function parseUri(uri: string): ParsedUri | null {
 	const m = URI_PATTERN.exec(uri);
 	if (!m) return null;
 	return { scheme: m[1] ?? '', authority: m[2] ?? '', path: m[3] ?? '/' };
@@ -137,7 +137,7 @@ function parseUri(uri: string): ParsedUri | null {
  * パスをセグメント列へ畳む(契約②)。空セグメント(連続する `/`・末尾の `/`)と
  * `.` は捨て、`..` は1つ上へ畳む。ファイルシステムのルートより上へは畳まない。
  */
-function normalizeSegments(path: string): string[] {
+export function normalizeSegments(path: string): string[] {
 	const out: string[] = [];
 	for (const segment of path.split('/')) {
 		if (segment === '' || segment === '.') continue;
@@ -159,7 +159,7 @@ function normalizeSegments(path: string): string[] {
  * 絶対パスが新ウィンドウになってしまう(2026-09-20 由谷実機報告=backlog 182)。
  * セグメント境界は大小無視でも保つので、`/a/Workspace` は `/a/work` の外のまま。
  */
-function startsWithSegments(segments: string[], prefix: string[]): boolean {
+export function startsWithSegments(segments: string[], prefix: string[]): boolean {
 	if (segments.length < prefix.length) return false;
 	if (prefix.every((s, i) => segments[i] === s)) return true;
 	return prefix.every((s, i) => (segments[i] as string).toLowerCase() === s.toLowerCase());
@@ -251,7 +251,7 @@ export function resolveGoToInput(input: string, rootUri: string): GoToTarget | n
  * 無視した一致**を一覧の先頭から採る —— APFS は既定で区別せず、ssh 先の Linux は
  * 区別するので、片方だけでは片方で間違う(起案時判断 (d))。
  */
-function matchEntry(entries: GoToEntry[], name: string): GoToEntry | null {
+export function matchEntry(entries: GoToEntry[], name: string): GoToEntry | null {
 	for (const entry of entries) {
 		if (entry.name === name) return entry;
 	}
@@ -275,7 +275,7 @@ function stopIfBrokenLink(entry: GoToEntry, deps: GoToDeps): boolean {
 }
 
 /** 既存の展開集合に祖先を足す(重複は除き、既に開いている枝は閉じない=契約⑤)。 */
-function mergeExpanded(existing: string[], added: string[]): string[] {
+export function mergeExpanded(existing: string[], added: string[]): string[] {
 	const merged = [...existing];
 	for (const uri of added) {
 		if (!merged.includes(uri)) merged.push(uri);

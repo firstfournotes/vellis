@@ -454,6 +454,30 @@ impl TerminalManager {
         self.sessions.lock().unwrap().values().filter(|s| s.is_busy()).count()
     }
 
+    /// Every session as (id, owning window's label, shell pid), by id
+    /// (requirements.md #94 契約4).
+    pub fn shells(&self) -> Vec<crate::agents::process::TerminalShell> {
+        let mut shells: Vec<_> = self
+            .sessions
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(id, s)| crate::agents::process::TerminalShell {
+                session_id: *id,
+                label: s.owner.clone(),
+                shell_pid: s.shell_pid,
+            })
+            .collect();
+        shells.sort_by_key(|s| s.session_id);
+        shells
+    }
+
+    /// Whether session `id` runs something other than its shell, whoever owns
+    /// it; `None` when there is no such session (requirements.md #94 契約3).
+    pub fn busy_of(&self, id: u32) -> Option<bool> {
+        self.sessions.lock().unwrap().get(&id).map(Session::is_busy)
+    }
+
     /// The shell's pid (for tests and diagnostics).
     pub fn shell_pid(&self, owner: &str, id: u32) -> Result<i32, String> {
         self.with(owner, id, |s| s.shell_pid)

@@ -943,7 +943,11 @@ fn ac84_6_require_follows_is_enabled_of_this_build() {
 ///     main の取り込み(2026-12-04): 要件76 追補 #908 の `terminal_dropped_paths`(terminal_kill の直後)と要件93 段階1 の web_tab_* 13 個(その後ろ)の両方を足して 65 / 64。
 #[test]
 fn ac84_6_generate_handler_lists_are_unchanged() {
-    const COMMON: [&str; 76] = [
+    // 要件94 で更新(2026-12-04 由谷承認): Agents の窓の command 7 つを terminal_kill の直後に足す。50 → 57。
+    // 要件94 段階2 で更新(2026-12-07 由谷承認): リモートのマシンの command 2 つを agents_terminal_shown の直後に足す。57 → 59。
+    // main の取り込み(2026-12-07・由谷「最新のmainを取り込んでください」「末尾に並べる」): 要件94 の 9 command を branches_startup の直後に並べて 76 → 85。
+    // 要件76 ステージ2 の main への取り込み(2026-12-10): tmux_pane_path を要件94 の 9 command の後に足す。85 → 86。
+    const COMMON: [&str; 86] = [
         "init_window",
         "open_document",
         "open_binary_document",
@@ -1029,13 +1033,25 @@ fn ac84_6_generate_handler_lists_are_unchanged() {
         "branches_install",
         "branches_install_answer",
         "branches_startup",
+        // 要件94(2026-12-04・2026-12-07 由谷承認): Agents の窓の command 7 つと、段階2 のリモートのマシンの command 2 つ(契約15)
+        "agents_snapshot",
+        "agents_focus_session",
+        "agents_set_always_on_top",
+        "agents_mark_read",
+        "agents_show_window",
+        "agents_report_records",
+        "agents_terminal_shown",
+        "agents_ssh_hosts",
+        "agents_set_remote_hosts",
+        // 要件76 ステージ2(2026-12-01 由谷承認・契約19。main への取り込み 2026-12-10 で要件94 の 9 command の後へ): tmux の作業中のペインの今のフォルダ(中身の固定は acceptance_req76f.rs)。
+        "tmux_pane_path",
     ];
     let lists = generate_handler_lists(&lib_rs_code());
     assert_eq!(lists.len(), 2, "lib.rs builds the invoke handler twice (webdriver / not)");
     let mut webdriver: Vec<&str> = COMMON.to_vec();
     webdriver.push("__test_list_windows");
-    assert_eq!(lists[0], webdriver, "webdriver list: 77 commands (51, 要件76 + 要件92; + terminal_dropped_paths, #908; + 13 web_tab commands, 要件93 段階1; + 7 tmux commands, 要件95; + 5 branches commands, 要件96)");
-    assert_eq!(lists[1], COMMON.to_vec(), "default list: 76 commands (50, 要件76 + 要件92; + terminal_dropped_paths, #908; + 13 web_tab commands, 要件93 段階1; + 7 tmux commands, 要件95; + 5 branches commands, 要件96)");
+    assert_eq!(lists[0], webdriver, "webdriver list: 87 commands (51, 要件76 + 要件92; + terminal_dropped_paths, #908; + 13 web_tab commands, 要件93 段階1; + 7 tmux commands, 要件95; + 5 branches commands, 要件96; + 9 agents commands, 要件94; + tmux_pane_path, 要件76 ステージ2)");
+    assert_eq!(lists[1], COMMON.to_vec(), "default list: 86 commands (50, 要件76 + 要件92; + terminal_dropped_paths, #908; + 13 web_tab commands, 要件93 段階1; + 7 tmux commands, 要件95; + 5 branches commands, 要件96; + 9 agents commands, 要件94; + tmux_pane_path, 要件76 ステージ2)");
 }
 
 // ---------------------------------------------------------------------------

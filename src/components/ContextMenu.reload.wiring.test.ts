@@ -490,10 +490,12 @@ describe.each([
 		await rightClick(rowOf(tree.A));
 		// 要件#83 契約 7(2026-11-05 承認 3 の要件側更新): Copy Path の後に Pin to Bookmarks。
 		// 要件93 契約2 の 5(2026-12-03 承認(案)4 の要件側更新): Open in New Window の直後に Open on Web(灰色)。
+		// 要件76 ステージ2 で改めた(2026-12-01 由谷承認・契約19): Open on Web の直後に Open in Terminal(local・ssh とも)。
 		expect(menuLabels()).toEqual([
 			'Reveal in Finder',
 			'Open in New Window',
 			'Open on Web',
+			'Open in Terminal',
 			'Reload Folder',
 			'Copy Path',
 			'Pin to Bookmarks',

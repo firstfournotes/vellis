@@ -248,6 +248,26 @@ impl SshProvider {
     /// Open a new SSH + SFTP session to `authority`, authenticating via
     /// ssh-agent. Unbounded on its own; `open` puts the time limit on it.
     async fn connect(authority: &Authority) -> Result<Session, FsError> {
+        let handle = Self::connect_handle(authority).await?;
+
+        // Open an SFTP subsystem on a new channel.
+        let channel = handle.channel_open_session().await.map_err(ssh_to_fs)?;
+        channel
+            .request_subsystem(true, "sftp")
+            .await
+            .map_err(ssh_to_fs)?;
+        let sftp = SftpSession::new(channel.into_stream())
+            .await
+            .map_err(sftp_to_fs)?;
+
+        Ok(Session { handle, sftp })
+    }
+
+    /// Open an authenticated SSH connection to `authority` (no channel yet):
+    /// `ssh -G` resolution, the known_hosts check, ssh-agent and then the
+    /// unencrypted `IdentityFile` keys. Shared by the SFTP sessions and the
+    /// exec channels of [`ExecPool`]. Unbounded on its own.
+    async fn connect_handle(authority: &Authority) -> Result<Handle<KnownHostsVerifier>, FsError> {
         // Defer ssh_config resolution to OpenSSH itself via `ssh -G`. URI
         // explicit fields (port / user) win unconditionally; the alias is
         // only used to look up the underlying hostname when the URI host
@@ -321,17 +341,7 @@ impl SshProvider {
             )));
         }
 
-        // Open an SFTP subsystem on a new channel.
-        let channel = handle.channel_open_session().await.map_err(ssh_to_fs)?;
-        channel
-            .request_subsystem(true, "sftp")
-            .await
-            .map_err(ssh_to_fs)?;
-        let sftp = SftpSession::new(channel.into_stream())
-            .await
-            .map_err(sftp_to_fs)?;
-
-        Ok(Session { handle, sftp })
+        Ok(handle)
     }
 
     /// Convert an SFTP `FileAttributes` + name into an `Entry`.
@@ -392,6 +402,155 @@ impl Default for SshProvider {
     fn default() -> Self {
         Self::new()
     }
+}
+
+// ---------------------------------------------------------------------------
+// Exec channels (requirements.md #94 契約15 (s2))
+// ---------------------------------------------------------------------------
+
+/// The most bytes of each stream an exec keeps; past it the rest is read and
+/// dropped (the caller throws away an output this long anyway).
+const EXEC_OUTPUT_MAX_BYTES: usize = 4 * 1024 * 1024;
+
+/// The start of the error when the command itself outran the time limit (the
+/// connection was open): `is_exec_timeout` tells it from a connection that
+/// could not be opened in time.
+const EXEC_TIMED_OUT_PREFIX: &str = "ssh: the command did not finish";
+
+/// What one command on a remote host gave back.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ExecOutput {
+    pub stdout: Vec<u8>,
+    pub stderr: Vec<u8>,
+    /// `None` when the command was ended by a signal (or said nothing).
+    pub exit_status: Option<u32>,
+}
+
+/// One authenticated connection kept for exec channels.
+struct ExecSession {
+    handle: Handle<KnownHostsVerifier>,
+}
+
+impl PooledConnection for ExecSession {
+    fn is_closed(&self) -> bool {
+        self.handle.is_closed()
+    }
+}
+
+/// One SSH connection per `user@host:port`, reused for every command run on
+/// that host (the same policy as the SFTP `ConnectionPool` of 要件#5 追補a:
+/// a closed connection is opened again). The connection is opened the way
+/// [`SshProvider`] opens one — `ssh -G`, ssh-agent and `IdentityFile` keys,
+/// known_hosts — and never asks for a password or a passphrase: without a key
+/// it fails as an authentication failure.
+pub struct ExecPool {
+    pool: ConnectionPool<ExecSession>,
+}
+
+impl Default for ExecPool {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl ExecPool {
+    pub fn new() -> Self {
+        Self { pool: ConnectionPool::new() }
+    }
+
+    /// Run `command` on `authority` over an exec channel
+    /// (`channel_open_session` → `exec`) and collect its standard output,
+    /// standard error and exit status. `timeout` bounds the whole: opening
+    /// the connection and running the command. Past it the result is
+    /// `Err(Io(TimedOut))` and the channel is dropped.
+    pub async fn exec(
+        &self,
+        authority: &Authority,
+        command: &str,
+        timeout: Duration,
+    ) -> Result<ExecOutput, FsError> {
+        let key = authority.to_string();
+        let started = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let run = self.pool.run(
+            &key,
+            || async { SshProvider::connect_handle(authority).await.map(|handle| ExecSession { handle }) },
+            |session| {
+                let started = started.clone();
+                async move {
+                    started.store(true, Ordering::SeqCst);
+                    run_exec(&session.handle, command).await
+                }
+            },
+        );
+        match tokio::time::timeout(timeout, run).await {
+            Ok(result) => result.map_err(FsError::from),
+            Err(_) if started.load(Ordering::SeqCst) => Err(FsError::Io(std::io::Error::new(
+                std::io::ErrorKind::TimedOut,
+                format!("{EXEC_TIMED_OUT_PREFIX} on {authority} within {timeout:?}"),
+            ))),
+            Err(_) => Err(FsError::Io(std::io::Error::new(
+                std::io::ErrorKind::TimedOut,
+                format!("ssh: opening a connection to {authority} did not finish within {timeout:?}"),
+            ))),
+        }
+    }
+}
+
+/// Whether `e` is [`ExecPool::exec`]'s time limit reached while the command
+/// ran (the connection was open), as opposed to a connection that could not
+/// be opened in time.
+pub fn is_exec_timeout(e: &FsError) -> bool {
+    matches!(e, FsError::Io(io) if io.kind() == std::io::ErrorKind::TimedOut
+        && io.to_string().starts_with(EXEC_TIMED_OUT_PREFIX))
+}
+
+fn push_capped(buf: &mut Vec<u8>, data: &[u8]) {
+    let room = EXEC_OUTPUT_MAX_BYTES.saturating_sub(buf.len());
+    buf.extend_from_slice(&data[..data.len().min(room)]);
+}
+
+/// How an exec channel's reading ended: with an exit status, or with
+/// `Close` / `ExitSignal` (`channel_closed`), the output stands. With
+/// neither, `wait()` ran out while the command ran — the connection went —
+/// so it is `Disconnected` (the pool opens the connection again and runs the
+/// command once more), never a result read as cut short.
+pub fn finish_exec(output: ExecOutput, channel_closed: bool) -> Result<ExecOutput, OpError> {
+    if output.exit_status.is_some() || channel_closed {
+        return Ok(output);
+    }
+    Err(OpError::Disconnected(FsError::Io(std::io::Error::new(
+        std::io::ErrorKind::ConnectionAborted,
+        "ssh: the connection was lost while the command ran",
+    ))))
+}
+
+/// One command on an open connection. A channel that cannot be opened means
+/// the connection is gone (the pool opens it again once).
+async fn run_exec(handle: &Handle<KnownHostsVerifier>, command: &str) -> Result<ExecOutput, OpError> {
+    let mut channel = handle
+        .channel_open_session()
+        .await
+        .map_err(|e| OpError::Disconnected(ssh_to_fs(e)))?;
+    channel
+        .exec(true, command.as_bytes())
+        .await
+        .map_err(|e| OpError::Failed(ssh_to_fs(e)))?;
+    let mut out = ExecOutput::default();
+    let mut closed = false;
+    while let Some(msg) = channel.wait().await {
+        match msg {
+            russh::ChannelMsg::Data { data } => push_capped(&mut out.stdout, &data),
+            russh::ChannelMsg::ExtendedData { data, ext: 1 } => push_capped(&mut out.stderr, &data),
+            russh::ChannelMsg::ExitStatus { exit_status } => out.exit_status = Some(exit_status),
+            russh::ChannelMsg::ExitSignal { .. } => closed = true,
+            russh::ChannelMsg::Close => {
+                closed = true;
+                break;
+            }
+            _ => {}
+        }
+    }
+    finish_exec(out, closed)
 }
 
 #[async_trait]

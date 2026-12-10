@@ -58,6 +58,8 @@ pub const MIN_MERGE_TREE_GIT: (u32, u32, u32) = (2, 38, 0);
 pub const FETCH_TIMEOUT: Duration = Duration::from_secs(60);
 /// At most this many trunk commits are tried as the squash of one branch.
 pub const SQUASH_CANDIDATES_MAX: usize = 100;
+/// At most this many merges of the trunk are listed for one branch (契約14 の 3).
+pub const TRUNK_MERGES_MAX: usize = 20;
 
 // ---------------------------------------------------------------------------
 // Finding git and gh (契約9 の 1)
@@ -738,6 +740,51 @@ pub struct BranchRow {
     pub older_builds: Vec<BuildMark>,
     pub installed: bool,
     pub web_url: Option<String>,
+    /// Where the branch first left the trunk (契約14 の 2): the first parent of
+    /// the oldest commit on its first-parent line off the trunk. `base` when
+    /// there is no such commit or the histories are unrelated.
+    pub origin: String,
+    /// The trunk commits merged into the branch (契約14 の 1・3): second
+    /// parents in the trunk of the merges on its first-parent line, newest
+    /// first, once each, at most [`TRUNK_MERGES_MAX`].
+    pub trunk_merges: Vec<String>,
+}
+
+/// 契約14 の 1・2: (`origin`, `trunk_merges`) of a branch from its own
+/// commits (`rev-list --parents <tip> ^<trunk>`: each commit the trunk does
+/// not have, with its parents). Walks the first parents from `tip` while the
+/// commit is the branch's own. A merge's second parent that is not one of
+/// the branch's own commits is in the trunk (it is reachable from `tip`), so
+/// it is a merge of the trunk; third and later parents are not looked at.
+pub fn origin_and_trunk_merges(tip: &str, base: &str, own: &HashMap<String, Vec<String>>) -> (String, Vec<String>) {
+    let mut merges: Vec<String> = Vec::new();
+    let mut origin: Option<&str> = None;
+    let mut cur = tip;
+    // The first-parent line cannot be longer than the branch's own commits.
+    for _ in 0..own.len() {
+        let Some(parents) = own.get(cur) else { break };
+        if let Some(second) = parents.get(1) {
+            if merges.len() < TRUNK_MERGES_MAX && !own.contains_key(second) && !merges.iter().any(|m| m == second) {
+                merges.push(second.clone());
+            }
+        }
+        match parents.first() {
+            Some(first) => {
+                origin = Some(first);
+                cur = first;
+            }
+            None => {
+                // A root commit: the line never left the trunk.
+                origin = None;
+                break;
+            }
+        }
+    }
+    let origin = match origin {
+        Some(o) if !base.is_empty() && !own.contains_key(o) => o.to_string(),
+        _ => base.to_string(),
+    };
+    (origin, merges)
 }
 
 /// A point on the trunk's line (契約12 の 4): the trunk's tip, a fork point
@@ -1076,10 +1123,18 @@ impl GitClient {
         Ok(!merged.is_empty() && merged == expected)
     }
 
-    /// The commits of `tip` that `trunk` does not have.
-    fn own_commits(&self, trunk: &str, tip: &str) -> Result<BTreeSet<String>, String> {
-        let out = self.run(&["rev-list", &format!("{trunk}..{tip}")])?;
-        Ok(out.lines().map(str::trim).filter(|l| !l.is_empty()).map(String::from).collect())
+    /// The commits of `tip` that `trunk` does not have, each with its parents
+    /// (`rev-list --parents`: the commit, then its parents in order).
+    fn own_commits(&self, trunk: &str, tip: &str) -> Result<HashMap<String, Vec<String>>, String> {
+        let out = self.run(&["rev-list", "--parents", tip, &format!("^{trunk}"), "--"])?;
+        Ok(out
+            .lines()
+            .filter_map(|line| {
+                let mut fields = line.split_whitespace().map(String::from);
+                let sha = fields.next()?;
+                Some((sha, fields.collect()))
+            })
+            .collect())
     }
 
     /// The tree of `trunk`: every branch of origin and of the clone, with
@@ -1133,23 +1188,34 @@ impl GitClient {
                 older_builds: Vec::new(),
                 installed: false,
                 web_url: None,
+                origin: String::new(),
+                trunk_merges: Vec::new(),
             });
         }
         sort_rows(&mut rows);
 
         // Stacking: an unmerged A is an ancestor of B when A's tip is one of
         // B's own commits (a tip the trunk has makes A merged).
-        let mut own: HashMap<String, BTreeSet<String>> = HashMap::new();
+        let mut own: HashMap<String, HashMap<String, Vec<String>>> = HashMap::new();
         for row in &rows {
             if !own.contains_key(&row.tip) {
                 own.insert(row.tip.clone(), self.own_commits(&trunk_sha, &row.tip)?);
             }
         }
+        // 契約14: where each branch first left the trunk and the trunk commits it merged.
+        for row in rows.iter_mut() {
+            let (origin, trunk_merges) = own
+                .get(&row.tip)
+                .map(|mine| origin_and_trunk_merges(&row.tip, &row.base, mine))
+                .unwrap_or_else(|| (row.base.clone(), Vec::new()));
+            row.origin = origin;
+            row.trunk_merges = trunk_merges;
+        }
         let inputs: Vec<StackInput> = rows
             .iter()
             .map(|r| StackInput { name: r.name.clone(), tip: r.tip.clone(), merged: r.merged })
             .collect();
-        let is_ancestor = |a: &str, b: &str| a == b || own.get(b).is_some_and(|set| set.contains(a));
+        let is_ancestor = |a: &str, b: &str| a == b || own.get(b).is_some_and(|mine| mine.contains_key(a));
         for (row, parent) in rows.iter_mut().zip(stack_parents(&inputs, &is_ancestor)) {
             row.parent = parent;
         }
@@ -1180,8 +1246,8 @@ impl GitClient {
         Ok(BranchScan { trunk: trunk_info, rows, releases, trunk_points })
     }
 
-    /// 契約12 の 4: the trunk's tip, every branch's fork point (merged ones
-    /// too) and the release tags, one point per commit, in the order of the
+    /// 契約12 の 4・契約14 の 4: the trunk's tip, every branch's fork point,
+    /// origin and merged trunk commits (merged branches too) and the release tags, one point per commit, in the order of the
     /// trunk's first-parent line (newest first). A point off that line goes
     /// in by its date, and the counts on both sides of it are `None`.
     fn trunk_points(
@@ -1192,7 +1258,12 @@ impl GitClient {
         lines: &mut HashMap<String, (i64, String)>,
     ) -> Result<Vec<TrunkPoint>, String> {
         let mut wanted: Vec<&str> = vec![trunk_sha];
-        wanted.extend(rows.iter().map(|r| r.base.as_str()).filter(|b| !b.is_empty()));
+        for row in rows {
+            wanted.push(row.base.as_str());
+            wanted.push(row.origin.as_str());
+            wanted.extend(row.trunk_merges.iter().map(String::as_str));
+        }
+        wanted.retain(|sha| !sha.is_empty());
         wanted.extend(releases.iter().map(|m| m.sha.as_str()));
         let mut seen: BTreeSet<&str> = BTreeSet::new();
         wanted.retain(|sha| seen.insert(sha));

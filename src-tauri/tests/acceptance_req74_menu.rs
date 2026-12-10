@@ -784,7 +784,8 @@ fn ac74_7_raw_source_is_a_check_item_right_after_toggle_full_width() {
     // 要件90(2026-11-26)で改めた(docs/requirements/req-90.md「要件側の更新」): View ▸ Alerts の種類のチェック項目を helper `alert_kind_item` 1 か所で作る。2 → 3。
     // 要件91(2026-11-27)で改めた(docs/requirements/req-91.md「要件側の更新」): View ▸ Show Audio Spectrum も CheckMenuItem。3 → 4。
     // 要件92 第1段で改めた(2026-11-30 由谷承認): View ▸ Show Left Sidebar / Show Right Sidebar と View ▸ Panels の helper `panel_item` も CheckMenuItem。4 → 7。
-    assert_eq!(code.matches("CheckMenuItem::with_id(").count(), 7, "Raw Source, Show Formatting Toolbar (第4段 4-2), the alert kinds' helper (要件90), Show Audio Spectrum (要件91), Show Left / Right Sidebar and the panels' helper panel_item (要件92) are the only CheckMenuItems");
+    // 要件94 で更新(2026-12-04 由谷承認): Window ▸ Agents も CheckMenuItem。7 → 8。
+    assert_eq!(code.matches("CheckMenuItem::with_id(").count(), 8, "Raw Source, Show Formatting Toolbar (第4段 4-2), the alert kinds' helper (要件90), Show Audio Spectrum (要件91), Show Left / Right Sidebar and the panels' helper panel_item (要件92), Window ▸ Agents (要件94) are the only CheckMenuItems");
 
     let view = submenu_call_with_label(&code, "View").expect("menu.rs must build a \"View\" submenu");
     let idents = slice_idents(view);

@@ -111,23 +111,47 @@ export function terminalTheme(readVar: (name: string) => string): ITheme {
 	return theme as ITheme;
 }
 
-/** A link found in one line of terminal text. */
-export interface TerminalLink {
+/** A URL found in one line of terminal text (契約13・段階1). */
+export interface TerminalUrlLink {
 	/** Start column (0-based, in UTF-16 code units of the line). */
 	start: number;
 	/** The text of the link. */
 	text: string;
+	kind?: undefined;
 }
 
-const URL_PATTERN = /\bhttps?:\/\/[^\s"'<>`]+/g;
+/** A file path found in one line of terminal text (契約13・要件76 ステージ2). */
+export interface TerminalPathLink {
+	/** Start column (0-based, in UTF-16 code units of the line); inside the quotes when quoted. */
+	start: number;
+	/** The underlined text: the path and its `:line`, `:line:column` or `(line,column)`. */
+	text: string;
+	kind: 'path';
+	/** The path alone, as written (`~` and relative paths are resolved by `resolveTerminalLink`). */
+	path: string;
+	/** 1-based. */
+	line?: number;
+	/** 1-based. */
+	column?: number;
+}
 
-/**
- * URLs in a line (契約13・段階1): only `http://` and `https://`. A trailing
- * `.`, `,`, `:`, `;`, `)`, `]` is left out, as are unbalanced closing
- * brackets.
- */
-export function findTerminalLinks(line: string): TerminalLink[] {
-	const links: TerminalLink[] = [];
+/** A link found in one line of terminal text. */
+export type TerminalLink = TerminalUrlLink | TerminalPathLink;
+
+const URL_PATTERN = /\bhttps?:\/\/[^\s"'<>`]+/g;
+/** Any `scheme://…` or `file:…` word: nothing inside it is a path (AC-76-19). */
+const OTHER_URI_PATTERN = /(?<![\w.+-])(?:[A-Za-z][A-Za-z0-9+.-]*:\/\/|file:)\S*/g;
+/** A run of characters a path may hold outside quotes. */
+const PATH_TOKEN_PATTERN = /[^\s'"`<>()[\]{}:]+/g;
+/** `:12`, `:12:3` or `(12,3)` right after a path. */
+const LINE_SPEC_PATTERN = /^(?::(\d+)(?::(\d+))?|\((\d+),\s*(\d+)\))/;
+/** The same at the end of a quoted path. */
+const TRAILING_LINE_SPEC_PATTERN = /^(.+?)(?::(\d+)(?::(\d+))?|\((\d+),\s*(\d+)\))$/;
+/** An extension on the last segment: a dot and a word with a letter. */
+const EXTENSION_PATTERN = /\.[A-Za-z0-9_+-]*[A-Za-z][A-Za-z0-9_+-]*$/;
+
+function urlLinks(line: string): TerminalUrlLink[] {
+	const links: TerminalUrlLink[] = [];
 	for (const match of line.matchAll(URL_PATTERN)) {
 		let text = match[0];
 		while (/[.,:;)\]'!?]$/.test(text)) {
@@ -138,6 +162,178 @@ export function findTerminalLinks(line: string): TerminalLink[] {
 		if (text.length > 'https://'.length) links.push({ start: match.index ?? 0, text });
 	}
 	return links;
+}
+
+/** `line` with the spans `[from, to)` blanked out (same length, so columns stay). */
+function blank(line: string, from: number, to: number): string {
+	return line.slice(0, from) + ' '.repeat(to - from) + line.slice(to);
+}
+
+function hasExtension(path: string): boolean {
+	const name = path.slice(path.lastIndexOf('/') + 1);
+	return EXTENSION_PATTERN.test(name);
+}
+
+/** Absolute, `~/`, `./` or `../`, with something after the prefix. */
+function isAnchoredPath(path: string): boolean {
+	return /^(?:\/|~\/|\.\.?\/)[^/]/.test(path);
+}
+
+function lineNumbers(m: RegExpMatchArray, from: number): { line?: number; column?: number } {
+	const line = m[from] ?? m[from + 2];
+	const column = m[from + 1] ?? m[from + 3];
+	const out: { line?: number; column?: number } = {};
+	if (line !== undefined) out.line = Number(line);
+	if (column !== undefined) out.column = Number(column);
+	return out;
+}
+
+function pathLink(start: number, text: string, path: string, numbers: { line?: number; column?: number }): TerminalPathLink {
+	return { start, text, kind: 'path', path, ...numbers };
+}
+
+/**
+ * Paths in quotes (`'…'`, `"…"`, `` `…` ``): a name with spaces counts when it
+ * is anchored (`/`, `~/`, `./`, `../`) or has an extension. Returns the links
+ * and the line with the taken quotes blanked out.
+ */
+function quotedPathLinks(line: string): { links: TerminalPathLink[]; rest: string } {
+	const links: TerminalPathLink[] = [];
+	let rest = line;
+	let i = 0;
+	while (i < line.length) {
+		const quote = line[i];
+		if (quote !== "'" && quote !== '"' && quote !== '`') {
+			i += 1;
+			continue;
+		}
+		const close = line.indexOf(quote, i + 1);
+		if (close < 0) break;
+		const content = line.slice(i + 1, close);
+		const spec = TRAILING_LINE_SPEC_PATTERN.exec(content);
+		const path = spec ? (spec[1] as string) : content;
+		if (path.trim() === path && path !== '' && (isAnchoredPath(path) || hasExtension(path))) {
+			links.push(pathLink(i + 1, content, path, spec ? lineNumbers(spec, 2) : {}));
+			rest = blank(rest, i, close + 1);
+			i = close + 1;
+		} else {
+			i += 1;
+		}
+	}
+	return { links, rest };
+}
+
+/**
+ * Claude Code's tool calls, `Read(package.json)` and `Update(main.rs:42)` (Issue #978 (B)): a
+ * capitalised word, then in brackets only a name without `/` and with an extension, and
+ * optionally `:line` or `:line:column`. The name is group 1, the line spec group 2.
+ */
+const TOOL_CALL_NAME_PATTERN = /(?<![\w.])[A-Z][A-Za-z0-9_]*\(([^\s()'"`<>/:]+)((?::\d+(?::\d+)?)?)\)/g;
+
+/**
+ * Names alone in the brackets of a tool call (`Read(package.json)`). Paths with a `/`
+ * are left to `barePathLinks`. Returns the links and the line with the taken names
+ * blanked out.
+ */
+function toolCallNameLinks(line: string): { links: TerminalPathLink[]; rest: string } {
+	const links: TerminalPathLink[] = [];
+	let rest = line;
+	for (const match of line.matchAll(TOOL_CALL_NAME_PATTERN)) {
+		const name = match[1] as string;
+		if (!hasExtension(name)) continue;
+		const spec = match[2] ?? '';
+		const start = (match.index ?? 0) + match[0].indexOf('(') + 1;
+		const numbers = spec ? lineNumbers(/^:(\d+)(?::(\d+))?$/.exec(spec) as RegExpMatchArray, 1) : {};
+		links.push(pathLink(start, name + spec, name, numbers));
+		rest = blank(rest, start, start + name.length + spec.length);
+	}
+	return { links, rest };
+}
+
+/** Paths outside quotes. `line` has URLs and the taken quotes blanked out. */
+function barePathLinks(line: string): TerminalPathLink[] {
+	const links: TerminalPathLink[] = [];
+	for (const match of line.matchAll(PATH_TOKEN_PATTERN)) {
+		const start = match.index ?? 0;
+		const raw = match[0];
+		const path = raw.replace(/[.,;!?]+$/, '');
+		if (path === '') continue;
+		// A line number only right after the path (not after stripped punctuation).
+		const spec = path === raw ? LINE_SPEC_PATTERN.exec(line.slice(start + raw.length)) : null;
+		const numbers = spec ? lineNumbers(spec, 1) : {};
+		const ok = isAnchoredPath(path) || (hasExtension(path) && (path.includes('/') || spec !== null));
+		if (!ok) continue;
+		links.push(pathLink(start, path + (spec ? spec[0] : ''), path, numbers));
+	}
+	return links;
+}
+
+/**
+ * Links in a line (契約13): `http://` and `https://` URLs (段階1) and file
+ * paths (ステージ2).
+ *
+ * URLs: a trailing `.`, `,`, `:`, `;`, `)`, `]` is left out, as are
+ * unbalanced closing brackets.
+ *
+ * Paths: absolute `/…`, `~/…`, `./…`, `../…`, and relative paths with a `/`
+ * and an extension (`src/lib/a.ts`); a name without `/` only with a line
+ * (`main.rs:42`, `a.ts(12,3)`), in quotes, or alone in the brackets of a
+ * tool call (`Read(package.json)`, Issue #978). A trailing `:line`,
+ * `:line:column` or `(line,column)` is part of the link; a trailing `.`, `,`,
+ * `:`, `)`, `]` is not. In quotes, names with spaces count. Nothing inside a
+ * URL or another `scheme:` word is a path, and words with neither `/` nor an
+ * extension (`and/or`, `1/2`, `foo`) are not paths. Sorted by start.
+ */
+export function findTerminalLinks(line: string): TerminalLink[] {
+	const urls = urlLinks(line);
+	let masked = line;
+	for (const match of line.matchAll(URL_PATTERN)) masked = blank(masked, match.index ?? 0, (match.index ?? 0) + match[0].length);
+	for (const match of masked.matchAll(OTHER_URI_PATTERN)) masked = blank(masked, match.index ?? 0, (match.index ?? 0) + match[0].length);
+	const quoted = quotedPathLinks(masked);
+	const tools = toolCallNameLinks(quoted.rest);
+	const links: TerminalLink[] = [...urls, ...quoted.links, ...tools.links, ...barePathLinks(tools.rest)];
+	return links.sort((a, b) => a.start - b.start);
+}
+
+/** The cells of one xterm.js buffer line that `terminalLinkRange` reads. */
+export interface TerminalBufferLine {
+	readonly length: number;
+	getCell(x: number): { getChars(): string; getWidth(): number } | undefined;
+}
+
+/**
+ * The 1-based, inclusive cell range of a link found in `text` (the line's
+ * `translateToString`), for xterm.js's link provider (Issue #978). xterm.js
+ * counts cells, and a wide character (Japanese, emoji) takes two, so the
+ * UTF-16 position of the link is mapped through the line's cells. Without
+ * cells (or when they do not spell `text`), one character is one cell.
+ */
+export function terminalLinkRange(
+	text: string,
+	link: { start: number; text: string },
+	cells?: TerminalBufferLine
+): { start: number; end: number } {
+	const plain = { start: link.start + 1, end: link.start + link.text.length };
+	if (!cells || typeof cells.getCell !== 'function' || link.text.length === 0) return plain;
+	const last = link.start + link.text.length - 1;
+	/** Cell (0-based) and width of each UTF-16 unit of `text`, up to the link's last. */
+	const cellAt: number[] = [];
+	const widthAt: number[] = [];
+	let spelled = '';
+	for (let x = 0; x < cells.length && cellAt.length <= last; x++) {
+		const cell = cells.getCell(x);
+		if (!cell) break;
+		const width = cell.getWidth();
+		if (width === 0) continue; // the second half of a wide character
+		const chars = cell.getChars() || ' ';
+		spelled += chars;
+		for (let i = 0; i < chars.length; i++) {
+			cellAt.push(x);
+			widthAt.push(width);
+		}
+	}
+	if (cellAt.length <= last || spelled.slice(0, last + 1) !== text.slice(0, last + 1)) return plain;
+	return { start: cellAt[link.start]! + 1, end: cellAt[last]! + widthAt[last]! };
 }
 
 /**

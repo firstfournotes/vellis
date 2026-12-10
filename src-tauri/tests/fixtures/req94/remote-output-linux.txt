@@ -1,0 +1,40 @@
+Welcome to build-server (Ubuntu 24.04)
+Last login: Sun Dec  7 20:58:11 2026 from 10.0.0.5
+__VELLIS_REMOTE_BEGIN__
+__VELLIS_CLAUDE__ /home/someone/.local/bin/claude
+__VELLIS_SEARCHED__ /home/someone/.cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/home/someone/.local/bin
+__VELLIS_HOME__ /home/someone
+__VELLIS_VERSION__ 
+__VELLIS_AGENTS_BEGIN__
+[
+  {"id": "r1", "pid": 2401, "cwd": "/home/someone/projects/render-farm", "kind": "interactive", "startedAt": 1796328000000, "sessionId": "aaaaaaaa-1111-4111-8111-111111111111", "name": "render-farm", "status": "waiting", "waitingFor": "permission prompt"},
+  {"id": "r2", "pid": 2402, "cwd": "/home/someone/projects/scraper", "kind": "interactive", "startedAt": 1796328100000, "sessionId": "bbbbbbbb-2222-4222-8222-222222222222", "name": "scraper", "status": "idle"},
+  {"id": "nightly", "pid": 3101, "cwd": "/home/someone/jobs/nightly-report", "kind": "background", "startedAt": 1796328200000, "sessionId": "cccccccc-3333-4333-8333-333333333333", "name": "nightly-report", "state": "working", "status": "busy"},
+  {"id": "ghost", "pid": 9999, "cwd": "/home/someone/gone", "kind": "interactive", "startedAt": 1796328300000, "sessionId": "dddddddd-4444-4444-8444-444444444444", "name": "gone", "status": "busy"},
+  {"id": "queue", "cwd": "/home/someone/jobs/queue", "kind": "background", "startedAt": 1796328400000, "sessionId": "eeeeeeee-5555-4555-8555-555555555555", "name": "queue", "state": "blocked"},
+  {"id": "r6", "pid": 4201, "cwd": "/home/someone/src/ci-fix", "kind": "interactive", "startedAt": 1796328500000, "sessionId": "ffffffff-6666-4666-8666-666666666666", "name": "ci-fix", "status": "busy", "futureField": {"nested": true}},
+  {"id": "r7", "pid": 5201, "cwd": "/home/someone/src/old-node", "kind": "interactive", "startedAt": 1796328600000, "sessionId": "99999999-7777-4777-8777-777777777777", "name": "old-node", "status": "idle"}
+]
+__VELLIS_AGENTS_END__ 0
+__VELLIS_STDERR_BEGIN__
+__VELLIS_STDERR_END__
+__VELLIS_PS_BEGIN__
+    1     0 systemd         /sbin/init splash
+  800     1 sshd            sshd: /usr/sbin/sshd -D [listener] 0 of 10-100 startups
+ 2300   800 sshd            sshd: someone [priv]
+ 2310  2300 sshd            sshd: someone@pts/2
+ 2320  2310 bash            -bash
+ 2350  2320 tmux: server (/ tmux: server (/tmp/tmux-1000/default)
+ 2360  2350 bash            -bash
+ 2401  2360 2.1.337         claude
+ 2402  2360 claude          claude --resume
+ 2403  2401 node            /usr/bin/node /home/someone/.local/share/claude/mcp/server.js
+ 3000     1 2.1.337         claude daemon run --first-version=2.1.337
+ 3100  3000 claude bg-pty-h claude bg-pty-host --bg-pty-host /tmp/cc-daemon-1000/abc/spare/x.pty.sock 200 50 -- /home/someone/.local/share/claude/versions/2.1.337
+ 3101  3100 2.1.337         claude -p nightly
+ 4200  2310 zsh             -zsh
+ 4201  4200 2.1.337         claude
+ 5200  2310 bash            -bash
+ 5201  5200 claude          /usr/bin/node /usr/lib/node_modules/@anthropic-ai/claude-code/cli.js
+__VELLIS_PS_END__
+__VELLIS_REMOTE_END__

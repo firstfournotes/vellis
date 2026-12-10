@@ -323,8 +323,10 @@ fn ac95_15_the_command_is_registered_once_in_both_handler_lists_right_after_tmux
     }
     // 段階1 の 6 個(71 / 70)に 1 つ足して 72 / 71(#934・2026-12-06)。
     // 要件96 段階1(2026-12-06 要件側更新の承認 2): branches_* の 5 command を tmux_rename_session の直後に足して 77 / 76(中身の固定は acceptance_req96.rs)。
-    assert_eq!(lists[0].len(), 77, "webdriver list: 71 + {COMMAND}: {:?}", lists[0]);
-    assert_eq!(lists[1].len(), 76, "default list: 70 + {COMMAND}: {:?}", lists[1]);
+    // main の取り込み(2026-12-07・由谷承認): 要件94 の agents の 9 command(段階1 の 7 + 段階2 の 2)を一覧の末尾(branches_startup の直後。webdriver 版は __test_list_windows の前)に足して 86 / 85(位置の検査は変えない)。
+    // 要件76 ステージ2 の main への取り込み(2026-12-10・由谷 OK のあと。main に合わせる): tmux_pane_path を要件94 の 9 command の後(一覧の末尾。webdriver 版は __test_list_windows の前)に足して 87 / 86。
+    assert_eq!(lists[0].len(), 87, "webdriver list: 71 + {COMMAND} + 9 agents commands (要件94) + tmux_pane_path (要件76 ステージ2): {:?}", lists[0]);
+    assert_eq!(lists[1].len(), 86, "default list: 70 + {COMMAND} + 9 agents commands (要件94) + tmux_pane_path (要件76 ステージ2): {:?}", lists[1]);
     assert_eq!(lists[0].last().map(String::as_str), Some("__test_list_windows"), "the webdriver helper stays last");
 }
 

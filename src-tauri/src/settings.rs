@@ -45,6 +45,13 @@ pub const APPEARANCE_THEME_KEY: &str = "appearance.theme";
 /// Event sent to every window after Vellis saved `settings.json`
 /// (契約7). Must match `SETTINGS_CHANGED_EVENT` in `src/lib/settings.ts`.
 pub const SETTINGS_CHANGED_EVENT: &str = "settings_changed";
+/// Key of the ssh hosts the Agents window watches (requirements.md #94
+/// 契約15 (s1)): an array of `[user@]host[:port]`, in the order chosen.
+pub const REMOTE_HOSTS_KEY: &str = "agents.remoteHosts";
+/// The longest host the key may hold (characters).
+pub const MAX_REMOTE_HOST_LEN: usize = 255;
+/// The most hosts written at once (契約12: a list taken over IPC is bounded).
+pub const MAX_REMOTE_HOSTS: usize = 32;
 
 /// Folder under the config home (the same `vellis` folder as `cli_fix`).
 const SETTINGS_DIR: &str = "vellis";
@@ -298,6 +305,9 @@ pub fn announce_changed(app: &tauri::AppHandle<tauri::Wry>, path: &Path) {
     if let Err(e) = app.emit(SETTINGS_CHANGED_EVENT, ()) {
         tracing::warn!("settings_changed emit failed: {e}");
     }
+    // The Agents window's ssh hosts follow the file (requirements.md #94
+    // 契約15 (s1)): added hosts start, removed ones stop.
+    crate::agents::remote::remote_hosts_changed(app);
     if !loaded.warnings.is_empty() {
         for warning in &loaded.warnings {
             tracing::warn!("{warning}");
@@ -334,4 +344,166 @@ pub fn ensure_settings_file(path: &Path) -> std::io::Result<bool> {
     };
     file.write_all(default_settings_json().as_bytes())?;
     Ok(true)
+}
+
+// ---------------------------------------------------------------------------
+// agents.remoteHosts (requirements.md #94 契約15 (s1))
+// ---------------------------------------------------------------------------
+
+/// The ssh hosts of `agents.remoteHosts`, and what was wrong with the key
+/// (English, one entry per problem).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RemoteHostsSetting {
+    pub hosts: Vec<String>,
+    pub warnings: Vec<String>,
+}
+
+/// Read `agents.remoteHosts` of a settings object the way the rest of the file
+/// is read (only the broken part falls back): no key → no hosts, no warning;
+/// not an array → no hosts and one warning; an element that is not a string,
+/// not a host to connect to (`fs::ssh_config::is_valid_host_target`: empty,
+/// over 255 characters, white space, a wildcard, a bad shape) or a repeat of
+/// an earlier one is dropped with one warning each. The rest keep the array's
+/// order.
+pub fn remote_hosts_of(object: &serde_json::Map<String, Value>) -> RemoteHostsSetting {
+    let mut setting = RemoteHostsSetting::default();
+    let items = match object.get(REMOTE_HOSTS_KEY) {
+        None => return setting,
+        Some(Value::Array(items)) => items,
+        Some(_) => {
+            setting.warnings.push(format!(
+                "Settings file has errors; ignoring {REMOTE_HOSTS_KEY} (the value must be an array of host names)"
+            ));
+            return setting;
+        }
+    };
+    for item in items {
+        let Some(host) = item.as_str() else {
+            setting.warnings.push(format!(
+                "Settings file has errors; ignoring {item} in {REMOTE_HOSTS_KEY} (each host must be a string)"
+            ));
+            continue;
+        };
+        if !crate::fs::ssh_config::is_valid_host_target(host) {
+            setting.warnings.push(format!(
+                "Settings file has errors; ignoring \"{}\" in {REMOTE_HOSTS_KEY} (a host is written [user@]host[:port], at most {MAX_REMOTE_HOST_LEN} characters, without spaces or wildcards)",
+                clip_for_warning(host)
+            ));
+            continue;
+        }
+        if setting.hosts.iter().any(|h| h == host) {
+            setting.warnings.push(format!(
+                "Settings file has errors; ignoring the second \"{host}\" in {REMOTE_HOSTS_KEY}"
+            ));
+            continue;
+        }
+        setting.hosts.push(host.to_string());
+    }
+    setting
+}
+
+/// A host quoted in a warning: control characters dropped, cut after 80
+/// characters with `...` (the warnings stay plain ASCII when the host is).
+pub(crate) fn clip_for_warning(host: &str) -> String {
+    let clean: String = host.chars().filter(|c| !c.is_control()).collect();
+    if clean.chars().count() <= 80 {
+        return clean;
+    }
+    let mut out: String = clean.chars().take(80).collect();
+    out.push_str("...");
+    out
+}
+
+/// [`remote_hosts_of`] of a settings text. Not JSON or not an object → no
+/// hosts, one warning.
+pub fn parse_remote_hosts(settings_text: &str) -> RemoteHostsSetting {
+    let value: Value = match serde_json::from_str(settings_text) {
+        Ok(value) => value,
+        Err(e) => {
+            return RemoteHostsSetting {
+                hosts: Vec::new(),
+                warnings: vec![format!(
+                    "Settings file is not valid JSON ({e}); using no hosts for: {REMOTE_HOSTS_KEY}"
+                )],
+            };
+        }
+    };
+    match value.as_object() {
+        Some(object) => remote_hosts_of(object),
+        None => RemoteHostsSetting {
+            hosts: Vec::new(),
+            warnings: vec![format!(
+                "Settings file must be a JSON object; using no hosts for: {REMOTE_HOSTS_KEY}"
+            )],
+        },
+    }
+}
+
+/// [`parse_remote_hosts`] of the file at `path`. A missing file is no hosts
+/// with no warning; a file that cannot be read is no hosts with a warning.
+pub fn read_remote_hosts(path: &Path) -> RemoteHostsSetting {
+    match std::fs::read_to_string(path) {
+        Ok(text) => parse_remote_hosts(&text),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => RemoteHostsSetting::default(),
+        Err(e) => RemoteHostsSetting {
+            hosts: Vec::new(),
+            warnings: vec![format!(
+                "Settings file could not be read ({e}); using no hosts for: {REMOTE_HOSTS_KEY}"
+            )],
+        },
+    }
+}
+
+/// `settings_text` with `agents.remoteHosts` set to `hosts` and nothing else
+/// changed, the way View ▸ Appearance writes the theme: the other keys keep
+/// their order (`preserve_order`), the key keeps its place when it is there
+/// and is added last when it is not, the output is `to_string_pretty` with a
+/// newline at the end. `hosts` is written as given (the caller checks it with
+/// `agents::remote::normalize_remote_hosts`). A text that is not a JSON object
+/// is an `Err` — it is never rewritten (要件#65 契約8).
+pub fn replace_remote_hosts(settings_text: &str, hosts: &[String]) -> Result<String, String> {
+    let value: Value = serde_json::from_str(settings_text).map_err(|e| {
+        format!("Settings file is not valid JSON ({e}); fix it before choosing machines")
+    })?;
+    let Value::Object(mut object) = value else {
+        return Err("Settings file must be a JSON object; fix it before choosing machines".to_string());
+    };
+    let list = Value::Array(hosts.iter().map(|h| Value::String(h.clone())).collect());
+    match object.get_mut(REMOTE_HOSTS_KEY) {
+        Some(slot) => *slot = list,
+        None => {
+            object.insert(REMOTE_HOSTS_KEY.to_string(), list);
+        }
+    }
+    let mut text = serde_json::to_string_pretty(&Value::Object(object))
+        .map_err(|e| format!("Settings file could not be written ({e})"))?;
+    text.push('\n');
+    Ok(text)
+}
+
+/// [`replace_remote_hosts`] on the file at `path`. A missing file is created
+/// with its folders, holding the template of Settings… with the key added. A
+/// broken file is an `Err` and stays byte for byte as it was.
+pub fn set_remote_hosts(path: &Path, hosts: &[String]) -> Result<(), String> {
+    if std::fs::symlink_metadata(path).is_err() {
+        let text = replace_remote_hosts(&default_settings_json(), hosts)?;
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)
+                .map_err(|e| format!("Settings folder could not be created ({e})"))?;
+        }
+        // `create_new` so a file that appeared in the meantime is never overwritten.
+        match std::fs::OpenOptions::new().write(true).create_new(true).open(path) {
+            Ok(mut file) => {
+                return file
+                    .write_all(text.as_bytes())
+                    .map_err(|e| format!("Settings file could not be written ({e})"));
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(format!("Settings file could not be written ({e})")),
+        }
+    }
+    let current = std::fs::read_to_string(path)
+        .map_err(|e| format!("Settings file could not be read ({e})"))?;
+    let text = replace_remote_hosts(&current, hosts)?;
+    std::fs::write(path, text).map_err(|e| format!("Settings file could not be written ({e})"))
 }

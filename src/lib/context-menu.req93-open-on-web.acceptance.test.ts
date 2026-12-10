@@ -60,10 +60,12 @@ describe('AC-93-10 Open on Web の項目(契約2 の 5)', () => {
 				'duplicate-window'
 			]);
 		}
+		// 要件76 ステージ2 で改めた(2026-12-01 由谷承認・契約19): フォルダの行の open-on-web の直後に open-in-terminal(8 項目)。
 		expect(buildContextMenu(localDir, null, false, true).map((i) => i.id)).toEqual([
 			'reveal',
 			'open-in-new-window',
 			'open-on-web',
+			'open-in-terminal',
 			'reload-folder',
 			'copy-path',
 			'pin-to-bookmarks',
@@ -90,7 +92,7 @@ describe('AC-93-10 Open on Web の項目(契約2 の 5)', () => {
 		expect(openOnWeb(buildContextMenu(sshFile, null, false, true))?.enabled).toBe(false);
 		expect(openOnWeb(buildContextMenu(sshDir, null, false, true))?.enabled).toBe(false);
 		expect(buildContextMenu(sshFile, null, false, true)).toHaveLength(11); // main の取り込み(2026-12-04): + open-to-the-side(要件92 第3段a)
-		expect(buildContextMenu(sshDir, null, false, true)).toHaveLength(7);
+		expect(buildContextMenu(sshDir, null, false, true)).toHaveLength(8); // 要件76 ステージ2 で改めた(2026-12-01 由谷承認・契約19): + open-in-terminal
 	});
 
 	test('webOpenable はほかの項目の有効・無効を変えない', () => {

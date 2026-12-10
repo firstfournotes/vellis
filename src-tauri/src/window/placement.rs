@@ -31,9 +31,11 @@ pub const CASCADE_OFFSET: f64 = 24.0;
 /// Whether the window-state plugin restores and saves the window `label`
 /// (契約1): only the first window, by exact match.
 ///
-/// `vellis-N` and print windows are left out.
+/// `vellis-N` and print windows are left out. The Agents window (one for the
+/// whole app, always the same label) is tracked too (requirements.md #94
+/// 契約1 (a-3)).
 pub fn tracks_window_state(label: &str) -> bool {
-    label == FIRST_WINDOW_LABEL
+    label == FIRST_WINDOW_LABEL || label == crate::agents::AGENTS_WINDOW_LABEL
 }
 
 /// Where the top-left corner of a new window goes (契約2).

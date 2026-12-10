@@ -426,6 +426,7 @@ const EXPECTED_FILE: [&str; 20] = [
     "print_item",
 ];
 
+// main の取り込み(2026-12-07・由谷「メニューの一番下」): 要件94 の agents_sep・agents_item は slice でなく、Focus Group の項目の後に append する(Window メニューの末尾)。slice は main の 6 のまま。
 // 要件92 第3段a で改めた(2026-11-30 由谷承認・契約21): Move Tab to New Window の後に区切り線(`group_sep`)。Focus Group 1〜9 と向きの 4 項目は
 // その後に append する(slice には無い=acceptance_req92d.rs が見る)。5 → 6。
 const EXPECTED_WINDOW: [&str; 6] = ["minimize", "tab_sep", "previous_tab_item", "next_tab_item", "move_tab_to_new_window_item", "group_sep"];
@@ -878,8 +879,12 @@ fn ac92_19_generate_handler_lists_register_retain_documents_instead_of_the_tab_c
     // reviewer P2(2026-12-05・承認 3 の範囲): `tmux_reveal` を足して 6 個 → 71 / 70。
     // 要件95 契約14(#934・2026-12-06): `tmux_rename_session` を足して 7 個 → 72 / 71。
     // 要件96 段階1(2026-12-06 要件側更新の承認 2): branches_* の 5 command を tmux_rename_session の直後に足して 77 / 76(中身の固定は acceptance_req96.rs)。
-    assert_eq!(lists[0].len(), 77, "webdriver list: 51 (要件92・要件76) + 13 web_tab commands (要件93 段階1) + terminal_dropped_paths (#908) + 7 tmux commands (要件95)");
-    assert_eq!(lists[1].len(), 76, "default list: 50 (要件92・要件76) + 13 web_tab commands (要件93 段階1) + terminal_dropped_paths (#908) + 7 tmux commands (要件95)");
+    // 要件94 で更新(2026-12-04 由谷承認): Agents の窓の command 7 つが増えて 58/57。
+    // 要件94 段階2 で更新(2026-12-07 由谷承認): リモートのマシンの command 2 つが増えて 60/59。
+    // main の取り込み(2026-12-07・由谷「最新のmainを取り込んでください」「末尾に並べる」): 要件94 の 9 command を branches_startup の直後に並べて 86 / 85。
+    // 要件76 ステージ2 の main への取り込み(2026-12-10・由谷 OK のあと。main に合わせる): tmux_pane_path を要件94 の 9 command の後(一覧の末尾。webdriver 版は __test_list_windows の前)に足して 87 / 86。
+    assert_eq!(lists[0].len(), 87, "webdriver list: 51 (要件92・要件76) + 13 web_tab commands (要件93 段階1) + terminal_dropped_paths (#908) + 7 tmux commands (要件95) + 9 agents commands (要件94) + tmux_pane_path (要件76 ステージ2)");
+    assert_eq!(lists[1].len(), 86, "default list: 50 (要件92・要件76) + 13 web_tab commands (要件93 段階1) + terminal_dropped_paths (#908) + 7 tmux commands (要件95) + 9 agents commands (要件94) + tmux_pane_path (要件76 ステージ2)");
 }
 
 /// 17. `retain_documents` は `#[tauri::command] pub async fn retain_documents(uris: Vec<String>, window: Window, state …) -> Result<(), String>`

@@ -246,6 +246,18 @@ class WorkspaceStore {
 	}
 
 	/**
+	 * 要件76 ステージ2(AC-76-33): ツリーのフォルダの右クリック Open in Terminal。そのフォルダ(URI のまま)を持った
+	 * ターミナルのタブを今のタブの右隣に作って表にする(今のタブが空なら置き換える)。root の配下かは Rust が確かめる。
+	 */
+	openInTerminal(folder: string): TabId {
+		this.#leave(this.activeTabId);
+		const { workspace, tabId } = newTerminalTabIn(this.state, folder);
+		this.state = workspace;
+		windowState.clearDocument();
+		return tabId;
+	}
+
+	/**
 	 * 要件95 契約6 の 1: tmux のタブを今のタブの右隣に作って表にする(今のタブが空なら置き換える)。表のタブは文書でなくなるので、
 	 * 窓の今の文書を外す。
 	 */

@@ -9,9 +9,11 @@
 //! command passes that label to the manager, which answers only to the
 //! session's owner (契約16-2). No command takes a program, arguments or an
 //! environment (契約16-3): the shell is the account's login shell and the
-//! working directory is the window's root, both looked up here.
+//! working directory is the window's root, both looked up here. The page may
+//! name a folder (Open in Terminal); it is checked to be under that root
+//! (契約5). An ssh root starts `ssh -t` from the login shell (契約6).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 use tauri::ipc::{Channel, InvokeResponseBody};
@@ -20,8 +22,9 @@ use tauri::{Manager, State, Window};
 use super::AppState;
 use crate::terminal::session::{SpawnSpec, TerminalManager};
 use crate::terminal::{
-    account_shell, apple_locale, available_locales, default_lang, resolve_login_shell,
-    terminal_allowed, terminal_env, validate_terminal_cwd, TerminalEnvContext,
+    account_shell, apple_locale, available_locales, default_lang, local_host_name,
+    resolve_login_shell, ssh_shell_args, terminal_allowed, terminal_env, terminal_launch,
+    validate_terminal_cwd, TerminalEnvContext, TerminalLaunch,
 };
 
 fn caller(window: &Window) -> Result<String, String> {
@@ -33,13 +36,23 @@ fn caller(window: &Window) -> Result<String, String> {
     }
 }
 
-/// What `terminal_spawn` answers.
+/// What `terminal_spawn` (and `tmux_open`) answers. The page resolves the
+/// path links of the terminal against these (要件76 ステージ2).
 #[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct TerminalStarted {
     /// The session id for the other commands.
     pub id: u32,
     /// A line to show before the shell's output (the folder was missing).
     pub notice: Option<String>,
+    /// The folder the terminal started in, as a path on its side: where the
+    /// local shell started, or the folder on the ssh host.
+    pub base_dir: Option<String>,
+    /// What `~` stands for: HOME for a local terminal, None over ssh (the
+    /// host's home is not known here).
+    pub home: Option<String>,
+    /// This Mac's host name (a `file://` link naming it is local).
+    pub host_name: String,
 }
 
 fn home_dir() -> PathBuf {
@@ -49,11 +62,15 @@ fn home_dir() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("/"))
 }
 
-/// Start the login shell for the calling window, in its root (契約3・5).
+/// Start the login shell for the calling window, in its root or in the Open
+/// in Terminal `folder` under it (契約3・5); over `ssh -t` for an ssh root
+/// (契約6).
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn terminal_spawn(
     cols: u16,
     rows: u16,
+    folder: Option<String>,
     on_output: Channel<InvokeResponseBody>,
     on_exit: Channel<i32>,
     window: Window,
@@ -62,7 +79,7 @@ pub async fn terminal_spawn(
 ) -> Result<TerminalStarted, String> {
     let label = caller(&window)?;
     // The root comes from the window's own session in Rust, never from the
-    // page (契約5・16-4).
+    // page (契約5・16-4). The page sends only the folder, checked against it.
     let root = {
         let wm = state.window_manager.lock().await;
         wm.get(&label).and_then(|w| {
@@ -73,39 +90,55 @@ pub async fn terminal_spawn(
         })
     };
     let home = home_dir();
-    let (cwd, notice) = match root.as_deref() {
-        // 段階1a: the working directory is the root itself (契約5). A root that
-        // is gone starts in HOME, with a line saying so.
-        Some(root) if root.starts_with("file://") => match validate_terminal_cwd(root, root) {
-            Ok(dir) if dir.is_dir() => (dir, None),
-            Ok(dir) => (
-                home.clone(),
-                Some(format!("Folder not found: {}. Started in {}.", dir.display(), home.display())),
-            ),
-            Err(_) => (
-                home.clone(),
-                Some(format!("Folder not found: {root}. Started in {}.", home.display())),
-            ),
-        },
-        Some(root) if root.starts_with('/') => {
-            let dir = PathBuf::from(root);
-            if dir.is_dir() {
+    let launch = root.as_deref().map(|root| terminal_launch(root, folder.as_deref()));
+    // (working directory, ssh's arguments, notice, link base, `~`)
+    let (cwd, ssh_args, notice, base_dir, link_home) = match (root.as_deref(), launch) {
+        (Some(root), Some(Ok(TerminalLaunch::Local { cwd: dir }))) => {
+            // 契約5: the folder; when it is gone, the root; when that is gone
+            // too, HOME — with a line saying so.
+            let (cwd, notice) = if dir.is_dir() {
                 (dir, None)
             } else {
-                (
-                    home.clone(),
-                    Some(format!("Folder not found: {root}. Started in {}.", home.display())),
-                )
-            }
+                let fallback = validate_terminal_cwd(root, root)
+                    .ok()
+                    .filter(|root_dir| root_dir.is_dir())
+                    .unwrap_or_else(|| home.clone());
+                let notice = format!("Folder not found: {}. Started in {}.", dir.display(), fallback.display());
+                (fallback, Some(notice))
+            };
+            let base = cwd.to_string_lossy().into_owned();
+            (cwd, None, notice, Some(base), Some(home.to_string_lossy().into_owned()))
         }
-        Some(root) => (
+        (_, Some(Ok(TerminalLaunch::Ssh { launch, remote_dir }))) => {
+            // The local end of `ssh -t` starts in HOME; the remote shell
+            // `cd`s into the folder.
+            (home.clone(), Some(ssh_shell_args(&launch)), None, Some(remote_dir), None)
+        }
+        // A folder that is not under the root (or a root a terminal cannot
+        // start in): refused, never started in the root instead.
+        (_, Some(Err(e))) if folder.is_some() => return Err(e),
+        (None, _) if folder.is_some() => return Err("This window has no folder.".to_string()),
+        // A root given as a plain path is used as is; any other root that
+        // cannot be used starts in HOME, with a line saying so.
+        (Some(root), _) if root.starts_with('/') && Path::new(root).is_dir() => {
+            let dir = PathBuf::from(root);
+            let base = root.to_string();
+            (dir, None, None, Some(base), Some(home.to_string_lossy().into_owned()))
+        }
+        (Some(root), _) => (
             home.clone(),
-            Some(format!(
-                "Terminals open on local folders only for now: {root}. Started in {}.",
-                home.display()
-            )),
+            None,
+            Some(format!("Folder not found: {root}. Started in {}.", home.display())),
+            Some(home.to_string_lossy().into_owned()),
+            Some(home.to_string_lossy().into_owned()),
         ),
-        None => (home.clone(), None),
+        (None, _) => (
+            home.clone(),
+            None,
+            None,
+            Some(home.to_string_lossy().into_owned()),
+            Some(home.to_string_lossy().into_owned()),
+        ),
     };
     let shell = resolve_login_shell(
         account_shell().as_deref(),
@@ -121,7 +154,7 @@ pub async fn terminal_spawn(
         },
         || default_lang(apple_locale().as_deref(), &available_locales()),
     );
-    let spec = SpawnSpec {
+    let mut spec = SpawnSpec {
         program: PathBuf::from(&shell),
         args: vec!["-l".to_string()],
         cwd,
@@ -129,6 +162,10 @@ pub async fn terminal_spawn(
         cols,
         rows,
     };
+    if let Some(args) = ssh_args {
+        // `-l -c 'exec ssh -t …'` (契約6).
+        spec.args = args;
+    }
     let id = terminals.spawn(
         &label,
         spec,
@@ -145,7 +182,13 @@ pub async fn terminal_spawn(
             }
         }),
     )?;
-    Ok(TerminalStarted { id, notice })
+    Ok(TerminalStarted {
+        id,
+        notice,
+        base_dir,
+        home: link_home,
+        host_name: local_host_name(),
+    })
 }
 
 /// Keystrokes and pasted text (契約8・9).

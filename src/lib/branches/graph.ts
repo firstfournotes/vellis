@@ -5,6 +5,10 @@
  * 最後のコミットが新しいものが上・子孫は親の直前に続く。列は「鎖」(枝と、その 1 本目の子、さらにその 1 本目の子…)ごとに、
  * 鎖の上端の行の順に、区間で空いている最小の列(1 以上。列 0 は幹)を取る。色は行の並びの順に 2〜8 を回し、見えている子と
  * 同じ色になるときだけ次へ飛ばす。決め方の詳細は docs/requirements/req-96-interfaces.md「段階2」の判断 30〜39。
+ *
+ * ステージ3(契約15): 枝の行の置き場は今のまま(base の組)。線は、見えている親の行(組が違っても)か、本当の出元 origin の
+ * 幹の点で終わる。main を取り込んだ所 P(trunkMerges)が線の区間の中にあれば、P の幹の点の行に合流の線(merges)を置く。
+ * 鎖は同じ組の中の親子だけでつなぐ。depth は見えている親をたどった数。origin・trunkMerges の無い答えは origin=base・空。
  */
 import { visibleBranches, type BranchRow, type ReleaseMark, type TrunkInfo, type TrunkPoint } from './model';
 
@@ -36,6 +40,17 @@ export interface GraphEnd {
 	dashed: boolean;
 }
 
+/**
+ * 合流の線 1 本(契約15 の 3)。取り込んだ所 P の幹の点の行に置く(その行の点=列 0 から、上の toLane の枝の線へ入る曲線)。
+ * color / dashed はその枝の色・点線。branch=枝の名前。
+ */
+export interface GraphMerge {
+	toLane: number;
+	color: number;
+	dashed: boolean;
+	branch: string;
+}
+
 interface GraphRowBase {
 	/** 行の鍵(一意)。'trunk:<sha>' / 'gap:<上の点の sha>' / 'branch:<name>'。 */
 	key: string;
@@ -51,6 +66,8 @@ interface GraphRowBase {
 	ends: GraphEnd[];
 	/** 点から下へ線が続く(gap の行は false)。 */
 	continues: boolean;
+	/** 合流の線(toLane の昇順)。幹の行(trunk-tip / trunk-point)の外は空。 */
+	merges: GraphMerge[];
 }
 
 export type GraphRow =
@@ -70,6 +87,16 @@ export function gapLabel(count: number): string {
 }
 
 type Point = { sha: string; subject: string; committedAt: number; gapAfter: number | null };
+
+/** 契約15 の 7: origin が空でない文字列ならそれ、無い・空なら base。 */
+function originOf(r: BranchRow): string {
+	return typeof r.origin === 'string' && r.origin !== '' ? r.origin : r.base;
+}
+
+/** 契約15 の 7: trunkMerges が無ければ空。 */
+function trunkMergesOf(r: BranchRow): string[] {
+	return Array.isArray(r.trunkMerges) ? r.trunkMerges.filter((p) => typeof p === 'string' && p !== '') : [];
+}
 
 /** 判断 39: trunkPoints に無い幹の先頭・見えている枝の分かれた所・タグの sha を補う(補った点と、その直前の点の数は null)。 */
 function pointsOf(trunk: TrunkInfo, trunkPoints: TrunkPoint[], visible: BranchRow[], releases: ReleaseMark[]): Point[] {
@@ -91,7 +118,10 @@ function pointsOf(trunk: TrunkInfo, trunkPoints: TrunkPoint[], visible: BranchRo
 		if (points.length > 0) points[points.length - 1].gapAfter = null;
 		points.push(blank(sha));
 	};
-	for (const r of visible) add(r.base);
+	for (const r of visible) {
+		add(r.base);
+		if (r.base) add(originOf(r));
+	}
 	for (const m of releases) add(m.sha);
 	return points;
 }
@@ -129,6 +159,10 @@ type BranchEntry = {
 	depth: number;
 	parent: BranchRow | null;
 	children: BranchRow[];
+	/** 見えている親(組が違っても)。 */
+	visibleParent: BranchRow | null;
+	/** 見えている子(組が違っても)。 */
+	visibleChildren: BranchRow[];
 	/** 線の終わりの行(親の点か幹の点)。null=線なし。 */
 	endIndex: number | null;
 };
@@ -151,11 +185,40 @@ export function layoutBranchGraph(input: GraphInput, showMerged: boolean): Branc
 	}
 	const tagsOf = (sha: string) => releases.filter((m) => m.sha === sha);
 
-	// 描く点(判断 32): 先頭・タグのある点・見える枝の分かれた所。隠れた点は前後の数に足す。
+	// 見えている親子(契約15 の 2・5。組が違っても)
+	const visibleByName = new Map(visible.map((r) => [r.name, r]));
+	const visibleParentOf = (r: BranchRow): BranchRow | null =>
+		r.parent !== null && r.parent !== r.name ? (visibleByName.get(r.parent) ?? null) : null;
+	const visibleChildren = new Map<string, BranchRow[]>();
+	for (const r of visible) {
+		const p = visibleParentOf(r);
+		if (p) visibleChildren.set(p.name, [...(visibleChildren.get(p.name) ?? []), r]);
+	}
+
+	// 描く点(判断 32・契約15): 先頭・タグのある点・見える枝の分かれた所と出元・合流の線を描く取り込んだ所。
+	// 隠れた点は前後の数に足す。取り込んだ所は、点の並びの位置で線の区間(base の点の直上の行 → 終わりの行)の中にあるものだけ。
+	const position = new Map(points.map((p, i) => [p.sha, i]));
+	const extra = new Set<string>();
+	for (const r of visible) {
+		if (!r.base) continue;
+		const origin = originOf(r);
+		extra.add(origin);
+		const from = position.get(r.base);
+		if (from === undefined) continue;
+		const parent = visibleParentOf(r);
+		let until: number | undefined;
+		if (parent) until = parent.base ? position.get(parent.base) : Infinity;
+		if (until === undefined || until < from) until = position.get(origin);
+		if (until === undefined) continue;
+		for (const p of trunkMergesOf(r)) {
+			const at = position.get(p);
+			if (at !== undefined && at >= from && at < until) extra.add(p);
+		}
+	}
 	const drawn: { point: Point; gap: number | null }[] = [];
 	let acc: number | null = null;
 	for (const p of points) {
-		const draw = p.sha === trunk.sha || groups.has(p.sha) || tagsOf(p.sha).length > 0;
+		const draw = p.sha === trunk.sha || groups.has(p.sha) || tagsOf(p.sha).length > 0 || extra.has(p.sha);
 		if (draw) {
 			if (drawn.length > 0) drawn[drawn.length - 1].gap = acc;
 			drawn.push({ point: p, gap: null });
@@ -168,45 +231,75 @@ export function layoutBranchGraph(input: GraphInput, showMerged: boolean): Branc
 	const rows: GraphRow[] = [];
 	const branches: BranchEntry[] = [];
 	const trunkIndexes: number[] = [];
-	const blank = { lane: 0, color: TRUNK_COLOR, dashed: false, through: [] as GraphLine[], ends: [] as GraphEnd[], continues: false };
+	const blank = { lane: 0, color: TRUNK_COLOR, dashed: false, through: [] as GraphLine[], ends: [] as GraphEnd[], continues: false, merges: [] as GraphMerge[] };
 
 	const pushBranches = (group: BranchRow[]) => {
 		const ordered = orderGroup(group);
 		const start = branches.length;
 		for (const o of ordered) {
 			const index = rows.length;
-			rows.push({ ...blank, through: [], ends: [], key: `branch:${o.row.name}`, kind: 'branch', row: o.row, depth: o.depth, lineEnd: null });
-			branches.push({ index, row: o.row, depth: o.depth, parent: o.parent, children: o.children, endIndex: null });
+			rows.push({ ...blank, through: [], ends: [], merges: [], key: `branch:${o.row.name}`, kind: 'branch', row: o.row, depth: o.depth, lineEnd: null });
+			branches.push({
+				index,
+				row: o.row,
+				depth: o.depth,
+				parent: o.parent,
+				children: o.children,
+				visibleParent: visibleParentOf(o.row),
+				visibleChildren: visibleChildren.get(o.row.name) ?? [],
+				endIndex: null,
+			});
 		}
 		return { start, end: branches.length };
 	};
 
 	/** 組の枝(branches の [start, end))と、その線が入る幹の点の行(null=線なし)。 */
 	const spans: { start: number; end: number; pointIndex: number | null }[] = [];
+	const trunkRowOf = new Map<string, number>();
 	for (const d of drawn) {
 		const group = groups.get(d.point.sha) ?? [];
 		const span = pushBranches(group);
 		const pointIndex = rows.length;
 		const tags = tagsOf(d.point.sha);
-		const common = { ...blank, through: [], ends: [], key: `trunk:${d.point.sha}`, sha: d.point.sha, subject: d.point.subject, committedAt: d.point.committedAt, tags };
+		const common = { ...blank, through: [], ends: [], merges: [], key: `trunk:${d.point.sha}`, sha: d.point.sha, subject: d.point.subject, committedAt: d.point.committedAt, tags };
 		rows.push(d.point.sha === trunk.sha ? { ...common, kind: 'trunk-tip', trunkName: trunk.name } : { ...common, kind: 'trunk-point' });
 		trunkIndexes.push(pointIndex);
+		trunkRowOf.set(d.point.sha, pointIndex);
 		spans.push({ ...span, pointIndex });
 		if (d.gap !== null && d.gap >= 1) {
-			rows.push({ ...blank, through: [], ends: [], key: `gap:${d.point.sha}`, kind: 'gap', count: d.gap });
+			rows.push({ ...blank, through: [], ends: [], merges: [], key: `gap:${d.point.sha}`, kind: 'gap', count: d.gap });
 		}
 	}
 	// base が空の枝(履歴が繋がらない)は全部の後に線なしで(判断 39)
 	if (orphans.length > 0) spans.push({ ...pushBranches(orphans), pointIndex: null });
 
-	// 線の終わり(親の点か幹の点)
+	// 線の終わり(契約15 の 2): 見えている親の行(組が違っても)、そうでなければ origin の幹の点(無ければ base の点)
 	const entryByName = new Map<string, BranchEntry>();
 	for (const b of branches) entryByName.set(b.row.name, b);
 	for (const s of spans) {
 		if (s.pointIndex === null) continue;
 		for (const b of branches.slice(s.start, s.end)) {
-			b.endIndex = b.parent ? (entryByName.get(b.parent.name)?.index ?? s.pointIndex) : s.pointIndex;
+			const parentIndex = b.visibleParent ? entryByName.get(b.visibleParent.name)?.index : undefined;
+			if (parentIndex !== undefined && parentIndex > b.index) {
+				b.endIndex = parentIndex;
+				continue;
+			}
+			// 親の行が上にある(壊れた答え)ときは親を線の終わりにしない
+			if (parentIndex !== undefined) b.visibleParent = null;
+			const originIndex = trunkRowOf.get(originOf(b.row));
+			b.endIndex = originIndex !== undefined && originIndex > b.index ? originIndex : s.pointIndex;
 		}
+	}
+
+	// 深さ(契約15 の 5): 見えている親をたどった数(組が違っても数える)
+	for (const b of branches) {
+		const seen = new Set<string>([b.row.name]);
+		let depth = 0;
+		for (let cur = visibleParentOf(b.row); cur && !seen.has(cur.name); cur = visibleParentOf(cur)) {
+			seen.add(cur.name);
+			depth += 1;
+		}
+		b.depth = depth;
 	}
 
 	// 色(契約13 の 2・判断 36): 並びの順に 2〜8 を回し、見えている子と同じになるときだけ次へ
@@ -215,7 +308,7 @@ export function layoutBranchGraph(input: GraphInput, showMerged: boolean): Branc
 	const nextColor = (c: number) => (c >= BRANCH_COLOR_MAX ? BRANCH_COLOR_MIN : c + 1);
 	let previous = BRANCH_COLOR_MAX;
 	for (const b of branches) {
-		const taken = new Set(b.children.map((c) => colors.get(c.name)));
+		const taken = new Set(b.visibleChildren.map((c) => colors.get(c.name)));
 		let color = nextColor(previous);
 		for (let tries = 1; tries < colorCount && taken.has(color); tries += 1) color = nextColor(color);
 		colors.set(b.row.name, color);
@@ -267,11 +360,20 @@ export function layoutBranchGraph(input: GraphInput, showMerged: boolean): Branc
 		r.lane = lane;
 		r.color = color;
 		r.dashed = dashed;
+		r.depth = b.depth;
 		if (b.endIndex === null) continue;
 		r.continues = true;
-		r.lineEnd = b.parent && entryByName.has(b.parent.name) ? 'branch' : 'trunk';
+		r.lineEnd = b.visibleParent && b.endIndex === entryByName.get(b.visibleParent.name)?.index ? 'branch' : 'trunk';
 		for (let i = b.index + 1; i < b.endIndex; i += 1) rows[i].through.push({ lane, color, dashed });
 		rows[b.endIndex].ends.push({ fromLane: lane, color, dashed });
+		// 合流の線(契約15 の 3): 取り込んだ所の行が、枝の行と線の終わりの行の間にあるときだけ
+		const mergedAt = new Set<number>();
+		for (const p of trunkMergesOf(b.row)) {
+			const at = trunkRowOf.get(p);
+			if (at === undefined || at <= b.index || at >= b.endIndex || mergedAt.has(at)) continue;
+			mergedAt.add(at);
+			rows[at].merges.push({ toLane: lane, color, dashed, branch: b.row.name });
+		}
 	}
 
 	// 幹の線(判断 31: 先頭の行の上に組があっても、先頭の行に幹の線は入らない)
@@ -289,6 +391,7 @@ export function layoutBranchGraph(input: GraphInput, showMerged: boolean): Branc
 	for (const r of rows) {
 		r.through.sort((a, b) => a.lane - b.lane);
 		r.ends.sort((a, b) => a.fromLane - b.fromLane);
+		r.merges.sort((a, b) => a.toLane - b.toLane);
 		if (r.kind !== 'gap') maxLane = Math.max(maxLane, r.lane);
 		for (const t of r.through) maxLane = Math.max(maxLane, t.lane);
 		for (const e of r.ends) maxLane = Math.max(maxLane, e.fromLane);

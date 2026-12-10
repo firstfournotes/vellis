@@ -577,10 +577,11 @@ fn ac92_18_panel_item_helper_builds_the_check_items_from_the_pure_functions() {
     assert!(body.contains("panel_item_id("), "the id comes from panel_item_id: {body}");
     assert!(body.contains("panel_menu_label("), "the label comes from panel_menu_label: {body}");
     assert!(body.contains("panel_default_shown("), "the initial check comes from panel_default_shown: {body}");
+    // 要件94 で更新(2026-12-04 由谷承認): Window ▸ Agents も CheckMenuItem。7 → 8。
     assert_eq!(
         code.matches("CheckMenuItem::with_id(").count(),
-        7,
-        "Raw Source, Show Formatting Toolbar, alert_kind_item, Show Audio Spectrum, Show Left Sidebar, Show Right Sidebar and panel_item are the only CheckMenuItems"
+        8,
+        "Raw Source, Show Formatting Toolbar, alert_kind_item, Show Audio Spectrum, Show Left Sidebar, Show Right Sidebar, panel_item and Window ▸ Agents (要件94) are the only CheckMenuItems"
     );
 }
 
@@ -643,7 +644,8 @@ fn ac92_18_lib_rs_dispatches_the_items_to_the_focused_window() {
     assert!(arm.contains("menu::emit_to_focused("), "the Panels arm emits to the focused window: {arm}");
     assert!(arm.contains("menu::MENU_TOGGLE_PANEL_EVENT"), "… the toggle-panel event: {arm}");
     assert!(!arm.contains("revert_check_toggle("), "no revert on a panel item: {arm}");
-    assert_eq!(block.matches("revert_check_toggle(").count(), 2, "Raw Source and Show Formatting Toolbar remain the only reverting arms");
+    // 要件94 で更新(2026-12-04 由谷承認): Window ▸ Agents の腕も revert_check_toggle を呼ぶ。2 → 3。
+    assert_eq!(block.matches("revert_check_toggle(").count(), 3, "Raw Source, Show Formatting Toolbar and Window ▸ Agents (要件94) are the only reverting arms");
 }
 
 /// 14. setup は `menu::listen_side_layout_state(app.handle())` を 1 回。menu.rs の `listen_side_layout_state` は SIDE_LAYOUT_STATE_EVENT を
