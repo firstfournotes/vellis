@@ -3168,6 +3168,16 @@
 	<symbol id="i-sidebar" viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="15" rx="2.5"/><path d="M9 4.5v15"/></symbol>
 	<symbol id="i-panel-r" viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="15" rx="2.5"/><path d="M15 4.5v15"/></symbol>
 	<symbol id="i-grip" viewBox="0 0 24 24"><circle cx="9" cy="6.5" r="1.4" fill="currentColor" stroke="none"/><circle cx="15" cy="6.5" r="1.4" fill="currentColor" stroke="none"/><circle cx="9" cy="12" r="1.4" fill="currentColor" stroke="none"/><circle cx="15" cy="12" r="1.4" fill="currentColor" stroke="none"/><circle cx="9" cy="17.5" r="1.4" fill="currentColor" stroke="none"/><circle cx="15" cy="17.5" r="1.4" fill="currentColor" stroke="none"/></symbol>
+	<!-- 動画と音声の操作部(要件101 契約1〜3)と、波形のズームの「全体を表示」。 -->
+	<symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5.2v13.6a.8.8 0 0 0 1.2.7l10.6-6.8a.8.8 0 0 0 0-1.4L9.2 4.5A.8.8 0 0 0 8 5.2z" fill="currentColor" stroke="none"/></symbol>
+	<symbol id="i-pause" viewBox="0 0 24 24"><rect x="6.5" y="5" width="4" height="14" rx="1" fill="currentColor" stroke="none"/><rect x="13.5" y="5" width="4" height="14" rx="1" fill="currentColor" stroke="none"/></symbol>
+	<symbol id="i-step-back" viewBox="0 0 24 24"><rect x="5" y="6" width="2.2" height="12" rx="1" fill="currentColor" stroke="none"/><polygon points="19,6 9,12 19,18" fill="currentColor" stroke="none"/></symbol>
+	<symbol id="i-step-fwd" viewBox="0 0 24 24"><polygon points="5,6 15,12 5,18" fill="currentColor" stroke="none"/><rect x="16.8" y="6" width="2.2" height="12" rx="1" fill="currentColor" stroke="none"/></symbol>
+	<symbol id="i-skip-back" viewBox="0 0 24 24"><polygon points="12,6 3,12 12,18" fill="currentColor" stroke="none"/><polygon points="21,6 12,12 21,18" fill="currentColor" stroke="none"/></symbol>
+	<symbol id="i-skip-fwd" viewBox="0 0 24 24"><polygon points="3,6 12,12 3,18" fill="currentColor" stroke="none"/><polygon points="12,6 21,12 12,18" fill="currentColor" stroke="none"/></symbol>
+	<symbol id="i-volume" viewBox="0 0 24 24"><path d="M4 9.5v5h3.5l5 4v-13l-5 4z"/><path d="M16 9.5a3.5 3.5 0 0 1 0 5M18.5 7a7 7 0 0 1 0 10"/></symbol>
+	<symbol id="i-volume-x" viewBox="0 0 24 24"><path d="M4 9.5v5h3.5l5 4v-13l-5 4z"/><path d="M16 9.5l5 5M21 9.5l-5 5"/></symbol>
+	<symbol id="i-fit" viewBox="0 0 24 24"><path d="M4 9V5.5A1.5 1.5 0 0 1 5.5 4H9M15 4h3.5A1.5 1.5 0 0 1 20 5.5V9M20 15v3.5a1.5 1.5 0 0 1-1.5 1.5H15M9 20H5.5A1.5 1.5 0 0 1 4 18.5V15"/></symbol>
 </svg>
 
 <!--

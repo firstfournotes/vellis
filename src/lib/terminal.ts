@@ -41,6 +41,30 @@ export const TERMINAL_SCROLLBACK = 10_000;
 export const TERMINAL_MINIMUM_CONTRAST_RATIO = 4.5;
 /** The start of the line written into the terminal when it cannot start (契約3). */
 export const TERMINAL_START_FAILURE_PREFIX = 'Could not start a terminal: ';
+/**
+ * The terminal's answer to the colour-scheme query `CSI ? 996 n` (契約12 の 4・Issue #991):
+ * always "dark" (`CSI ? 997 ; 1 n`), whatever Vellis's theme, as iTerm2 answers. tmux 3.8
+ * then uses its dark-background colours, so its status bar is yellowgreen as in iTerm2.
+ */
+export const COLOR_SCHEME_DARK_REPORT = '\x1b[?997;1n';
+const COLOR_SCHEME_QUERY_PARAM = 996;
+
+/**
+ * Hooks `CSI ? 996 n` into xterm.js and answers it with COLOR_SCHEME_DARK_REPORT. By default the
+ * answer goes out through `term.input` (so onData, as xterm.js's own DSR answers); `answer`
+ * replaces that, once per query (the caller may hold it until it can send). Any other `CSI ? … n`
+ * falls through to xterm.js.
+ */
+export function attachColorSchemeReport(
+	term: Pick<XtermTerminal, 'parser' | 'input'>,
+	answer: () => void = () => term.input(COLOR_SCHEME_DARK_REPORT, false)
+): { dispose(): void } {
+	return term.parser.registerCsiHandler({ prefix: '?', final: 'n' }, (params) => {
+		if (params.length !== 1 || params[0] !== COLOR_SCHEME_QUERY_PARAM) return false;
+		answer();
+		return true;
+	});
+}
 
 /**
  * The font size for the body zoom (契約11): 14px × zoom, the zoom in percent
@@ -419,4 +443,49 @@ export function matchesDroppedNames(names: readonly string[], paths: readonly st
 	const dropped = new Set(names.map((name) => name.normalize('NFC')));
 	const onPasteboard = new Set(paths.map((path) => baseName(path).normalize('NFC')));
 	return dropped.size === onPasteboard.size && [...dropped].every((name) => onPasteboard.has(name));
+}
+
+// --- OSC 52: a program puts text on the clipboard (Issue #989) -----------------
+
+/** A character that base64 does not use (the padding `=` aside). */
+const NOT_BASE64_CHAR = /[^A-Za-z0-9+/]/;
+
+/**
+ * Whether `payload` is base64 as OSC 52 carries it: groups of four, the last group padded with
+ * `=` or left short (two or three characters). Nothing else: no spaces, no `;`, no characters
+ * after the padding. Checked by length and one scan for a stray character, never a backtracking
+ * pattern, so a payload near xterm.js's limit (10,000,000 characters) is checked like a short one.
+ */
+function isOsc52Base64(payload: string): boolean {
+	let padding = 0;
+	while (padding < 2 && payload.charCodeAt(payload.length - 1 - padding) === 0x3d /* = */) padding++;
+	const body = padding ? payload.slice(0, -padding) : payload;
+	if (padding ? payload.length % 4 !== 0 : body.length % 4 === 1) return false;
+	return !NOT_BASE64_CHAR.test(body);
+}
+
+/**
+ * The text an OSC 52 write (`ESC ] 52 ; <sel> ; <base64> BEL|ST`) asks to put on the clipboard.
+ * `data` is what xterm.js's `registerOscHandler(52, …)` hands over: everything after `52;`.
+ * Every `<sel>` (empty, `c`, `p`, `s`, `0`–`7` …) means the one clipboard of the Mac.
+ *
+ * Null — do nothing — for a query (`?`, never answered), empty data (the clipboard is not
+ * emptied), data that is not base64 or does not decode to UTF-8, and data without `;`.
+ * Never throws. Line breaks and tabs come back as they were.
+ */
+export function decodeOsc52(data: string): string | null {
+	const semicolon = data.indexOf(';');
+	if (semicolon < 0) return null;
+	const payload = data.slice(semicolon + 1);
+	if (payload === '' || payload === '?') return null;
+	try {
+		if (!isOsc52Base64(payload)) return null;
+		const binary = atob(payload);
+		const bytes = new Uint8Array(binary.length);
+		for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+		// fatal: invalid UTF-8 is refused rather than filled with U+FFFD; ignoreBOM: a leading BOM stays.
+		return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
+	} catch {
+		return null;
+	}
 }

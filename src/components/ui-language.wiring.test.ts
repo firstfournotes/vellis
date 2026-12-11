@@ -24,7 +24,7 @@
  * - プレーヤー本体(role="application")の aria-label は
  *   "Audio player (<ファイル名>). …" / "Video player (<ファイル名>). …" で始まる
  *   (キー操作の説明文の続きは implementer の裁量。CJK なしは走査が担保)
- * - コマ送りボタンの可視名は従来どおり −1 / +1 / −10 / +10(U+2212)。title は英語
+ * - コマ送りボタンの可視名は −1 fr / +1 fr / −10 fr / +10 fr(U+2212。要件101 で改めた)。title は英語
  * - VideoViewer の素材パネルトグル → "Sources"(パネルの見出しと同じ語)
  * - 再生不可プレースホルダの文言は値固定しない(英語であることは AC-51-1 の走査と
  *   本ファイルの CJK 不在判定が担保。推奨文言は用語集=テスト作成報告)
@@ -216,17 +216,17 @@ describe('AC-51-4: VideoViewer の主要 UI のアクセシブル名は英語の
 		expect(label).not.toMatch(CJK_PATTERN);
 	});
 
-	it('コマ送り: 可視名 −1/+1/−10/+10 は不変・title は英語(CJK なし)', async () => {
+	it('コマ送り: 可視名 −1 fr/+1 fr/−10 fr/+10 fr・title は英語(CJK なし)', async () => {
 		invokeMock.mockImplementation(async (cmd: string) =>
 			cmd === 'get_video_frame_index' ? FRAME_INDEX_PAYLOAD : null,
 		);
 		render(VideoViewer, { props: VIDEO_PROPS });
 
 		// フレーム索引は非同期で届く=コマ送りボタンの出現を待つ。
-		const back1 = await screen.findByRole('button', { name: '−1' });
-		const forward1 = screen.getByRole('button', { name: '+1' });
-		const back10 = screen.getByRole('button', { name: '−10' });
-		const forward10 = screen.getByRole('button', { name: '+10' });
+		const back1 = await screen.findByRole('button', { name: '−1 fr' });
+		const forward1 = screen.getByRole('button', { name: '+1 fr' });
+		const back10 = screen.getByRole('button', { name: '−10 fr' });
+		const forward10 = screen.getByRole('button', { name: '+10 fr' });
 		for (const button of [back1, forward1, back10, forward10]) {
 			const title = button.getAttribute('title') ?? '';
 			expect(title.length).toBeGreaterThan(0);

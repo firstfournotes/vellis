@@ -16,7 +16,8 @@
 	Paste come from the Edit menu (WKWebView turns them into copy / paste
 	events, which xterm.js handles, bracketed paste included). Option is not
 	Meta; Option + drag selects even over a program that takes the mouse.
-	Selecting does not copy.
+	A selection made with the mouse is copied when the button is let go, as in
+	iTerm2 (Issue #989 の試用).
 
 	Files dropped onto the terminal (段階1 の追補・Issue #908) go in as their
 	paths, escaped as Terminal.app does: the page sees only the names, so the
@@ -50,10 +51,13 @@
 	import { attachProgramStatus, ProgramStatusRecords } from '$lib/agents/program-status';
 	import { tmuxWheelAction } from '$lib/tmux-panel';
 	import {
+		attachColorSchemeReport,
+		COLOR_SCHEME_DARK_REPORT,
 		TERMINAL_FONT_FAMILY,
 		TERMINAL_MINIMUM_CONTRAST_RATIO,
 		TERMINAL_SCROLLBACK,
 		TERMINAL_START_FAILURE_PREFIX,
+		decodeOsc52,
 		droppedPathsText,
 		exitLine,
 		findTerminalLinks,
@@ -495,6 +499,21 @@
 				});
 			}
 
+			// OSC 52 (Issue #989): a program's write to the clipboard (Claude Code, tmux passing it on,
+			// printf) goes to the Mac's clipboard through Rust. Queries (`?`) are never answered, and
+			// anything that does not decode is dropped (decodeOsc52).
+			const setClipboard = (text: string) => void invoke('terminal_set_clipboard', { text }).catch(() => {});
+			try {
+				const clipboardHandler = t.parser.registerOscHandler(52, (data) => {
+					const text = decodeOsc52(data);
+					if (text !== null) setClipboard(text);
+					return true;
+				});
+				cleanups.push(() => clipboardHandler.dispose());
+			} catch {
+				// no OSC parser to hook into: the terminal still works without OSC 52
+			}
+
 			// OSC 7501 (req 94 contract 3): answer the query and keep the table of records, even while
 			// the tab is not in front. The table goes to Rust whenever it changes (once the session id
 			// is known).
@@ -524,6 +543,27 @@
 			} catch {
 				// no OSC parser to hook into: the terminal still works without the records
 			}
+			// The colour-scheme query `CSI ? 996 n` is answered "dark" (Issue #991). Queries that arrive
+			// before the session id is known are counted and answered once it is (send() drops until then).
+			let pendingColorSchemeAnswers = 0;
+			const answerColorScheme = () => t.input(COLOR_SCHEME_DARK_REPORT, false);
+			const flushColorSchemeAnswers = () => {
+				const n = pendingColorSchemeAnswers;
+				pendingColorSchemeAnswers = 0;
+				for (let i = 0; i < n; i++) answerColorScheme();
+			};
+			try {
+				const colorScheme = attachColorSchemeReport(t, () => {
+					if (sessionId === null) pendingColorSchemeAnswers += 1;
+					else answerColorScheme();
+				});
+				cleanups.push(() => {
+					pendingColorSchemeAnswers = 0;
+					colorScheme.dispose();
+				});
+			} catch {
+				// no CSI parser to hook into: the terminal still works without the answer
+			}
 
 			// Files dropped onto the terminal go in as their paths (Issue #908).
 			// Only a real drop of files reads the drag pasteboard, and only paths
@@ -544,6 +584,91 @@
 			};
 			host.addEventListener('drop', onDrop);
 			cleanups.push(() => host.removeEventListener('drop', onDrop));
+
+			// A selection made with Option + drag stays while the pointer moves with no button held,
+			// as in iTerm2 (Issue #989 (E)). xterm.js reports such moves from `.xterm` when the program
+			// asked for every move (?1003h), and a report counts as user input, which clears the
+			// selection. So while the selection lasts, such a move never reaches `.xterm`'s listener:
+			// - on the screen it stops at the screen, after xterm.js's link hover and pointer shape there
+			//   have seen it;
+			// - anywhere else in `.xterm` (the scrollbar, the margin fit leaves, the scrollable element)
+			//   it stops on the way down, at the host, since nothing there needs it.
+			// A press, a move with a button held, and any move without a selection go on as before.
+			const quietMove = (event: MouseEvent) =>
+				event.buttons === 0 && t.hasSelection() && t.modes?.mouseTrackingMode === 'any';
+			const onScreenMove = (event: MouseEvent) => {
+				if (quietMove(event)) event.stopPropagation();
+			};
+			const onHostMove = (event: MouseEvent) => {
+				const target = event.target;
+				if (!(target instanceof Node) || !t.element?.contains(target) || screen?.contains(target)) return;
+				if (quietMove(event)) event.stopPropagation();
+			};
+			screen?.addEventListener('mousemove', onScreenMove);
+			host.addEventListener('mousemove', onHostMove, { capture: true });
+			cleanups.push(() => {
+				screen?.removeEventListener('mousemove', onScreenMove);
+				host.removeEventListener('mousemove', onHostMove, { capture: true });
+			});
+
+			// A selection made with the mouse (a drag, Option + drag, a double-click's word, a triple-click's line)
+			// goes to the clipboard when the button is let go, as iTerm2 does by default (Issue #989 の試用).
+			// Only a press of the main button inside the terminal counts; the release may be anywhere, so it is
+			// caught on the document, before anything can stop it. A selection the press did not make is not
+			// copied again: the one there at the press is remembered, and forgotten once xterm.js's own press
+			// handling (on `.xterm`, before the listener here) has started a new one. A press reported to the
+			// program, or a Command + click on a link, leaves no new selection. Selections not made with the
+			// mouse (a search's match) never reach here.
+			// A press and its release are a pair: the remembered press is forgotten when its release cannot
+			// come (a context menu took it, the window lost focus) or another press starts outside the terminal,
+			// so a later, unrelated release copies nothing. A Control + press (the Mac's secondary click) does not
+			// count, and neither does a press that never reached xterm.js's press handling (a Command + press on
+			// a link, stopped at `.xterm-screen`): the selection was not made by it, even if output scrolled it.
+			const selectionKey = () => {
+				const range = t.hasSelection() ? t.getSelectionPosition() : undefined;
+				return range ? `${range.start.x},${range.start.y}-${range.end.x},${range.end.y}` : null;
+			};
+			let selectPress: { before: string | null; seen: boolean } | null = null;
+			const forgetSelectPress = () => {
+				selectPress = null;
+			};
+			const onSelectPress = (event: MouseEvent) => {
+				selectPress = event.button === 0 && !event.ctrlKey ? { before: selectionKey(), seen: false } : null;
+			};
+			const onSelectPressSeen = () => {
+				if (!selectPress) return;
+				selectPress.seen = true;
+				if (!t.hasSelection()) selectPress.before = null;
+			};
+			const onSelectRelease = (event: MouseEvent) => {
+				const press = selectPress;
+				if (!press || event.button !== 0) return;
+				selectPress = null;
+				if (!press.seen) return;
+				// xterm.js settles the selection in its own release listener, after this one.
+				setTimeout(() => {
+					if (disposed || selectionKey() === press.before) return;
+					const text = t.getSelection();
+					if (text) setClipboard(text);
+				}, 0);
+			};
+			const xtermElement = t.element;
+			// Any press forgets the last one. On the document, in capture, it runs before the host's listener,
+			// so a press inside the terminal is remembered again there and a press anywhere else leaves nothing.
+			document.addEventListener('mousedown', forgetSelectPress, { capture: true });
+			host.addEventListener('mousedown', onSelectPress, { capture: true });
+			xtermElement?.addEventListener('mousedown', onSelectPressSeen);
+			document.addEventListener('mouseup', onSelectRelease, { capture: true });
+			host.addEventListener('contextmenu', forgetSelectPress, { capture: true });
+			window.addEventListener('blur', forgetSelectPress);
+			cleanups.push(() => {
+				document.removeEventListener('mousedown', forgetSelectPress, { capture: true });
+				host.removeEventListener('mousedown', onSelectPress, { capture: true });
+				xtermElement?.removeEventListener('mousedown', onSelectPressSeen);
+				document.removeEventListener('mouseup', onSelectRelease, { capture: true });
+				host.removeEventListener('contextmenu', forgetSelectPress, { capture: true });
+				window.removeEventListener('blur', forgetSelectPress);
+			});
 
 			// Acknowledgements that arrive before the session id is known.
 			let pendingAck = 0;
@@ -658,11 +783,13 @@
 						pendingAck = 0;
 						ack(n);
 					}
+					flushColorSchemeAnswers();
 					if (recordsPending) reportRecords();
 					onStarted?.(started.id);
 				} catch (err) {
 					const reason = err instanceof Error ? err.message : String(err);
 					exited = true;
+					pendingColorSchemeAnswers = 0;
 					if (attach) {
 						// 契約8 の 2・3: the session is gone or tmux is missing. One line, and the parent empties the tab.
 						t.write(`${reason}\r\n`);

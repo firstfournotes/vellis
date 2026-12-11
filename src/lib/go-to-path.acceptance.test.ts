@@ -994,6 +994,8 @@ describe('AC-60-20: 依存追加ゼロ・Tauri command 追加ゼロ・不変フ�
 			'agents_set_remote_hosts',
 			// 要件76 ステージ2(2026-12-01 由谷承認・契約19。main への取り込み 2026-12-10 で要件94 の 9 command の後へ): tmux の作業中のペインの今のフォルダ(中身の固定は src-tauri/tests/acceptance_req76f.rs)。
 			'tmux_pane_path',
+			// Issue #989(2026-12-11 由谷承認「足してください」): 端末の OSC 52 を Mac のクリップボードへ書く(中身の固定は src-tauri/tests/acceptance_issue989.rs)。
+			'terminal_set_clipboard',
 		];
 		// webdriver ブランチはテストヘルパ1つだけ多い(lib.rs のコメントどおり)。
 		expect(blocks).toHaveLength(2);

@@ -947,7 +947,8 @@ fn ac84_6_generate_handler_lists_are_unchanged() {
     // 要件94 段階2 で更新(2026-12-07 由谷承認): リモートのマシンの command 2 つを agents_terminal_shown の直後に足す。57 → 59。
     // main の取り込み(2026-12-07・由谷「最新のmainを取り込んでください」「末尾に並べる」): 要件94 の 9 command を branches_startup の直後に並べて 76 → 85。
     // 要件76 ステージ2 の main への取り込み(2026-12-10): tmux_pane_path を要件94 の 9 command の後に足す。85 → 86。
-    const COMMON: [&str; 86] = [
+    // Issue #989 で更新(2026-12-11 由谷承認「足してください」): terminal_set_clipboard を tmux_pane_path の後に足す。86 → 87。
+    const COMMON: [&str; 87] = [
         "init_window",
         "open_document",
         "open_binary_document",
@@ -1045,13 +1046,15 @@ fn ac84_6_generate_handler_lists_are_unchanged() {
         "agents_set_remote_hosts",
         // 要件76 ステージ2(2026-12-01 由谷承認・契約19。main への取り込み 2026-12-10 で要件94 の 9 command の後へ): tmux の作業中のペインの今のフォルダ(中身の固定は acceptance_req76f.rs)。
         "tmux_pane_path",
+        // Issue #989(2026-12-11 由谷承認): 端末の OSC 52 を Mac のクリップボードへ書く(中身の固定は acceptance_issue989.rs)。
+        "terminal_set_clipboard",
     ];
     let lists = generate_handler_lists(&lib_rs_code());
     assert_eq!(lists.len(), 2, "lib.rs builds the invoke handler twice (webdriver / not)");
     let mut webdriver: Vec<&str> = COMMON.to_vec();
     webdriver.push("__test_list_windows");
-    assert_eq!(lists[0], webdriver, "webdriver list: 87 commands (51, 要件76 + 要件92; + terminal_dropped_paths, #908; + 13 web_tab commands, 要件93 段階1; + 7 tmux commands, 要件95; + 5 branches commands, 要件96; + 9 agents commands, 要件94; + tmux_pane_path, 要件76 ステージ2)");
-    assert_eq!(lists[1], COMMON.to_vec(), "default list: 86 commands (50, 要件76 + 要件92; + terminal_dropped_paths, #908; + 13 web_tab commands, 要件93 段階1; + 7 tmux commands, 要件95; + 5 branches commands, 要件96; + 9 agents commands, 要件94; + tmux_pane_path, 要件76 ステージ2)");
+    assert_eq!(lists[0], webdriver, "webdriver list: 88 commands (51, 要件76 + 要件92; + terminal_dropped_paths, #908; + 13 web_tab commands, 要件93 段階1; + 7 tmux commands, 要件95; + 5 branches commands, 要件96; + 9 agents commands, 要件94; + tmux_pane_path, 要件76 ステージ2; + terminal_set_clipboard, #989)");
+    assert_eq!(lists[1], COMMON.to_vec(), "default list: 87 commands (50, 要件76 + 要件92; + terminal_dropped_paths, #908; + 13 web_tab commands, 要件93 段階1; + 7 tmux commands, 要件95; + 5 branches commands, 要件96; + 9 agents commands, 要件94; + tmux_pane_path, 要件76 ステージ2; + terminal_set_clipboard, #989)");
 }
 
 // ---------------------------------------------------------------------------

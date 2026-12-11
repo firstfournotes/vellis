@@ -266,8 +266,8 @@ fn ac94_20_the_two_commands_are_registered_after_agents_terminal_shown_in_both_l
     // 段階2 で更新(2026-12-07 由谷承認): 58 / 57 + 2 → 60 / 59.
     // main の取り込み(2026-12-07・由谷「最新のmainを取り込んでください」「末尾に並べる」): main の 77 / 76 の末尾(branches_startup の直後)に 9 つ → 86 / 85。
     // 要件76 ステージ2 の main への取り込み(2026-12-10・由谷 OK のあと): tmux_pane_path を 9 つの後(一覧の末尾)に足して 87 / 86。
-    assert_eq!(lists[0].len(), 87, "webdriver list: 77 (main: 要件92・76・93・95・96・#908) + 7 (要件94 段階1) + 2 remote-host commands + tmux_pane_path (要件76 ステージ2)");
-    assert_eq!(lists[1].len(), 86, "default list: 76 (main: 要件92・76・93・95・96・#908) + 7 (要件94 段階1) + 2 remote-host commands + tmux_pane_path (要件76 ステージ2)");
+    assert_eq!(lists[0].len(), 88 /* + terminal_set_clipboard (#989) */, "webdriver list: 77 (main: 要件92・76・93・95・96・#908) + 7 (要件94 段階1) + 2 remote-host commands + tmux_pane_path (要件76 ステージ2)");
+    assert_eq!(lists[1].len(), 87 /* + terminal_set_clipboard (#989) */, "default list: 76 (main: 要件92・76・93・95・96・#908) + 7 (要件94 段階1) + 2 remote-host commands + tmux_pane_path (要件76 ステージ2)");
 }
 
 /// 4. command の形(走査): `agents_ssh_hosts` は `SshHostList` を返し、ssh の config の名前と設定の一覧を読む。`agents_set_remote_hosts(hosts: Vec<String>, …)` は検査 → 保存 → 調べ始める。

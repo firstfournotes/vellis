@@ -1218,8 +1218,8 @@ fn tauri_commands_are_not_added() {
     // 要件94 段階2 で更新(2026-12-07 由谷承認): リモートのマシンの command 2 つ(agents_ssh_hosts / agents_set_remote_hosts)が増えて 60・59(契約15)。
     // main の取り込み(2026-12-07・由谷「最新のmainを取り込んでください」「末尾に並べる」): 要件94 の agents の 9 command(段階1 の 7 + 段階2 の 2)を branches_startup の直後に並べて 77 / 76 + 9 → 86 / 85。
     // 要件76 ステージ2 の main への取り込み(2026-12-10・由谷 OK のあと。main に合わせる): tmux_pane_path を要件94 の 9 command の後(一覧の末尾。webdriver 版は __test_list_windows の前)に足して 87 / 86。
-    assert_eq!(blocks[0].len(), 87, "{:?}", blocks[0]);
-    assert_eq!(blocks[1].len(), 86, "{:?}", blocks[1]);
+    assert_eq!(blocks[0].len(), 88 /* + terminal_set_clipboard (#989) */, "{:?}", blocks[0]);
+    assert_eq!(blocks[1].len(), 87 /* + terminal_set_clipboard (#989) */, "{:?}", blocks[1]);
 }
 
 /// 42. Rust の `INVALID_PATTERN_MESSAGE` と TS の `FIND_IN_FOLDER_INVALID_REGEX` が同じ値。

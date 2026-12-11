@@ -595,8 +595,8 @@ fn tmux_pane_path_is_registered_once_in_both_handler_lists_right_after_branches_
     }
     // 要件76 ステージ2 で改めた(2026-12-01 由谷承認・契約19): 要件96 段階1 の 77 / 76 に tmux_pane_path を足して 78 / 77。
     // main への取り込み(2026-12-10): main の 86 / 85(要件94 の 9 command)に tmux_pane_path を足して 87 / 86。
-    assert_eq!(lists[0].len(), 87, "webdriver list: 86 + tmux_pane_path: {:?}", lists[0]);
-    assert_eq!(lists[1].len(), 86, "default list: 85 + tmux_pane_path: {:?}", lists[1]);
+    assert_eq!(lists[0].len(), 88 /* + terminal_set_clipboard (#989) */, "webdriver list: 86 + tmux_pane_path: {:?}", lists[0]);
+    assert_eq!(lists[1].len(), 87 /* + terminal_set_clipboard (#989) */, "default list: 85 + tmux_pane_path: {:?}", lists[1]);
     assert_eq!(lists[0].last().map(String::as_str), Some("__test_list_windows"), "the webdriver helper stays last");
     let terminal_rs = commands_terminal_code();
     assert!(!terminal_rs.contains("tmux_pane_path"), "commands/terminal.rs keeps its six commands (AC-76-13)");

@@ -16,6 +16,7 @@ pub mod recent_files;
 pub mod root;
 pub mod search;
 pub mod terminal;
+pub mod terminal_clipboard;
 pub mod terminal_drop;
 #[cfg(feature = "webdriver")]
 pub mod test_helpers;

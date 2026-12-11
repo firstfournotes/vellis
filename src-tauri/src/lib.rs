@@ -485,6 +485,7 @@ pub(crate) fn run_app(
         agents_ssh_hosts,
         agents_set_remote_hosts,
         commands::tmux::tmux_pane_path,
+        commands::terminal_clipboard::terminal_set_clipboard,
         commands::test_helpers::__test_list_windows,
     ]));
     // 要件93 契約11 の 1: Web のタブ(web-*)からの呼び出しは、どの command にも届く前に断る。
@@ -581,6 +582,7 @@ pub(crate) fn run_app(
         agents_ssh_hosts,
         agents_set_remote_hosts,
         commands::tmux::tmux_pane_path,
+        commands::terminal_clipboard::terminal_set_clipboard,
     ]));
     // 要件93 契約11 の 1: Web のタブ(web-*)からの呼び出しは、どの command にも届く前に断る。
     #[cfg(not(feature = "webdriver"))]

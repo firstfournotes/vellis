@@ -1,7 +1,20 @@
 <script lang="ts">
-	import { onMount, untrack } from 'svelte';
+	import { onMount, tick, untrack } from 'svelte';
 	import Icon from './Icon.svelte';
 	import { observeAppearance } from '$lib/theme';
+	import { mediaControlsCompact } from '$lib/media-controls';
+	import {
+		DEFAULT_PLAYBACK_SPEED,
+		PLAYBACK_SPEEDS,
+		PLAYBACK_SPEED_TITLE,
+		applyPlaybackSpeed,
+		closeOnPointerDownOutside,
+		focusCheckedSpeedItem,
+		formatPlaybackSpeed,
+		handleSpeedMenuKeyDown,
+		playbackSpeedKeyAction,
+		stepPlaybackSpeed,
+	} from '$lib/playback-speed';
 	import { openPath } from '@tauri-apps/plugin-opener';
 	import { planOpenVideoExternally, videoViewMode } from '$lib/video-viewing';
 	import {
@@ -168,6 +181,16 @@
 	let frameIndex = $state<FrameIndex | null>(null);
 	let playing = $state(false);
 	let audioMuted = $state(false);
+	/**
+	 * 再生速度(要件100)。消音と同じく素材ではなく利用者の設定なので、読み込み直し(同じファイルの
+	 * 開き直し・`{#key}` の作り直し)でも保つ。別のファイル(`uri` が変わる)では x1 に戻す(契約5)。
+	 * 部品が持つだけで、どこにも保存しない。
+	 */
+	let playbackSpeed = $state(DEFAULT_PLAYBACK_SPEED);
+	let speedMenuOpen = $state(false);
+	let speedControl: HTMLDivElement | undefined = $state();
+	let speedButton: HTMLButtonElement | undefined = $state();
+	let speedMenu: HTMLDivElement | undefined = $state();
 	/** 表示の基準になる再生位置(秒)。rVFC の mediaTime が入る(契約③)。 */
 	let position = $state(0);
 	/** `<video>` が知っている総尺(秒)。0 =まだ判らない。 */
@@ -243,6 +266,12 @@
 	 * 帯の幅とは別に測る ―― 見た目は同じ幅でも、指標はバー側の座標に乗るものだから。
 	 */
 	let seekWidth = $state(0);
+	/**
+	 * ボタンの列の実幅(px・要件101 契約4)。境より狭いと列に `compact` を付け、ボタンの下の文字を
+	 * 見えなくしてアイコンだけにする(名前は変わらない・2 段に折り返さない)。0 =まだ測れていない。
+	 */
+	let buttonsWidth = $state(0);
+	let controlsCompact = $derived(mediaControlsCompact(buttonsWidth));
 	/**
 	 * 波形の時間軸の倍率(要件#47 契約①②)。1 =全尺が帯幅に収まる状態。
 	 *
@@ -912,6 +941,15 @@
 	}
 
 	/**
+	 * 帯の右上のズームの器(要件101 契約1)で、クリック・ホイールを帯へ上げない。帯は click でシークし
+	 * wheel で拡大縮小するので、上げるとボタンを押しただけで位置が跳ぶ。pointerdown は止めない(帯は受けず、
+	 * 止めると window の「外側を押したら閉じる」や枠へのフォーカスに届かなくなる)。
+	 */
+	function keepInWaveformZoom(event: Event): void {
+		event.stopPropagation();
+	}
+
+	/**
 	 * 帯の上のホイール(要件#47 契約④)。
 	 *
 	 * - **Option+ホイール** = 倍率(追補a=2026-09-03 由谷指示。ctrl+ホイールは macOS の
@@ -1338,6 +1376,55 @@
 		el.muted = !el.muted;
 	}
 
+	// 再生速度(要件100 契約4・5)。要素ができた時・作り直された時(`{#key src}`・`{#key videoGeneration}`)と、
+	// 速度を変えた時に当てる。読み込みで既定へ戻る分は `loadedmetadata` で当て直す。
+	$effect(() => {
+		const el = video;
+		if (el) applyPlaybackSpeed(el, playbackSpeed);
+	});
+
+	// 別のファイル(`uri` が前と違う)が同じ部品に入ったら x1 に戻し、メニューを閉じる(契約5・AC-100-6
+	// 「新しく開いたファイルは x1」)。ふつうのクリックで開くと今のタブの中身が差し替わり、部品は使い回される。
+	// 同じ uri の読み直し(版数付きの src の差し替え・同じ src の開き直し・`{#key}` の作り直し)では保つ。
+	// `$effect.pre` なので、`{#key src}` で作り直した新しい要素には、当てる `$effect` から x1 が当たる。
+	let speedUri = untrack(() => uri);
+	$effect.pre(() => {
+		const next = uri;
+		untrack(() => {
+			if (next === speedUri) return;
+			speedUri = next;
+			playbackSpeed = DEFAULT_PLAYBACK_SPEED;
+			speedMenuOpen = false;
+		});
+	});
+
+	async function toggleSpeedMenu(): Promise<void> {
+		if (speedMenuOpen) {
+			speedMenuOpen = false;
+			return;
+		}
+		speedMenuOpen = true;
+		await tick();
+		focusCheckedSpeedItem(speedMenu);
+	}
+
+	/** メニューを閉じる。`returnFocus` なら速度のボタンへフォーカスを戻す(選んだ時・Escape・Tab)。 */
+	function closeSpeedMenu(returnFocus = true): void {
+		speedMenuOpen = false;
+		if (returnFocus) speedButton?.focus();
+	}
+
+	function chooseSpeed(rate: number): void {
+		playbackSpeed = rate;
+		closeSpeedMenu();
+	}
+
+	// 開いている間だけ、ボタンとメニューの外の pointerdown で変えずに閉じる(契約2)。
+	$effect(() => {
+		if (!speedMenuOpen) return;
+		return closeOnPointerDownOutside(speedControl, () => (speedMenuOpen = false));
+	});
+
 	/**
 	 * `frames` 枚ぶん送る/戻す(契約④)。
 	 *
@@ -1412,6 +1499,13 @@
 	 */
 	function onKeyDown(event: KeyboardEvent): void {
 		if (event.metaKey || event.ctrlKey || event.altKey) return;
+
+		const speedStep = playbackSpeedKeyAction(event);
+		if (speedStep !== null) {
+			event.preventDefault();
+			playbackSpeed = stepPlaybackSpeed(playbackSpeed, speedStep);
+			return;
+		}
 
 		const action = frameKeyAction(event.key, event.shiftKey, frameIndex);
 		if (!action) return;
@@ -1510,6 +1604,7 @@
 							onclick={togglePlay}
 							onloadedmetadata={(event) => {
 								const el = event.currentTarget;
+								applyPlaybackSpeed(el, playbackSpeed);
 								if (!restoreStalledSeek(el)) applyInitialSeek(el);
 								onDisplayed?.();
 							}}
@@ -1628,7 +1723,7 @@
 					帯の上のホイールで拡大縮小と横送り(要件#47 契約④)。キーボード操作は
 					**設けない** ―― ⌘+/− は要件#36 のビューアズームと衝突し、ネイティブ
 					メニューのアクセラレータは WebView へ届かない(2026-09-03 由谷決定)。
-					拡大縮小の代わりの手は下の3ボタン。
+					拡大縮小の代わりの手は帯の右上の3ボタン。
 
 					`wheel` と `click` はここで受ける(帯は role の無い `<div>` なので、a11y 検査の
 					「対話要素でない要素のイベント」は出ない)。帯そのものがクリックでシークできる面で、左右の
@@ -1686,6 +1781,51 @@
 							<span class="waveform-lane-label" style="top: {label.y}px">{label.text}</span>
 						{/each}
 					{/if}
+					<!--
+						波形の時間軸ズーム(要件#47 契約④・要件101 契約1)。効く相手の帯の右上に置き、小さな名前
+						「Waveform」を添える。キーボードは割り当てないので、**この3つがマウスだけで拡大縮小できる
+						唯一の手**(帯上の Option+ホイールと並ぶ)。押した指はボタンの上にあって波形の上にないので、
+						アンカーは帯の中央 ―― いま真ん中に見えているものが真ん中に残る。
+						表示はアイコンだけで、読み上げ用の名前は aria-label が持つ。元に戻すは「全体を表示」の
+						アイコン(再生速度の 1× と紛れないように 1× の文字をやめた)。
+						器でクリック・ホイールを止める ―― 帯へ上がるとシークや拡大縮小が起きる(押下は止めない)。
+					-->
+					<!-- svelte-ignore a11y_no_static_element_interactions -->
+					<!-- svelte-ignore a11y_click_events_have_key_events -->
+					<div
+						class="waveform-zoom"
+						onclick={keepInWaveformZoom}
+						onwheel={keepInWaveformZoom}
+					>
+						<span class="waveform-zoom-name" aria-hidden="true">Waveform</span>
+						<button
+							type="button"
+							class="waveform-zoom-button"
+							title="Zoom In Waveform (×2)"
+							aria-label="Zoom In Waveform"
+							onclick={() => zoomWaveformBy(2)}
+						>
+							<Icon name="zoom-in" size={14} />
+						</button>
+						<button
+							type="button"
+							class="waveform-zoom-button"
+							title="Zoom Out Waveform (÷2)"
+							aria-label="Zoom Out Waveform"
+							onclick={() => zoomWaveformBy(0.5)}
+						>
+							<Icon name="zoom-out" size={14} />
+						</button>
+						<button
+							type="button"
+							class="waveform-zoom-button"
+							title="Reset Waveform Zoom"
+							aria-label="Reset Waveform Zoom"
+							onclick={resetWaveformZoom}
+						>
+							<Icon name="fit" size={14} />
+						</button>
+					</div>
 				</div>
 
 				<!--
@@ -1720,121 +1860,149 @@
 					{/if}
 				</div>
 
-				<div class="video-buttons">
-					<button
-						type="button"
-						class="video-button video-play"
-						title={playing ? 'Pause (Space)' : 'Play (Space)'}
-						onclick={togglePlay}
-					>
-						{playing ? 'Pause' : 'Play'}
-					</button>
+				<!--
+					ボタンの列(要件101 契約1・2)。左・中央・右の 3 つの組に分け、grid の `1fr auto 1fr` で
+					左の組を左端・右の組を右端・中央の組(位置の表示)を列の真ん中に置く(左右の組の幅が違っても
+					真ん中は動かない)。左と右の組のボタンはアイコンと、その下の短い文字(`.control-label`)で
+					できていて、文字がそのままボタンの名前になる。title(名前とキー)は今のまま。
+					列の幅が境より狭いと `compact` で文字を見えなくしてアイコンだけにする(契約4。2 段に折り返さない)。
+				-->
+				<div class="video-buttons" class:compact={controlsCompact} bind:clientWidth={buttonsWidth}>
+					<div class="controls-left">
+						{#if capabilities.frameStepping}
+							<button
+								type="button"
+								class="video-button video-step"
+								title="Step back {LARGE_FRAME_STEP} frames (Shift+←)"
+								onclick={() => stepBy(-LARGE_FRAME_STEP)}
+							>
+								<Icon name="skip-back" />
+								<span class="control-label">−{LARGE_FRAME_STEP} fr</span>
+							</button>
+							<!--
+								±1 は押しっぱなしで連射する(契約④)。連射は pointerdown 起点で
+								回すので、クリック時の二重発火を避けるため onclick は置かない。
+							-->
+							<button
+								type="button"
+								class="video-button video-step"
+								title="Step back 1 frame (←, hold to repeat)"
+								onpointerdown={() => startRepeat(-1)}
+								onpointerup={stopRepeat}
+								onpointerleave={stopRepeat}
+								onpointercancel={stopRepeat}
+							>
+								<Icon name="step-back" />
+								<span class="control-label">−1 fr</span>
+							</button>
+						{/if}
 
-					{#if capabilities.frameStepping}
 						<button
 							type="button"
-							class="video-button video-step"
-							title="Step back {LARGE_FRAME_STEP} frames (Shift+←)"
-							onclick={() => stepBy(-LARGE_FRAME_STEP)}
+							class="video-button video-play"
+							title={playing ? 'Pause (Space)' : 'Play (Space)'}
+							onclick={togglePlay}
 						>
-							−{LARGE_FRAME_STEP}
+							<Icon name={playing ? 'pause' : 'play'} size={18} />
+							<span class="control-label">{playing ? 'Pause' : 'Play'}</span>
 						</button>
-						<!--
-							±1 は押しっぱなしで連射する(契約④)。連射は pointerdown 起点で
-							回すので、クリック時の二重発火を避けるため onclick は置かない。
-						-->
-						<button
-							type="button"
-							class="video-button video-step"
-							title="Step back 1 frame (←, hold to repeat)"
-							onpointerdown={() => startRepeat(-1)}
-							onpointerup={stopRepeat}
-							onpointerleave={stopRepeat}
-							onpointercancel={stopRepeat}
-						>
-							−1
-						</button>
-						<button
-							type="button"
-							class="video-button video-step"
-							title="Step forward 1 frame (→, hold to repeat)"
-							onpointerdown={() => startRepeat(1)}
-							onpointerup={stopRepeat}
-							onpointerleave={stopRepeat}
-							onpointercancel={stopRepeat}
-						>
-							+1
-						</button>
-						<button
-							type="button"
-							class="video-button video-step"
-							title="Step forward {LARGE_FRAME_STEP} frames (Shift+→)"
-							onclick={() => stepBy(LARGE_FRAME_STEP)}
-						>
-							+{LARGE_FRAME_STEP}
-						</button>
-					{/if}
+
+						{#if capabilities.frameStepping}
+							<button
+								type="button"
+								class="video-button video-step"
+								title="Step forward 1 frame (→, hold to repeat)"
+								onpointerdown={() => startRepeat(1)}
+								onpointerup={stopRepeat}
+								onpointerleave={stopRepeat}
+								onpointercancel={stopRepeat}
+							>
+								<Icon name="step-fwd" />
+								<span class="control-label">+1 fr</span>
+							</button>
+							<button
+								type="button"
+								class="video-button video-step"
+								title="Step forward {LARGE_FRAME_STEP} frames (Shift+→)"
+								onclick={() => stepBy(LARGE_FRAME_STEP)}
+							>
+								<Icon name="skip-fwd" />
+								<span class="control-label">+{LARGE_FRAME_STEP} fr</span>
+							</button>
+						{/if}
+					</div>
 
 					<!--
 						3表記(契約①)。カット位置の正本はフレーム番号で、時間と SMPTE は
 						その換算。索引が取れなかった動画では時間だけが残る(契約⑦)。
 					-->
-					<span class="video-readout">
-						<span class="video-time">{readout.timeText}</span>
-						{#if capabilities.frameReadout}
-							<span class="video-frame">{readout.frameText}</span>
-						{/if}
-						{#if capabilities.smpteReadout && readout.smpteText}
-							<span class="video-smpte">{readout.smpteText}</span>
-						{/if}
-					</span>
+					<div class="controls-center">
+						<span class="video-readout">
+							<span class="video-time">{readout.timeText}</span>
+							{#if capabilities.frameReadout}
+								<span class="video-frame">{readout.frameText}</span>
+							{/if}
+							{#if capabilities.smpteReadout && readout.smpteText}
+								<span class="video-smpte">{readout.smpteText}</span>
+							{/if}
+						</span>
+					</div>
 
 					<!--
-						波形の時間軸ズーム(要件#47 契約④)。キーボードは割り当てないので、
-						**この3つがマウスだけで拡大縮小できる唯一の手**(帯上の Option+ホイールと
-						並ぶ)。押した指はボタンの上にあって帯の上にないので、アンカーは帯の中央
-						―― いま真ん中に見えているものが真ん中に残る。
-						表示は記号だけにして、読み上げ用の名前は aria-label が持つ。
+						右の組。再生の仕方の設定(要件100 の再生速度・消音)。速度のボタンは今の速度と ▾ の印で、
+						押すと上へ 7 段のメニューを開く(バーは画面の下にあるため)。x1 以外は強調の色。
 					-->
-					<span class="video-zoom-group">
+					<div class="controls-right">
+						<div class="speed-control" bind:this={speedControl}>
+							<button
+								type="button"
+								class="video-button speed-button"
+								class:speed-changed={playbackSpeed !== DEFAULT_PLAYBACK_SPEED}
+								bind:this={speedButton}
+								title={PLAYBACK_SPEED_TITLE}
+								aria-haspopup="menu"
+								aria-expanded={speedMenuOpen}
+								onclick={toggleSpeedMenu}
+							>
+								<span class="speed-value">{formatPlaybackSpeed(playbackSpeed)}</span>
+								<Icon name="chev-d" size={12} />
+								<span class="control-label">Speed</span>
+							</button>
+							{#if speedMenuOpen}
+								<div
+									class="speed-menu"
+									role="menu"
+									aria-label="Playback Speed"
+									tabindex="-1"
+									bind:this={speedMenu}
+									onkeydown={(event) => handleSpeedMenuKeyDown(event, closeSpeedMenu)}
+								>
+									{#each PLAYBACK_SPEEDS as rate (rate)}
+										<button
+											type="button"
+											class="speed-menu-item"
+											role="menuitemradio"
+											aria-checked={rate === playbackSpeed}
+											tabindex="-1"
+											onclick={() => chooseSpeed(rate)}
+										>
+											{formatPlaybackSpeed(rate)}
+										</button>
+									{/each}
+								</div>
+							{/if}
+						</div>
 						<button
 							type="button"
-							class="video-button video-zoom"
-							title="Zoom In Waveform (×2)"
-							aria-label="Zoom In Waveform"
-							onclick={() => zoomWaveformBy(2)}
+							class="video-button video-mute"
+							title={audioMuted ? 'Unmute' : 'Mute'}
+							aria-pressed={audioMuted}
+							onclick={toggleMute}
 						>
-							<Icon name="zoom-in" size={16} />
+							<Icon name={audioMuted ? 'volume-x' : 'volume'} />
+							<span class="control-label">{audioMuted ? 'Muted' : 'Mute'}</span>
 						</button>
-						<button
-							type="button"
-							class="video-button video-zoom"
-							title="Zoom Out Waveform (÷2)"
-							aria-label="Zoom Out Waveform"
-							onclick={() => zoomWaveformBy(0.5)}
-						>
-							<Icon name="zoom-out" size={16} />
-						</button>
-						<button
-							type="button"
-							class="video-button video-zoom"
-							title="Reset Waveform Zoom"
-							aria-label="Reset Waveform Zoom"
-							onclick={resetWaveformZoom}
-						>
-							1×
-						</button>
-					</span>
-
-					<button
-						type="button"
-						class="video-button video-mute"
-						title={audioMuted ? 'Unmute' : 'Mute'}
-						aria-pressed={audioMuted}
-						onclick={toggleMute}
-					>
-						{audioMuted ? 'Muted' : 'Mute'}
-					</button>
+					</div>
 				</div>
 			</div>
 		{/if}
@@ -2197,85 +2365,248 @@
 		pointer-events: none;
 	}
 
+	/*
+	 * ボタンの列(要件101 契約1)。3 つの組を grid の `1fr auto 1fr` に置く ―― 左右の列は同じ幅を分け合う
+	 * ので、左の組(5 つ)と右の組(1〜2 つ)の幅が違っても中央の組は列の真ん中に立つ。下の余白は
+	 * ボタンの下に垂らす文字(`.control-label`)の置き場で、文字を見えなくする狭い幅(`.compact`)では要らない。
+	 * 1 行のまま(組の中も折り返さない)。境の幅の見積もりは src/lib/media-controls.ts。
+	 */
 	.video-buttons {
-		display: flex;
+		display: grid;
+		grid-template-columns: 1fr auto 1fr;
 		align-items: center;
-		gap: 6px;
+		column-gap: 16px;
+		padding-bottom: 15px;
+	}
+
+	.video-buttons.compact {
+		padding-bottom: 0;
+	}
+
+	.controls-left,
+	.controls-right {
+		display: flex;
+		flex-wrap: nowrap;
+		align-items: center;
+		gap: 4px;
+	}
+
+	.controls-left {
+		justify-content: flex-start;
+	}
+
+	.controls-center {
+		display: flex;
+		justify-content: center;
+	}
+
+	.controls-right {
+		justify-content: flex-end;
 	}
 
 	/*
-	 * 操作部のボタン(モックの `.btn` を小さくしたもの= 28px・角丸 6px)。ホバーは地の上に
-	 * `--color-bg-hover` を重ねる。再生だけはアクセントの主ボタン(モックの `.play`)。
+	 * 左と右の組のボタン(要件101 契約2)。枠なしで、アイコンと文字は `--color-text-secondary`。
+	 * 文字はボタンの下へ垂らす(絶対配置)ので、ボタンの箱はアイコンの大きさのまま ―― 丸い再生のボタンと
+	 * 高さをそろえ、アイコンの中心も文字の並びも 1 本の線に乗る。ホバーは `--color-bg-hover` を敷く。
 	 */
 	.video-button {
+		position: relative;
 		display: inline-flex;
 		align-items: center;
 		justify-content: center;
-		height: 28px;
+		min-width: 40px;
+		height: 36px;
 		box-sizing: border-box;
-		padding: 0 10px;
+		padding: 0 4px;
 		font: inherit;
-		font-size: var(--text-sm);
-		font-weight: 500;
-		line-height: 1;
-		border: 1px solid var(--color-border-strong);
+		border: 0;
 		border-radius: 6px;
-		background-color: var(--color-bg-raised);
-		color: var(--color-text-primary);
+		background-color: transparent;
+		color: var(--color-text-secondary);
 		cursor: pointer;
-		white-space: nowrap;
 	}
 
 	.video-button:hover {
-		background-image: linear-gradient(var(--color-bg-hover), var(--color-bg-hover));
+		background-color: var(--color-bg-hover);
 	}
 
+	/* ボタンの下の短い文字(=ボタンの名前)。 */
+	.control-label {
+		position: absolute;
+		top: calc(100% + 1px);
+		left: 50%;
+		transform: translateX(-50%);
+		font-size: var(--text-xs);
+		font-weight: 500;
+		line-height: 1.2;
+		font-variant-numeric: tabular-nums;
+		white-space: nowrap;
+	}
+
+	/*
+	 * 狭いとき(契約4): 文字は見えなくするだけ(visually-hidden)。`display: none` にすると名前が消える。
+	 * ボタンはアイコンの幅まで詰める。
+	 */
+	.video-buttons.compact .control-label {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		overflow: hidden;
+		clip: rect(0 0 0 0);
+	}
+
+	/* 丸い再生のボタンは 36px のまま。 */
+	.video-buttons.compact .video-button:not(.video-play) {
+		min-width: 32px;
+	}
+
+	/* 再生は丸い大きなボタン(アクセントの地)。文字は列のほかの文字と同じ色で下に垂らす。 */
 	.video-play {
-		min-width: 64px;
+		width: 36px;
+		min-width: 36px;
+		padding: 0;
+		border-radius: 50%;
 		background-color: var(--color-accent);
-		border-color: transparent;
 		color: var(--color-on-accent);
 	}
 
 	.video-play:hover {
-		background-image: none;
+		background-color: var(--color-accent);
 		filter: brightness(1.1);
+	}
+
+	.video-play .control-label {
+		color: var(--color-text-secondary);
+	}
+
+	/*
+	 * 再生速度(要件100 契約2)。ボタンは今の速度の文字と ▾ の印。メニューはボタンの上に開く重なりの 1 段
+	 * (ContextMenu と同じ `--color-bg-raised` + `--shadow-2` + `--radius-md`)。
+	 */
+	.speed-control {
+		position: relative;
+		display: flex;
+	}
+
+	.speed-button {
+		gap: 2px;
+	}
+
+	.speed-value {
+		font-size: var(--text-sm);
+		font-weight: 500;
+		font-variant-numeric: tabular-nums;
+		white-space: nowrap;
+	}
+
+	/* x1 以外は強調の色(契約2・AC-100-3)。`.video-button` の色に勝つよう 2 つの class で書く。 */
+	.video-button.speed-changed {
+		color: var(--color-accent);
+	}
+
+	.speed-menu {
+		position: absolute;
+		right: 0;
+		bottom: calc(100% + 4px);
+		z-index: 10;
+		display: flex;
+		flex-direction: column;
+		min-width: 88px;
+		padding: 5px;
+		border-radius: var(--radius-md);
+		background-color: var(--color-bg-raised);
+		box-shadow: var(--shadow-2);
+		outline: none;
+	}
+
+	.speed-menu-item {
+		display: flex;
+		align-items: center;
+		box-sizing: border-box;
+		width: 100%;
+		height: 26px;
+		padding: 0 8px 0 22px;
+		position: relative;
+		border: none;
+		border-radius: var(--radius-sm);
+		background: none;
+		color: var(--color-text-primary);
+		font: inherit;
+		font-size: var(--text-md);
+		font-variant-numeric: tabular-nums;
+		line-height: 1.2;
+		text-align: left;
+		white-space: nowrap;
+		cursor: pointer;
+	}
+
+	.speed-menu-item:hover {
+		background-color: var(--color-accent);
+		color: var(--color-on-accent);
+	}
+
+	.speed-menu-item:focus-visible {
+		outline: 2px solid var(--color-focus-ring);
+		outline-offset: -2px;
+	}
+
+	/* 今の速度の印。 */
+	.speed-menu-item[aria-checked='true']::before {
+		content: '✓';
+		position: absolute;
+		left: 7px;
 	}
 
 	/* 消音中は押し込んだ見た目(見出し行のトグルと同じ)。 */
 	.video-mute[aria-pressed='true'] {
 		background-color: var(--color-accent-soft);
-		border-color: var(--color-accent);
 		color: var(--color-accent-text);
 	}
 
-	/* 歩幅のボタンは数字が並ぶので、幅を揃えて押し間違いを減らす。 */
-	.video-step {
-		min-width: 44px;
-		font-variant-numeric: tabular-nums;
-	}
-
 	/*
-	 * 波形ズームの3ボタン(要件#47 契約④)。ひと組に見えるよう間を詰めて置く ――
-	 * コマ送りの歩幅ボタンとは役割が違う(横軸の縮尺であって位置ではない)ので、
-	 * 塊として分かれて見えるほうが押し間違えない。
+	 * 波形のズームの器(要件#47 契約④・要件101 契約1)。帯の右上に重ね、波形の再生ヘッド(z-index 1)より上に
+	 * 置く。小さな名前「Waveform」で、何に効くボタンかを示す。
 	 */
-	.video-zoom-group {
+	.waveform-zoom {
+		position: absolute;
+		top: 4px;
+		right: 4px;
+		z-index: 2;
 		display: flex;
 		align-items: center;
-		gap: 2px;
-		margin-left: 8px;
+		gap: 1px;
+		padding: 1px 2px 1px 6px;
+		border: 1px solid var(--color-border);
+		border-radius: var(--radius-sm);
+		background-color: var(--color-bg-raised);
+		box-shadow: var(--shadow-1);
+		cursor: default;
 	}
 
-	.video-zoom {
-		min-width: 32px;
-		padding: 0 6px;
-		font-variant-numeric: tabular-nums;
+	.waveform-zoom-name {
+		margin-right: 2px;
+		font-size: 10px;
+		font-weight: 600;
+		letter-spacing: 0.03em;
+		color: var(--color-text-muted);
 	}
 
-	/* 消音トグルは残りを右へ押しやる位置に置く。 */
-	.video-mute {
-		margin-left: auto;
+	.waveform-zoom-button {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		width: 24px;
+		height: 22px;
+		padding: 0;
+		border: 0;
+		border-radius: 4px;
+		background-color: transparent;
+		color: var(--color-text-secondary);
+		cursor: pointer;
+	}
+
+	.waveform-zoom-button:hover {
+		background-color: var(--color-bg-hover);
 	}
 
 	/*
@@ -2285,7 +2616,6 @@
 	.video-readout {
 		display: flex;
 		align-items: stretch;
-		margin-left: 8px;
 		border: 1px solid var(--color-border);
 		border-radius: 7px;
 		overflow: hidden;

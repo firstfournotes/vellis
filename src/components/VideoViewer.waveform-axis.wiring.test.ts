@@ -230,7 +230,7 @@ async function mountVideo(options: { indexed?: boolean; ready?: boolean } = {}) 
 		});
 	}
 	if (indexed) {
-		await screen.findByRole('button', { name: '−1' });
+		await screen.findByRole('button', { name: '−1 fr' });
 		const slider = screen.getByRole('slider', { name: 'Playback Position' }) as HTMLInputElement;
 		expect(slider.max).toBe(String(DURATION));
 	}
