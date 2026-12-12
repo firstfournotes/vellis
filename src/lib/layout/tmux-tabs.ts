@@ -7,33 +7,51 @@
  * - 閉じるときの確認と Command + Q の「実行中」は terminal だけ(`terminalTabs` は tmux を含まない=契約7 の 3)
  */
 import { activeTab, newEmptyTab, type TabId, type Workspace } from './tabs';
-import type { TabContent } from './tab-content';
+import type { ContentKind, TabContent } from './tab-content';
 
 function withContent(ws: Workspace, tabId: TabId, content: TabContent): Workspace {
 	return { ...ws, tabs: { ...ws.tabs, [tabId]: { id: tabId, content } } };
 }
 
-/** 今のタブの右隣に tmux のタブを作って表にする。今のタブが空なら置き換える(newTerminalTab と同じ)。 */
-export function newTmuxTab(ws: Workspace, session: string): { workspace: Workspace; tabId: TabId } {
-	const content: TabContent = { kind: 'tmux', session };
+/**
+ * 今のタブの右隣に content のタブを作って表にする。今のタブが空なら置き換える(newTerminalTab と同じ)。
+ * tmux と claude-attach(要件102)のタブが使う。
+ */
+export function newContentTab(ws: Workspace, content: TabContent): { workspace: Workspace; tabId: TabId } {
 	const current = activeTab(ws);
 	if (current.content.kind === 'empty') return { workspace: withContent(ws, current.id, content), tabId: current.id };
 	const { workspace, tabId } = newEmptyTab(ws);
 	return { workspace: withContent(workspace, tabId, content), tabId };
 }
 
-/** 窓の tmux のタブ(グループの並びの順)。tabIds を渡せばその中の tmux だけ(知らない id は無視)。 */
-export function tmuxTabs(ws: Workspace, tabIds?: readonly TabId[]): TabId[] {
+/** 窓の kind のタブ(グループの並びの順)。tabIds を渡せばその中の kind だけ(知らない id は無視)。 */
+export function tabsOfKind(ws: Workspace, kind: ContentKind, tabIds?: readonly TabId[]): TabId[] {
 	const wanted = tabIds === undefined ? null : new Set(tabIds);
 	const out: TabId[] = [];
 	for (const group of Object.values(ws.groups)) {
 		for (const id of group.tabs) {
-			if (ws.tabs[id]?.content.kind !== 'tmux') continue;
+			if (ws.tabs[id]?.content.kind !== kind) continue;
 			if (wanted !== null && !wanted.has(id)) continue;
 			out.push(id);
 		}
 	}
 	return out;
+}
+
+/** kind のタブを空のタブに戻す(id と並びは保つ)。知らない id・kind でない → 同じ参照。 */
+export function resetTabOfKind(ws: Workspace, tabId: TabId, kind: ContentKind): Workspace {
+	if (ws.tabs[tabId]?.content.kind !== kind) return ws;
+	return withContent(ws, tabId, { kind: 'empty' });
+}
+
+/** 今のタブの右隣に tmux のタブを作って表にする。今のタブが空なら置き換える(newTerminalTab と同じ)。 */
+export function newTmuxTab(ws: Workspace, session: string): { workspace: Workspace; tabId: TabId } {
+	return newContentTab(ws, { kind: 'tmux', session });
+}
+
+/** 窓の tmux のタブ(グループの並びの順)。tabIds を渡せばその中の tmux だけ(知らない id は無視)。 */
+export function tmuxTabs(ws: Workspace, tabIds?: readonly TabId[]): TabId[] {
+	return tabsOfKind(ws, 'tmux', tabIds);
 }
 
 /** セッション名が完全に等しい tmux のタブ(契約6 の 1・5)。無ければ null。 */
@@ -54,8 +72,7 @@ export function tabOfTerminal(sessions: ReadonlyMap<TabId, number>, terminalId: 
 
 /** 契約8 の 2・3: 付け直せなかった tmux のタブを空のタブに戻す(id と並びは保つ)。知らない id・tmux でない → 同じ参照。 */
 export function resetTmuxTab(ws: Workspace, tabId: TabId): Workspace {
-	if (ws.tabs[tabId]?.content.kind !== 'tmux') return ws;
-	return withContent(ws, tabId, { kind: 'empty' });
+	return resetTabOfKind(ws, tabId, 'tmux');
 }
 
 /**

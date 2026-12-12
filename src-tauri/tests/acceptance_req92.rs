@@ -346,10 +346,12 @@ const EXPECTED_VIEW: [&str; 23] = [
 ];
 
 // 要件95 段階1 で改めた(2026-12-05 由谷承認・docs/requirements/req-95.md 契約1 の 2): Search の後に tmux。5 → 6(Marks は今までどおり flag の下で insert)。
-const EXPECTED_PANELS: [&str; 6] = [
+// 要件102 ステージ1 で改めた(2026-12-10 由谷承認 1・docs/requirements/req-102.md 契約1): Search の後・tmux の前に Agents。6 → 7。
+const EXPECTED_PANELS: [&str; 7] = [
     "panel_explorer_item",
     "panel_recent_files_item",
     "panel_search_item",
+    "panel_agents_item",
     "panel_tmux_item",
     "panels_sep",
     "reset_panel_layout_item",
@@ -375,7 +377,8 @@ fn ac92_18_constants_are_fixed() {
     assert_eq!(MENU_RESET_PANEL_LAYOUT_EVENT, "menu_reset_panel_layout");
     assert_eq!(SIDE_LAYOUT_STATE_EVENT, "side_layout_state");
     // 要件95 段階1 で改めた(2026-12-05 由谷承認・docs/requirements/req-95.md 契約1): 5 行目 tmux。
-    assert_eq!(PANEL_IDS, ["explorer", "recent-files", "find-in-folder", "marks", "tmux"]);
+    // 要件102 ステージ1 で改めた(2026-12-10 由谷承認 1・docs/requirements/req-102.md 契約1): tmux の前に agents。
+    assert_eq!(PANEL_IDS, ["explorer", "recent-files", "find-in-folder", "marks", "agents", "tmux"]);
 
     let code = menu_rs_code();
     for (name, value) in [
@@ -409,7 +412,8 @@ fn ac92_18_panel_item_ids_round_trip_for_the_registry_only() {
         assert_eq!(panel_of_item_id(other), None, "{other:?} is not a panel item id");
     }
     let ids: BTreeSet<String> = PANEL_IDS.iter().map(|p| panel_item_id(p)).collect();
-    assert_eq!(ids.len(), 5, "the five ids are distinct");
+    // 要件102 ステージ1 で改めた(2026-12-10 由谷承認 1・docs/requirements/req-102.md 契約1): agents を足して 6。
+    assert_eq!(ids.len(), 6, "the six ids are distinct");
     assert!(!ids.contains(RESET_PANEL_LAYOUT_ITEM_ID));
     assert!(!ids.contains(PANELS_MENU_ID));
 }
@@ -549,12 +553,12 @@ fn ac92_18_panels_submenu_is_built_with_its_id_and_the_five_entries() {
     let args = arguments(panels);
     assert_eq!(args.get(1), Some(&"PANELS_MENU_ID"), "the id is the constant: {args:?}");
     let idents = submenu_item_idents(panels);
-    assert_eq!(idents, EXPECTED_PANELS, "Panels must hold exactly these 6 entries in this order: found {idents:?}");
+    assert_eq!(idents, EXPECTED_PANELS, "Panels must hold exactly these 7 entries in this order: found {idents:?}");
     assert!(separator_bindings(&code).contains("panels_sep"), "`panels_sep` must be a separator binding");
     let use_pos = panels.as_ptr() as usize - code.as_ptr() as usize;
     assert_eq!(let_binding_before(&code, use_pos, "Panels submenu"), "panels_menu");
 
-    for (binding, panel) in [("panel_explorer_item", "explorer"), ("panel_recent_files_item", "recent-files"), ("panel_search_item", "find-in-folder"), ("panel_tmux_item", "tmux")] {
+    for (binding, panel) in [("panel_explorer_item", "explorer"), ("panel_recent_files_item", "recent-files"), ("panel_search_item", "find-in-folder"), ("panel_agents_item", "agents"), ("panel_tmux_item", "tmux")] {
         let needle = format!("let {binding} = panel_item(app, \"{panel}\")");
         assert!(squash(&code).contains(&squash(&needle)), "menu.rs must bind `{needle}?;`");
     }

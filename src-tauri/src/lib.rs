@@ -1,3 +1,5 @@
+pub mod agent_panel;
+pub mod agent_root;
 pub mod agents;
 pub mod annotation;
 pub mod audio_extract;
@@ -191,9 +193,13 @@ pub(crate) fn run_app(
         .manage(web_tab::WebTabs::default())
         // tmux's path and the terminals attached to tmux sessions (要件95).
         .manage(tmux::TmuxState::default())
+        // The terminals attached to background sessions of Claude Code (要件102 契約8).
+        .manage(agent_panel::ClaudeAttachState::default())
         // The branch tree's startup hand-off per window and the install's quit gate (要件96).
         .manage(commands::branches::BranchesPending::default())
         .manage(commands::branches::InstallGateState::default())
+        // The row a new window was opened for from the Agents window (要件103).
+        .manage(agent_root::AgentRootPending::default())
         // A reloaded page has lost its terminals' state, so its sessions end
         // (要件76 契約7).
         .on_page_load(|webview, payload| {
@@ -209,6 +215,9 @@ pub(crate) fn run_app(
                 }
                 if let Some(tmux) = webview.app_handle().try_state::<tmux::TmuxState>() {
                     tmux.forget_owner(webview.label());
+                }
+                if let Some(attached) = webview.app_handle().try_state::<agent_panel::ClaudeAttachState>() {
+                    attached.forget_owner(webview.label());
                 }
             }
         });
@@ -295,6 +304,14 @@ pub(crate) fn run_app(
                 // ...and so is what it attached to tmux (要件95).
                 if let Some(tmux) = window.app_handle().try_state::<tmux::TmuxState>() {
                     tmux.forget_owner(window.label());
+                }
+                // ...and so is what it attached to background sessions (要件102).
+                if let Some(attached) = window.app_handle().try_state::<agent_panel::ClaudeAttachState>() {
+                    attached.forget_owner(window.label());
+                }
+                // ...and so is the row it was opened for and never took (要件103).
+                if let Some(pending) = window.app_handle().try_state::<agent_root::AgentRootPending>() {
+                    pending.forget(window.label());
                 }
                 // ...and so are its Web tabs (要件93 契約9 の 2: the child webviews go with the window).
                 if let Some(web_tabs) = window.app_handle().try_state::<web_tab::WebTabs>() {
@@ -486,6 +503,14 @@ pub(crate) fn run_app(
         agents_set_remote_hosts,
         commands::tmux::tmux_pane_path,
         commands::terminal_clipboard::terminal_set_clipboard,
+        commands::agent_panel::agent_panel_list,
+        commands::agent_panel::agent_panel_set_shown,
+        commands::agent_panel::agent_panel_open,
+        commands::agent_panel::agent_panel_new_session,
+        commands::agent_panel::claude_attach_open,
+        commands::agent_root::agents_open_root,
+        commands::agent_root::agents_root_windows,
+        commands::agent_root::agent_root_pending,
         commands::test_helpers::__test_list_windows,
     ]));
     // 要件93 契約11 の 1: Web のタブ(web-*)からの呼び出しは、どの command にも届く前に断る。
@@ -583,6 +608,14 @@ pub(crate) fn run_app(
         agents_set_remote_hosts,
         commands::tmux::tmux_pane_path,
         commands::terminal_clipboard::terminal_set_clipboard,
+        commands::agent_panel::agent_panel_list,
+        commands::agent_panel::agent_panel_set_shown,
+        commands::agent_panel::agent_panel_open,
+        commands::agent_panel::agent_panel_new_session,
+        commands::agent_panel::claude_attach_open,
+        commands::agent_root::agents_open_root,
+        commands::agent_root::agents_root_windows,
+        commands::agent_root::agent_root_pending,
     ]));
     // 要件93 契約11 の 1: Web のタブ(web-*)からの呼び出しは、どの command にも届く前に断る。
     #[cfg(not(feature = "webdriver"))]
@@ -695,6 +728,10 @@ pub(crate) fn run_app(
                 id if id == menu::NEW_TMUX_SESSION_ITEM_ID => {
                     // tmux のパネルも窓の中の部品なので、フォーカス中の窓へ投げて任せる(要件95 契約2)。
                     menu::handle_menu_open_click(app_handle, menu::MENU_NEW_TMUX_SESSION_EVENT);
+                }
+                id if id == menu::NEW_AGENT_SESSION_ITEM_ID => {
+                    // Agents のパネルも窓の中の部品なので、フォーカス中の窓へ投げて任せる(要件102 契約2)。
+                    menu::handle_menu_open_click(app_handle, menu::MENU_NEW_AGENT_SESSION_EVENT);
                 }
                 id if id == menu::CLOSE_TAB_ITEM_ID => {
                     // どのタブが今のタブか・未保存の確認は窓の側にしかないので、フォーカス中の

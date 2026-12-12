@@ -23,7 +23,7 @@ const CLAUDE_CODE_APP: &str = "claude-code";
 /// A row's `msg` is cut to this many characters.
 const MSG_MAX_CHARS: usize = 120;
 /// A name or title from the terminal is cut to this many characters.
-const NAME_MAX_CHARS: usize = 120;
+pub(crate) const NAME_MAX_CHARS: usize = 120;
 
 /// Where a row's session runs. Only a Vellis row has a window and a tab (契約7
 /// can bring it to the front); the other rows carry the tty as a hint.
@@ -69,7 +69,7 @@ impl Origin {
     }
 
     /// The origin of a row at `place` that does not take a terminal's records.
-    fn of_place(place: Place, tty: Option<String>) -> Origin {
+    pub(crate) fn of_place(place: Place, tty: Option<String>) -> Origin {
         match place {
             Place::Tmux => Origin::Tmux { tty, session: None },
             Place::App { name } => Origin::App { name, tty },
@@ -503,7 +503,7 @@ pub struct RowRoot {
 }
 
 /// `cwd` as written in a row (`~` for the home) back to an absolute path.
-fn expand_home(cwd: &str, home: Option<&str>) -> String {
+pub(crate) fn expand_home(cwd: &str, home: Option<&str>) -> String {
     let Some(home) = home.map(|h| h.trim_end_matches('/')).filter(|h| !h.is_empty()) else {
         return cwd.to_string();
     };
@@ -553,8 +553,8 @@ pub struct RootGroup {
     pub rows: Vec<AgentRow>,
 }
 
-/// The last folder name of a root (`/` for `/`).
-fn root_name(path: &str) -> String {
+/// The last folder name of a root (`/` for `/`): the heading of its card.
+pub(crate) fn root_name(path: &str) -> String {
     let trimmed = path.trim_end_matches('/');
     if trimmed.is_empty() {
         return "/".to_string();
@@ -712,15 +712,15 @@ fn child_rows(records: &[ProgramStatusRecord]) -> Vec<ChildRow> {
 /// The state, change time, message and children that the records give a row;
 /// `None` when the records hold no root (the state then comes from the
 /// agents list).
-struct FromRecords {
-    status: Option<RowStatus>,
-    changed_at_ms: Option<u64>,
-    msg: Option<String>,
-    children: Vec<ChildRow>,
-    active_children: usize,
+pub(crate) struct FromRecords {
+    pub(crate) status: Option<RowStatus>,
+    pub(crate) changed_at_ms: Option<u64>,
+    pub(crate) msg: Option<String>,
+    pub(crate) children: Vec<ChildRow>,
+    pub(crate) active_children: usize,
 }
 
-fn from_records(records: &[ProgramStatusRecord], read: bool) -> FromRecords {
+pub(crate) fn from_records(records: &[ProgramStatusRecord], read: bool) -> FromRecords {
     let root = root_record(records);
     FromRecords {
         status: root.map(|r| status_from_record(r, read)),
@@ -732,7 +732,7 @@ fn from_records(records: &[ProgramStatusRecord], read: bool) -> FromRecords {
 }
 
 /// The message is shown while working or waiting only.
-fn msg_for(status: &RowStatus, msg: Option<String>) -> Option<String> {
+pub(crate) fn msg_for(status: &RowStatus, msg: Option<String>) -> Option<String> {
     (rank(status) <= 1).then_some(msg).flatten()
 }
 
@@ -936,7 +936,7 @@ fn pane_session_up_the_parents(
 
 /// The origin of a Vellis row: the window and tab from the terminal's report
 /// when there is one.
-fn vellis_origin(session_id: u32, label: String, terminal: Option<&TerminalRecords>) -> Origin {
+pub(crate) fn vellis_origin(session_id: u32, label: String, terminal: Option<&TerminalRecords>) -> Origin {
     Origin::Vellis {
         session_id,
         label: terminal.map(|t| t.label.clone()).unwrap_or(label),
@@ -993,7 +993,7 @@ fn claude_app_supplements(input: &MergeInput<'_>) -> Vec<AgentRow> {
     rows
 }
 
-fn clean_name(text: &str) -> String {
+pub(crate) fn clean_name(text: &str) -> String {
     shorten_msg(&sanitize_untrusted_text(text), NAME_MAX_CHARS)
 }
 

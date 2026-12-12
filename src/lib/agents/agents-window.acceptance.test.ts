@@ -506,7 +506,8 @@ describe('AC-94-2: the Agents window page calls only the commands allowed for it
 		expect(sources.map(([rel]) => rel).some((rel) => rel.endsWith('components/agents/AgentsWindowView.svelte')), 'the page must render AgentsWindowView.svelte').toBe(true);
 		expect(sources.map(([rel]) => rel).some((rel) => rel.endsWith('WaitingCount.svelte')), 'WaitingCount belongs to the document window (StatusBar), not to the Agents window').toBe(false);
 		// 要件94 段階2 で更新(2026-12-07 由谷承認): リモートのマシンの command 2 つ(agents_ssh_hosts / agents_set_remote_hosts)を許可の集合に足す(契約15 (s1))。
-		const allowed = new Set(['agents_snapshot', 'agents_focus_session', 'agents_set_always_on_top', 'agents_mark_read', 'get_theme', 'agents_ssh_hosts', 'agents_set_remote_hosts']);
+		// 要件103 で改めた(2026-12-10 由谷承認 3): 行から root の窓を開く command 2 つ(agents_open_root / agents_root_windows)を許可の集合に足す(要件103 契約4 の 3。Rust の一覧= src-tauri/src/commands/gate.rs の AGENTS_WINDOW_COMMANDS と同じ)。
+		const allowed = new Set(['agents_snapshot', 'agents_focus_session', 'agents_set_always_on_top', 'agents_mark_read', 'get_theme', 'agents_ssh_hosts', 'agents_set_remote_hosts', 'agents_open_root', 'agents_root_windows']);
 		const seen = new Set<string>();
 		for (const [rel, src] of sources) {
 			for (const m of src.matchAll(/invoke(?:<[^>]*>)?\(\s*'([a-z_]+)'/g)) {

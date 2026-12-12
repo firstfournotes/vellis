@@ -99,6 +99,19 @@ pub struct Cli {
     /// Everything after `--`: the original status line command.
     #[arg(last = true, value_name = "COMMAND")]
     pub relay_command: Vec<String>,
+
+    /// Write the state a tmux pane's Codex reports (OSC 7501) to `<FILE>`,
+    /// reading the pane's output from the standard input until it ends
+    /// (requirements.md #102): the command Vellis gives `tmux pipe-pane`.
+    /// Not for people: hidden from `--help`.
+    #[arg(long = "agents-tmux-relay", hide = true, value_name = "FILE")]
+    pub agents_tmux_relay: Option<std::path::PathBuf>,
+
+    /// The Codex the relay was attached for: when that process ends, the
+    /// relay ends too (requirements.md #102, code-review 2 の 00). Only with
+    /// `--agents-tmux-relay`; hidden from `--help`.
+    #[arg(long = "agents-tmux-relay-pid", hide = true, value_name = "PID", requires = "agents_tmux_relay")]
+    pub agents_tmux_relay_pid: Option<i32>,
 }
 
 /// The argument ids of the current AI integration's options (要件84 契約6).

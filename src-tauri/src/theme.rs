@@ -225,6 +225,10 @@ pub const TOKENS: &[(&str, TokenType)] = &[
     ("color-graph-6", TokenType::Color),
     ("color-graph-7", TokenType::Color),
     ("color-graph-8", TokenType::Color),
+    // The text of a state in the Agents window (Issue #986): readable on the surfaces
+    ("color-warning-text", TokenType::Color),
+    ("color-success-text", TokenType::Color),
+    ("color-danger-text", TokenType::Color),
 ];
 
 /// A resolved theme, as sent to the front end (`get_theme`, `theme_changed`).

@@ -8,7 +8,7 @@
  * 不変条件: 各タブはちょうど 1 つのグループに 1 回・`active` はそのグループのタブ・`focused` は存在するグループ・
  * 同じグループに同じ URI のタブは 1 つ・グループは空にならない・id(タブ・グループで 1 つの通し番号)は再利用しない。
  */
-import { isReplaceable, type ContentContext, type DocumentContent, type TabContent } from './tab-content';
+import { CONTENT_KINDS, isReplaceable, type ContentContext, type DocumentContent, type TabContent } from './tab-content';
 import {
 	canSplit,
 	closeGroup,
@@ -375,7 +375,8 @@ export function documentUris(ws: Workspace): string[] {
 
 /**
  * 契約17 の 3(Move Tab to New Window): new_window の引数と、元のタブを閉じた後の Workspace。
- * root が無い('' / null)・知らない id・terminal / tmux のタブ(要件76 読み替え 4・要件95 契約7 の 2=移せない)→ null。
+ * root が無い('' / null)・知らない id・terminal / tmux / claude-attach のタブ(要件76 読み替え 4・要件95 契約7 の 2・
+ * 要件102 契約8 の 3=移せない)→ null。
  * 空のタブなら path は null(root だけの新しい窓)。
  * web のタブ(要件93 契約9 の 3)は path が null で `url` に今の URL を載せる(新しい窓はその URL の Web のタブを開く)。
  * URL の無い Web のタブ(Open URL… の空のタブ)は運ぶものが無いので null。文書・空の計画は `url` のキーを持たない。
@@ -387,7 +388,7 @@ export function planMoveTabToNewWindow(
 ): { path: string | null; root: string; url?: string; branches?: boolean; workspace: Workspace } | null {
 	if (rootUri === null || rootUri === '') return null;
 	const tab = ws.tabs[tabId];
-	if (!tab || tab.content.kind === 'terminal' || tab.content.kind === 'tmux') return null;
+	if (!tab || !CONTENT_KINDS[tab.content.kind].movesToNewWindow) return null;
 	// 要件96 契約1 の 2: 新しい窓はブランチのツリーのタブを開いて始まる(こちらのタブは閉じる)。
 	if (tab.content.kind === 'branches') return { path: null, root: rootUri, branches: true, workspace: closeTab(ws, tabId) };
 	if (tab.content.kind === 'web') {

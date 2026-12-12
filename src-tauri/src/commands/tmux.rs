@@ -38,19 +38,19 @@ fn caller(window: &Window) -> Result<String, String> {
     }
 }
 
-fn home_dir() -> PathBuf {
+pub(crate) fn home_dir() -> PathBuf {
     std::env::var_os("HOME")
         .map(PathBuf::from)
         .or_else(dirs::home_dir)
         .unwrap_or_else(|| PathBuf::from("/"))
 }
 
-fn login_shell() -> String {
+pub(crate) fn login_shell() -> String {
     resolve_login_shell(account_shell().as_deref(), std::env::var("SHELL").ok().as_deref())
 }
 
 /// The window's root as Rust knows it.
-enum Root {
+pub(crate) enum Root {
     /// No root (the history picker).
     None,
     /// An ssh root (契約10).
@@ -60,7 +60,7 @@ enum Root {
 }
 
 impl Root {
-    fn folder_name(&self) -> String {
+    pub(crate) fn folder_name(&self) -> String {
         match self {
             Root::Local(path) => path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
             _ => String::new(),
@@ -68,7 +68,7 @@ impl Root {
     }
 }
 
-async fn window_root(state: &AppState, label: &str) -> Root {
+pub(crate) async fn window_root(state: &AppState, label: &str) -> Root {
     let raw = {
         let wm = state.window_manager.lock().await;
         wm.get(label).and_then(|w| {
@@ -91,7 +91,7 @@ async fn window_root(state: &AppState, label: &str) -> Root {
 
 /// The tmux client, or None without tmux. The first lookup runs the login
 /// shell, so it happens on a blocking thread (never on the async runtime's).
-async fn client(window: &Window, tmux: &TmuxState) -> Option<TmuxClient> {
+pub(crate) async fn client(window: &Window, tmux: &TmuxState) -> Option<TmuxClient> {
     let path = match tmux.cached_tmux_path() {
         Some(path) => path,
         None => {
@@ -106,7 +106,7 @@ async fn client(window: &Window, tmux: &TmuxState) -> Option<TmuxClient> {
 }
 
 /// Run blocking tmux work off the async runtime's threads.
-async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T, String> + Send + 'static) -> Result<T, String> {
+pub(crate) async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T, String> + Send + 'static) -> Result<T, String> {
     tauri::async_runtime::spawn_blocking(f)
         .await
         .map_err(|e| format!("tmux did not answer: {e}"))?

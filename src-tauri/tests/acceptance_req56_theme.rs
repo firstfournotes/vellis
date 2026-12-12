@@ -88,7 +88,8 @@ use vellis_lib::theme::{
 
 // 要件76 で改めた(2026-12-01 由谷承認): 要件76 段階1a で `color-terminal-*` 21 名(要件76 契約10)が入り 65 → 86。下の `.len()` の数も同じ理由。
 // 要件96 段階2 で改めた(2026-12-07 由谷承認の要件側更新 2): 線の色 `color-graph-1`〜`8` の 8 名(要件96 契約13 の 1)が入り 86 → 94。下の `.len(), 94` も同じ理由。
-const TOKEN_NAMES: [&str; 94] = [
+// Issue #986 で改めた(2026-12-10 由谷承認の既存テストの書き換え 2): 状態の文字の色 `color-warning-text`・`color-success-text`・`color-danger-text` の 3 名が入り 94 → 97。下の `.len(), 97` も同じ理由。
+const TOKEN_NAMES: [&str; 97] = [
     // 色 23 + emphasis
     "color-bg-base",
     "color-bg-surface",
@@ -193,6 +194,10 @@ const TOKEN_NAMES: [&str; 94] = [
     "color-graph-6",
     "color-graph-7",
     "color-graph-8",
+    // 状態の文字の色 3(Issue #986・2026-12-10 由谷承認)
+    "color-warning-text",
+    "color-success-text",
+    "color-danger-text",
 ];
 
 // ---------------------------------------------------------------------------
@@ -268,8 +273,8 @@ fn light_theme(key: &str, value: &str) -> String {
 fn default_theme_resolves_cleanly_with_all_65_tokens() {
     let d = default_theme();
     assert!(d.warnings.is_empty(), "Default must produce no warnings: {:?}", d.warnings);
-    assert_eq!(d.light.len(), 94, "light must hold every token");
-    assert_eq!(d.dark.len(), 94, "dark must hold every token");
+    assert_eq!(d.light.len(), 97, "light must hold every token");
+    assert_eq!(d.dark.len(), 97, "dark must hold every token");
     assert_eq!(d.code, ("github-light".to_string(), "github-dark".to_string()));
     assert_eq!(d.name, "default");
     let names: BTreeSet<&str> = d.light.keys().copied().collect();
@@ -280,9 +285,9 @@ fn default_theme_resolves_cleanly_with_all_65_tokens() {
 /// 2. `TOKENS` は 65 行で、名前の集合は §3.1 の 65 名と一致する。
 #[test]
 fn tokens_table_has_the_65_names() {
-    assert_eq!(TOKENS.len(), 94);
+    assert_eq!(TOKENS.len(), 97);
     let names: BTreeSet<&str> = TOKENS.iter().map(|(name, _)| *name).collect();
-    assert_eq!(names.len(), 94, "no duplicate names in TOKENS");
+    assert_eq!(names.len(), 97, "no duplicate names in TOKENS");
     assert_eq!(names, TOKEN_NAMES.iter().copied().collect::<BTreeSet<_>>());
 }
 
@@ -497,8 +502,8 @@ fn unknown_and_missing_names_are_silent() {
     let t = with_forest(r##"{"version": 1, "light": {"color-nope": "#000", "color-accent": "#1f7a4d"}}"##);
     assert!(t.warnings.is_empty(), "{:?}", t.warnings);
     assert!(!t.light.contains_key("color-nope"));
-    assert_eq!(t.light.len(), 94);
-    assert_eq!(t.dark.len(), 94);
+    assert_eq!(t.light.len(), 97);
+    assert_eq!(t.dark.len(), 97);
     assert_only_light_key_differs(&t, "color-accent", "#1f7a4d");
 }
 
@@ -605,13 +610,13 @@ fn resolve_theme_never_panics() {
     ];
     for body in bodies {
         let t = with_forest(body);
-        assert_eq!(t.light.len(), 94, "{body:?}");
-        assert_eq!(t.dark.len(), 94, "{body:?}");
+        assert_eq!(t.light.len(), 97, "{body:?}");
+        assert_eq!(t.dark.len(), 97, "{body:?}");
     }
     let settings = ["{\"appearance.theme\": \"../../etc/passwd\"}", "{\"appearance.theme\": \"\"}", "{\"appearance.theme\": null}"];
     for s in settings {
         let t = resolve_theme(Some(s), none_reader);
-        assert_eq!(t.light.len(), 94, "{s:?}");
+        assert_eq!(t.light.len(), 97, "{s:?}");
     }
 }
 

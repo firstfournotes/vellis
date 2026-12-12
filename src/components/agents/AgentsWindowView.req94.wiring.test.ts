@@ -9,7 +9,10 @@
  *   画面に `In Vellis` / `Outside Vellis` の文字が無い
  *   → 要件94 段階2b・承認済みの書き換え 1(2026-12-09 由谷の「確認」): 画面の組は場所から root に変わった(契約16)。場所の組を数える検査
  *   (`placeSections` / `headings` を使う 4 か所)を、root の組(`agents-root`・見出し `agents-root-title` = `rootHeading`)の同じ強さの検査に置き換えた
- * - AC-94-7: Vellis の組の行だけ「そのタブへ」のボタン(`agent-open-*`)を持ち、押すと `onFocusSession(session_id)`。ほかの組の行には無く、押しても飛ばない(`onMarkRead(key)` だけ)
+ * - AC-94-7: Vellis の組の行だけ「そのタブへ」のボタン(`agent-open-*`)を持ち、押すと `onFocusSession(session_id)`。ほかの組の行には無く、押しても `onFocusSession` は呼ばれない
+ *   → 要件103 で改めた(2026-12-10 由谷承認 1): 「ほかの組の行は押しても飛ばない(`onMarkRead(key)` だけ)」を、「root のある行は、その root の Vellis の窓を
+ *   開く・前に出すための `onOpenRoot(key)` を呼び、既読にもする(`onMarkRead(key)`)。root の無い行(Other のカード)は既読だけ」に改めた(要件103 契約1)。
+ *   Vellis の組の行の検査は変えていない
  * - 状態は記号 + 文字(+ 詳しさ)。msg はテキストとして描く(`<b>` が要素にならない)。子の数 `+N` を押すと子の行が出る(契約6)
  * - 使用量の帯: つながっていなければ `Usage is not connected.` と `Connect usage…` → 例と Copy。つながっていれば 5 時間 / 7 日の % と `Estimated $`(全部の組の行の合計)(契約8・9)
  * - 失敗の文言と「古い」印は一覧を残したまま出る(契約11)。0 件なら `No Claude Code sessions are running.`(This Mac の見出しの下)
@@ -310,22 +313,64 @@ describe('AC-94-14 / AC-94-5 / AC-94-6 / AC-94-7: machine → place groups, thei
 		expect(onMarkRead).not.toHaveBeenCalled();
 	});
 
-	it('AC-94-7: pressing a row of another group never focuses a session; it marks the row read and offers Copy (cwd + tty)', async () => {
+	// 要件103 で改めた(2026-12-10 由谷承認 1): 「ほかの組の行は押しても飛ばない(`onMarkRead` だけ)」を、root の有無で 2 つに分けた(要件103 契約1)。
+	// この 1 本目は root の無い行(このフィクスチャの行は root を持たず、全部 Other のカードに入る)。前からの検査(既読・`onFocusSession` を呼ばない・Copy)は
+	// そのまま残し、root の窓を開く `onOpenRoot` が呼ばれないことを足した。root のある行は直後の 2 本目。
+	it('AC-94-7: pressing a row of another group never focuses a session; a row without a root is only marked read and offers Copy (cwd + tty)', async () => {
 		const writeText = vi.fn(async (_text: string) => {});
 		Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
-		const { onMarkRead, onFocusSession } = renderView(snapshot());
+		const onOpenRoot = vi.fn();
+		const { onMarkRead, onFocusSession } = renderView(snapshot(), { onOpenRoot });
 		expect(screen.queryByTestId('agent-copy-pid:4101')).toBeNull();
 		for (const key of ['pid:4101', 'pid:720', 'pid:630', 'bg:gamma-bg']) {
 			await fireEvent.click(screen.getByTestId(`agent-row-${key}`));
 			expect(onMarkRead).toHaveBeenCalledWith(key);
 		}
 		expect(onFocusSession).not.toHaveBeenCalled();
+		expect(onOpenRoot, 'a row without a root opens no window').not.toHaveBeenCalled();
 		await fireEvent.click(screen.getByTestId('agent-row-pid:4101'));
 		await fireEvent.click(screen.getByTestId('agent-copy-pid:4101'));
 		expect(writeText).toHaveBeenCalledTimes(1);
 		const copied = writeText.mock.calls[0][0];
 		expect(copied).toContain('~/work/beta');
 		expect(copied).toContain('ttys003');
+		expect(onOpenRoot).not.toHaveBeenCalled();
+	});
+
+	// 要件103 で改めた(2026-12-10 由谷承認 1): root のある行は、既読にしたうえで root の窓を開く・前に出す(`onOpenRoot(key)`。渡すのは行の key だけ)。
+	// `onFocusSession` は今までどおり呼ばれない。同じ一覧の root の無い行(Other のカード)は既読だけ。
+	it('AC-94-7: pressing a row of another group that has a root marks it read and asks for its root window (onOpenRoot with the row key); it never focuses a session', async () => {
+		const snap = snapshot();
+		const mac = snap.machines[0];
+		const find = (key: string) => mac.places.flatMap((p) => p.rows).find((r) => r.key === key) as AgentRow;
+		const inRoot = (path: string | null, ...keys: string[]) =>
+			keys.map((key) => {
+				const found = find(key);
+				found.root = path === null ? null : { path, display_path: path.replace('/Users/me', '~') };
+				return found;
+			});
+		mac.roots = [
+			rootGroup('/Users/me/work', 'work', inRoot('/Users/me/work', 'terminal:1', 'pid:4102', 'terminal:2', 'pid:4101'), 2),
+			rootGroup('/Users/me/work/app', 'app', inRoot('/Users/me/work/app', 'pid:720', 'pid:630'), 0),
+			rootGroup(null, 'Other', inRoot(null, 'bg:gamma-bg'), 0),
+		];
+		const onOpenRoot = vi.fn();
+		const { onMarkRead, onFocusSession } = renderView(snap, { onOpenRoot });
+		const rooted = ['pid:4102', 'pid:4101', 'pid:720', 'pid:630'];
+		for (const key of rooted) {
+			expect(screen.queryByTestId(`agent-open-${key}`), `${key} is not in the Vellis group`).toBeNull();
+			await fireEvent.click(screen.getByTestId(`agent-row-${key}`));
+			expect(onMarkRead).toHaveBeenLastCalledWith(key);
+			expect(onOpenRoot).toHaveBeenLastCalledWith(key);
+		}
+		expect(onMarkRead).toHaveBeenCalledTimes(rooted.length);
+		expect(onOpenRoot.mock.calls).toEqual(rooted.map((key) => [key]));
+		expect(screen.getByTestId('agent-copy-pid:630')).toBeTruthy();
+
+		await fireEvent.click(screen.getByTestId('agent-row-bg:gamma-bg'));
+		expect(onMarkRead).toHaveBeenLastCalledWith('bg:gamma-bg');
+		expect(onOpenRoot, 'the row without a root is only marked read').toHaveBeenCalledTimes(rooted.length);
+		expect(onFocusSession).not.toHaveBeenCalled();
 	});
 
 	it('children: "+N" toggles the list of child records', async () => {

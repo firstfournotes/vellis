@@ -59,7 +59,8 @@ const BUILD_SCRIPT = resolve(REPO_ROOT, 'scripts/build-theme-css.mjs');
 
 /**
  * 契約 2 の 65 名(第1段の design-tokens.acceptance と同じ集合。`--` 付き)+ 要件76 で改めた(2026-12-01 由谷承認): ターミナルの 21 名(要件76 契約10)= 86 名
- * + 要件96 段階2 で改めた(2026-12-07 由谷承認の要件側更新 2): 線の色の 8 名(要件96 契約13 の 1)= 94 名。
+ * + 要件96 段階2 で改めた(2026-12-07 由谷承認の要件側更新 2): 線の色の 8 名(要件96 契約13 の 1)= 94 名
+ * + Issue #986 で改めた(2026-12-10 由谷承認の既存テストの書き換え 2): 状態の文字の色の 3 名 = 97 名。
  */
 const TOKEN_NAMES: readonly string[] = [
 	'--color-bg-base', '--color-bg-surface', '--color-bg-raised', '--color-bg-hover', '--color-bg-active',
@@ -86,6 +87,8 @@ const TOKEN_NAMES: readonly string[] = [
 	// 要件96 段階2 で改めた(2026-12-07 由谷承認): ブランチのツリーの線の色 8(要件96 契約13 の 1)。
 	'--color-graph-1', '--color-graph-2', '--color-graph-3', '--color-graph-4',
 	'--color-graph-5', '--color-graph-6', '--color-graph-7', '--color-graph-8',
+	// Issue #986 で改めた(2026-12-10 由谷承認): Agents の窓の状態の文字の色 3。
+	'--color-warning-text', '--color-success-text', '--color-danger-text',
 ];
 
 /**
@@ -95,9 +98,14 @@ const TOKEN_NAMES: readonly string[] = [
  * 作業木の仮の承認=由谷に確かめる)+ 第2段 2-3 の `RawSourceEditor.svelte`(同じく仮の承認)= 26 個。名前の集合で固定する。
  */
 const STAGE2_COMPONENT_FILES = [
+	// 要件102 ステージ1(2026-12-10): root の下のエージェントのパネル。色はトークンだけ。AC-56-3 の部品の集合への追加=由谷の常の扱い(承認不要・記帳する)。
+	// 名前は要件94 の旧名と AC-94-15 で当たるので AgentSessionsPanel に改めた(2026-12-10)。
+	'AgentSessionsPanel.svelte',
 	'AudioViewer.svelte',
 	// 要件96 段階1(2026-12-06): ブランチのツリーのタブ。色はトークンだけ。AC-56-3 の部品の集合への追加=由谷の常の扱い(承認不要・記帳する)。
 	'BranchesView.svelte',
+	// 要件102 ステージ1 周回2(2026-12-10): claude-attach のタブの薄い部品(TerminalView を 1 つ描くだけ。要件76/95 の既存テストと両立させるため)。色は書かない。AC-56-3 の部品の集合への追加=由谷の常の扱い(承認不要・記帳する)。
+	'ClaudeAttachView.svelte',
 	// 要件#74 第1段(2026-11-16 由谷承認の要件側更新): コードと plain text の面(CodeMirror 6)。トークンだけで描く(契約 2)。
 	'CodeEditor.svelte',
 	'ContextMenu.svelte',
@@ -619,7 +627,8 @@ describe('契約 7 第2段 (e) color-scheme: app.css で標準部品もモード
 // ---------------------------------------------------------------------------
 
 // 要件76 で改めた(2026-12-01 由谷承認): 86 名(65 + ターミナルの 21)。要件96 段階2 で改めた(2026-12-07 由谷承認): 94 名(+ 線の色の 8)。
-describe('AC-56-22 ダークのまま印刷の固定(CSS 側): theme.css の @media print は 1 つ・:root:root:root・94 名= Default のライトの値', () => {
+// Issue #986 で改めた(2026-12-10 由谷承認): 97 名(+ 状態の文字の色の 3)。
+describe('AC-56-22 ダークのまま印刷の固定(CSS 側): theme.css の @media print は 1 つ・:root:root:root・97 名= Default のライトの値', () => {
 	test('@media print のブロックがちょうど 1 つ', () => {
 		expect(printRulesOf(readText(THEME_CSS)).atRules.length).toBe(1);
 	});

@@ -996,6 +996,16 @@ describe('AC-60-20: 依存追加ゼロ・Tauri command 追加ゼロ・不変フ�
 			'tmux_pane_path',
 			// Issue #989(2026-12-11 由谷承認「足してください」): 端末の OSC 52 を Mac のクリップボードへ書く(中身の固定は src-tauri/tests/acceptance_issue989.rs)。
 			'terminal_set_clipboard',
+			// 要件102 ステージ1 周回2 で改めた(2026-12-10 由谷承認 3): Agents のパネルの 5 command(tmux_pane_path の直後。中身の固定は src-tauri/tests/acceptance_req102b.rs)。
+			'agent_panel_list',
+			'agent_panel_set_shown',
+			'agent_panel_open',
+			'agent_panel_new_session',
+			'claude_attach_open',
+			// 要件103 で改めた(2026-12-10 由谷承認 2): Agents の窓の行から root の窓を開く 3 command(claude_attach_open の直後。中身の固定は src-tauri/tests/acceptance_req103b.rs)。
+			'agents_open_root',
+			'agents_root_windows',
+			'agent_root_pending',
 		];
 		// webdriver ブランチはテストヘルパ1つだけ多い(lib.rs のコメントどおり)。
 		expect(blocks).toHaveLength(2);

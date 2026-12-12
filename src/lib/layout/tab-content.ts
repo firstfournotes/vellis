@@ -31,7 +31,19 @@ export type TmuxContent = { kind: 'tmux'; session: string };
 /** 要件77 は union に自分の種類を足す。 */
 /** 要件96 契約1 の 3: ブランチのツリーのタブ。窓のルートのリポジトリを映す(中身は持たない)。 */
 export type BranchesContent = { kind: 'branches' };
-export type TabContent = DocumentContent | EmptyContent | TerminalContent | WebContent | TmuxContent | BranchesContent;
+/**
+ * 要件102 契約8 の 1: Claude Code の background のセッションにつないだタブ(`claude attach <id>`)。
+ * sessionId=`claude agents --json` の id(attach に渡す)・name=見出しの名前。
+ */
+export type ClaudeAttachContent = { kind: 'claude-attach'; sessionId: string; name: string };
+export type TabContent =
+	| DocumentContent
+	| EmptyContent
+	| TerminalContent
+	| WebContent
+	| TmuxContent
+	| BranchesContent
+	| ClaudeAttachContent;
 export type ContentKind = TabContent['kind'];
 /** 表でないあいだ: 'keep'=描いたまま残す・'suspend'=描画の負荷を止める(3D・動画・PDF・音声=契約14 の 2・3)。 */
 export type HiddenPolicy = 'keep' | 'suspend';
@@ -69,6 +81,13 @@ export interface ContentKindDefinition<C extends TabContent = TabContent> {
 	 * 文書は第3段b から true(グループの中で描いたまま)。要件76 のターミナルも true(セッションの画面と実行中のプロセスを部品が持つ)。
 	 */
 	keepMounted: boolean;
+	/**
+	 * 契約17 の 3(Move Tab to New Window)で別の窓へ移せるか。terminal・tmux・claude-attach はセッションを窓が持つので false
+	 * (要件76 読み替え 4・要件95 契約7 の 2・要件102 契約8 の 3)。
+	 */
+	movesToNewWindow: boolean;
+	/** 中の OSC 7501 の記録を Rust に送るか(要件102。terminal と tmux だけ。claude-attach の記録は行にしない=周回0 の 3)。 */
+	reportsProgramStatus: boolean;
 }
 
 /** 空のタブの見出し(File ▸ New Tab の項目名と同じ)。 */
@@ -107,7 +126,9 @@ const DOCUMENT_KIND: ContentKindDefinition<DocumentContent> = {
 	closeConfirm: (content, ctx) => (ctx.isDirty(content.uri) ? 'unsaved' : 'none'),
 	whenHidden: (content) => (SUSPENDED_TYPES.has(detectFileType(content.uri)) ? 'suspend' : 'keep'),
 	// 第3段b(契約14 の 3・(ae)): 表でないタブの中身も描いたまま残す(数の上限なし)。'suspend' の種類は TabContent が負荷を止める。
-	keepMounted: true
+	keepMounted: true,
+	movesToNewWindow: true,
+	reportsProgramStatus: false
 };
 
 const EMPTY_KIND: ContentKindDefinition<EmptyContent> = {
@@ -118,7 +139,9 @@ const EMPTY_KIND: ContentKindDefinition<EmptyContent> = {
 	onSplit: 'same',
 	closeConfirm: () => 'none',
 	whenHidden: () => 'keep',
-	keepMounted: false
+	keepMounted: false,
+	movesToNewWindow: true,
+	reportsProgramStatus: false
 };
 
 /**
@@ -133,7 +156,9 @@ const TERMINAL_KIND: ContentKindDefinition<TerminalContent> = {
 	onSplit: 'empty',
 	closeConfirm: () => 'terminal',
 	whenHidden: () => 'keep',
-	keepMounted: true
+	keepMounted: true,
+	movesToNewWindow: false,
+	reportsProgramStatus: true
 };
 
 /** 要件95 契約6 の 4: tmux のタブの見出し。 */
@@ -153,12 +178,41 @@ const TMUX_KIND: ContentKindDefinition<TmuxContent> = {
 	onSplit: 'empty',
 	closeConfirm: () => 'none',
 	whenHidden: () => 'keep',
-	keepMounted: true
+	keepMounted: true,
+	movesToNewWindow: false,
+	reportsProgramStatus: true
 };
 
 /** 要件95 契約8 の 4: 復元で受け入れるセッション名(空でない・制御文字を含まない)。 */
 function isTmuxSessionName(value: unknown): value is string {
 	return typeof value === 'string' && value.length > 0 && !/[\u0000-\u001f\u007f]/.test(value);
+}
+
+/** 要件102 契約8 の 1: claude-attach のタブの見出し。 */
+export function claudeAttachTabTitle(name: string): string {
+	return `claude: ${name}`;
+}
+
+/**
+ * 要件102 契約8 の 3: tmux と同じ決めごと(置き換えない・閉じるときの確認なし=閉じても background のセッションは動き続ける・
+ * 表でないあいだも部品を持ち続け出力も受ける・分割しても複製しない)。
+ */
+const CLAUDE_ATTACH_KIND: ContentKindDefinition<ClaudeAttachContent> = {
+	kind: 'claude-attach',
+	title: (content) => claudeAttachTabTitle(content.name),
+	tooltip: () => null,
+	replaceable: () => false,
+	onSplit: 'empty',
+	closeConfirm: () => 'none',
+	whenHidden: () => 'keep',
+	keepMounted: true,
+	movesToNewWindow: false,
+	reportsProgramStatus: false
+};
+
+/** 要件102 契約11 の 4: attach の id(英数字で始まり英数字と - _ だけ・64 文字以下。Rust の is_claude_attach_id と同じ形)。 */
+export function isClaudeAttachId(value: unknown): value is string {
+	return typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(value);
 }
 
 /** 要件93 契約9 の 1: タイトル。空ならホスト + パス。URL も無ければ 'New Tab'。 */
@@ -181,7 +235,9 @@ const WEB_KIND: ContentKindDefinition<WebContent> = {
 	onSplit: 'same',
 	closeConfirm: () => 'none',
 	whenHidden: () => 'keep',
-	keepMounted: true
+	keepMounted: true,
+	movesToNewWindow: true,
+	reportsProgramStatus: false
 };
 
 /** 要件96 契約1 の 3: ブランチのツリーのタブの見出し(View ▸ Branches と同じ)。 */
@@ -199,17 +255,20 @@ const BRANCHES_KIND: ContentKindDefinition<BranchesContent> = {
 	onSplit: 'empty',
 	closeConfirm: () => 'none',
 	whenHidden: () => 'keep',
-	keepMounted: true
+	keepMounted: true,
+	movesToNewWindow: true,
+	reportsProgramStatus: false
 };
 
-/** 登録簿。キー=種類。document・empty・terminal・web・tmux・branches(要件77 が足す)。 */
+/** 登録簿。キー=種類。document・empty・terminal・web・tmux・branches・claude-attach(要件77 が足す)。 */
 export const CONTENT_KINDS: { [K in ContentKind]: ContentKindDefinition<Extract<TabContent, { kind: K }>> } = {
 	document: DOCUMENT_KIND,
 	empty: EMPTY_KIND,
 	terminal: TERMINAL_KIND,
 	web: WEB_KIND,
 	tmux: TMUX_KIND,
-	branches: BRANCHES_KIND
+	branches: BRANCHES_KIND,
+	'claude-attach': CLAUDE_ATTACH_KIND
 };
 
 /** 表の行(知らない kind は throw=表に無いものはタブに入れない)。 */
@@ -234,6 +293,10 @@ export function isTabContent(value: unknown): value is TabContent {
 		return typeof url === 'string' && url.startsWith('https://');
 	}
 	if (kind === 'tmux') return isTmuxSessionName((value as { session?: unknown }).session);
+	if (kind === 'claude-attach') {
+		const { sessionId, name } = value as { sessionId?: unknown; name?: unknown };
+		return isClaudeAttachId(sessionId) && isTmuxSessionName(name);
+	}
 	return kind === 'empty' || kind === 'terminal' || kind === 'branches';
 }
 
@@ -267,11 +330,15 @@ export function documentUriOf(content: TabContent): string | null {
 	return content.kind === 'document' ? content.uri : null;
 }
 
-/** 同じ種類で、document なら同じ uri・tmux なら同じセッション名。terminal どうしは別のセッションなので false。 */
+/**
+ * 同じ種類で、document なら同じ uri・tmux なら同じセッション名・claude-attach なら同じ sessionId。terminal どうしは別のセッションなので
+ * false。
+ */
 export function sameContent(a: TabContent, b: TabContent): boolean {
 	if (a.kind !== b.kind) return false;
 	if (a.kind === 'document' && b.kind === 'document') return a.uri === b.uri;
 	if (a.kind === 'tmux' && b.kind === 'tmux') return a.session === b.session;
+	if (a.kind === 'claude-attach' && b.kind === 'claude-attach') return a.sessionId === b.sessionId;
 	if (a.kind === 'terminal' || a.kind === 'web') return false;
 	return true;
 }

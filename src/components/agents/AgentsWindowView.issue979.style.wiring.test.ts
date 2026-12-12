@@ -50,12 +50,21 @@
  *     +page.svelte の `main.agents-window`)に入れて描いたとき、文書のキャンバスの色(html の背景。html が透明なら body の背景)
  *     が `--color-bg-base`。ビューと html の間の箱(main・枠の div・body・html)は、塗るなら `--color-bg-base`
  *     (ビューの箱の外に窓の地と違う色が見えないこと。実機では 100vh の箱の下に html/body の背景が 32px 見えていた)
- *   - B5 状態の文字(`agent-status-*`)の色が `--color-text-secondary`(N1)
+ *   - B5 状態の文字(`agent-status-*`)の色が `--color-text-secondary`(N1)。Issue #986 で改めた(2026-12-10 由谷承認の既存テストの
+ *     書き換え 1): 記号と状態の文字(`display.symbol`・`display.label`)は状態ごとのトークン(待ちの 4 つ= `--color-warning-text`・
+ *     working= `--color-success-text`・done= `--color-accent-text`・error= `--color-danger-text`・idle / unknown=
+ *     `--color-text-secondary`)、詳細(` · <detail>`)は `--color-text-secondary` のまま。9 つの状態の親の行と子の行で見る。
+ *     状態の文字の中を記号+文字の部分と詳細の部分に分け、それぞれの文字を持つ要素の色を見る(1 つの文字の塊が両方を
+ *     またいだら赤)。要素の `style` 属性の `color` も解く(`colorWithInline`)。textContent は今のまま
  *   - B2 畳んだ状態でも root の名前は 13px・700 以上・primary、数は 600 未満・secondary(N2)
  *
  * 判定しないもの: 見た目の釣り合い・シェブロンの大きさ・ホバーの色(試用で見る)。実機の計算値と押して畳む/開くは
  * `tests/e2e/specs/issue979-root-heading-gate.e2e.ts`。既存のテスト(AC-94-14・AC-94-26・AC-94-28・roots の配線)は
  * 書き換えずにそのまま流す。
+ *
+ * ## 赤の源(Issue #986 の実装の前 = d38432a6)
+ * B5 (Issue #986): theme.css に `--color-warning-text`・`--color-success-text`・`--color-danger-text` が無い(var() が解けない)。
+ * 足したあとも、記号と状態の文字が `--color-text-secondary` のままなら赤。
  *
  * ## 赤の源(3 周目の実装の前 = 778bc098)
  * B1 (page): app.css の `html, body` が `--color-bg-surface` を塗り、+page.svelte も部品も Agents の文書の html/body を
@@ -72,7 +81,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
 
 import AgentsWindowView from './AgentsWindowView.svelte';
-import { rootHeading, type AgentRow, type AgentsSnapshot, type MachineGroup, type RootGroup } from '$lib/agents/snapshot';
+import {
+	rootHeading,
+	type AgentRow,
+	type AgentsSnapshot,
+	type MachineGroup,
+	type RootGroup,
+	type RowStatus,
+	type StatusDisplay,
+} from '$lib/agents/snapshot';
 
 const REPO_ROOT = resolve(__dirname, '../../..');
 const COMPONENT_FILE = resolve(REPO_ROOT, 'src/components/agents/AgentsWindowView.svelte');
@@ -938,6 +955,123 @@ function titlePieces(title: Element, group: RootGroup): { name: Element[]; count
 	return out;
 }
 
+// ─── Issue #986: the status colours ─────────────────────────────────────────────────────────────────
+
+/** Issue #986: the colour token of each state (the expected values; not read from the implementation). */
+const STATUS_TOKEN_OF: Readonly<Record<string, string>> = {
+	needs_permission: '--color-warning-text',
+	needs_answer: '--color-warning-text',
+	sign_in_required: '--color-warning-text',
+	needs_you: '--color-warning-text',
+	working: '--color-success-text',
+	done: '--color-accent-text',
+	error: '--color-danger-text',
+	idle: '--color-text-secondary',
+	unknown: '--color-text-secondary',
+};
+
+/** The 9 states as Rust sends them (`status`) with Rust's `display()` of each, some with a detail. */
+const NINE_STATES: { status: RowStatus; display: StatusDisplay }[] = [
+	{ status: { kind: 'needs_permission' }, display: { symbol: '◆', label: 'Needs permission', detail: null } },
+	{ status: { kind: 'needs_answer' }, display: { symbol: '◆', label: 'Needs an answer', detail: null } },
+	{ status: { kind: 'sign_in_required' }, display: { symbol: '◆', label: 'Sign-in required', detail: null } },
+	{ status: { kind: 'needs_you', detail: 'sandbox request' }, display: { symbol: '◆', label: 'Needs you', detail: 'sandbox request' } },
+	{ status: { kind: 'working', detail: 40 }, display: { symbol: '●', label: 'Working', detail: '40%' } },
+	{ status: { kind: 'done' }, display: { symbol: '✓', label: 'Done', detail: null } },
+	{ status: { kind: 'error', detail: 'build failed' }, display: { symbol: '✕', label: 'Error', detail: 'build failed' } },
+	{ status: { kind: 'idle' }, display: { symbol: '○', label: 'Idle', detail: null } },
+	{ status: { kind: 'unknown', detail: 'zzz' }, display: { symbol: '?', label: 'Unknown', detail: 'zzz' } },
+];
+
+/** One row per state; each row has 9 children (sub-agents), one per state, in a turned order. */
+const STATUS_ROWS: AgentRow[] = NINE_STATES.map((s, i) =>
+	row(`pid:${6100 + i}`, `st-${s.status.kind}`, {
+		status: s.status,
+		display: s.display,
+		pid: 6100 + i,
+		children: NINE_STATES.map((c, j) => {
+			const cs = NINE_STATES[(i + j) % NINE_STATES.length]!;
+			return { id: `c${i}-${j}`, status: cs.status, display: cs.display, title: `child ${c.status.kind}`, msg: null };
+		}),
+		active_children: NINE_STATES.length,
+	}),
+);
+
+function renderStatusView() {
+	const snap: AgentsSnapshot = {
+		...snapshot(),
+		machines: [{ name: 'This Mac', places: [], roots: [{ path: '/Users/me/w/states', display_path: '~/w/states', name: 'states', parent_hint: null, waiting: 4, rows: STATUS_ROWS }] }],
+		waiting_count: 4,
+	};
+	render(AgentsWindowView, {
+		props: { snapshot: snap, alwaysOnTop: false, nowMs: NOW, onToggleAlwaysOnTop: vi.fn(), onFocusSession: vi.fn(), onMarkRead: vi.fn() } as never,
+	});
+}
+
+/** The status text as the window writes it today (Issue #986 keeps it): `◆ Needs you · sandbox request`. */
+const statusHead = (d: StatusDisplay) => `${d.symbol} ${d.label}`;
+const statusFullText = (d: StatusDisplay) => `${statusHead(d)}${d.detail ? ` · ${d.detail}` : ''}`;
+
+/**
+ * The text pieces of a status text, each with the element that holds it, split at the end of `symbol label`:
+ * `head` = the pieces inside the symbol + label, `detail` = the pieces inside ` · <detail>`; `mixed` = a piece that runs
+ * across both (it cannot be coloured apart), `stray` = one not found in order.
+ */
+function statusPieces(el: Element, d: StatusDisplay): { head: Element[]; detail: Element[]; mixed: string[]; stray: string[] } {
+	const full = statusFullText(d);
+	const headEnd = statusHead(d).length;
+	const out = { head: [] as Element[], detail: [] as Element[], mixed: [] as string[], stray: [] as string[] };
+	const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+	let cursor = 0;
+	for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+		const piece = (n.textContent ?? '').replace(/\s+/g, ' ').trim();
+		if (piece === '') continue;
+		const at = full.indexOf(piece, cursor);
+		if (at < 0 || full.slice(cursor, at).trim() !== '') {
+			out.stray.push(piece);
+			continue;
+		}
+		const end = at + piece.length;
+		cursor = end;
+		if (end <= headEnd) out.head.push(n.parentElement!);
+		else if (at >= headEnd) out.detail.push(n.parentElement!);
+		else out.mixed.push(piece);
+	}
+	return out;
+}
+
+/** In a child's item: the outermost element whose text is the child's status text (the item itself also holds the title). */
+function childStatusElement(li: Element, d: StatusDisplay): Element | null {
+	const full = statusFullText(d);
+	return Array.from(li.querySelectorAll('*')).find((e) => text(e) === full) ?? null;
+}
+
+/**
+ * The colour of `el` with the `style` attributes too (the cascade above reads the stylesheets only): on each box from
+ * <html> down, an inline `color` wins over the stylesheets unless a stylesheet's is !important and the inline one is not.
+ */
+function colorWithInline(el: Element, tokens: Tokens): { color: string; why: string } {
+	const chain: Element[] = [];
+	for (let e: Element | null = el; e; e = e.parentElement) chain.unshift(e);
+	let color = 'canvastext';
+	let why = 'initial';
+	for (const e of chain) {
+		const inline = parseDecls(e.getAttribute('style') ?? '').filter((d) => d.prop === 'color').at(-1);
+		const won = cascaded(e, null, tokens).color;
+		if (won && won.key[0] === 1 && !inline?.important) {
+			color = colorOf(won.value, color);
+			why = `${elLabel(e)} ← ${won.from}`;
+		} else if (inline) {
+			color = colorOf(substitute(inline.value, tokens), color);
+			why = `${elLabel(e)} ← style="color: ${inline.value}"`;
+		} else if (won) {
+			color = colorOf(won.value, color);
+			why = `${elLabel(e)} ← ${won.from}`;
+		}
+	}
+	return { color, why };
+}
+
 /**
  * The view in the frame the Agents page gives it: `src/app.html`'s `body > div[style="display: contents"]` and
  * +page.svelte's `<main class="agents-window">` (the view is moved into it after rendering).
@@ -1282,14 +1416,61 @@ describe.each(CONTEXTS)('Issue #979 (案B: a card per root) — theme section %s
 		}
 	});
 
-	it('B5: the status text is --color-text-secondary', () => {
-		renderView();
-		const statuses = Array.from(document.querySelectorAll('[data-testid^="agent-status-"]'));
-		expect(statuses.length).toBe(3);
-		for (const s of statuses) {
-			const c = computedStyle(s, tokens);
-			expect(normColor(c.color), `status ${text(s)} colour: ${c.why.color}`).toBe(secondary);
+	// Issue #986 で改めた(2026-12-10 由谷承認の既存テストの書き換え 1): B5 の状態の文字の色は `--color-text-secondary` の
+	// 一色から、状態ごとのトークンに。記号と状態の文字(`display.symbol` と `display.label`)= 状態のトークン、詳細
+	// (` · <detail>`)= `--color-text-secondary` のまま。親の行と子の行(サブエージェント)の両方。
+	it('B5 (Issue #986): the status symbol + label are the state’s colour token; the detail stays --color-text-secondary (parent and child rows)', async () => {
+		const want = (kind: string) => {
+			const name = STATUS_TOKEN_OF[kind];
+			if (!name) throw new Error(`no token for ${kind}`);
+			return col(name); // throws "var(--color-…-text) is not defined in theme.css" until the tokens are added
+		};
+		const distinct = ['--color-warning-text', '--color-success-text', '--color-accent-text', '--color-danger-text', '--color-text-secondary'].map(col);
+		expect(new Set(distinct).size, `the 5 status colours differ in this section: ${distinct.join(' ')}`).toBe(5);
+		renderStatusView();
+		for (const r of STATUS_ROWS) await fireEvent.click(screen.getByTestId(`agent-children-${r.key}`));
+		const checked: string[] = [];
+		const problems: string[] = [];
+		const judge = (where: string, el: Element, kind: string, display: StatusDisplay) => {
+			const full = statusFullText(display);
+			if (text(el) !== full) problems.push(`${where}: text "${text(el)}" is not "${full}" (the symbol and words stay as they are)`);
+			const p = statusPieces(el, display);
+			if (p.mixed.length > 0) problems.push(`${where}: a text piece runs across the symbol/label and the detail: ${JSON.stringify(p.mixed)}`);
+			if (p.stray.length > 0) problems.push(`${where}: text pieces not in "${full}": ${JSON.stringify(p.stray)}`);
+			if (p.head.length === 0) problems.push(`${where}: no text piece holds the symbol / label`);
+			if (display.detail && p.detail.length === 0) problems.push(`${where}: no text piece holds the detail`);
+			for (const e of p.head) {
+				const c = colorWithInline(e, tokens);
+				if (normColor(c.color) !== want(kind)) problems.push(`${where} [${kind}] symbol/label in ${elLabel(e)}: ${c.color}, want ${STATUS_TOKEN_OF[kind]} ${want(kind)} (${c.why})`);
+			}
+			for (const e of p.detail) {
+				const c = colorWithInline(e, tokens);
+				if (normColor(c.color) !== secondary) problems.push(`${where} [${kind}] detail in ${elLabel(e)}: ${c.color}, want --color-text-secondary ${secondary} (${c.why})`);
+			}
+			checked.push(`${where}:${kind}`);
+		};
+		for (const r of STATUS_ROWS) {
+			const el = document.querySelector(`[data-testid="agent-status-${r.key}"]`);
+			if (!el) {
+				problems.push(`row ${r.key}: no agent-status-${r.key}`);
+				continue;
+			}
+			judge(`row ${r.key}`, el, r.status.kind, r.display);
+			const list = screen.getByTestId(`agent-children-list-${r.key}`);
+			const items = Array.from(list.querySelectorAll('li'));
+			if (items.length !== r.children.length) problems.push(`row ${r.key}: ${items.length} child items, want ${r.children.length}`);
+			r.children.forEach((child, i) => {
+				const li = items[i];
+				const el2 = li ? childStatusElement(li, child.display) : null;
+				if (!el2) problems.push(`row ${r.key} child ${child.id}: no element in its item reads "${statusFullText(child.display)}"`);
+				else judge(`row ${r.key} child ${child.id}`, el2, child.status.kind, child.display);
+			});
 		}
+		expect(problems).toEqual([]);
+		// all 9 states, on parent rows and on child rows
+		const kinds = (side: 'row' | 'child') => new Set(checked.filter((c) => (side === 'child') === c.includes(' child ')).map((c) => c.split(':').at(-1)));
+		expect(kinds('row').size).toBe(9);
+		expect(kinds('child').size).toBe(9);
 	});
 
 	it('B5 (guard): the row text (agent-name) is still the window’s base size --text-sm', () => {

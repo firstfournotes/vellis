@@ -1,3 +1,5 @@
+pub mod agent_panel;
+pub mod agent_root;
 pub mod agents;
 pub mod annotation;
 pub mod app;

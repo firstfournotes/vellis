@@ -827,7 +827,8 @@ fn ac95_7_tmux_is_started_without_the_terminal_marks_of_vellis_itself() {
 
 #[test]
 fn ac95_1_panel_ids_gain_tmux_after_marks_and_the_menu_label_is_tmux_shown_by_default() {
-    assert_eq!(PANEL_IDS, ["explorer", "recent-files", "find-in-folder", "marks", "tmux"]);
+    // 要件102 ステージ1 で改めた(2026-12-10 由谷承認 1・docs/requirements/req-102.md 契約1): marks と tmux の間に agents。
+    assert_eq!(PANEL_IDS, ["explorer", "recent-files", "find-in-folder", "marks", "agents", "tmux"]);
     assert_eq!(panel_menu_label("tmux"), Some("tmux"));
     assert!(panel_default_shown("tmux"), "shown by default (契約1 の 1)");
     assert_eq!(panel_item_id("tmux"), "panel:tmux");
@@ -845,8 +846,9 @@ fn ac95_1_view_panels_submenu_holds_tmux_after_search_and_before_the_separator()
     let panels = submenu_call_with_label(&code, "Panels").expect("menu.rs must build a \"Panels\" submenu");
     assert_eq!(
         submenu_item_idents(panels),
-        ["panel_explorer_item", "panel_recent_files_item", "panel_search_item", "panel_tmux_item", "panels_sep", "reset_panel_layout_item"],
-        "Panels: the fixed slice gains panel_tmux_item (Marks is still inserted at 3 when the flag is on → marks, tmux)"
+        // 要件102 ステージ1 で改めた(2026-12-10 由谷承認 1・docs/requirements/req-102.md 契約1): tmux の前に panel_agents_item。
+        ["panel_explorer_item", "panel_recent_files_item", "panel_search_item", "panel_agents_item", "panel_tmux_item", "panels_sep", "reset_panel_layout_item"],
+        "Panels: the fixed slice gains panel_tmux_item (Marks is still inserted at 3 when the flag is on → marks, agents, tmux)"
     );
     assert!(squash(&code).contains(&squash("let panel_tmux_item = panel_item(app, \"tmux\")")), "menu.rs must bind `let panel_tmux_item = panel_item(app, \"tmux\")?;`");
     assert!(code.contains("panels_menu.insert(&panel_item(app, \"marks\")?, 3)"), "the Marks insert index stays 3 (table order: marks, tmux)");
@@ -925,6 +927,8 @@ fn ac95_2_file_menu_places_new_tmux_session_right_after_new_terminal_tab() {
             "duplicate_window_item",
             "new_terminal_tab_item",
             "new_tmux_session_item",
+            // 要件102 ステージ1 で改めた(2026-12-10 由谷承認 2・docs/requirements/req-102.md 契約2 の 1): New tmux Session の直後に New Agent Session…。20 → 21。
+            "new_agent_session_item",
             "web_sep",
             "open_repository_on_web_item",
             "open_file_on_web_item",
@@ -941,7 +945,7 @@ fn ac95_2_file_menu_places_new_tmux_session_right_after_new_terminal_tab() {
             "save_sep",
             "print_item",
         ],
-        "File: 20 entries, New tmux Session right after New Terminal Tab: {idents:?}"
+        "File: 21 entries, New tmux Session right after New Terminal Tab: {idents:?}"
     );
     for label in ["View", "Window", "Edit", "Go", "Format"] {
         if let Some(call) = submenu_call_with_label(&code, label) {
@@ -984,8 +988,10 @@ fn ac95_11_the_six_commands_follow_web_tab_local_file_in_both_handler_lists() {
     // 要件96 段階1(2026-12-06 要件側更新の承認 2): branches_* の 5 command を tmux_rename_session の直後に足して 77 / 76(中身の固定は acceptance_req96.rs)。
     // main の取り込み(2026-12-07・由谷承認): 要件94 の agents の 9 command(段階1 の 7 + 段階2 の 2)を一覧の末尾(branches_startup の直後。webdriver 版は __test_list_windows の前)に足して 86 / 85(位置の検査は変えない)。
     // 要件76 ステージ2 の main への取り込み(2026-12-10・由谷 OK のあと。main に合わせる): tmux_pane_path を要件94 の 9 command の後(一覧の末尾。webdriver 版は __test_list_windows の前)に足して 87 / 86。
-    assert_eq!(lists[0].len(), 88 /* + terminal_set_clipboard (#989) */, "webdriver list: 65 + 7 tmux commands + 9 agents commands (要件94) + tmux_pane_path (要件76 ステージ2): {:?}", lists[0]);
-    assert_eq!(lists[1].len(), 87 /* + terminal_set_clipboard (#989) */, "default list: 64 + 7 tmux commands + 9 agents commands (要件94) + tmux_pane_path (要件76 ステージ2): {:?}", lists[1]);
+    // 要件102 ステージ1 周回2 で改めた(2026-12-10 由谷承認 3): agent_panel_list・agent_panel_set_shown・agent_panel_open・agent_panel_new_session・claude_attach_open の 5 command を tmux_pane_path の直後(webdriver 版は __test_list_windows の前)に足して 92 / 91。
+    // 要件103 で改めた(2026-12-10 由谷承認 2): agents_open_root・agents_root_windows・agent_root_pending の 3 command を claude_attach_open の直後(webdriver 版は __test_list_windows の前)に足して 95 / 94。
+    assert_eq!(lists[0].len(), 96, "webdriver list: 65 + 7 tmux commands + 9 agents commands (要件94) + tmux_pane_path (要件76 ステージ2) + 5 agent panel commands (要件102) + 3 agent root commands (要件103) + terminal_set_clipboard (#989): {:?}", lists[0]);
+    assert_eq!(lists[1].len(), 95, "default list: 64 + 7 tmux commands + 9 agents commands (要件94) + tmux_pane_path (要件76 ステージ2) + 5 agent panel commands (要件102) + 3 agent root commands (要件103) + terminal_set_clipboard (#989): {:?}", lists[1]);
     assert_eq!(lists[0].last().map(String::as_str), Some("__test_list_windows"), "the webdriver helper stays last");
 }
 

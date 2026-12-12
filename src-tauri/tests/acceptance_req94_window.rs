@@ -525,9 +525,20 @@ fn ac94_2_the_agents_window_does_not_count_toward_the_last_window() {
 #[test]
 fn ac94_2_app_command_allowed_by_window_label() {
     // 要件94 段階2 で更新(2026-12-07 由谷承認): リモートのマシンの command 2 つ(agents_ssh_hosts / agents_set_remote_hosts)を末尾に足す(契約15 (s1))。
+    // 要件103 で改めた(2026-12-10 由谷承認 3): 行から root の窓を開く command 2 つ(agents_open_root / agents_root_windows)を末尾に足す(要件103 契約4 の 3)。
     assert_eq!(
         AGENTS_WINDOW_COMMANDS,
-        &["agents_snapshot", "agents_focus_session", "agents_set_always_on_top", "agents_mark_read", "get_theme", "agents_ssh_hosts", "agents_set_remote_hosts"]
+        &[
+            "agents_snapshot",
+            "agents_focus_session",
+            "agents_set_always_on_top",
+            "agents_mark_read",
+            "get_theme",
+            "agents_ssh_hosts",
+            "agents_set_remote_hosts",
+            "agents_open_root",
+            "agents_root_windows",
+        ]
     );
     for cmd in AGENTS_WINDOW_COMMANDS {
         assert!(app_command_allowed("agents", cmd), "{cmd} is the Agents window's own");

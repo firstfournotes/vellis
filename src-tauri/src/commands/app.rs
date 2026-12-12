@@ -65,6 +65,11 @@ pub async fn init_window(
     // `--changed` implies the sidebar is open.
     let show_marks = win_state.initial_args.show_marks || show_changed;
     let needs_root_selection = win_state.initial_args.needs_root_selection();
+    // Req 103 contract 2 no 6: not opened until the root is listed below; a failure on the
+    // way leaves the note, and the window is not the window of that root.
+    if let Some(win_state_mut) = wm.get_mut(&label) {
+        win_state_mut.mark_root_failed();
+    }
 
     // Determine root URI: explicit root arg, or parent of initial_path, or cwd.
     let root_uri_str = if let Some(ref root) = root_arg {
@@ -103,6 +108,10 @@ pub async fn init_window(
     {
         let win_state_mut = wm.get_mut(&label).unwrap();
         win_state_mut.root_uri = Some(root_uri.clone());
+        // Req 103 contract 2 no 6: the page started over; the launch folder behind a history
+        // picker is not a root the user selected.
+        win_state_mut.clear_root_selected();
+        win_state_mut.clear_root_failed();
     }
     drop(wm);
 

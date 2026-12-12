@@ -48,6 +48,13 @@ pub fn poll_decision(ctx: &PollContext) -> PollDecision {
     }
 }
 
+/// requirements.md #102 契約3 の 2: the list is read as often as for a shown
+/// Agents window while the Agents panel is shown in any document window too
+/// (the caller puts this into [`PollContext::agents_window_shown`]).
+pub fn shown_for_polling(agents_window_shown: bool, panel_shown: bool) -> bool {
+    agents_window_shown || panel_shown
+}
+
 /// 契約11: after stopping because `claude` was not found, look for it again
 /// only when the Agents window has just been shown.
 pub fn should_search_again(stopped_as_not_found: bool, agents_window_just_shown: bool) -> bool {

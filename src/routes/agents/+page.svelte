@@ -4,6 +4,11 @@
 	saves the chosen ones (stage 2, contract 15 (s1)). It hands the view the window's Web Storage for
 	the folded roots (stage 2b, contract 16 (t7)). It may call the req 94 commands of its own
 	label and `get_theme` (in +layout.ts); everything else is refused in Rust.
+	Req 103: a press of a row with a root hands Rust the row key (`agents_open_root`); Rust opens
+	or brings forward the Vellis window of that root. The view's hover words follow the keys whose
+	root already has a window (`agents_root_windows`).
+	Req 106: that answer names, per key, the window a press brings forward (the window of the row's
+	worktree when one is open); the page hands the names to the view as they are.
 -->
 <script lang="ts">
 	import { onMount, untrack } from 'svelte';
@@ -18,6 +23,7 @@
 		type AgentsWindowState,
 		type SshHostList
 	} from '$lib/agents/snapshot';
+	import type { RootWindowName } from '$lib/agents/agent-root';
 	import { applyTheme, registerThemeChangedListener } from '$lib/theme';
 	import { registerUiChromeListeners, restoreUiChrome } from '$lib/ui-chrome';
 	import type { PageData } from './$types';
@@ -33,6 +39,10 @@
 	let snapshot = $state.raw<AgentsSnapshot | null>(null);
 	let alwaysOnTop = $state(false);
 	let sshHosts = $state.raw<SshHostList | null>(null);
+	/** Req 103 contract 5: the rows whose root already has a Vellis window (Rust's answer). */
+	let openRootKeys = $state.raw<string[]>([]);
+	/** Req 106 contract 4: per key of openRootKeys, the name of the window a press brings forward (Rust's answer). */
+	let rootWindowNames = $state.raw<RootWindowName[]>([]);
 	/** Contract 16 (t7): the window's Web Storage, where the view keeps the folded roots (none outside a browser). */
 	const storage = typeof localStorage === 'undefined' ? null : localStorage;
 
@@ -58,6 +68,26 @@
 		void invoke('agents_mark_read', { key }).catch(() => {});
 	}
 
+	/** Req 103: ask Rust which rows' roots have a window. The last question asked wins. */
+	let rootWindowsAsked = 0;
+	function askRootWindows() {
+		const mine = ++rootWindowsAsked;
+		void invoke<RootWindowName[]>('agents_root_windows')
+			.then((names) => {
+				if (mine !== rootWindowsAsked || !Array.isArray(names)) return;
+				rootWindowNames = names;
+				openRootKeys = names.map((entry) => entry.key);
+			})
+			.catch(() => {});
+	}
+
+	/** Req 103 contract 1: open (or bring forward) the root's window of the row; only the key is sent. */
+	function openRoot(key: string) {
+		void invoke('agents_open_root', { key })
+			.catch(() => {})
+			.finally(askRootWindows);
+	}
+
 	function loadSshHosts() {
 		void invoke<SshHostList>('agents_ssh_hosts')
 			.then((list) => {
@@ -81,7 +111,11 @@
 		};
 
 		refresh();
-		subscribeAgentsSnapshot((s) => (snapshot = s))
+		askRootWindows();
+		subscribeAgentsSnapshot((s) => {
+			snapshot = s;
+			askRootWindows();
+		})
 			.then(keep)
 			.catch(() => {});
 		listen<AgentsWindowState>(AGENTS_WINDOW_STATE_EVENT, (e) => (alwaysOnTop = e.payload.always_on_top))
@@ -100,7 +134,9 @@
 				.catch(() => {});
 			// Shown again after being hidden: take the list again at once.
 			win.onFocusChanged((e) => {
-				if (e.payload) refresh();
+				if (!e.payload) return;
+				refresh();
+				askRootWindows();
 			})
 				.then(keep)
 				.catch(() => {});
@@ -130,6 +166,9 @@
 		onLoadSshHosts={loadSshHosts}
 		onSetRemoteHosts={setRemoteHosts}
 		{storage}
+		onOpenRoot={openRoot}
+		{openRootKeys}
+		{rootWindowNames}
 	/>
 </main>
 

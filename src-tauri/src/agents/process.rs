@@ -77,7 +77,7 @@ impl ProcessFacts {
         self.is_claude() && self.arg_words().skip(1).any(|word| BACKGROUND_HOST_ARGS.contains(&word))
     }
 
-    fn is_tmux(&self) -> bool {
+    pub(crate) fn is_tmux(&self) -> bool {
         self.name == "tmux" || self.name.starts_with("tmux:")
     }
 

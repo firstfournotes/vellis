@@ -34,6 +34,15 @@
 	the terminal does not ask for mouse reports (契約6 の 6): xterm.js would
 	turn it into arrow keys inside tmux's alternate screen.
 
+	A claude-attach tab (requirements.md #102 契約8) is the same component with
+	`claudeAttach`: the session comes from `claude_attach_open` (the login
+	shell running `claude attach <id>`, built in Rust from the id of the last
+	agents list) and, like a tmux tab, only once the tab has come to the front.
+	When the background session is gone, one line is written and the parent
+	is told (`onClaudeAttachFailed`). Its OSC 7501 records are not sent to
+	Rust: the attach client reports for the background session, which is a row
+	of its own (round 0 no 3).
+
 	Links (契約13・要件76 ステージ2): URLs open in the browser and paths (and
 	the `file://` of OSC 8 hyperlinks) become a plan for the parent
 	(`onOpenLink`), only on Command + click. A relative path starts from the
@@ -49,6 +58,8 @@
 	import { invoke } from '$lib/ipc';
 	import Icon from './Icon.svelte';
 	import { attachProgramStatus, ProgramStatusRecords } from '$lib/agents/program-status';
+	import { reportsProgramStatus } from '$lib/agents/agent-panel';
+	import { claudeAttachFailureMessage } from '$lib/layout/claude-attach-tabs';
 	import { tmuxWheelAction } from '$lib/tmux-panel';
 	import {
 		attachColorSchemeReport,
@@ -92,6 +103,10 @@
 		front?: boolean;
 		/** `tmux_open` failed (the session is gone, tmux is missing): the message, for the parent. */
 		onTmuxFailed?: (message: string) => void;
+		/** A claude-attach tab (要件102): attach to this background session (`claude_attach_open`) instead of starting a shell. */
+		claudeAttach?: { sessionId: string; name: string };
+		/** `claude_attach_open` failed (the background session is gone, claude is missing): the one line, for the parent. */
+		onClaudeAttachFailed?: (message: string) => void;
 		/** The window's root (`file://` or `ssh://`): where path links open (要件76 ステージ2). */
 		rootUri?: string;
 		/** Open in Terminal: the folder (a URI under the root) to start in. Rust checks it (契約5). */
@@ -112,6 +127,8 @@
 		tmux,
 		front = true,
 		onTmuxFailed,
+		claudeAttach,
+		onClaudeAttachFailed,
 		rootUri,
 		folder,
 		onOpenLink,
@@ -119,7 +136,7 @@
 		rootName = ''
 	}: Props = $props();
 
-	/** What `terminal_spawn` and `tmux_open` answer (older answers lack the link fields). */
+	/** What `terminal_spawn`, `tmux_open` and `claude_attach_open` answer (older answers lack the link fields). */
 	interface TerminalStarted {
 		id: number;
 		notice: string | null;
@@ -332,9 +349,10 @@
 		}
 	});
 
-	// A tmux tab attaches when it first comes to the front (契約8 の 1); a plain terminal starts at once.
+	// A tmux or claude-attach tab attaches when it first comes to the front (要件95 契約8 の 1・要件102 契約8 の 5);
+	// a plain terminal starts at once.
 	$effect(() => {
-		const wanted = ready && (tmux === undefined || front);
+		const wanted = ready && ((tmux === undefined && claudeAttach === undefined) || front);
 		if (!wanted || startRequested || !startSession) return;
 		startRequested = true;
 		void startSession();
@@ -519,7 +537,10 @@
 			// is known).
 			const records = new ProgramStatusRecords();
 			let recordsPending = false;
+			// A claude-attach tab's records are not rows (round 0 no 3): they are kept to answer the query only.
+			const reporting = reportsProgramStatus(claudeAttach ? 'claude-attach' : tmux ? 'tmux' : 'terminal');
 			const reportRecords = () => {
+				if (!reporting) return;
 				if (sessionId === null) {
 					recordsPending = true;
 					return;
@@ -749,24 +770,25 @@
 
 			startSession = async () => {
 				const attach = tmux;
+				const background = claudeAttach;
 				try {
-					const started = attach
-						? await invoke<TerminalStarted>('tmux_open', {
-								session: attach.session,
-								detachOthers: attach.detachOthers,
-								cols: t.cols,
-								rows: t.rows,
-								onOutput,
-								onExit
-							})
-						: await invoke<TerminalStarted>('terminal_spawn', {
-								cols: t.cols,
-								rows: t.rows,
-								onOutput,
-								onExit,
-								// Open in Terminal only; a New Terminal Tab sends no folder.
-								...(folder ? { folder } : {})
-							});
+					const size = { cols: t.cols, rows: t.rows, onOutput, onExit };
+					let started: TerminalStarted;
+					if (background) {
+						started = await invoke<TerminalStarted>('claude_attach_open', { sessionId: background.sessionId, ...size });
+					} else if (attach) {
+						started = await invoke<TerminalStarted>('tmux_open', {
+							session: attach.session,
+							detachOthers: attach.detachOthers,
+							...size
+						});
+					} else {
+						started = await invoke<TerminalStarted>('terminal_spawn', {
+							...size,
+							// Open in Terminal only; a New Terminal Tab sends no folder.
+							...(folder ? { folder } : {})
+						});
+					}
 					if (disposed) {
 						void invoke('terminal_kill', { id: started.id }).catch(() => {});
 						return;
@@ -790,7 +812,13 @@
 					const reason = err instanceof Error ? err.message : String(err);
 					exited = true;
 					pendingColorSchemeAnswers = 0;
-					if (attach) {
+					if (background) {
+						// 要件102 契約8 の 5: the background session is gone (or claude is missing). One line, and the parent
+						// empties the tab.
+						const line = claudeAttachFailureMessage(reason, background.name);
+						t.write(`${line}\r\n`);
+						onClaudeAttachFailed?.(line);
+					} else if (attach) {
 						// 契約8 の 2・3: the session is gone or tmux is missing. One line, and the parent empties the tab.
 						t.write(`${reason}\r\n`);
 						onTmuxFailed?.(reason);

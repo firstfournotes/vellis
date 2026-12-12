@@ -3,14 +3,14 @@
  *
  * - 1 行 = 識別子(英小文字の綴り)・見出し(英語・大文字)・既定の置き場・既定で表示するか・(あれば)フラグ
  * - `marks` は開発用ビルドだけ(フラグ `ai_marks`=Issue 812)。フラグの判定は呼ぶ側が渡す(`legacyUi` と同じ分担)
- * - 中身の部品(Explorer / RecentFiles / FindInFolder / MarkList / TmuxPanel)は `+page.svelte` が snippet で渡す
+ * - 中身の部品(Explorer / RecentFiles / FindInFolder / MarkList / Agents のパネル / TmuxPanel)は `+page.svelte` が snippet で渡す
  *   (root・一覧・ハンドラを持つのはページ)。登録簿はデータだけを持つ
- * - View ▸ Panels のメニューの英語名(Explorer / Recent Files / Search / Marks / tmux)は Rust の menu.rs が持つ(契約21)
+ * - View ▸ Panels のメニューの英語名(Explorer / Recent Files / Search / Marks / Agents / tmux)は Rust の menu.rs が持つ(契約21)
  */
 import { AI_MARKS_FLAG } from '$lib/legacy-features';
 
 export type Side = 'left' | 'right';
-export type PanelId = 'explorer' | 'recent-files' | 'find-in-folder' | 'marks' | 'tmux';
+export type PanelId = 'explorer' | 'recent-files' | 'find-in-folder' | 'marks' | 'agents' | 'tmux';
 
 export interface PanelDefinition {
 	id: PanelId;
@@ -30,6 +30,8 @@ export const PANEL_TABLE: readonly PanelDefinition[] = Object.freeze([
 	Object.freeze({ id: 'recent-files', title: 'RECENT FILES', defaultSide: 'left', defaultVisible: true }),
 	Object.freeze({ id: 'find-in-folder', title: 'SEARCH', defaultSide: 'left', defaultVisible: false }),
 	Object.freeze({ id: 'marks', title: 'MARKS', defaultSide: 'right', defaultVisible: false, flag: AI_MARKS_FLAG }),
+	// 要件102 契約1: root の下のエージェントの一覧(右・既定で表示・フラグなし。tmux の上)。
+	Object.freeze({ id: 'agents', title: 'AGENTS', defaultSide: 'right', defaultVisible: true }),
 	// 要件95 契約1: tmux のセッションの一覧(右・既定で表示・フラグなし)。
 	Object.freeze({ id: 'tmux', title: 'TMUX', defaultSide: 'right', defaultVisible: true })
 ] as PanelDefinition[]);

@@ -18,6 +18,8 @@ export const MENU_MOVE_TAB_TO_NEW_WINDOW_EVENT = 'menu_move_tab_to_new_window';
 export const MENU_NEW_TERMINAL_TAB_EVENT = 'menu_new_terminal_tab';
 /** 要件95 契約2: File ▸ New tmux Session(menu.rs の MENU_NEW_TMUX_SESSION_EVENT と同じ綴り)。 */
 export const MENU_NEW_TMUX_SESSION_EVENT = 'menu_new_tmux_session';
+/** 要件102 契約2: File ▸ New Agent Session…(menu.rs の MENU_NEW_AGENT_SESSION_EVENT と同じ綴り)。 */
+export const MENU_NEW_AGENT_SESSION_EVENT = 'menu_new_agent_session';
 /** 要件92 第3段a: View ▸ Split Right(Command + \)。payload 無し。 */
 export const MENU_SPLIT_RIGHT_EVENT = 'menu_split_right';
 /** View ▸ Split Down(Shift + Command + \)。payload 無し。 */

@@ -39,7 +39,8 @@ const dragSession = (dragStore as unknown as { dragSession: Session }).dragSessi
 // 要件95 の tmux のパネル(既定で右)に合わせて始めの配置から外した(2026-12-06・main の取り込み)。
 // このテストは「右の aside が空」から始まる落とし先の index(0)と movePanelTo の結果を固定しているので、要件92 の 4 行で導く
 // (Sidebar.wiring.test.ts と同じ扱い)。tmux の既定の配置は panel-registry.req95.acceptance.test.ts が見る。
-const REGISTRY = panelRegistry(() => true).filter((r) => r.id !== 'tmux');
+// 要件102 ステージ1(2026-12-10 由谷承認 1): 登録簿に agents(右・既定で表示・tmux の前)が増えたので、tmux と同じく除いて導く。agents の既定の配置は panel-registry.req102.acceptance.test.ts が見る。
+const REGISTRY = panelRegistry(() => true).filter((r) => r.id !== 'tmux' && r.id !== 'agents');
 
 const elementProto = Element.prototype as unknown as Record<string, unknown>;
 if (typeof elementProto.setPointerCapture !== 'function') {

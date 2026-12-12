@@ -24,6 +24,8 @@ pub const AGENTS_WINDOW_COMMANDS: &[&str] = &[
     "get_theme",
     "agents_ssh_hosts",
     "agents_set_remote_hosts",
+    "agents_open_root",
+    "agents_root_windows",
 ];
 
 /// The start of the refusal (followed by the command's name).

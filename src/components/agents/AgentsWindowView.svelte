@@ -37,10 +37,14 @@
 		type MachineGroup,
 		type RateWindow,
 		type RootGroup,
+		type RowStatus,
 		type SessionUsage,
 		type SshHostList,
 		type StatusDisplay
 	} from '$lib/agents/snapshot';
+	import { statusColorToken } from '$lib/agents/status-color';
+	import { agentKindLabel } from '$lib/agents/agent-panel';
+	import { rootRowHint, type RootWindowName } from '$lib/agents/agent-root';
 	import {
 		isRootCollapsed,
 		loadCollapsedRoots,
@@ -67,6 +71,12 @@
 		onSetRemoteHosts?: (hosts: string[]) => void;
 		/** Where the folded roots are kept (the window's Web Storage). Without one they are not remembered. */
 		storage?: Pick<Storage, 'getItem' | 'setItem'> | null;
+		/** Req 103: a row with a root outside the Vellis group was pressed: open (or bring forward) its root's window. */
+		onOpenRoot?: (key: string) => void;
+		/** Req 103: the keys of the rows whose root already has a Vellis window (a press brings it forward). */
+		openRootKeys?: readonly string[];
+		/** Req 106: per key of openRootKeys, the name of the window a press brings forward (Rust's answer). Without one, the card's name. */
+		rootWindowNames?: ReadonlyArray<RootWindowName>;
 	}
 
 	let {
@@ -79,8 +89,13 @@
 		sshHosts = null,
 		onLoadSshHosts,
 		onSetRemoteHosts,
-		storage = null
+		storage = null,
+		onOpenRoot,
+		openRootKeys = [],
+		rootWindowNames = []
 	}: Props = $props();
+
+	const windowNames = $derived(new Map(rootWindowNames.map((entry) => [entry.key, entry.name])));
 
 	let clock = $state(Date.now());
 	$effect(() => {
@@ -130,10 +145,6 @@
 		return !snapshot?.failure;
 	}
 
-	function statusText(display: StatusDisplay): string {
-		return `${display.symbol} ${display.label}${display.detail ? ` · ${display.detail}` : ''}`;
-	}
-
 	/** A root group's identity within its machine (Other has no path). */
 	function rootKey(group: RootGroup): string {
 		return group.path === null ? 'other' : `root:${group.path}`;
@@ -163,9 +174,21 @@
 		return parts.join(' · ');
 	}
 
-	function selectRow(row: AgentRow) {
+	/** Req 103 contract 1: a row with a root is marked read, then its root's window is asked for (the key only). */
+	function selectRow(row: AgentRow, group: RootGroup) {
 		selectedKey = row.key;
 		onMarkRead(row.key);
+		if (group.path !== null) onOpenRoot?.(row.key);
+	}
+
+	/**
+	 * Req 103 contract 5: what a press does, on hover (rows with a root only). Req 106 contract 4: a window already
+	 * open is named as Rust named it (a worktree's window by its folder); a new window is the root's (the card's name).
+	 */
+	function rowHint(row: AgentRow, group: RootGroup): string | undefined {
+		if (group.path === null) return undefined;
+		if (!openRootKeys.includes(row.key)) return rootRowHint(group.name, false);
+		return rootRowHint(windowNames.get(row.key) ?? group.name, true);
 	}
 
 	function toggleChildren(key: string, event: MouseEvent) {
@@ -183,10 +206,17 @@
 	}
 </script>
 
+<!-- Issue #986: the symbol and label take the state's colour token; the detail stays the column's colour. -->
+{#snippet statusBody(status: RowStatus, display: StatusDisplay)}<span
+		style:color="var({statusColorToken(status)})">{display.symbol} {display.label}</span
+	>{display.detail ? ` · ${display.detail}` : ''}{/snippet}
+
 {#snippet rowBody(row: AgentRow)}
 	<span class="agent-line">
-		<span class="agent-status" data-testid="agent-status-{row.key}">{statusText(row.display)}</span>
+		<span class="agent-status" data-testid="agent-status-{row.key}">{@render statusBody(row.status, row.display)}</span>
 		<span class="agent-name" data-testid="agent-name-{row.key}">{row.name}</span>
+		<!-- 要件102 契約5 の 5: the kind is marked on the Codex rows only (the Claude Code rows stay as they were). -->
+		{#if row.kind === 'codex'}<span class="agent-kind" data-testid="agent-kind-{row.key}">{agentKindLabel(row.kind)}</span>{/if}
 		<span class="agent-age" data-testid="agent-age-{row.key}">{formatAge(row.changed_at_ms, now)}</span>
 	</span>
 	<span class="agent-line agent-sub">
@@ -215,7 +245,7 @@
 			<ul class="agent-children" data-testid="agent-children-list-{row.key}">
 				{#each row.children as child (child.id)}
 					<li class="agent-child">
-						<span class="agent-status">{statusText(child.display)}</span>
+						<span class="agent-status">{@render statusBody(child.status, child.display)}</span>
 						{#if child.title}<span class="agent-name">{child.title}</span>{/if}
 						{#if child.msg}<span class="agent-msg">{child.msg}</span>{/if}
 					</li>
@@ -423,9 +453,14 @@
 											class:stale
 											data-testid="agent-row-{row.key}"
 											data-stale={stale ? 'true' : undefined}
-											onclick={() => selectRow(row)}
+											onclick={() => selectRow(row, group)}
 										>
-											<button type="button" class="agent-main" aria-pressed={selectedKey === row.key}>
+											<button
+												type="button"
+												class="agent-main"
+												aria-pressed={selectedKey === row.key}
+												title={rowHint(row, group)}
+											>
 												{@render rowBody(row)}
 											</button>
 											{@render rowExtras(row)}
@@ -832,6 +867,12 @@
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
+	}
+
+	.agent-kind {
+		flex-shrink: 0;
+		font-size: var(--text-xs);
+		color: var(--color-text-muted);
 	}
 
 	.agent-age {

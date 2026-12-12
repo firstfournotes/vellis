@@ -62,6 +62,7 @@ import {
 import { documentUriOf, type ContentContext } from '$lib/layout/tab-content';
 import { dropDocument as dropDocumentIn, dropTab as dropTabIn, type GroupDropTarget } from '$lib/layout/drop';
 import { newTmuxTab as newTmuxTabIn } from '$lib/layout/tmux-tabs';
+import { newClaudeAttachTab as newClaudeAttachTabIn } from '$lib/layout/claude-attach-tabs';
 import { openBranchesTab as openBranchesTabIn } from '$lib/layout/branches-tab';
 import { forgetViews, hideTabView, rememberView as rememberViewIn, type TabView, type TabViews } from '$lib/layout/tab-view';
 import { SvelteSet } from 'svelte/reactivity';
@@ -264,6 +265,18 @@ class WorkspaceStore {
 	newTmuxTab(session: string): TabId {
 		this.#leave(this.activeTabId);
 		const { workspace, tabId } = newTmuxTabIn(this.state, session);
+		this.state = workspace;
+		windowState.clearDocument();
+		return tabId;
+	}
+
+	/**
+	 * 要件102 契約7 の 3: Claude Code の background のセッション(`claude agents --json` の id)につなぐタブを今のタブの右隣に作って表にする
+	 * (今のタブが空なら置き換える)。表のタブは文書でなくなるので、窓の今の文書を外す(newTmuxTab と同じ)。
+	 */
+	newClaudeAttachTab(sessionId: string, name: string): TabId {
+		this.#leave(this.activeTabId);
+		const { workspace, tabId } = newClaudeAttachTabIn(this.state, sessionId, name);
 		this.state = workspace;
 		windowState.clearDocument();
 		return tabId;

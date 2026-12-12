@@ -112,7 +112,8 @@ function frozenCopy<T>(value: T): T {
 
 describe('AC-93-7 CONTENT_KINDS.web(契約1 の 1)', () => {
 	test('表に web の行がある', () => {
-		expect(Object.keys(CONTENT_KINDS).sort()).toEqual(['branches', 'document', 'empty', 'terminal', 'tmux', 'web']); // 要件95(2026-12-05 由谷承認): tmux・要件96(2026-12-06 要件側更新の承認 3): branches
+		// 要件102 ステージ1 周回2 で改めた(2026-12-10 由谷承認 4): claude-attach の行を足す(値は claude-attach-tab.req102.acceptance.test.ts)。
+		expect(Object.keys(CONTENT_KINDS).sort()).toEqual(['branches', 'claude-attach', 'document', 'empty', 'terminal', 'tmux', 'web']); // 要件95(2026-12-05 由谷承認): tmux・要件96(2026-12-06 要件側更新の承認 3): branches
 		expect(CONTENT_KINDS.web.kind).toBe('web');
 		expect(kindOf(web(URL_REPO)).kind).toBe('web');
 	});

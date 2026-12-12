@@ -5,6 +5,7 @@
 	import FindInFolder from '../components/FindInFolder.svelte';
 	import RecentFiles from '../components/RecentFiles.svelte';
 	import TmuxPanel from '../components/TmuxPanel.svelte';
+	import AgentSessionsPanel from '../components/AgentSessionsPanel.svelte';
 	import BranchesView from '../components/BranchesView.svelte';
 	import GoToBar from '../components/GoToBar.svelte';
 	import StatusBar from '../components/StatusBar.svelte';
@@ -63,6 +64,7 @@
 		MENU_MOVE_TAB_TO_NEW_WINDOW_EVENT,
 		MENU_NEW_TERMINAL_TAB_EVENT,
 		MENU_NEW_TMUX_SESSION_EVENT,
+		MENU_NEW_AGENT_SESSION_EVENT,
 		MENU_NEXT_TAB_EVENT,
 		MENU_PREVIOUS_TAB_EVENT,
 		MENU_SPLIT_RIGHT_EVENT,
@@ -80,10 +82,13 @@
 	import { restoreScrollTops } from '$lib/layout/scroll-restore';
 	import type { DragPayload } from '../stores/drag.svelte';
 	import { findTmuxTab, renameTmuxTabs, resetTmuxTab, tabOfTerminal } from '$lib/layout/tmux-tabs';
+	import { findClaudeAttachTab, resetClaudeAttachTab } from '$lib/layout/claude-attach-tabs';
 	import { TMUX_REVEAL_TAB_EVENT, TMUX_SESSION_RENAMED_EVENT, shouldPollTmux, type TmuxSessionRenamed } from '$lib/tmux-panel';
 	import { announceTabState, registerTabStateReporter } from '$lib/layout/tab-state';
 	import { contentTitle, keepsMounted } from '$lib/layout/tab-content';
 	import { AGENTS_SHOW_TERMINAL_EVENT } from '$lib/agents/snapshot';
+	import { AGENTS_OPEN_ROW_EVENT, NOT_UNDER_THIS_FOLDER_NOTICE, type AgentsOpenRow } from '$lib/agents/agent-root';
+	import { openAgentRow } from '$lib/agents/agent-panel-open';
 	import { confirmClosingTerminals, handleCloseRequestedWithTerminals } from '$lib/terminal-close';
 	import { loadWorkspaceSnapshot, saveWorkspaceSnapshot } from '$lib/layout/workspace-persist';
 	import { viewOf, viewsFromScrollPositions } from '$lib/layout/tab-view';
@@ -1884,6 +1889,10 @@
 		})
 			.then(keep)
 			.catch(() => {});
+		// 要件103 契約4: Agents の窓で押された行を、この窓で出す(Rust がこの窓宛てに送る)。
+		listen<AgentsOpenRow>(AGENTS_OPEN_ROW_EVENT, (e) => openRowFromAgentsWindow(e.payload.key))
+			.then(keep)
+			.catch(() => {});
 		// 前面になったときの知らせ(契約5)は、窓の onFocusChanged の受け手(要件93 / 95 の onMount)が一緒に出す。
 		return () => {
 			disposed = true;
@@ -2089,6 +2098,72 @@
 		revealPanel('tmux');
 		await tick();
 		tmuxPanel?.openNameInput();
+	}
+
+	// --- Agents のパネル(要件102) -----------------------------------------------------
+
+	/** AGENTS パネルの実体(File ▸ New Agent Session… の種類のメニューの口)。 */
+	let agentsPanel = $state<ReturnType<typeof AgentSessionsPanel> | undefined>(undefined);
+
+	/**
+	 * File ▸ New Agent Session…(Control + Shift + A=契約2 の 2): AGENTS パネルを出し(隠していれば出す・畳んでいれば開く)、
+	 * 種類のメニュー(Claude Code / Codex)を開く。root の無い窓(Dashboard の間)では何もしない(契約2 の 4)。
+	 */
+	async function openNewAgentSession() {
+		if (rootPicker.open || !windowState.root) return;
+		revealPanel('agents');
+		await tick();
+		agentsPanel?.openLaunchMenu();
+	}
+
+	/**
+	 * 契約7 の 3: Background の行を押した(Rust が `claude agents --json` の id を返した)。この窓で既につないでいればそのタブを表にし、
+	 * 無ければ claude-attach のタブを作る(つなぐのはタブが表になったとき=TerminalView)。ほかの窓のタブは Rust が表にした。
+	 */
+	function openClaudeAttachTab(sessionId: string, name: string) {
+		if (rootPicker.open || !windowState.root) return;
+		const existing = findClaudeAttachTab(workspace.state, sessionId);
+		if (existing !== null) {
+			void workspace.activate(existing);
+			return;
+		}
+		workspace.newClaudeAttachTab(sessionId, name);
+	}
+
+	/**
+	 * 要件103 契約4: Agents の窓で押された行を、この窓で出す(入口はここ 1 つ。イベントで来た行も、新しい窓の起動のときの
+	 * 引き渡しもここを通る)。パネルの行を押したときと同じ関数(openAgentRow)で開く。戻れる Dashboard は閉じてから進み
+	 * (要件94 契約7 の agents_show_terminal の受け手と同じ)、root の無い窓・履歴の選択画面では何もしない。
+	 */
+	function openRowFromAgentsWindow(key: string) {
+		if (rootPicker.open && rootPicker.returnable) closeDashboard();
+		if (rootPicker.open || !windowState.root) return;
+		void openAgentRow(key, false, {
+			onOpenTmux: openTmuxTab,
+			onOpenAttach: openClaudeAttachTab,
+			onNotice: (text) => void showAgentsNotice(text),
+			// 周回4: 行き先の窓が行を持っていない(リポジトリのフォルダの外の worktree など)ときも、黙らずに 1 行を出す
+			onNothing: () => void showAgentsNotice(NOT_UNDER_THIS_FOLDER_NOTICE)
+		});
+	}
+
+	/** 要件103 契約4 の 3: 開けなかった行の 1 行は AGENTS パネルに出す(隠していれば出す)。パネルを出すのはこのときだけ。 */
+	async function showAgentsNotice(text: string) {
+		revealPanel('agents');
+		await tick();
+		agentsPanel?.showNotice(text);
+	}
+
+	/** 要件103 契約4 の 2: Agents の窓の行のために開かれた新しい窓は、起動のときに Rust が預かった行の key を受け取る。 */
+	async function openPendingAgentRow() {
+		const key = await invoke<string | null>('agent_root_pending').catch(() => null);
+		if (key) openRowFromAgentsWindow(key);
+	}
+
+	/** 契約8 の 5: つなげなかった(background のセッションが無くなっていた)claude-attach のタブを空のタブに戻し、1 行で知らせる。 */
+	function claudeAttachFailed(tabId: TabId, message: string) {
+		workspace.state = resetClaudeAttachTab(workspace.state, tabId);
+		tmuxNotices[tabId] = message;
 	}
 
 	// --- Web のタブ(要件93) ---------------------------------------------------------
@@ -2409,6 +2484,7 @@
 			listen(MENU_MOVE_TAB_TO_NEW_WINDOW_EVENT, () => void moveTabToNewWindow(workspace.activeTabId)),
 			listen(MENU_NEW_TERMINAL_TAB_EVENT, () => openNewTerminalTab()),
 			listen(MENU_NEW_TMUX_SESSION_EVENT, () => void openNewTmuxSession()),
+			listen(MENU_NEW_AGENT_SESSION_EVENT, () => void openNewAgentSession()),
 			// 契約6 の 1: ほかの窓のクリックで、この窓のそのタブを表にする(Rust が窓を前に出した後に届く)。
 			listen<{ terminalId: number }>(TMUX_REVEAL_TAB_EVENT, (event) => {
 				const tab = tabOfTerminal(terminalSessions, event.payload.terminalId);
@@ -2823,6 +2899,8 @@
 
 		// ここから先の状態変更をスナップショットに残す。
 		startupSettled = true;
+		// 要件103 契約4 の 2: root とタブの復元が済んだ後に、Agents の窓から預かった行を出す(新しい窓だけ。1 回)。
+		void openPendingAgentRow();
 
 		// Root change event -- only fired from external IPC (vellis -r), once this
 		// window has confirmed the switch (要件#48 追補m — `registerRootSwitchRequestListener`).
@@ -3226,6 +3304,15 @@
 				onClose={() => applySideLayout(hidePanel(sideLayout, 'marks'))}
 			/>
 		{/if}
+	{:else if id === 'agents'}
+		<!-- 要件102: root の下で動いているエージェント。表に出ている間は取り直しを 2 秒にする(契約3 の 2)。 -->
+		<AgentSessionsPanel
+			bind:this={agentsPanel}
+			rootUri={windowState.root}
+			active={isPanelShown(sideLayout, 'agents')}
+			onOpenTmux={openTmuxTab}
+			onOpenAttach={openClaudeAttachTab}
+		/>
 	{:else if id === 'tmux'}
 		<!-- 要件95: root の下の tmux のセッション。一覧を取り直すのは表に出ていて窓が前面のときだけ(契約4 の 5)。 -->
 		<TmuxPanel
@@ -3468,6 +3555,25 @@
 								rootName={windowTitleFor(windowState.root || null)}
 							/>
 						{/await}
+					{:else if tab.content.kind === 'claude-attach'}
+						<!-- 要件102 契約8: Claude Code の background のセッションにつなぐタブ。つなぐのは表になったとき(契約8 の 5)。
+							中身は TerminalView を 1 つ描く薄い部品(focus・insertDroppedPaths を中継する)。 -->
+						{#await import('../components/ClaudeAttachView.svelte') then { default: ClaudeAttachView }}
+							<ClaudeAttachView
+								bind:this={terminalViews[tab.id]}
+								zoom={zoomLevel}
+								claudeAttach={{ sessionId: tab.content.sessionId, name: tab.content.name }}
+								front={isFront}
+								rootUri={windowState.root ?? undefined}
+								onOpenLink={openLinkFromTerminal}
+								onClose={() => void workspace.close([tab.id])}
+								onBell={() => (terminalBells = ringBell(terminalBells, tab.id, workspace.activeTabId))}
+								onStarted={(id) => rememberTerminalSession(tab.id, id)}
+								onClaudeAttachFailed={(message) => claudeAttachFailed(tab.id, message)}
+								tabTitle={contentTitle(tab.content)}
+								rootName={windowTitleFor(windowState.root || null)}
+							/>
+						{/await}
 					{:else if tab.content.kind === 'branches'}
 						<!-- 要件96 契約1 の 3: ブランチのツリーのタブ。表に戻ったら(isFront)手元の情報を読み直す。 -->
 						<BranchesView rootUri={windowState.root} active={isFront} onOpenWeb={(url) => openNewWebTab(url)} />
@@ -3497,7 +3603,7 @@
 								<button type="button" class="local-version-notice-close" onclick={() => (localVersionNotice = null)}>Dismiss</button>
 							</div>
 						{/if}
-						<!-- 要件95 契約8 の 2・3: tmux のタブを付け直せず空のタブに戻したときの 1 行。 -->
+						<!-- 要件95 契約8 の 2・3・要件102 契約8 の 5: tmux・claude-attach のタブをつなげず空のタブに戻したときの 1 行。 -->
 						{#if tab.content.kind === 'empty' && tmuxNotices[tab.id]}
 							<div class="local-version-notice" role="status">
 								<span class="local-version-notice-text">{tmuxNotices[tab.id]}</span>

@@ -107,6 +107,9 @@
 	--color-graph-6: #cf222e;
 	--color-graph-7: #1b7c83;
 	--color-graph-8: #9a6700;
+	--color-warning-text: #8a5a10;
+	--color-success-text: #0e6e44;
+	--color-danger-text: #b52a2a;
 
 	/* Names from 要件#7 kept as aliases (not theme keys). */
 	--color-bg-primary: var(--color-bg-surface);
@@ -187,6 +190,9 @@
 	--color-graph-6: #f85149;
 	--color-graph-7: #39c5cf;
 	--color-graph-8: #d29922;
+	--color-warning-text: #e5b450;
+	--color-success-text: #4cc48b;
+	--color-danger-text: #f0716c;
 }
 
 /* Dark, following the OS (System). */
@@ -259,6 +265,9 @@
 		--color-graph-6: #f85149;
 		--color-graph-7: #39c5cf;
 		--color-graph-8: #d29922;
+		--color-warning-text: #e5b450;
+		--color-success-text: #4cc48b;
+		--color-danger-text: #f0716c;
 	}
 }
 
@@ -363,6 +372,9 @@
 		--color-graph-6: #cf222e;
 		--color-graph-7: #1b7c83;
 		--color-graph-8: #9a6700;
+		--color-warning-text: #8a5a10;
+		--color-success-text: #0e6e44;
+		--color-danger-text: #b52a2a;
 	}
 }
 

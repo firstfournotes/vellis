@@ -61,6 +61,22 @@ fn main() {
         std::process::exit(code);
     }
 
+    // `--agents-tmux-relay <FILE>` (requirements.md #102 周回0 の 2) is the
+    // command tmux's `pipe-pane` runs for a pane with Codex: it branches off
+    // before the IPC probe (never starts or wakes the app), keeps none of the
+    // pane's output, writes only the last OSC 7501 body to <FILE> and ends
+    // when the pane's output ends — or, with `--agents-tmux-relay-pid <PID>`,
+    // when that Codex ends — leaving `state=clear` in <FILE> (code-review 2
+    // の 0・00).
+    if let Some(ref file) = cli.agents_tmux_relay {
+        use vellis_lib::agent_panel::relay;
+        if let Some(codex_pid) = cli.agents_tmux_relay_pid {
+            relay::watch_codex_of_relay(file, codex_pid);
+        }
+        let relayed = relay::run_tmux_relay(std::io::stdin().lock(), file);
+        relay::end_tmux_relay(file, relayed);
+    }
+
     // `--install-helper <DIR>` (要件96 判断 17): the installer Vellis starts
     // before it quits. No IPC, no window: it replaces the app and exits.
     if let Some(ref dir) = cli.install_helper {

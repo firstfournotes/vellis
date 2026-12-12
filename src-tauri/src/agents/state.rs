@@ -11,8 +11,8 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::mpsc;
-use std::sync::{Condvar, Mutex, MutexGuard};
-use std::time::Duration;
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
 
 use tauri::{AppHandle, Emitter, Manager, Runtime};
 
@@ -21,9 +21,9 @@ use super::claude_cli::{
     run_agents_json_with_path, with_install_dirs, AgentsFailure, BackgroundState, ClaudeSession,
     SessionStatus, CLAUDE_EXECUTABLE,
 };
-use super::poll::{poll_decision, should_search_again, PollContext, PollDecision};
+use super::poll::{poll_decision, should_search_again, shown_for_polling, PollContext, PollDecision};
 use super::process::{all_pids, cwd_of, facts_of, pid_alive, tty_of, ProcessFacts, TerminalShell};
-use super::program_status::{prune_transient_records, root_record, ProgramStatusRecord};
+use super::program_status::{prune_transient_records, root_record, ProgramStatusRecord, RecordState};
 use super::remote::{facts_from_ps, remote_phase_of, remote_rows_with_facts, RemoteFailure, RemoteRead, RemoteRowsInput};
 use super::table::{
     all_machines_of, apply_failure, attach_roots, attach_tmux_sessions, display, merge_rows, sort_rows,
@@ -32,6 +32,11 @@ use super::table::{
 use super::usage::{sanitize, AgentStatusReport, UsageState};
 use super::{
     now_ms, AGENTS_COMMAND_TIMEOUT, AGENTS_SNAPSHOT_EVENT, AGENTS_WINDOW_LABEL, POLL_INTERVAL_HIDDEN,
+};
+use crate::agent_panel::codex::{codex_rows, merge_codex_rows, relayed_since_start, CodexRowsInput};
+use crate::agent_panel::{
+    attach_codex_relays, local_rows, process_started_ms, read_relayed, seen_background_keys, tmux_server_of,
+    ClaudeAttachState, RelayTarget,
 };
 use crate::git_root::{read_git_entry, root_of_cwd_skipping_claude_home, RootCache};
 use crate::terminal::session::TerminalManager;
@@ -46,6 +51,9 @@ const FIRST_RUN_DELAY: Duration = Duration::from_secs(1);
 /// tmux panes read alongside it (Issue #963). Past it the list goes out with
 /// the names it has; the read stores its answer when it ends.
 const TMUX_READ_WAIT: Duration = Duration::from_millis(200);
+/// The folder (in the app's cache) where the relays of the tmux panes write
+/// (requirements.md #102 周回0 の 2).
+const TMUX_RELAY_DIR_NAME: &str = "agents-tmux-relay";
 
 /// Where `claude` is.
 #[derive(Default)]
@@ -101,6 +109,25 @@ struct Inner {
     /// 契約16: this Mac's roots by cwd (the same cwd is not walked again
     /// while a row has it).
     root_cache: RootCache,
+    /// requirements.md #102 契約3 の 2: the document windows that show the
+    /// Agents panel.
+    panel_windows: HashSet<String>,
+    /// requirements.md #102 周回0 の 2: the Codex in tmux of the last list,
+    /// whose panes the next read of tmux attaches the relay to.
+    relay_targets: Vec<RelayTarget>,
+    /// ...and, from that read, tty → the file its pane's relay writes.
+    relay_files: HashMap<String, PathBuf>,
+    /// A relayed `done` seen in the Agents window: row key (`pid:<pid>`) →
+    /// when that state began (the state stays seen until the relay writes
+    /// again).
+    relayed_done_seen: HashMap<String, u64>,
+    /// The list last sent to the windows (requirements.md #102: the panels
+    /// take their range of it instead of making a list of their own).
+    last_published: Option<Arc<AgentsSnapshot>>,
+    /// How many reads of the agents list have ended (read or failed), and
+    /// whether `claude` was not found: what
+    /// [`AgentsState::sessions_after_first_read`] waits for.
+    reads_ended: u64,
 }
 
 /// Remember busy → idle (and a background session's working → done) as
@@ -135,6 +162,8 @@ fn track_completions(
 pub struct AgentsState {
     inner: Mutex<Inner>,
     wake: Condvar,
+    /// Told when a read of the agents list ends (or `claude` is not found).
+    read_ended: Condvar,
 }
 
 /// The identity of a session across runs of `claude agents --json`.
@@ -159,7 +188,8 @@ fn row_ident(row: &AgentRow) -> String {
     row.key.clone()
 }
 
-fn home_string() -> String {
+/// The home the rows' `~` stands for (the one [`AgentsState::snapshot`] uses).
+pub(crate) fn home_string() -> String {
     std::env::var("HOME")
         .ok()
         .filter(|h| !h.is_empty())
@@ -226,6 +256,19 @@ impl AgentsState {
         }
     }
 
+    /// code-review 2 の 1: (window label, terminal id) of each window whose
+    /// shown tab is a terminal (the last `terminal_shown` it told), by label.
+    pub fn shown_terminals(&self) -> Vec<(String, u32)> {
+        let inner = self.lock();
+        let mut shown: Vec<(String, u32)> = inner
+            .shown_terminal
+            .iter()
+            .filter_map(|(label, id)| id.map(|id| (label.clone(), id)))
+            .collect();
+        shown.sort();
+        shown
+    }
+
     fn mark_terminal_read(inner: &mut Inner, session_id: u32) {
         if let Some(terminal) = inner.terminals.get_mut(&session_id) {
             terminal.read = true;
@@ -250,6 +293,38 @@ impl AgentsState {
         if let Some(ident) = inner.last_rows.get(key).cloned() {
             inner.unread.remove(&ident);
         }
+        // A Codex row in tmux (`pid:<pid>`): its relayed `done` is seen
+        // (requirements.md #102 契約5 の 1).
+        if !key.starts_with("pid:") {
+            return;
+        }
+        if let Some((RowStatus::Done, since)) = inner.changed.get(key).cloned() {
+            inner.relayed_done_seen.insert(key.to_string(), since);
+        }
+    }
+
+    /// requirements.md #102 契約3 の 2: whether the document window `label`
+    /// shows its Agents panel. Other windows are not counted.
+    pub fn set_panel_shown(&self, label: &str, shown: bool) {
+        if !crate::terminal::terminal_allowed(label) {
+            return;
+        }
+        let mut inner = self.lock();
+        if shown {
+            inner.panel_windows.insert(label.to_string());
+        } else {
+            inner.panel_windows.remove(label);
+        }
+    }
+
+    /// Whether any document window shows its Agents panel.
+    pub fn panel_shown(&self) -> bool {
+        !self.lock().panel_windows.is_empty()
+    }
+
+    /// Forget the panels of the windows that are gone.
+    fn retain_panel_windows(&self, alive: impl Fn(&str) -> bool) {
+        self.lock().panel_windows.retain(|label| alive(label));
     }
 
     /// A remote row was selected (契約15: the same as the rows outside
@@ -347,6 +422,69 @@ impl AgentsState {
         self.lock().usage.receive(sanitize(report), now_ms());
     }
 
+    /// requirements.md #102 契約7 の 3・契約8 の 5: the sessions of the last
+    /// agents list read; `None` when no list has been read yet.
+    pub fn sessions(&self) -> Option<Vec<ClaudeSession>> {
+        let inner = self.lock();
+        inner.updated_at_ms.map(|_| inner.sessions.clone())
+    }
+
+    /// requirements.md #102 契約8 の 5・契約11 の 4 (reviewer 1): the sessions
+    /// of the last agents list; when none has been read yet, the poller is
+    /// woken and this waits (on the calling thread) until its first read
+    /// ends or `timeout` passes. `None` when no list could be read — the read
+    /// failed, `claude` is not found, or the time ran out.
+    pub fn sessions_after_first_read(&self, timeout: Duration) -> Option<Vec<ClaudeSession>> {
+        if let Some(sessions) = self.sessions() {
+            return Some(sessions);
+        }
+        self.wake(false);
+        let deadline = Instant::now() + timeout;
+        let mut inner = self.lock();
+        let ended_before = inner.reads_ended;
+        while inner.updated_at_ms.is_none()
+            && inner.reads_ended == ended_before
+            && !matches!(inner.lookup, ClaudeLookup::NotFound)
+        {
+            let Some(left) = deadline.checked_duration_since(Instant::now()).filter(|d| !d.is_zero()) else {
+                break;
+            };
+            inner = self
+                .read_ended
+                .wait_timeout(inner, left)
+                .map(|(guard, _)| guard)
+                .unwrap_or_else(|poisoned| poisoned.into_inner().0);
+        }
+        inner.updated_at_ms.map(|_| inner.sessions.clone())
+    }
+
+    /// A read of the agents list ended (or `claude` is not found): wake
+    /// whoever waits for the first one.
+    fn note_read_ended(&self, inner: &mut Inner) {
+        inner.reads_ended += 1;
+        self.read_ended.notify_all();
+    }
+
+    /// requirements.md #102 契約8 の 2・契約10: where `claude` is (the way of
+    /// 契約11: the login shell's `PATH`), looked for now if it never was, and
+    /// that `PATH`. Runs the login shell the first time: call it off the async
+    /// runtime's threads.
+    pub fn claude_lookup(&self) -> (Option<PathBuf>, String) {
+        self.ensure_claude(false);
+        let inner = self.lock();
+        let program = match &inner.lookup {
+            ClaudeLookup::Found { program, .. } => Some(program.clone()),
+            _ => None,
+        };
+        (program, inner.searched.clone())
+    }
+
+    /// requirements.md #102: the list last sent to the windows; `None` before
+    /// the first one.
+    pub fn last_published(&self) -> Option<Arc<AgentsSnapshot>> {
+        self.lock().last_published.clone()
+    }
+
     /// Wake the poller now; `just_shown` = the Agents window was shown.
     pub fn wake(&self, just_shown: bool) {
         let mut inner = self.lock();
@@ -372,6 +510,7 @@ impl AgentsState {
         inner.sessions = sessions;
         inner.failure = None;
         inner.updated_at_ms = Some(now_ms());
+        self.note_read_ended(inner);
     }
 
     fn apply_failure(&self, failure: AgentsFailure) {
@@ -380,6 +519,7 @@ impl AgentsState {
             inner.lookup = ClaudeLookup::NotFound;
         }
         inner.failure = Some(failure);
+        self.note_read_ended(&mut inner);
     }
 
     /// Look for `claude` when it has not been looked for, or when it was not
@@ -416,6 +556,8 @@ impl AgentsState {
             None => {
                 inner.lookup = ClaudeLookup::NotFound;
                 inner.failure = Some(AgentsFailure::NotFound);
+                // No list will be read: nobody waits for one.
+                self.note_read_ended(&mut inner);
             }
         }
     }
@@ -457,7 +599,7 @@ impl AgentsState {
             facts
         };
         let pids = all_pids();
-        let mut rows = merge_rows(&MergeInput {
+        let rows = merge_rows(&MergeInput {
             sessions: &inner.sessions,
             terminals: &terminal_list,
             shells: &shells,
@@ -470,6 +612,47 @@ impl AgentsState {
             home: &home,
             now_ms: now,
         });
+        // requirements.md #102 契約5: the Codex rows (the Agents window shows
+        // them too), before the names, the roots and the machines.
+        let relay_files = inner.relay_files.clone();
+        let done_seen = &inner.relayed_done_seen;
+        // A relayed `done` seen in the Agents window (mark_read) is idle
+        // until the relay writes again.
+        // A file older than the process was written for the Codex before it
+        // in the pane (code-review 3): not read.
+        let relayed_of = |pid: i32| {
+            let record = tty_of(pid).and_then(|tty| relay_files.get(&tty)).and_then(|file| read_relayed(file))?;
+            let mut record = relayed_since_start(record, process_started_ms(pid))?;
+            if record.state == RecordState::Done && done_seen.get(&format!("pid:{pid}")) == Some(&record.changed_at_ms) {
+                record.state = RecordState::Idle;
+            }
+            Some(record)
+        };
+        let codex = codex_rows(&CodexRowsInput {
+            pids: &pids,
+            facts_of: &cached_facts,
+            tty_of: &tty_of,
+            cwd_of: &cwd_of,
+            alive: &pid_alive,
+            shells: &shells,
+            terminals: &terminal_list,
+            relayed_of: &relayed_of,
+            home: &home,
+            now_ms: now,
+        });
+        inner.relayed_done_seen.retain(|key, _| codex.iter().any(|c| &c.key == key));
+        let mut relay_targets = Vec::new();
+        for row in &codex {
+            if let (super::table::Origin::Tmux { tty: Some(tty), .. }, Some(pid)) = (&row.origin, row.pid) {
+                if let Some(server_pid) = tmux_server_of(pid, &cached_facts) {
+                    relay_targets.push(RelayTarget { tty: tty.clone(), server_pid, codex_pid: pid });
+                }
+            }
+        }
+        inner.relay_targets = relay_targets;
+        // A live Codex in a tab takes the place of a Claude row made of that
+        // tab's records only (code-review 2).
+        let mut rows = merge_codex_rows(rows, codex);
         // Issue #963: a tmux row gets the name of its session (the pane up
         // its parents), from the last read of this Mac's tmux.
         let parent_of = |pid: i32| cached_facts(pid).map(|f| f.parent);
@@ -536,33 +719,60 @@ fn login_shell() -> String {
 /// tmux the tmux panel found (要件95). No tmux, no server or a failure → no
 /// names.
 fn read_tmux_panes<R: Runtime>(app: &AppHandle<R>) -> HashMap<i32, String> {
-    let Some(tmux) = app.try_state::<TmuxState>() else {
+    local_tmux_client(app)
+        .map(|client| client.list_pane_sessions().unwrap_or_default())
+        .unwrap_or_default()
+}
+
+/// The default server of this Mac, through the tmux the tmux panel found
+/// (要件95); `None` without tmux.
+fn local_tmux_client<R: Runtime>(app: &AppHandle<R>) -> Option<TmuxClient> {
+    let path = app.try_state::<TmuxState>()?.tmux_path(login_shell)?;
+    Some(TmuxClient::new(path, None))
+}
+
+/// requirements.md #102 周回0 の 2: attach the relay to the panes of the
+/// Codex in tmux (`targets`), through the tmux the tmux panel found and
+/// the default server; tty → the file each relay writes.
+fn attach_relays<R: Runtime>(app: &AppHandle<R>, targets: &[RelayTarget]) -> HashMap<String, PathBuf> {
+    if targets.is_empty() {
+        return HashMap::new();
+    }
+    let Some(client) = local_tmux_client(app) else {
         return HashMap::new();
     };
-    let Some(path) = tmux.tmux_path(login_shell) else {
+    let (Ok(cache), Ok(exe)) = (app.path().app_cache_dir(), std::env::current_exe()) else {
         return HashMap::new();
     };
-    TmuxClient::new(path, None).list_pane_sessions().unwrap_or_default()
+    attach_codex_relays(&client, targets, &cache.join(TMUX_RELAY_DIR_NAME), &exe)
 }
 
 /// Start reading this Mac's tmux panes on a thread of its own, so a slow
 /// tmux never holds up the list; the read stores its answer itself. `None`
 /// when a read is still running. The receiver hears when it has ended.
 fn start_tmux_read(app: &AppHandle, state: &AgentsState) -> Option<mpsc::Receiver<()>> {
-    {
+    let targets = {
         let mut inner = state.lock();
         if inner.tmux_in_flight {
             return None;
         }
         inner.tmux_in_flight = true;
-    }
+        inner.relay_targets.clone()
+    };
     let (done, heard) = mpsc::channel();
     let thread_app = app.clone();
     let spawned = std::thread::Builder::new().name("agents-tmux".into()).spawn(move || {
+        let state = thread_app.try_state::<AgentsState>();
+        // The names go in first: the list waits for this thread only so long
+        // (TMUX_READ_WAIT), and the relays may take longer.
         let panes = read_tmux_panes(&thread_app);
-        if let Some(state) = thread_app.try_state::<AgentsState>() {
+        if let Some(state) = &state {
+            state.lock().tmux_panes = panes;
+        }
+        let relay_files = attach_relays(&thread_app, &targets);
+        if let Some(state) = &state {
             let mut inner = state.lock();
-            inner.tmux_panes = panes;
+            inner.relay_files = relay_files;
             inner.tmux_in_flight = false;
         }
         let _ = done.send(());
@@ -577,6 +787,31 @@ fn start_tmux_read(app: &AppHandle, state: &AgentsState) -> Option<mpsc::Receive
     }
 }
 
+/// code-review 2 の 1: a background session that finished while its
+/// `claude-attach` tab is shown in a window in front is seen — its
+/// Background row (in the last list sent) is marked read before the new list
+/// goes out. The tab's switch and the window's focus are handled by
+/// `agents_terminal_shown`; this covers what ends while it is looked at.
+fn mark_shown_attach_rows_read<R: Runtime>(app: &AppHandle<R>, state: &AgentsState) {
+    let shown = state.shown_terminals();
+    if shown.is_empty() {
+        return;
+    }
+    let Some(attached) = app.try_state::<ClaudeAttachState>() else {
+        return;
+    };
+    let Some(snapshot) = state.last_published() else {
+        return;
+    };
+    let rows = local_rows(&snapshot);
+    let sessions = state.sessions().unwrap_or_default();
+    let focused = |label: &str| app.get_window(label).is_some_and(|w| w.is_focused().unwrap_or(false));
+    let attach_of = |label: &str, id: u32| attached.session_of(label, id);
+    for key in seen_background_keys(&shown, &focused, &attach_of, &rows, &sessions) {
+        state.mark_read(&key);
+    }
+}
+
 /// Send the list as it stands to every window.
 pub fn publish<R: Runtime>(app: &AppHandle<R>) {
     let (Some(state), Some(terminals)) =
@@ -584,8 +819,11 @@ pub fn publish<R: Runtime>(app: &AppHandle<R>) {
     else {
         return;
     };
-    let snapshot = state.snapshot(&terminals);
-    if let Err(e) = app.emit(AGENTS_SNAPSHOT_EVENT, &snapshot) {
+    let snapshot = Arc::new(state.snapshot(&terminals));
+    // Stored first: a panel that reads agent_panel_list on the event gets
+    // this list, not the one before (code-review 4).
+    state.lock().last_published = Some(snapshot.clone());
+    if let Err(e) = app.emit(AGENTS_SNAPSHOT_EVENT, snapshot.as_ref()) {
         tracing::warn!("agents: failed to send the list: {}", e);
     }
 }
@@ -614,11 +852,12 @@ fn poll_loop(app: AppHandle) {
         let shown = app
             .get_window(AGENTS_WINDOW_LABEL)
             .is_some_and(|w| w.is_visible().unwrap_or(false));
-        let document_windows = app
-            .windows()
+        let windows = app.windows();
+        let document_windows = windows
             .keys()
             .filter(|label| crate::terminal::terminal_allowed(label))
             .count();
+        state.retain_panel_windows(|label| windows.contains_key(label));
         let (claude, in_flight) = {
             let inner = state.lock();
             let claude = match &inner.lookup {
@@ -628,7 +867,7 @@ fn poll_loop(app: AppHandle) {
             (claude, inner.in_flight)
         };
         let ctx = PollContext {
-            agents_window_shown: shown,
+            agents_window_shown: shown_for_polling(shown, state.panel_shown()),
             document_windows,
             claude_found: claude.is_some(),
             in_flight,
@@ -651,6 +890,7 @@ fn poll_loop(app: AppHandle) {
                     Ok(sessions) => state.apply_sessions(sessions),
                     Err(failure) => state.apply_failure(failure),
                 }
+                mark_shown_attach_rows_read(&app, &state);
                 publish(&app);
                 stopped_published = false;
                 state.wait(interval);

@@ -360,6 +360,9 @@ pub(crate) async fn handle_switch_root(
     // `set_root` コマンドと同じ扱い)。
     win_state.dir_watches.clear();
     win_state.root_uri = Some(new_root.clone());
+    // Req 103 contract 2 no 6: the user selected this root (a history picker becomes its window).
+    win_state.mark_root_selected();
+    win_state.clear_root_failed();
 
     let payload = RootPayload {
         root_uri: new_root.raw.clone(),

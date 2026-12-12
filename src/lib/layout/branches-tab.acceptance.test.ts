@@ -67,7 +67,8 @@ function withDoc(): { ws: Workspace; docTab: string } {
 
 describe('AC-96-1: 中身の種類 branches の決めごと(契約1)', () => {
 	test('CONTENT_KINDS に branches の行がある(branches・document・empty・terminal・tmux・web)', () => {
-		expect(Object.keys(CONTENT_KINDS).sort()).toEqual(['branches', 'document', 'empty', 'terminal', 'tmux', 'web']);
+		// 要件102 ステージ1 周回2 で改めた(2026-12-10 由谷承認 4): claude-attach の行を足す(値は claude-attach-tab.req102.acceptance.test.ts)。
+		expect(Object.keys(CONTENT_KINDS).sort()).toEqual(['branches', 'claude-attach', 'document', 'empty', 'terminal', 'tmux', 'web']);
 		const row = (CONTENT_KINDS as Record<string, ContentKindDefinition>).branches;
 		expect(row.kind).toBe('branches');
 		expect(kindOf(BRANCHES).kind).toBe('branches');

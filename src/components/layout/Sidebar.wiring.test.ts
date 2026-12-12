@@ -86,7 +86,8 @@ import {
 import { regionOf } from '$lib/zoom-target';
 
 // 要件95 段階1(2026-12-05): 登録簿に tmux(右・既定で表示)が増えたが、このテストは要件92 の 4 行の配置の振る舞いを固定しているので除いて導く。tmux の既定の配置は panel-registry.req95.acceptance.test.ts が見る。
-const REGISTRY = panelRegistry(() => true).filter((r) => r.id !== 'tmux');
+// 要件102 ステージ1(2026-12-10 由谷承認 1): 登録簿に agents(右・既定で表示・tmux の前)が増えたので、tmux と同じく除いて導く。agents の既定の配置は panel-registry.req102.acceptance.test.ts が見る。
+const REGISTRY = panelRegistry(() => true).filter((r) => r.id !== 'tmux' && r.id !== 'agents');
 
 /** CJK を含まない=英語の判定(要件#51 の走査と同じ考え方)。 */
 const CJK = /[　-ヿ㐀-鿿豈-﫿＀-￯]/;

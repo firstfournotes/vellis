@@ -3,7 +3,8 @@
  * the formatting of the usage band, ages, group headings and the waiting count (pure functions).
  * The rows come grouped machine -> place, in the order Rust gave them.
  *
- * The status of a row (symbol + label) is decided in Rust (`display`); nothing here maps states.
+ * The status of a row (symbol + label) is decided in Rust (`display`); its colour is mapped from
+ * `status.kind` in `status-color.ts` (Issue #986).
  */
 import { listen } from '$lib/events';
 

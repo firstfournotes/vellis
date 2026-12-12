@@ -180,6 +180,17 @@ pub const MENU_NEW_TMUX_SESSION_EVENT: &str = "menu_new_tmux_session";
 /// Accelerator for New tmux Session: Control + Shift + T (requirements.md #95 契約2 の 1).
 pub const NEW_TMUX_SESSION_ACCELERATOR: &str = "Ctrl+Shift+T";
 
+/// Stable identifier for File ▸ New Agent Session… (requirements.md #102 契約2).
+pub const NEW_AGENT_SESSION_ITEM_ID: &str = "new-agent-session";
+/// Event emitted to the focused window when "New Agent Session…" is clicked:
+/// the window shows its Agents panel and opens the kind menu (Claude Code /
+/// Codex). Same spelling as `MENU_NEW_AGENT_SESSION_EVENT` in
+/// `src/lib/layout/tab-menu.ts`.
+pub const MENU_NEW_AGENT_SESSION_EVENT: &str = "menu_new_agent_session";
+/// Accelerator for New Agent Session…: Control + Shift + A (requirements.md
+/// #102 契約2 の 1; Shift + Command + A stays Window ▸ Agents).
+pub const NEW_AGENT_SESSION_ACCELERATOR: &str = "Ctrl+Shift+A";
+
 /// File ▸ Open Repository on Web (requirements.md #93 契約2 の 1): the root's
 /// remote's top page in a new Web tab. No shortcut (契約2 の 4).
 pub const OPEN_REPOSITORY_ON_WEB_ITEM_ID: &str = "open-repository-on-web";
@@ -783,7 +794,7 @@ pub const MENU_RESET_PANEL_LAYOUT_EVENT: &str = "menu_reset_panel_layout";
 pub const SIDE_LAYOUT_STATE_EVENT: &str = "side_layout_state";
 /// The panels of the registry (requirements.md #92 契約3), in the table's order. Same as `PANEL_IDS` of
 /// `src/lib/layout/panel-registry.ts`.
-pub const PANEL_IDS: [&str; 5] = ["explorer", "recent-files", "find-in-folder", "marks", "tmux"];
+pub const PANEL_IDS: [&str; 6] = ["explorer", "recent-files", "find-in-folder", "marks", "agents", "tmux"];
 
 /// The id of the check item of `panel` in View ▸ Panels.
 pub fn panel_item_id(panel: &str) -> String {
@@ -803,6 +814,7 @@ pub fn panel_menu_label(panel: &str) -> Option<&'static str> {
         "recent-files" => Some("Recent Files"),
         "find-in-folder" => Some("Search"),
         "marks" => Some("Marks"),
+        "agents" => Some("Agents"),
         "tmux" => Some("tmux"),
         _ => None,
     }
@@ -810,7 +822,7 @@ pub fn panel_menu_label(panel: &str) -> Option<&'static str> {
 
 /// Whether `panel` is shown by default (契約3), i.e. its check at build time.
 pub fn panel_default_shown(panel: &str) -> bool {
-    matches!(panel, "explorer" | "recent-files" | "tmux")
+    matches!(panel, "explorer" | "recent-files" | "agents" | "tmux")
 }
 
 /// Stable identifier for the Window submenu, so it can be found again after
@@ -986,6 +998,9 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
     // New tmux Session right after New Terminal Tab (requirements.md #95 契約2 の 1).
     let new_tmux_session_item =
         MenuItem::with_id(app, NEW_TMUX_SESSION_ITEM_ID, "New tmux Session", true, Some(NEW_TMUX_SESSION_ACCELERATOR))?;
+    // New Agent Session… right after New tmux Session (requirements.md #102 契約2 の 1).
+    let new_agent_session_item =
+        MenuItem::with_id(app, NEW_AGENT_SESSION_ITEM_ID, "New Agent Session…", true, Some(NEW_AGENT_SESSION_ACCELERATOR))?;
     // 要件93 契約2 の 4: New Terminal Tab の直後に区切りを置いて Web の項目をまとめる(ショートカットなし)。
     // 灰色は前面の窓の報告で決める(listen_web_menu_state)。
     let web_sep = PredefinedMenuItem::separator(app)?;
@@ -1043,6 +1058,7 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
             &duplicate_window_item,
             &new_terminal_tab_item,
             &new_tmux_session_item,
+            &new_agent_session_item,
             &web_sep,
             &open_repository_on_web_item,
             &open_file_on_web_item,
@@ -1289,10 +1305,12 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
     let panel_explorer_item = panel_item(app, "explorer")?;
     let panel_recent_files_item = panel_item(app, "recent-files")?;
     let panel_search_item = panel_item(app, "find-in-folder")?;
+    // Agents between Search and tmux (requirements.md #102 契約2 の 3).
+    let panel_agents_item = panel_item(app, "agents")?;
     let panel_tmux_item = panel_item(app, "tmux")?;
     let panels_sep = PredefinedMenuItem::separator(app)?;
     let reset_panel_layout_item = MenuItem::with_id(app, RESET_PANEL_LAYOUT_ITEM_ID, "Reset Panel Layout", true, None::<&str>)?;
-    let panels_menu = Submenu::with_id_and_items(app, PANELS_MENU_ID, "Panels", true, &[&panel_explorer_item, &panel_recent_files_item, &panel_search_item, &panel_tmux_item, &panels_sep, &reset_panel_layout_item])?;
+    let panels_menu = Submenu::with_id_and_items(app, PANELS_MENU_ID, "Panels", true, &[&panel_explorer_item, &panel_recent_files_item, &panel_search_item, &panel_agents_item, &panel_tmux_item, &panels_sep, &reset_panel_layout_item])?;
     insert_marks_panel_item(app, &panels_menu)?;
     let view_sidebar_sep = PredefinedMenuItem::separator(app)?;
     // Requirement #92 stage 3a: split the focused group of the Main Area (契約11 の 1). Greyed out by the window's
@@ -1534,7 +1552,7 @@ fn panel_item<R: Runtime>(app: &AppHandle<R>, panel: &str) -> tauri::Result<Chec
 }
 
 /// The Marks panel exists in the development build only (requirements.md #92 契約3): its check goes right
-/// before the separator of View ▸ Panels when `ai_marks` is on. Kept out of [`build`], which reads no flag
+/// after Search (before Agents and tmux, the table's order) when `ai_marks` is on. Kept out of [`build`], which reads no flag
 /// (requirement #74 2-5).
 fn insert_marks_panel_item<R: Runtime>(app: &AppHandle<R>, panels_menu: &Submenu<R>) -> tauri::Result<()> {
     if crate::features::is_enabled(crate::features::AI_MARKS) {

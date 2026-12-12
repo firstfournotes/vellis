@@ -11,6 +11,7 @@
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State, Window};
 
+use crate::agent_panel::{background_row_key, local_rows, ClaudeAttachState};
 use crate::agents::program_status::ProgramStatusRecord;
 use crate::agents::publish;
 use crate::agents::remote::{normalize_remote_hosts, remote_hosts_changed, SshHostList};
@@ -117,7 +118,8 @@ pub fn agents_report_records(
 
 /// 契約5: the terminal whose tab the window shows (`None` = the shown tab is
 /// not a terminal). When the window is in front, that terminal's finished
-/// work is seen.
+/// work is seen — for a `claude-attach` tab, its background session's row
+/// (requirements.md #102 契約3 の 4, code-review 5).
 #[tauri::command]
 pub fn agents_terminal_shown(
     session_id: Option<u32>,
@@ -129,7 +131,18 @@ pub fn agents_terminal_shown(
     if !terminal_allowed(label) {
         return Err(format!("the window '{label}' has no terminals"));
     }
-    state.terminal_shown(label, session_id, window.is_focused().unwrap_or(false));
+    let focused = window.is_focused().unwrap_or(false);
+    state.terminal_shown(label, session_id, focused);
+    let attach_id = session_id
+        .filter(|_| focused)
+        .and_then(|id| app.try_state::<ClaudeAttachState>()?.session_of(label, id));
+    if let Some(attach_id) = attach_id {
+        let rows = state.last_published().map(|snapshot| local_rows(&snapshot)).unwrap_or_default();
+        let sessions = state.sessions().unwrap_or_default();
+        if let Some(key) = background_row_key(&rows, &sessions, &attach_id) {
+            state.mark_read(&key);
+        }
+    }
     publish(&app);
     Ok(())
 }

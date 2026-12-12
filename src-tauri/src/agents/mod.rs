@@ -32,7 +32,7 @@ pub mod window;
 pub mod window_state;
 
 pub use state::{start_poller, AgentsState};
-pub(crate) use state::publish;
+pub(crate) use state::{home_string, publish};
 
 use std::time::Duration;
 

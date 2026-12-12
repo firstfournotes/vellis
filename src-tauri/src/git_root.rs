@@ -17,6 +17,9 @@
 //! is listed. The walk itself ([`resolve_root`]) is a pure function of what
 //! `git_at` says, so the same rules serve This Mac (real files,
 //! [`read_git_entry`]) and a remote machine (what its run reported).
+//!
+//! [`resolve_worktree`] (requirements.md #106 契約2 の 1) takes the same walk
+//! and the same reading, and tells the worktree a folder is in.
 
 use std::collections::HashMap;
 use std::io::Read;
@@ -81,15 +84,14 @@ fn normalized_parts(path: &str) -> Vec<&str> {
     parts
 }
 
-/// The root a `.git` file in `dir` gives: the repository of a worktree, else
-/// `dir`.
-fn root_of_git_file(dir: &str, line: &str) -> String {
+/// The repository a `.git` file in `dir` points to when it is a worktree's
+/// (`gitdir: <X>/.git/worktrees/<name>`, absolute or relative to `dir`):
+/// `<X>`. Any other first line → `None`.
+fn worktree_repository(dir: &str, line: &str) -> Option<String> {
     let line = line.trim();
-    let Some(target) = line.strip_prefix("gitdir:").map(str::trim) else {
-        return dir.to_string();
-    };
+    let target = line.strip_prefix("gitdir:").map(str::trim)?;
     if target.is_empty() {
-        return dir.to_string();
+        return None;
     }
     let joined;
     let absolute = if target.starts_with('/') {
@@ -103,11 +105,11 @@ fn root_of_git_file(dir: &str, line: &str) -> String {
     if n >= 3 && parts[n - 3] == ".git" && parts[n - 2] == "worktrees" && !parts[n - 1].is_empty() {
         let repository = &parts[..n - 3];
         if repository.is_empty() {
-            return "/".to_string();
+            return Some("/".to_string());
         }
-        return format!("/{}", repository.join("/"));
+        return Some(format!("/{}", repository.join("/")));
     }
-    dir.to_string()
+    None
 }
 
 /// The root of `cwd` (see the module's rules). `git_at(dir)` tells how
@@ -117,19 +119,50 @@ fn root_of_git_file(dir: &str, line: &str) -> String {
 pub fn resolve_root(cwd: Option<&str>, git_at: &dyn Fn(&str) -> GitEntry) -> Option<String> {
     let cwd = cwd.filter(|c| !c.is_empty())?;
     let start = trim_trailing_slashes(cwd);
+    Some(match first_git_entry(start, git_at) {
+        // A `.git` file gives the repository of a worktree, else its folder.
+        Some((dir, GitEntry::File(line))) => worktree_repository(dir, &line).unwrap_or_else(|| dir.to_string()),
+        Some((dir, _)) => dir.to_string(),
+        None => start.to_string(),
+    })
+}
+
+/// The walk of [`resolve_root`]: from `start` up, one folder at a time, at
+/// most [`MAX_ROOT_DEPTH`] folders, the first folder whose `.git` is there
+/// (anything but [`GitEntry::Missing`]) and how it looks. Nothing found →
+/// `None`.
+fn first_git_entry<'a>(start: &'a str, git_at: &dyn Fn(&str) -> GitEntry) -> Option<(&'a str, GitEntry)> {
     let mut dir = start;
     for _ in 0..MAX_ROOT_DEPTH {
         match git_at(dir) {
-            GitEntry::Dir | GitEntry::Unreadable => return Some(dir.to_string()),
-            GitEntry::File(line) => return Some(root_of_git_file(dir, &line)),
             GitEntry::Missing => {}
+            found => return Some((dir, found)),
         }
-        match parent_of(dir) {
-            Some(parent) => dir = parent,
-            None => break,
-        }
+        dir = parent_of(dir)?;
     }
-    Some(start.to_string())
+    None
+}
+
+/// A worktree (requirements.md #106 契約2 の 1): the folder whose `.git` is a
+/// worktree's file, and the repository it was added to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Worktree {
+    /// The worktree's folder (without the `/` at its end).
+    pub dir: String,
+    /// The repository: the root [`resolve_root`] gives for that folder.
+    pub repository: String,
+}
+
+/// The worktree `cwd` is in: the same walk and the same reading as
+/// [`resolve_root`], and `Some` only when the first `.git` found is a
+/// worktree's file. A `.git` folder, a submodule, a broken or unreadable
+/// `.git`, none at all, or no `cwd` (nothing asked) → `None`.
+pub fn resolve_worktree(cwd: Option<&str>, git_at: &dyn Fn(&str) -> GitEntry) -> Option<Worktree> {
+    let cwd = cwd.filter(|c| !c.is_empty())?;
+    let (dir, entry) = first_git_entry(trim_trailing_slashes(cwd), git_at)?;
+    let GitEntry::File(line) = entry else { return None };
+    let repository = worktree_repository(dir, &line)?;
+    Some(Worktree { dir: dir.to_string(), repository })
 }
 
 /// How `<dir>/.git` looks on this machine. Only that one entry is looked at;
@@ -184,20 +217,43 @@ pub fn root_of_cwd_skipping_claude_home(
     if cwd.is_empty() {
         return None;
     }
-    if let Some(home) = home.filter(|h| !h.is_empty()) {
-        let home = trim_trailing_slashes(home);
-        let folder = if home == "/" {
-            format!("/{CLAUDE_HOME_FOLDER}")
-        } else {
-            format!("{home}/{CLAUDE_HOME_FOLDER}")
-        };
-        let dir = trim_trailing_slashes(cwd);
-        let under = dir.strip_prefix(folder.as_str()).is_some_and(|rest| rest.is_empty() || rest.starts_with('/'));
-        if under {
-            return Some(dir.to_string());
-        }
+    if in_claude_home(cwd, home) {
+        return Some(trim_trailing_slashes(cwd).to_string());
     }
     cache.root_of(Some(cwd), git_at)
+}
+
+/// Whether `cwd` is the home's Claude Code folder or under it (no `home`, or
+/// an empty one → never).
+fn in_claude_home(cwd: &str, home: Option<&str>) -> bool {
+    let Some(home) = home.filter(|h| !h.is_empty()) else {
+        return false;
+    };
+    let home = trim_trailing_slashes(home);
+    let folder = if home == "/" {
+        format!("/{CLAUDE_HOME_FOLDER}")
+    } else {
+        format!("{home}/{CLAUDE_HOME_FOLDER}")
+    };
+    trim_trailing_slashes(cwd)
+        .strip_prefix(folder.as_str())
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+}
+
+/// [`resolve_worktree`] of `cwd` on a machine whose home is `home`, skipping
+/// the home's Claude Code folder the way of
+/// [`root_of_cwd_skipping_claude_home`]: a `cwd` that is that folder or under
+/// it, or an empty one, → `None` and nothing is asked; no `home` (or an empty
+/// one) → nothing is skipped.
+pub fn worktree_of_cwd_skipping_claude_home(
+    cwd: &str,
+    home: Option<&str>,
+    git_at: &dyn Fn(&str) -> GitEntry,
+) -> Option<Worktree> {
+    if cwd.is_empty() || in_claude_home(cwd, home) {
+        return None;
+    }
+    resolve_worktree(Some(cwd), git_at)
 }
 
 /// The roots already found, by folder: the same folder is not walked again.

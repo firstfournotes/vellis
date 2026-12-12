@@ -20,7 +20,7 @@ use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use crate::terminal::{
-    apple_locale, available_locales, default_lang, ensure_lang, STRIPPED_ENV, STRIPPED_ENV_PREFIXES,
+    apple_locale, available_locales, default_lang, ensure_lang, shell_quote, STRIPPED_ENV, STRIPPED_ENV_PREFIXES,
 };
 
 /// Where tmux is looked for when the login shell does not know it (契約3 の 1).
@@ -77,6 +77,9 @@ pub const LIST_PANES_FORMAT: &str =
 /// `list-panes -a -F` for the Agents window (Issue #963): the pane's process
 /// and the name of its session. The name comes last: it may hold spaces.
 pub const PANE_SESSIONS_FORMAT: &str = "#{pane_pid} #{session_name}";
+/// `list-panes -a -F` for the Agents panel (requirements.md #102 契約7 の 2):
+/// a pane's terminal and the ids of its session, window and pane.
+pub const PANE_TTYS_FORMAT: &str = "#{pane_tty} #{session_id} #{window_id} #{pane_id}";
 
 /// `A session named <name> already exists.` (契約5 の 2).
 pub fn session_exists_message(name: &str) -> String {
@@ -126,10 +129,25 @@ pub fn default_tmux_session_name(folder_name: &str, existing: &[&str]) -> String
         .expect("some suffix is free")
 }
 
+/// `sigil` and one or more digits, nothing else (the shape of tmux's ids).
+fn sigil_digits(s: &str, sigil: char) -> bool {
+    s.strip_prefix(sigil)
+        .is_some_and(|digits| !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()))
+}
+
 /// 契約11 の 3: `$` and one or more digits, nothing else.
 pub fn is_tmux_session_id(s: &str) -> bool {
-    s.strip_prefix('$')
-        .is_some_and(|digits| !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()))
+    sigil_digits(s, '$')
+}
+
+/// 要件102 契約11 の 3: `@` and one or more digits, nothing else.
+pub fn is_tmux_window_id(s: &str) -> bool {
+    sigil_digits(s, '@')
+}
+
+/// 要件102 契約11 の 3: `%` and one or more digits, nothing else.
+pub fn is_tmux_pane_id(s: &str) -> bool {
+    sigil_digits(s, '%')
 }
 
 // ---------------------------------------------------------------------------
@@ -270,6 +288,61 @@ pub fn parse_pane_sessions(out: &str) -> HashMap<i32, String> {
             (!name.trim().is_empty()).then(|| (pid, name.to_string()))
         })
         .collect()
+}
+
+/// The pane of an agent, selected in its window (requirements.md #102 契約7
+/// の 2): the session to open, and where in it the agent runs.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TmuxAgentPane {
+    pub session_id: String,
+    pub session_name: String,
+    pub window_id: String,
+    pub pane_id: String,
+}
+
+/// One line of [`PANE_TTYS_FORMAT`] (requirements.md #102 契約7 の 2).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TmuxPaneTty {
+    /// `/dev/ttysNNN`.
+    pub tty: String,
+    pub session_id: String,
+    pub window_id: String,
+    pub pane_id: String,
+}
+
+/// The output of `list-panes -a -F PANE_TTYS_FORMAT`: the lines of four
+/// words whose terminal is under `/dev/` and whose ids have their shapes;
+/// any other line is skipped.
+pub fn parse_pane_ttys(out: &str) -> Vec<TmuxPaneTty> {
+    out.lines()
+        .filter_map(|line| {
+            let fields: Vec<&str> = line.split_whitespace().collect();
+            let [tty, session_id, window_id, pane_id] = fields.as_slice() else {
+                return None;
+            };
+            let well_formed = tty.starts_with("/dev/")
+                && tty.len() > "/dev/".len()
+                && is_tmux_session_id(session_id)
+                && is_tmux_window_id(window_id)
+                && is_tmux_pane_id(pane_id);
+            well_formed.then(|| TmuxPaneTty {
+                tty: tty.to_string(),
+                session_id: session_id.to_string(),
+                window_id: window_id.to_string(),
+                pane_id: pane_id.to_string(),
+            })
+        })
+        .collect()
+}
+
+/// The pane whose terminal is `tty`, written as `ps` does (`ttys031`) or as
+/// tmux does (`/dev/ttys031`).
+pub fn pane_for_tty<'a>(panes: &'a [TmuxPaneTty], tty: &str) -> Option<&'a TmuxPaneTty> {
+    if tty.is_empty() {
+        return None;
+    }
+    let full = if tty.starts_with("/dev/") { tty.to_string() } else { format!("/dev/{tty}") };
+    panes.iter().find(|p| p.tty == full)
 }
 
 /// Where a session is open (契約4 の 3).
@@ -475,6 +548,35 @@ pub fn parse_pane_current_path(out: &str) -> Option<PathBuf> {
     (line.starts_with('/')).then(|| PathBuf::from(line))
 }
 
+/// 要件102 契約11 の 6: `display-message -p -t <pane> '#{pane_pipe}'` — whether
+/// the pane already has a pipe (1) or not (0).
+pub fn pane_pipe_args(pane_id: &str) -> Vec<String> {
+    strings(&["display-message", "-p", "-t", pane_id, "#{pane_pipe}"])
+}
+
+/// The answer of [`pane_pipe_args`]: a relay is attached only to a pane that
+/// surely has no pipe (`0`). `1`, or anything unreadable, may be the user's
+/// own pipe, which is never replaced.
+pub fn should_attach_relay(pane_pipe_output: &str) -> bool {
+    pane_pipe_output.trim() == "0"
+}
+
+/// 要件102 契約7 の 2 の 3: `select-window -t @N`. A target of another shape → None.
+pub fn select_window_args(window_id: &str) -> Option<Vec<String>> {
+    is_tmux_window_id(window_id).then(|| strings(&["select-window", "-t", window_id]))
+}
+
+/// 要件102 契約7 の 2 の 3: `select-pane -t %N`. A target of another shape → None.
+pub fn select_pane_args(pane_id: &str) -> Option<Vec<String>> {
+    is_tmux_pane_id(pane_id).then(|| strings(&["select-pane", "-t", pane_id]))
+}
+
+/// `pipe-pane -O -t <pane> <command>`: the pane's output goes to `command`.
+/// Never `-o` (it would close a pipe that is there instead of opening one).
+pub fn pipe_pane_args(pane_id: &str, command: &str) -> Vec<String> {
+    strings(&["pipe-pane", "-O", "-t", pane_id, command])
+}
+
 /// 契約6 の 6: up enters copy-mode (`-e`: leaving it at the bottom) and
 /// scrolls; down scrolls only inside copy-mode. `lines` is capped at
 /// [`TMUX_SCROLL_MAX_LINES`]; 0 sends nothing.
@@ -493,11 +595,6 @@ pub fn scroll_args(id: &str, direction: ScrollDirection, lines: u32, in_mode: bo
         (ScrollDirection::Down, false) => Vec::new(),
         (ScrollDirection::Down, true) => vec![strings(&["send-keys", "-t", id, "-X", "-N", &n, "scroll-down"])],
     }
-}
-
-/// A word in single quotes for the shell (`'` itself as `'\''`).
-fn shell_quote(s: &str) -> String {
-    format!("'{}'", s.replace('\'', "'\\''"))
 }
 
 /// 契約6 の 3: the login shell's arguments for the attach. Every variable
@@ -708,28 +805,26 @@ impl TmuxClient {
         }
     }
 
-    /// Every session. No server → empty.
-    pub fn list_sessions(&self) -> Result<Vec<TmuxSessionInfo>, String> {
-        let out = self.output(&strings(&["list-sessions", "-F", LIST_SESSIONS_FORMAT]))?;
+    /// Run a listing: its parsed output; no server → empty.
+    fn list_or_empty<T: Default>(&self, args: &[&str], parse: impl FnOnce(&str) -> T) -> Result<T, String> {
+        let out = self.output(&strings(args))?;
         if out.status.success() {
-            Ok(parse_list_sessions(&String::from_utf8_lossy(&out.stdout)))
+            Ok(parse(&String::from_utf8_lossy(&out.stdout)))
         } else if is_no_server(&out) {
-            Ok(Vec::new())
+            Ok(T::default())
         } else {
             Err(stderr_text(&out))
         }
     }
 
+    /// Every session. No server → empty.
+    pub fn list_sessions(&self) -> Result<Vec<TmuxSessionInfo>, String> {
+        self.list_or_empty(&["list-sessions", "-F", LIST_SESSIONS_FORMAT], parse_list_sessions)
+    }
+
     /// Every pane of every session. No server → empty.
     pub fn list_panes(&self) -> Result<Vec<TmuxPaneInfo>, String> {
-        let out = self.output(&strings(&["list-panes", "-a", "-F", LIST_PANES_FORMAT]))?;
-        if out.status.success() {
-            Ok(parse_list_panes(&String::from_utf8_lossy(&out.stdout)))
-        } else if is_no_server(&out) {
-            Ok(Vec::new())
-        } else {
-            Err(stderr_text(&out))
-        }
+        self.list_or_empty(&["list-panes", "-a", "-F", LIST_PANES_FORMAT], parse_list_panes)
     }
 
     /// Every pane's process → its session's name (Issue #963). No server →
@@ -743,6 +838,53 @@ impl TmuxClient {
         } else {
             Err(stderr_text(&out))
         }
+    }
+
+    /// Every pane's terminal and ids (requirements.md #102 契約7 の 2). No
+    /// server → empty.
+    pub fn list_pane_ttys(&self) -> Result<Vec<TmuxPaneTty>, String> {
+        self.list_or_empty(&["list-panes", "-a", "-F", PANE_TTYS_FORMAT], parse_pane_ttys)
+    }
+
+    /// 要件102 契約11 の 6: attach `command` to the pane's output
+    /// (`pipe-pane -O`) only when the pane has no pipe yet; `Ok(true)` when it
+    /// was attached, `Ok(false)` when a pipe was there (left as it is). A pane
+    /// id of another shape never reaches tmux.
+    pub fn pipe_relay_if_free(&self, pane_id: &str, command: &str) -> Result<bool, String> {
+        if !is_tmux_pane_id(pane_id) {
+            return Err(format!("not a tmux pane id: {pane_id}"));
+        }
+        if !should_attach_relay(&self.run(&pane_pipe_args(pane_id))?) {
+            return Ok(false);
+        }
+        self.run(&pipe_pane_args(pane_id, command))?;
+        Ok(true)
+    }
+
+    /// 要件102 契約7 の 2: the pane whose terminal is `tty` (`ttys031` or
+    /// `/dev/ttys031`), found in tmux's own listing, made the active window
+    /// and pane of its session (this works with no client attached, 周回0 の
+    /// 4). `Ok(None)` when no pane has that terminal or there is no server:
+    /// nothing is selected then.
+    pub fn select_agent_pane(&self, tty: &str) -> Result<Option<TmuxAgentPane>, String> {
+        let panes = self.list_pane_ttys()?;
+        let Some(pane) = pane_for_tty(&panes, tty).cloned() else {
+            return Ok(None);
+        };
+        let (Some(window), Some(select)) = (select_window_args(&pane.window_id), select_pane_args(&pane.pane_id)) else {
+            return Ok(None);
+        };
+        self.run(&window)?;
+        self.run(&select)?;
+        let Some(session_name) = self.list_sessions()?.into_iter().find(|s| s.id == pane.session_id).map(|s| s.name) else {
+            return Ok(None);
+        };
+        Ok(Some(TmuxAgentPane {
+            session_id: pane.session_id,
+            session_name,
+            window_id: pane.window_id,
+            pane_id: pane.pane_id,
+        }))
     }
 
     /// The id of the session whose name is exactly `name` (契約6 の 5).
@@ -892,6 +1034,60 @@ impl TmuxClient {
 // App state
 // ---------------------------------------------------------------------------
 
+/// Which terminal of which window is attached to which session (a tmux
+/// session's id, or a background session's id for `claude-attach`).
+#[derive(Default)]
+pub struct AttachedTerminals(Mutex<HashMap<(String, u32), String>>);
+
+impl AttachedTerminals {
+    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<(String, u32), String>> {
+        self.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// The terminal `terminal_id` of window `owner` is attached to `session_id`.
+    pub fn register(&self, owner: &str, terminal_id: u32, session_id: &str) {
+        self.lock().insert((owner.to_string(), terminal_id), session_id.to_string());
+    }
+
+    /// The session a window's terminal is attached to.
+    pub fn session_of(&self, owner: &str, terminal_id: u32) -> Option<String> {
+        self.lock().get(&(owner.to_string(), terminal_id)).cloned()
+    }
+
+    pub fn forget_terminal(&self, owner: &str, terminal_id: u32) {
+        self.lock().remove(&(owner.to_string(), terminal_id));
+    }
+
+    /// The window is gone (or reloaded).
+    pub fn forget_owner(&self, owner: &str) {
+        self.lock().retain(|(o, _), _| o != owner);
+    }
+
+    /// Keep only the terminals for which `alive(owner, id)` holds.
+    pub fn retain_terminals(&self, mut alive: impl FnMut(&str, u32) -> bool) {
+        self.lock().retain(|(o, id), _| alive(o, *id));
+    }
+
+    /// The (window, terminal) attached to `session_id`; the smallest pair when
+    /// several tabs hold it, so the answer does not depend on map order.
+    pub fn locate(&self, session_id: &str) -> Option<(String, u32)> {
+        self.lock()
+            .iter()
+            .filter(|(_, session)| session.as_str() == session_id)
+            .map(|(key, _)| key.clone())
+            .min()
+    }
+
+    /// How many terminals are attached to each session.
+    pub fn clients_by_session(&self) -> HashMap<String, u32> {
+        let mut counts = HashMap::new();
+        for session in self.lock().values() {
+            *counts.entry(session.clone()).or_insert(0) += 1;
+        }
+        counts
+    }
+}
+
 /// The app's tmux state: where tmux is (looked up once) and which terminal
 /// sessions of which window are attached to which tmux session.
 #[derive(Default)]
@@ -900,7 +1096,7 @@ pub struct TmuxState {
     /// lookup runs a login shell, and other callers wait for that one lookup
     /// instead of starting their own.
     path: OnceLock<Option<PathBuf>>,
-    attached: Mutex<HashMap<(String, u32), String>>,
+    attached: AttachedTerminals,
 }
 
 impl TmuxState {
@@ -917,49 +1113,35 @@ impl TmuxState {
 
     /// The terminal `terminal_id` of window `owner` is attached to `session_id`.
     pub fn register(&self, owner: &str, terminal_id: u32, session_id: &str) {
-        self.attached
-            .lock()
-            .unwrap()
-            .insert((owner.to_string(), terminal_id), session_id.to_string());
+        self.attached.register(owner, terminal_id, session_id);
     }
 
     /// The tmux session of a window's terminal.
     pub fn session_of(&self, owner: &str, terminal_id: u32) -> Option<String> {
-        self.attached.lock().unwrap().get(&(owner.to_string(), terminal_id)).cloned()
+        self.attached.session_of(owner, terminal_id)
     }
 
     pub fn forget_terminal(&self, owner: &str, terminal_id: u32) {
-        self.attached.lock().unwrap().remove(&(owner.to_string(), terminal_id));
+        self.attached.forget_terminal(owner, terminal_id);
     }
 
     /// The window is gone (or reloaded).
     pub fn forget_owner(&self, owner: &str) {
-        self.attached.lock().unwrap().retain(|(o, _), _| o != owner);
+        self.attached.forget_owner(owner);
     }
 
     /// Keep only the terminals for which `alive(owner, id)` holds.
-    pub fn retain_terminals(&self, mut alive: impl FnMut(&str, u32) -> bool) {
-        self.attached.lock().unwrap().retain(|(o, id), _| alive(o, *id));
+    pub fn retain_terminals(&self, alive: impl FnMut(&str, u32) -> bool) {
+        self.attached.retain_terminals(alive);
     }
 
-    /// The (window, terminal) attached to `session_id`; the smallest pair when
-    /// several tabs hold it, so the answer does not depend on map order.
+    /// The (window, terminal) attached to `session_id` (the smallest pair).
     pub fn locate(&self, session_id: &str) -> Option<(String, u32)> {
-        self.attached
-            .lock()
-            .unwrap()
-            .iter()
-            .filter(|(_, session)| session.as_str() == session_id)
-            .map(|(key, _)| key.clone())
-            .min()
+        self.attached.locate(session_id)
     }
 
     /// How many Vellis terminals are attached to each tmux session.
     pub fn clients_by_session(&self) -> HashMap<String, u32> {
-        let mut counts = HashMap::new();
-        for session in self.attached.lock().unwrap().values() {
-            *counts.entry(session.clone()).or_insert(0) += 1;
-        }
-        counts
+        self.attached.clients_by_session()
     }
 }

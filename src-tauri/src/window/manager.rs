@@ -5,6 +5,7 @@ use std::collections::HashMap;
 
 use crate::fs::uri::Uri;
 use crate::session::document::DocumentSession;
+use crate::window::for_root::WindowRoot;
 use crate::watch::dir_watch::DirWatchSet;
 use crate::watch::hub::WatchSubscription;
 /// Per-window state held by the manager.
@@ -29,6 +30,37 @@ pub struct WindowState<R: tauri::Runtime = tauri::Wry> {
     pub dir_watches: DirWatchSet<R>,
     /// Initial arguments passed when the window was created.
     pub initial_args: WindowArgs,
+    /// Req 103 contract 2 no 6: the user selected `root_uri` (`set_root`, a
+    /// confirmed `vellis -r`). A window that shows the history picker has the
+    /// launch folder in `root_uri` behind the picker; until this is set it is
+    /// not the window of any root (`WindowManager::window_roots`).
+    root_selected: bool,
+    /// Req 103 contract 2 no 6: the window's page has not opened its root
+    /// (`init_window` failed and the picker shows the note). Until it is
+    /// cleared the window is not the window of any root.
+    root_failed: bool,
+}
+
+impl<R: tauri::Runtime> WindowState<R> {
+    /// The user selected the window's root: the current `root_uri` is it.
+    pub fn mark_root_selected(&mut self) {
+        self.root_selected = true;
+    }
+
+    /// The window's page started over: nothing is selected yet.
+    pub fn clear_root_selected(&mut self) {
+        self.root_selected = false;
+    }
+
+    /// The window's page has not opened its root (yet).
+    pub fn mark_root_failed(&mut self) {
+        self.root_failed = true;
+    }
+
+    /// The window opened its root, or the user selected one.
+    pub fn clear_root_failed(&mut self) {
+        self.root_failed = false;
+    }
 }
 
 /// Arguments used to initialise a window.
@@ -161,6 +193,10 @@ pub struct WindowManager<R: tauri::Runtime = tauri::Wry> {
     /// has no entry in `windows`; its `vellis-asset:` requests are judged by
     /// what its owner has open.
     print_owners: HashMap<String, String>,
+    /// The registered windows' labels, the one used last first
+    /// (requirements.md #103 契約2 の 2): registering a window or making it
+    /// the active one moves it to the front; unregistering takes it out.
+    focus_order: Vec<String>,
 }
 
 impl<R: tauri::Runtime> WindowManager<R> {
@@ -170,7 +206,14 @@ impl<R: tauri::Runtime> WindowManager<R> {
             active_label: None,
             next_id: 1,
             print_owners: HashMap::new(),
+            focus_order: Vec::new(),
         }
+    }
+
+    /// Put `label` at the front of [`focus_order`](Self::focus_order), once.
+    fn move_to_front(&mut self, label: &str) {
+        self.focus_order.retain(|other| other != label);
+        self.focus_order.insert(0, label.to_string());
     }
 
     /// Generate a unique window label.
@@ -190,8 +233,11 @@ impl<R: tauri::Runtime> WindowManager<R> {
                 root_watch: None,
                 dir_watches: DirWatchSet::new(),
                 initial_args: args,
+                root_selected: false,
+                root_failed: false,
             },
         );
+        self.move_to_front(&label);
         self.active_label = Some(label);
     }
 
@@ -290,6 +336,7 @@ impl<R: tauri::Runtime> WindowManager<R> {
     /// Unregister a window, dropping its DocumentSessions (which triggers RAII unsubscribe).
     pub fn unregister_window(&mut self, label: &str) {
         self.windows.remove(label);
+        self.focus_order.retain(|other| other != label);
         if self.active_label.as_deref() == Some(label) {
             // Pick another window as active, or None.
             self.active_label = self.windows.keys().next().cloned();
@@ -377,7 +424,37 @@ impl<R: tauri::Runtime> WindowManager<R> {
     pub fn set_active(&mut self, label: &str) {
         if self.windows.contains_key(label) {
             self.active_label = Some(label.to_string());
+            self.move_to_front(label);
         }
+    }
+
+    /// The registered windows' labels in the order they were used in, the one
+    /// used last first (requirements.md #103 契約2 の 2). `set_active` is
+    /// called when a window gains the focus (`WindowEvent::Focused` in
+    /// `lib.rs`), and a window just registered counts as used.
+    pub fn focus_order(&self) -> Vec<String> {
+        self.focus_order.clone()
+    }
+
+    /// Every registered window's root now: `root_uri` once `init_window` or
+    /// `set_root` settled one, else the root it was opened with, else `None`
+    /// (requirements.md #103 契約2 の 3). A window that shows the history
+    /// picker has `None` until the user selects a root, and so has a window
+    /// whose page could not open its root (契約2 の 6). In no particular
+    /// order.
+    pub fn window_roots(&self) -> Vec<WindowRoot> {
+        self.windows
+            .iter()
+            .map(|(label, state)| {
+                let picking = state.initial_args.needs_root_selection() && !state.root_selected;
+                let root = if picking || state.root_failed {
+                    None
+                } else {
+                    state.root_uri.as_ref().map(|uri| uri.raw.clone()).or_else(|| state.initial_args.root.clone())
+                };
+                WindowRoot { label: label.clone(), root }
+            })
+            .collect()
     }
 
     /// Return the label of the currently active window.

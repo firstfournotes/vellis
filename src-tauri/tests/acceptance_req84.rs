@@ -601,6 +601,8 @@ fn ac84_4_file_and_edit_slices_are_unchanged() {
             "new_terminal_tab_item",
             // 要件95 段階1 で改めた(2026-12-05 由谷承認・docs/requirements/req-95.md 契約2 の 1): New Terminal Tab の直後に New tmux Session。19 → 20。
             "new_tmux_session_item",
+            // 要件102 ステージ1 で改めた(2026-12-10 由谷承認 2・docs/requirements/req-102.md 契約2 の 1): New tmux Session の直後に New Agent Session…。20 → 21。
+            "new_agent_session_item",
             // 要件93 段階1 で改めた(2026-12-03 由谷承認・docs/requirements/req-93.md 契約2 の 4): New Terminal Tab の直後に区切りと
             // File ▸ Open Repository on Web / Open File on Web / Open URL…(ショートカットなし)。15 → 19。
             "web_sep",
@@ -947,8 +949,10 @@ fn ac84_6_generate_handler_lists_are_unchanged() {
     // 要件94 段階2 で更新(2026-12-07 由谷承認): リモートのマシンの command 2 つを agents_terminal_shown の直後に足す。57 → 59。
     // main の取り込み(2026-12-07・由谷「最新のmainを取り込んでください」「末尾に並べる」): 要件94 の 9 command を branches_startup の直後に並べて 76 → 85。
     // 要件76 ステージ2 の main への取り込み(2026-12-10): tmux_pane_path を要件94 の 9 command の後に足す。85 → 86。
-    // Issue #989 で更新(2026-12-11 由谷承認「足してください」): terminal_set_clipboard を tmux_pane_path の後に足す。86 → 87。
-    const COMMON: [&str; 87] = [
+    // 要件102 ステージ1 周回2 で改めた(2026-12-10 由谷承認 3): Agents のパネルの 5 command を tmux_pane_path の直後に足す。86 → 91。
+    // 要件103 で改めた(2026-12-10 由谷承認 2): Agents の窓の行から root の窓を開く 3 command を claude_attach_open の直後に足す。91 → 94。
+    // Issue #989 の terminal_set_clipboard は main の並びのまま tmux_pane_path の直後(main への取り込み 2026-12-12)。91 → 92 → 95。
+    const COMMON: [&str; 95] = [
         "init_window",
         "open_document",
         "open_binary_document",
@@ -1048,13 +1052,23 @@ fn ac84_6_generate_handler_lists_are_unchanged() {
         "tmux_pane_path",
         // Issue #989(2026-12-11 由谷承認): 端末の OSC 52 を Mac のクリップボードへ書く(中身の固定は acceptance_issue989.rs)。
         "terminal_set_clipboard",
+        // 要件102 ステージ1 周回2(2026-12-10 由谷承認 3): Agents のパネルの command(中身の固定は acceptance_req102b.rs)。
+        "agent_panel_list",
+        "agent_panel_set_shown",
+        "agent_panel_open",
+        "agent_panel_new_session",
+        "claude_attach_open",
+        // 要件103(2026-12-10 由谷承認 2): Agents の窓の行から root の窓を開く command(中身の固定は acceptance_req103b.rs)。
+        "agents_open_root",
+        "agents_root_windows",
+        "agent_root_pending",
     ];
     let lists = generate_handler_lists(&lib_rs_code());
     assert_eq!(lists.len(), 2, "lib.rs builds the invoke handler twice (webdriver / not)");
     let mut webdriver: Vec<&str> = COMMON.to_vec();
     webdriver.push("__test_list_windows");
-    assert_eq!(lists[0], webdriver, "webdriver list: 88 commands (51, 要件76 + 要件92; + terminal_dropped_paths, #908; + 13 web_tab commands, 要件93 段階1; + 7 tmux commands, 要件95; + 5 branches commands, 要件96; + 9 agents commands, 要件94; + tmux_pane_path, 要件76 ステージ2; + terminal_set_clipboard, #989)");
-    assert_eq!(lists[1], COMMON.to_vec(), "default list: 87 commands (50, 要件76 + 要件92; + terminal_dropped_paths, #908; + 13 web_tab commands, 要件93 段階1; + 7 tmux commands, 要件95; + 5 branches commands, 要件96; + 9 agents commands, 要件94; + tmux_pane_path, 要件76 ステージ2; + terminal_set_clipboard, #989)");
+    assert_eq!(lists[0], webdriver, "webdriver list: 96 commands (51, 要件76 + 要件92; + terminal_dropped_paths, #908; + 13 web_tab commands, 要件93 段階1; + 7 tmux commands, 要件95; + 5 branches commands, 要件96; + 9 agents commands, 要件94; + tmux_pane_path, 要件76 ステージ2; + 5 agent panel commands, 要件102; + 3 agent root commands, 要件103)");
+    assert_eq!(lists[1], COMMON.to_vec(), "default list: 95 commands (50, 要件76 + 要件92; + terminal_dropped_paths, #908; + 13 web_tab commands, 要件93 段階1; + 7 tmux commands, 要件95; + 5 branches commands, 要件96; + 9 agents commands, 要件94; + tmux_pane_path, 要件76 ステージ2; + 5 agent panel commands, 要件102; + 3 agent root commands, 要件103)");
 }
 
 // ---------------------------------------------------------------------------
