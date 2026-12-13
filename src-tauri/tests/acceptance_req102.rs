@@ -736,7 +736,7 @@ fn ac102_2_file_menu_places_new_agent_session_right_after_new_tmux_session() {
     let tmux = idents.iter().position(|i| *i == "new_tmux_session_item").expect("File holds New tmux Session");
     assert_eq!(idents.get(tmux + 1), Some(&"new_agent_session_item"), "New Agent Session… right after New tmux Session: {idents:?}");
     assert_eq!(idents.iter().filter(|i| **i == "new_agent_session_item").count(), 1);
-    assert_eq!(idents.len(), 21, "File: 20 entries + New Agent Session…: {idents:?}");
+    assert_eq!(idents.len(), 22, "File: 20 entries + New Agent Session… + SSH Machines… (要件98 ステージ2): {idents:?}");
     for label in ["View", "Window", "Edit", "Go", "Format"] {
         if let Some(call) = submenu_call_with_label(&code, label) {
             assert!(!submenu_item_idents(call).contains(&"new_agent_session_item"), "{label} must not hold new_agent_session_item");

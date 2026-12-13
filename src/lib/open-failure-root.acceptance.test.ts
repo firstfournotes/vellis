@@ -77,15 +77,13 @@ import { listen } from '$lib/events';
 import { open as openDialog } from '@tauri-apps/plugin-dialog';
 import * as rootPickerModule from './root-picker';
 import { MENU_OPEN_FILE_EVENT, openFailedMessage, registerMenuOpenListeners } from './menu-open';
+import { CJK } from '$lib/cjk.testkit';
 
 const invokeMock = vi.mocked(invoke);
 const listenMock = vi.mocked(listen);
 const dialogMock = openDialog as unknown as Mock<
 	(options?: Record<string, unknown>) => Promise<string | string[] | null>
 >;
-
-/** CJK を含まない=英語の判定(要件#51 の走査と同じ考え方)。 */
-const CJK = /[　-ヿ㐀-鿿豈-﫿＀-￯]/;
 
 // 未実装なら実行時に undefined(該当ケースが「関数でない」で赤になる。`pnpm check` も
 // 実装までは赤=open-failure.acceptance.test.ts と同じ家風)。

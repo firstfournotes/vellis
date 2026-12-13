@@ -31,9 +31,7 @@ import { resolve } from 'node:path';
 
 import SideDivider from './SideDivider.svelte';
 import type { Side } from '$lib/layout/panel-registry';
-
-/** CJK を含まない=英語の判定(要件#51 の走査と同じ考え方)。 */
-const CJK = /[　-ヿ㐀-鿿豈-﫿＀-￯]/;
+import { CJK } from '$lib/cjk.testkit';
 
 // JSDOM は pointer capture を実装していない。
 const elementProto = Element.prototype as unknown as Record<string, unknown>;

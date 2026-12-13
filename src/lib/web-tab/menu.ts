@@ -17,14 +17,14 @@ export const WEB_MENU_STATE_EVENT = 'web_menu_state';
 
 export type WebHost = 'github' | 'gitlab' | 'unknown';
 
-/** root のリポジトリ(Rust の web_tab_repository の答え)。webUrl=remote の Web の URL(最上位のページ)・top=作業木の最上位(file://…)。 */
+/** root のリポジトリ(Rust の web_tab_repository の答え)。webUrl=remote の Web の URL(最上位のページ)・top=作業木の最上位(生の app URI= file:// + パスそのまま・符号化しない。Issue #917)。 */
 export interface WebRepository {
 	webUrl: string;
 	host: WebHost;
 	top: string;
 }
 
-/** 手元のファイル(Rust の web_tab_local_file の答え=契約6 の 2・3)。uri=file://…・notice=開いた文書の上の 1 行(版が違うとき)。 */
+/** 手元のファイル(Rust の web_tab_local_file の答え=契約6 の 2・3)。uri=生の app URI(file:// + パスそのまま・符号化しない。Issue #917)・notice=開いた文書の上の 1 行(版が違うとき)。 */
 export interface WebLocalFile {
 	uri: string;
 	isDir: boolean;

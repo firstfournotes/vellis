@@ -64,6 +64,8 @@
 				bind:this={textarea}
 				bind:value={instruction}
 				rows="6"
+				autocapitalize="off"
+				autocorrect="off"
 				placeholder="e.g. Update this description to match the latest spec"
 			></textarea>
 		</section>

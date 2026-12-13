@@ -23,6 +23,7 @@
 		type AgentsWindowState,
 		type SshHostList
 	} from '$lib/agents/snapshot';
+	import { MENU_SSH_MACHINES_EVENT } from '$lib/dashboard-tmux';
 	import type { RootWindowName } from '$lib/agents/agent-root';
 	import { applyTheme, registerThemeChangedListener } from '$lib/theme';
 	import { registerUiChromeListeners, restoreUiChrome } from '$lib/ui-chrome';
@@ -39,6 +40,8 @@
 	let snapshot = $state.raw<AgentsSnapshot | null>(null);
 	let alwaysOnTop = $state(false);
 	let sshHosts = $state.raw<SshHostList | null>(null);
+	/** Req 98 contract 11: File > SSH Machines… with this window in front opens its Machines sheet (one more each time). */
+	let openMachinesSignal = $state(0);
 	/** Req 103 contract 5: the rows whose root already has a Vellis window (Rust's answer). */
 	let openRootKeys = $state.raw<string[]>([]);
 	/** Req 106 contract 4: per key of openRootKeys, the name of the window a press brings forward (Rust's answer). */
@@ -121,6 +124,11 @@
 		listen<AgentsWindowState>(AGENTS_WINDOW_STATE_EVENT, (e) => (alwaysOnTop = e.payload.always_on_top))
 			.then(keep)
 			.catch(() => {});
+		listen(MENU_SSH_MACHINES_EVENT, () => {
+			openMachinesSignal += 1;
+		})
+			.then(keep)
+			.catch(() => {});
 		registerThemeChangedListener((theme) => applyTheme(theme))
 			.then(keep)
 			.catch(() => {});
@@ -165,6 +173,7 @@
 		{sshHosts}
 		onLoadSshHosts={loadSshHosts}
 		onSetRemoteHosts={setRemoteHosts}
+		{openMachinesSignal}
 		{storage}
 		onOpenRoot={openRoot}
 		{openRootKeys}

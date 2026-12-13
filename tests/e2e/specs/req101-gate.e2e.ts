@@ -25,8 +25,17 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
  * the parts of AC-101-1 / 2 / 3 / 4 / 5 that jsdom cannot measure (docs/requirements/req-101.md; the DOM names are
  * those of the loop's design note: the row `.video-buttons` / `.audio-buttons` holds `.controls-left`,
  * `.controls-center`, `.controls-right`; a button of the left / right group is `<svg class="ui-icon"><use
- * href="#i-…">` + `<span class="control-label">`; the waveform zoom is `.waveform-zoom` inside the waveform band with
- * `.waveform-zoom-name` "Waveform"; the border width is `MEDIA_CONTROLS_COMPACT_WIDTH_PX` of src/lib/media-controls.ts).
+ * href="#i-…">` + `<span class="control-label">`; the border width is `MEDIA_CONTROLS_COMPACT_WIDTH_PX` of
+ * src/lib/media-controls.ts).
+ *
+ * Changed by requirement 105 (docs/requirements/req-105.md 契約2, the approved rewrite 3 of 2026-12-11): the waveform
+ * zoom moved from the waveform band's top-right corner down into the row. Its three buttons sit in `.waveform-zoom`
+ * inside `.controls-right`, left of the speed button (a separator `.controls-separator`, aria-hidden, stands between
+ * them), each with a `.control-label` (Zoom In / Zoom Out / Fit All) and its old aria-label as the name; the small
+ * name "Waveform" (`.waveform-zoom-name`) is gone. The right group is therefore Zoom In Waveform, Zoom Out Waveform,
+ * Reset Waveform Zoom, the speed button (要件100), Mute. What the zoom buttons DO (real clicks, no seek) is judged
+ * as before. Requirement 105's own judgements (sizes, the separator, the label gaps, the shortcut list) are in
+ * req105-gate.e2e.ts.
  *
  * A webdriver build on a real, unlocked screen. The spec sends REAL clicks itself (scripts/gate-device/realinput.swift,
  * pinned to the pid of the build under test, after a calibration click on the status bar as req76 / req88 / req83 do).
@@ -41,13 +50,14 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
  * `pass` is a fact; `gate: "environment"` = the environment stopped that gate, not the product):
  *  - V1 (clip.mp4, wide row): the row's children that take space are the three groups, in the order left / centre /
  *       right; the left group's buttons are −10 fr, −1 fr, Play, +1 fr, +10 fr (U+2212), the centre group holds
- *       `.video-readout`, the right group is Mute; the left group's left edge is on the row's left content edge, the
- *       right group's right edge on its right content edge, the centre group's middle on the row's middle (±4 px,
+ *       `.video-readout`, the right group is Zoom In Waveform, Zoom Out Waveform, Reset Waveform Zoom, 1× Speed,
+ *       Mute (要件105 / 要件100); the left group's left edge is on the row's left content edge, the right group's
+ *       right edge on its right content edge, the centre group's middle on the row's middle (±4 px,
  *       getBoundingClientRect); one line (the vertical extents of every button and the centre group overlap), the
  *       groups do not overlap; every button of the left / right groups holds a `<use href="#i-…">` whose symbol is in
- *       the page and a `.control-label`; the waveform zoom (3 buttons, names as before) sits in the waveform band's
- *       top-right corner (within 32 px of its top and right edges, in its right half) with "Waveform", none of them
- *       is in the row, and Reset Waveform Zoom has no "1×" (AC-101-1 / 2 / 3)
+ *       the page and a `.control-label`; the waveform zoom (3 buttons, names as before) is in the row's right group,
+ *       left of the speed button (and of the separator, when the group has one), and Reset Waveform Zoom has no "1×"
+ *       (AC-101-1 / 2 / 3 as changed by 要件105 契約2)
  *  - V2 (clip.mp4, real clicks): +10 fr / +1 fr / −1 fr / −10 fr move the frame readout (`.video-frame` #n) by
  *       +10 / +1 / −1 / −10; Play → playing and the button is named Pause; Pause → paused and named Play; Mute →
  *       `muted`, aria-pressed="true", named Muted, and back; Zoom In twice / Zoom Out / Reset change the zoom (the
@@ -62,11 +72,12 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
  *       inside the row, and a real click on Mute still works; with the row wider than the border every label is
  *       visible (AC-101-5). Screenshots: light and dark × wide and narrow
  *  - V5 (clip.webm, no frame index): the left group is Play only, the same three places; real clicks on Play / Pause
- *       and Mute; the waveform zoom in the band's top-right corner (AC-101-1)
- *  - A1〜A4 (take.wav): the same three groups with −5 s, −1 s, Play, +1 s, +5 s and Mute, the same places; real clicks
- *       from 4 s: +1 s → 5, +5 s → 10, −1 s → 9, −5 s → 4, −5 s → 0 (the start), and from 10 s: +5 s → the end; Play /
- *       Pause; Mute; the zoom in the band's top-right corner, its real clicks change the zoom without a seek; the play
- *       button's computed style light / dark; narrow / wide as V4, with screenshots (AC-101-4 / 5 / 8)
+ *       and Mute; the waveform zoom in the row's right group, left of the speed button (AC-101-1)
+ *  - A1〜A4 (take.wav): the same three groups with −5 s, −1 s, Play, +1 s, +5 s on the left and the zoom, the speed
+ *       button and Mute on the right, the same places; real clicks from 4 s: +1 s → 5, +5 s → 10, −1 s → 9, −5 s → 4,
+ *       −5 s → 0 (the start), and from 10 s: +5 s → the end; Play / Pause; Mute; the zoom in the row's right group, its
+ *       real clicks change the zoom without a seek; the play button's computed style light / dark; narrow / wide as
+ *       V4, with screenshots (AC-101-4 / 5 / 8)
  *  - A5 (take.m4a): the three groups and the four seek buttons by real clicks (AC-101-4)
  *  - the last `it` fails when any judgement failed, any gate was stopped by the environment or never judged, so the
  *    wdio exit status is the verdict — an environment stop is never green.
@@ -104,12 +115,12 @@ const r3 = (n: number) => Math.round(n * 1000) / 1000;
 const MINUS = '−';
 const VIDEO_LEFT = [`${MINUS}10 fr`, `${MINUS}1 fr`, 'Play', '+1 fr', '+10 fr'];
 const AUDIO_LEFT = [`${MINUS}5 s`, `${MINUS}1 s`, 'Play', '+1 s', '+5 s'];
-const RIGHT = ['1× Speed', 'Mute'];
 const ZOOM_NAMES = ['Zoom In Waveform', 'Zoom Out Waveform', 'Reset Waveform Zoom'];
+/** The right group (要件105 契約2): the waveform zoom, the speed button (要件100), Mute. */
+const RIGHT = ['Zoom In Waveform', 'Zoom Out Waveform', 'Reset Waveform Zoom', '1× Speed', 'Mute'];
+const RIGHT_MUTED = ['Zoom In Waveform', 'Zoom Out Waveform', 'Reset Waveform Zoom', '1× Speed', 'Muted'];
 /** px the group edges / middle may sit away from the row's edges / middle. */
 const POS_TOL_PX = 4;
-/** px the zoom group may sit away from the band's top and right edges ("the top-right corner"). */
-const CORNER_TOL_PX = 32;
 /** How far below / above the border width the row is made for the narrow / wide reading. */
 const WIDTH_MARGIN_PX = 40;
 /** Seconds a seek button's landing may differ from the expected position. */
@@ -541,10 +552,15 @@ interface ControlsFacts {
 	left: GroupFacts | null;
 	center: GroupFacts | null;
 	right: GroupFacts | null;
-	/** Names of the zoom buttons found inside the row (must be none). */
+	/** Names of the zoom buttons found inside the row, in document order (要件105: all three, in the right group). */
 	zoomInRow: string[];
 	band: Box | null;
-	zoom: { rect: Box; name: string | null; buttons: ButtonFacts[] } | null;
+	/** The zoom group `.waveform-zoom` of the row's right group (要件105 契約2; before, it was inside the band). */
+	zoom: { rect: Box; buttons: ButtonFacts[] } | null;
+	/** The speed button of the right group (`button.speed-button`, 要件100). */
+	speed: Box | null;
+	/** The separator of the right group (`.controls-separator`, 要件105), when it has one. */
+	separator: Box | null;
 	media: { paused: boolean; muted: boolean; currentTime: number; duration: number; seeking: boolean } | null;
 	frameText: string | null;
 	indicator: Box | null;
@@ -584,13 +600,16 @@ async function readControls(kind: Kind): Promise<ControlsFacts> {
 				}
 				return { name: nameOf(b), title: b.getAttribute('title'), ariaPressed: b.getAttribute('aria-pressed'), rect: box(b), uses, usesResolve, label, text: (b.textContent ?? '').replace(/\s+/g, ' ').trim() };
 			};
-			const empty: ControlsFacts = { found: false, row: null, rowClientWidth: 0, rowClass: '', content: null, children: [], left: null, center: null, right: null, zoomInRow: [], band: null, zoom: null, media: null, frameText: null, indicator: null, visibility: document.visibilityState };
+			const empty: ControlsFacts = { found: false, row: null, rowClientWidth: 0, rowClass: '', content: null, children: [], left: null, center: null, right: null, zoomInRow: [], band: null, zoom: null, speed: null, separator: null, media: null, frameText: null, indicator: null, visibility: document.visibilityState };
 			const viewer = Array.from(document.querySelectorAll(sel.root)).find(visible);
 			if (!viewer) return empty;
 			const row = viewer.querySelector<HTMLElement>(sel.row);
 			const media = viewer.querySelector<HTMLMediaElement>('video, audio');
 			const band = viewer.querySelector(sel.band);
-			const zoomEl = band?.querySelector('.waveform-zoom') ?? null;
+			const rightEl = row ? (Array.from(row.children).find((c) => c.classList.contains('controls-right')) ?? null) : null;
+			const zoomEl = rightEl?.querySelector('.waveform-zoom') ?? null;
+			const speedEl = rightEl?.querySelector('button.speed-button') ?? null;
+			const separatorEl = rightEl?.querySelector('.controls-separator') ?? null;
 			const indicator = viewer.querySelector('.seek-window-indicator');
 			const group = (cls: string): GroupFacts | null => {
 				const g = row ? Array.from(row.children).find((c) => c.classList.contains(cls)) : undefined;
@@ -623,10 +642,11 @@ async function readControls(kind: Kind): Promise<ControlsFacts> {
 				zoom: zoomEl
 					? {
 							rect: box(zoomEl),
-							name: zoomEl.querySelector('.waveform-zoom-name')?.textContent?.trim() ?? null,
 							buttons: Array.from(zoomEl.querySelectorAll<HTMLButtonElement>('button')).map(buttonFacts),
 						}
 					: null,
+				speed: speedEl ? box(speedEl) : null,
+				separator: separatorEl ? box(separatorEl) : null,
 				media: media ? { paused: media.paused, muted: media.muted, currentTime: media.currentTime, duration: media.duration, seeking: media.seeking } : null,
 				frameText: viewer.querySelector('.video-frame')?.textContent?.trim() ?? null,
 				indicator: indicator ? box(indicator) : null,
@@ -862,7 +882,7 @@ async function makeNarrow(gate: string, kind: Kind): Promise<number> {
 
 // --- judgements shared by video and audio ----------------------------------------------------------
 
-/** The three groups, their order, names, places, one line, icons and labels; the zoom in the band's top-right. */
+/** The three groups, their order, names, places, one line, icons and labels; the zoom in the right group, left of the speed button. */
 function judgeLayout(gate: string, kind: Kind, c: ControlsFacts, leftNames: string[], when: string): void {
 	judge(gate, `${when}: the row's children that take space are the three groups, left / centre / right in that order`, same(c.children, ['controls-left', 'controls-center', 'controls-right']), { children: c.children, rowClass: c.rowClass });
 	judge(gate, `${when}: the left group's buttons are ${leftNames.join(', ')} in that order`, same(names(c.left), leftNames), { left: names(c.left) });
@@ -887,16 +907,37 @@ function judgeLayout(gate: string, kind: Kind, c: ControlsFacts, leftNames: stri
 	} else {
 		judge(gate, `${when}: the row, its content box and all three groups are on screen`, false, { row: c.row, left: !!c.left, center: !!c.center, right: !!c.right });
 	}
-	judge(gate, `${when}: none of the waveform zoom buttons is in the row`, c.zoomInRow.length === 0, { zoomInRow: c.zoomInRow });
-	if (c.band && c.zoom) {
+	// 要件105 契約2 (the approved rewrite 3): the zoom is no longer kept out of the row — it is in the row's right group,
+	// left of the speed button.
+	const rightNames = names(c.right) ?? [];
+	const speedAt = rightNames.findIndex((n) => /Speed$/.test(n));
+	judge(
+		gate,
+		`${when}: the waveform zoom buttons (${ZOOM_NAMES.join(', ')}) are in the row's right group, left of the speed button`,
+		same(c.zoomInRow, ZOOM_NAMES) && speedAt >= ZOOM_NAMES.length && same(rightNames.slice(0, ZOOM_NAMES.length), ZOOM_NAMES),
+		{ zoomInRow: c.zoomInRow, right: rightNames, speedAt },
+	);
+	if (c.band && c.zoom && c.right && c.speed) {
 		const z = c.zoom.rect;
-		const b = c.band;
-		judge(gate, `${when}: the waveform zoom (${ZOOM_NAMES.join(', ')}) is inside the waveform band, in its top-right corner (within ${CORNER_TOL_PX} px of the top and right edges, in its right half)`, same(c.zoom.buttons.map((x) => x.name), ZOOM_NAMES) && z.left >= b.left - 1 && z.right <= b.right + 1 && z.top >= b.top - 1 && z.bottom <= b.bottom + 1 && b.right - z.right <= CORNER_TOL_PX && z.top - b.top <= CORNER_TOL_PX && z.left >= b.left + b.width / 2, { band: b, zoom: z, buttons: c.zoom.buttons.map((x) => x.name) });
-		judge(gate, `${when}: the waveform zoom carries the small name "Waveform"`, c.zoom.name === 'Waveform', { name: c.zoom.name });
+		const g = c.right.rect;
+		const sp = c.speed;
+		const sep = c.separator;
+		judge(
+			gate,
+			`${when}: the waveform zoom (${ZOOM_NAMES.join(', ')}) is inside the right group, left of the speed button${sep ? ' and of the separator' : ''}`,
+			same(c.zoom.buttons.map((x) => x.name), ZOOM_NAMES) &&
+				z.left >= g.left - 1 &&
+				z.right <= g.right + 1 &&
+				z.top >= g.top - 1 &&
+				z.bottom <= g.bottom + 1 &&
+				z.right <= sp.left + 1 &&
+				(sep === null || (z.right <= sep.left + 1 && sep.right <= sp.left + 1)),
+			{ right: g, zoom: z, speed: sp, separator: sep, band: c.band, buttons: c.zoom.buttons.map((x) => x.name) },
+		);
 		const reset = c.zoom.buttons.find((x) => x.name === 'Reset Waveform Zoom');
 		judge(gate, `${when}: Reset Waveform Zoom shows no "1×" (a sprite icon instead)`, reset !== undefined && !/1\s*[×x]/.test(reset.text) && reset.usesResolve, { reset: reset ? { text: reset.text, uses: reset.uses } : null });
 	} else {
-		judge(gate, `${when}: the waveform band and its zoom group (.waveform-zoom) are on screen`, false, { band: c.band, zoom: c.zoom });
+		judge(gate, `${when}: the waveform band, the right group's zoom group (.controls-right .waveform-zoom) and the speed button are on screen`, false, { band: c.band, zoom: c.zoom, speed: c.speed, right: c.right?.rect ?? null });
 	}
 }
 
@@ -953,10 +994,10 @@ async function gateWidths(gate: string, kind: Kind, stem: string): Promise<void>
 		// The icon-only buttons still work: Mute by a real click, then back.
 		await realPress(gate, pid, kind, 'right', 'Mute');
 		const muted = await waitFor(() => readControls(kind), (c) => c.media?.muted === true, 3_000);
-		judge(gate, 'narrow: a real click on the icon-only Mute mutes', muted.ok && same(names(muted.value.right), ['1× Speed', 'Muted']), { media: muted.value.media, right: names(muted.value.right) });
+		judge(gate, 'narrow: a real click on the icon-only Mute mutes', muted.ok && same(names(muted.value.right), RIGHT_MUTED), { media: muted.value.media, right: names(muted.value.right) });
 		await realPress(gate, pid, kind, 'right', 'Muted');
 		const unmuted = await waitFor(() => readControls(kind), (c) => c.media?.muted === false, 3_000);
-		judge(gate, 'narrow: a second real click unmutes', unmuted.ok && same(names(unmuted.value.right), ['1× Speed', 'Mute']), { media: unmuted.value.media });
+		judge(gate, 'narrow: a second real click unmutes', unmuted.ok && same(names(unmuted.value.right), RIGHT), { media: unmuted.value.media });
 		for (const theme of ['light', 'dark'] as const) {
 			await setTheme(theme);
 			await pause(800);
@@ -1170,7 +1211,7 @@ describe('Requirement 101 gate: the video and audio controls in three groups (�
 		await restoreGateRecorder().catch(() => undefined);
 	});
 
-	it('gate V1: clip.mp4 — the three groups, the left group −10 fr … +10 fr, their places in the row, icons and labels, the waveform zoom in the band\'s top-right corner', async () => {
+	it('gate V1: clip.mp4 — the three groups, the left group −10 fr … +10 fr, their places in the row, icons and labels, the waveform zoom in the right group left of the speed button', async () => {
 		await gateV1();
 	});
 	it('gate V2: clip.mp4 — real clicks: frame steps move the readout, Play / Pause, Mute, the waveform zoom changes without a seek', async () => {
@@ -1187,7 +1228,7 @@ describe('Requirement 101 gate: the video and audio controls in three groups (�
 	it('gate V5: clip.webm (no frame index) — the left group is Play only, the same places, real clicks on Play / Pause and Mute', async () => {
 		await gateVideoNoIndex();
 	});
-	it('gate A1: take.wav — the three groups with −5 s … +5 s and Mute in their places, the zoom in the band\'s top-right corner', async () => {
+	it('gate A1: take.wav — the three groups with −5 s … +5 s on the left and the zoom, the speed button and Mute on the right, in their places', async () => {
 		await gateA1();
 	});
 	it('gate A2: take.wav — real clicks: −5 / −1 / +1 / +5 s move the position and stop at the ends, Play / Pause, Mute, the zoom changes without a seek', async () => {

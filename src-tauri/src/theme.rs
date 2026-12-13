@@ -245,6 +245,10 @@ pub struct ResolvedTheme {
     pub code: (String, String),
     /// English; the broken values of one resolve are gathered into one entry.
     pub warnings: Vec<String>,
+    /// The colours of the terminal alone (Issue #970): `"app"` (follow the
+    /// app's appearance), `"light"` or `"dark"` — `appearance.terminalTheme`
+    /// of `settings.json`. Sent as the JSON key `terminal`.
+    pub terminal: String,
 }
 
 /// The values of a theme without its name and warnings.
@@ -256,13 +260,14 @@ struct Values {
 }
 
 impl Values {
-    fn into_resolved(self, name: &str, warnings: Vec<String>) -> ResolvedTheme {
+    fn into_resolved(self, name: &str, warnings: Vec<String>, terminal: String) -> ResolvedTheme {
         ResolvedTheme {
             name: name.to_string(),
             light: self.light,
             dark: self.dark,
             code: self.code,
             warnings,
+            terminal,
         }
     }
 }
@@ -303,20 +308,29 @@ pub fn resolve_theme(
 ) -> ResolvedTheme {
     let mut warnings = Vec::new();
     let default = || builtin().clone();
-    let Some(name) = selected_theme(settings_text, &mut warnings) else {
-        return default().into_resolved(DEFAULT_THEME_NAME, warnings);
+    // No file or a broken one (its warning belongs to the exclude lists) is
+    // no object: Default and Same as App.
+    let settings = settings_text.and_then(|text| match serde_json::from_str::<Value>(text) {
+        Ok(Value::Object(object)) => Some(object),
+        _ => None,
+    });
+    let selected = selected_theme(settings.as_ref(), &mut warnings);
+    // Read even when the theme falls back to Default: the two keys are apart.
+    let terminal = selected_terminal_theme(settings.as_ref(), &mut warnings);
+    let Some(name) = selected else {
+        return default().into_resolved(DEFAULT_THEME_NAME, warnings, terminal);
     };
     let Some(text) = read_theme(&name) else {
         warnings.push(format!(
             "Theme \"{name}\" was not found in ~/.config/vellis/themes; using Default"
         ));
-        return default().into_resolved(DEFAULT_THEME_NAME, warnings);
+        return default().into_resolved(DEFAULT_THEME_NAME, warnings, terminal);
     };
     let object = match parse_theme_object(&text) {
         Ok(object) => object,
         Err(reason) => {
             warnings.push(format!("Theme \"{name}\" {reason}; using Default"));
-            return default().into_resolved(DEFAULT_THEME_NAME, warnings);
+            return default().into_resolved(DEFAULT_THEME_NAME, warnings, terminal);
         }
     };
     let layered = layer(builtin(), &object);
@@ -331,18 +345,14 @@ pub fn resolve_theme(
             layered.problems.join(", ")
         ));
     }
-    layered.values.into_resolved(&name, warnings)
+    layered.values.into_resolved(&name, warnings, terminal)
 }
 
-/// The theme `settings.json` chooses: `None` for the built-in Default (no
-/// file, a broken file — its warning belongs to the exclude lists — no key,
+/// The theme `settings.json` (its object, `None` for no file or a broken
+/// one) chooses: `None` for the built-in Default (no object, no key,
 /// `"default"`, or a value that is not a usable name, with a warning).
-fn selected_theme(settings_text: Option<&str>, warnings: &mut Vec<String>) -> Option<String> {
-    let text = settings_text?;
-    let Ok(Value::Object(object)) = serde_json::from_str::<Value>(text) else {
-        return None;
-    };
-    let name = match settings::appearance_theme_of(&object) {
+fn selected_theme(object: Option<&Map<String, Value>>, warnings: &mut Vec<String>) -> Option<String> {
+    let name = match settings::appearance_theme_of(object?) {
         Ok(name) => name,
         Err(warning) => {
             warnings.push(warning);
@@ -360,6 +370,19 @@ fn selected_theme(settings_text: Option<&str>, warnings: &mut Vec<String>) -> Op
         return None;
     }
     Some(name)
+}
+
+/// The terminal's colours `settings.json` (its object, as for
+/// [`selected_theme`]) chooses (Issue #970): `"app"` for no object or no key;
+/// a value that is not one of the three is `"app"` with a warning.
+fn selected_terminal_theme(object: Option<&Map<String, Value>>, warnings: &mut Vec<String>) -> String {
+    let app = || settings::TERMINAL_THEMES[0].to_string();
+    object.map_or_else(app, |object| {
+        settings::terminal_theme_of(object).unwrap_or_else(|warning| {
+            warnings.push(warning);
+            app()
+        })
+    })
 }
 
 /// A theme file's top-level object, or why there is none.
@@ -798,31 +821,15 @@ pub fn list_theme_names(file_names: &[&str]) -> (Vec<String>, Vec<String>) {
 /// `to_string_pretty`. A file that is not a JSON object is an `Err` — it is
 /// never rewritten (要件#65 契約8).
 pub fn replace_appearance_theme(settings_text: &str, name: &str) -> Result<String, String> {
-    let value: Value = serde_json::from_str(settings_text).map_err(|e| {
-        format!("Settings file is not valid JSON ({e}); fix it before choosing a theme")
-    })?;
-    let Value::Object(mut object) = value else {
-        return Err(
-            "Settings file must be a JSON object; fix it before choosing a theme".to_string(),
-        );
-    };
-    let chosen = Value::String(name.to_string());
-    let object = match object.get_mut(settings::APPEARANCE_THEME_KEY) {
-        Some(slot) => {
-            *slot = chosen;
-            object
+    edit_settings_object(settings_text, "a theme", |object| {
+        let key = settings::APPEARANCE_THEME_KEY.to_string();
+        let chosen = Value::String(name.to_string());
+        if object.contains_key(&key) {
+            object.insert(key, chosen);
+        } else {
+            object.shift_insert(0, key, chosen);
         }
-        None => {
-            let mut first = Map::new();
-            first.insert(settings::APPEARANCE_THEME_KEY.to_string(), chosen);
-            first.extend(object);
-            first
-        }
-    };
-    let mut text = serde_json::to_string_pretty(&Value::Object(object))
-        .map_err(|e| format!("Settings file could not be written ({e})"))?;
-    text.push('\n');
-    Ok(text)
+    })
 }
 
 /// [`replace_appearance_theme`] on the file at `path`. A missing file is
@@ -830,8 +837,72 @@ pub fn replace_appearance_theme(settings_text: &str, name: &str) -> Result<Strin
 /// `appearance.theme` = `name`. A broken file is an `Err` and stays byte for
 /// byte as it was.
 pub fn set_appearance_theme(path: &Path, name: &str) -> Result<(), String> {
+    rewrite_settings_file(path, |text| replace_appearance_theme(text, name))
+}
+
+/// `settings_text` with `appearance.terminalTheme` set to `mode` and nothing
+/// else changed (Issue #970), written the way [`replace_appearance_theme`]
+/// writes: the other keys keep their order, an existing key keeps its place,
+/// a missing key goes right after `appearance.theme` (first when that is
+/// missing too). A file that is not a JSON object is an `Err`.
+pub fn replace_terminal_theme(settings_text: &str, mode: &str) -> Result<String, String> {
+    edit_settings_object(settings_text, "the terminal's colours", |object| {
+        let key = settings::APPEARANCE_TERMINAL_THEME_KEY.to_string();
+        let chosen = Value::String(mode.to_string());
+        if object.contains_key(&key) {
+            object.insert(key, chosen);
+        } else {
+            let at = object
+                .keys()
+                .position(|k| k == settings::APPEARANCE_THEME_KEY)
+                .map_or(0, |i| i + 1);
+            object.shift_insert(at, key, chosen);
+        }
+    })
+}
+
+/// `settings_text` passed through `edit` and written back the way every
+/// rewrite of `settings.json` from the menu writes (`to_string_pretty` and a
+/// final newline; `preserve_order` keeps the order of the keys). A file that
+/// is not a JSON object is an `Err` naming what was being chosen (`purpose`).
+fn edit_settings_object(
+    settings_text: &str,
+    purpose: &str,
+    edit: impl FnOnce(&mut Map<String, Value>),
+) -> Result<String, String> {
+    let value: Value = serde_json::from_str(settings_text).map_err(|e| {
+        format!("Settings file is not valid JSON ({e}); fix it before choosing {purpose}")
+    })?;
+    let Value::Object(mut object) = value else {
+        return Err(format!(
+            "Settings file must be a JSON object; fix it before choosing {purpose}"
+        ));
+    };
+    edit(&mut object);
+    let mut text = serde_json::to_string_pretty(&Value::Object(object))
+        .map_err(|e| format!("Settings file could not be written ({e})"))?;
+    text.push('\n');
+    Ok(text)
+}
+
+/// [`replace_terminal_theme`] on the file at `path`, the way
+/// [`set_appearance_theme`] writes: a missing file is created from the
+/// template of Settings… with the key added; a broken file is an `Err` and
+/// stays byte for byte as it was.
+pub fn set_terminal_theme(path: &Path, mode: &str) -> Result<(), String> {
+    rewrite_settings_file(path, |text| replace_terminal_theme(text, mode))
+}
+
+/// Rewrite `settings.json` at `path` with `replace`. A missing file is
+/// created with its folders from the template of Settings… passed through
+/// `replace`; an existing file is read, passed through `replace` and written
+/// back only when `replace` accepts it.
+fn rewrite_settings_file(
+    path: &Path,
+    replace: impl Fn(&str) -> Result<String, String>,
+) -> Result<(), String> {
     if std::fs::symlink_metadata(path).is_err() {
-        let text = replace_appearance_theme(&settings::default_settings_json(), name)?;
+        let text = replace(&settings::default_settings_json())?;
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)
                 .map_err(|e| format!("Settings folder could not be created ({e})"))?;
@@ -853,7 +924,7 @@ pub fn set_appearance_theme(path: &Path, name: &str) -> Result<(), String> {
     }
     let current = std::fs::read_to_string(path)
         .map_err(|e| format!("Settings file could not be read ({e})"))?;
-    let text = replace_appearance_theme(&current, name)?;
+    let text = replace(&current)?;
     std::fs::write(path, text).map_err(|e| format!("Settings file could not be written ({e})"))
 }
 
@@ -1244,6 +1315,9 @@ fn reconcile(app: &AppHandle<Wry>, last: Snapshot) -> Snapshot {
     let mut warnings = Vec::new();
     if inputs != last.inputs {
         warnings.extend(theme.warnings.iter().cloned());
+        // The View ▸ Appearance ▸ Terminal checks follow `settings.json`
+        // edited in another app too (Issue #970).
+        crate::menu::sync_terminal_theme_checks(app, &theme.terminal);
         let changed = app
             .try_state::<ThemeState>()
             .is_some_and(|state| state.replace(&theme));

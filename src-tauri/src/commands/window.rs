@@ -4,7 +4,7 @@ use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
 
 use super::AppState;
 use crate::window::placement::{cascade_from, front_window_position, NewWindowPosition};
-use crate::window::title::derive_window_title;
+use crate::terminal::ssh_host::window_title_for_root;
 
 /// Register and open a new application window, returning its label.
 ///
@@ -77,10 +77,12 @@ pub async fn create_window(
     // never finished initialising and just spun (requirements.md #12, 目視 NG
     // 2026-08-10; confirmed by a `sample` of the hung process).
     let builder = WebviewWindowBuilder::new(app, &label, WebviewUrl::default())
-        .title(derive_window_title(root_for_title.as_deref()))
+        .title(window_title_for_root(root_for_title.as_deref(), None))
         .inner_size(1280.0, 800.0)
         // Let drags reach WKWebView (requirements.md #74 第3段 3-5, as in lib.rs).
-        .disable_drag_drop_handler();
+        .disable_drag_drop_handler()
+        // The Web inspector only where devtools_menu is on (Issue #810).
+        .devtools(crate::features::is_enabled(crate::features::DEVTOOLS_MENU));
     // 要件92 追補a 契約1: the title bar is an overlay — the traffic lights stay, the
     // page draws the band (TitleBar.svelte) from their right to the window's edge.
     #[cfg(target_os = "macos")]

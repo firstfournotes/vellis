@@ -24,9 +24,7 @@ vi.mock('$lib/ipc', () => ({ invoke: vi.fn(async () => null) }));
 import MainArea from './MainArea.svelte';
 import TabStrip from './TabStrip.svelte';
 import { activeTab, emptyWorkspace, newTerminalTab, openDocument, tabsOf, type Tab, type Workspace } from '$lib/layout/tabs';
-
-/** CJK を含まない=英語の判定(要件#51 の走査と同じ考え方)。 */
-const CJK = /[　-ヿ㐀-鿿豈-﫿＀-￯]/;
+import { CJK } from '$lib/cjk.testkit';
 
 const clean = { isDirty: () => false };
 const A = 'file:///Users/a/notes/a.md';

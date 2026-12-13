@@ -91,6 +91,7 @@ import { MENU_NEW_TERMINAL_TAB_EVENT, buildTabMenu, type TabMenuEntry, type TabM
 import { tabLabels } from './tab-label';
 import { parseWorkspaceSnapshot, serializeWorkspaceSnapshot } from './workspace-persist';
 import { clearBell, ringBell, type BellMarks } from './terminal-tabs';
+import { CJK } from '$lib/cjk.testkit';
 
 const clean: ContentContext = { isDirty: () => false };
 const A = 'file:///Users/a/notes/a.md';
@@ -98,9 +99,6 @@ const B = 'file:///Users/a/notes/b.md';
 const TERMINAL: TabContent = { kind: 'terminal' };
 const EMPTY: TabContent = { kind: 'empty' };
 const doc = (uri: string): TabContent => ({ kind: 'document', uri });
-
-/** CJK を含まない=英語の判定(要件#51 の走査と同じ考え方)。 */
-const CJK = /[　-ヿ㐀-鿿豈-﫿＀-￯]/;
 
 const isItem = (e: TabMenuEntry): e is TabMenuItem => 'id' in e;
 const enabledOf = (entries: TabMenuEntry[], id: TabMenuItemId) => {

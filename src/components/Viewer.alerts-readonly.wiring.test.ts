@@ -550,8 +550,17 @@ describe('AC-90-9 契約9(ssh)・契約7: 設定はアプリ全体で、他の�
 	});
 });
 
+/**
+ * すぐ下の describe で `{ timeout }` を付けた 1 件の重いテストの上限(Issue #1013・2026-12-13 由谷承認)。
+ *
+ * 負荷の高いフルスイート(8 コアで load average 50〜100)では vitest の既定の 5000ms を超え、
+ * アサーションが全部通っていても「Test timed out」で落ちた。判定は変えず、時間の上限だけを延ばす
+ * (#950・#957 と同じ型)。
+ */
+const HEAVY_TEST_TIMEOUT_MS = 30_000;
+
 describe('AC-90-9 契約9(2 MiB 超): 閾値を超えた Markdown の今の描画にも同じ切り替えが効く', () => {
-	it('知らせつきの今の描画で、NOTE を隠すと hidden と印', async () => {
+	it('知らせつきの今の描画で、NOTE を隠すと hidden と印', { timeout: HEAVY_TEST_TIMEOUT_MS }, async () => {
 		const big = `${SCRIPT}\n${'a'.repeat(MARKDOWN_EDIT_LIMIT_BYTES)}\n`;
 		const { container } = await mountReadOnly(big, BIG_URI);
 		expect(q(container, '[data-testid="markdown-too-large-notice"]'), '閾値超えの知らせ').not.toBeNull();

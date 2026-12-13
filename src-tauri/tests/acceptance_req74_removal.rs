@@ -33,7 +33,7 @@ use std::path::PathBuf;
 use std::str::FromStr;
 
 use muda::accelerator::Accelerator;
-use vellis_lib::features::{is_enabled, resolve_by_name, AI_MARKS, REGISTRY};
+use vellis_lib::features::{is_enabled, resolve_by_name, AI_MARKS, DEVTOOLS_MENU, REGISTRY};
 use vellis_lib::channel::Channel;
 
 fn manifest_dir() -> PathBuf {
@@ -167,7 +167,8 @@ fn string_literals(code: &str) -> Vec<String> {
 #[test]
 fn ac74_46_registry_holds_ai_marks_alone() {
     let names: Vec<&str> = REGISTRY.iter().map(|f| f.name).collect();
-    assert_eq!(names, vec![AI_MARKS]);
+    // Issue #810(2026-12-10 由谷承認=既存テストの書き換え): `devtools_menu` が `ai_marks` の後に入る(中身は acceptance_issue810.rs)。
+    assert_eq!(names, vec![AI_MARKS, DEVTOOLS_MENU]);
     for name in ["editor_inline", "editor_file"] {
         for channel in [Channel::Dev, Channel::Release] {
             for compiled in [false, true] {
@@ -201,7 +202,13 @@ fn ac74_46_menu_builds_save_format_and_raw_source_unconditionally() {
     for binding in ["save_item", "format_menu", "raw_source_item"] {
         assert!(body.contains(binding), "build still creates {binding}");
     }
-    assert_eq!(code.matches(".remove(").count(), 1, "the only .remove( is rebuild_theme_items'");
+    // Issue #810(2026-12-10 由谷承認=既存テストの書き換え): build の外の補助関数 hide_devtools_items_unless_enabled が
+    // View ▸ Toggle Developer Tools とその上の区切り線を外す(`.remove(` の字面は 1 つ)。build の本文には増えない(上の 2 つの assert)。
+    assert_eq!(
+        code.matches(".remove(").count(),
+        2,
+        "the only .remove( are rebuild_theme_items' and hide_devtools_items_unless_enabled's (Issue #810)"
+    );
 }
 
 /// 4. `save_document` に門が無い(最初の文は `require` でない・本文に `require_any(` / `EDITOR_*` が無い)。照合は残る。

@@ -40,9 +40,7 @@ import {
 	type PanelDefinition,
 } from './panel-registry';
 import { AI_MARKS_FLAG } from '$lib/legacy-features';
-
-/** CJK を含まない=英語の判定(要件#51 の走査と同じ考え方)。 */
-const CJK = /[　-ヿ㐀-鿿豈-﫿＀-￯]/;
+import { CJK } from '$lib/cjk.testkit';
 
 const allOn = () => true;
 const allOff = () => false;

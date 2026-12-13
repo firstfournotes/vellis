@@ -81,6 +81,7 @@ vi.mock('@tauri-apps/api/window', async (orig) => {
 	return { ...actual, getCurrentWindow: () => fake };
 });
 import * as eventsModule from '$lib/events';
+
 const menuHandlers = (eventsModule as unknown as { __eventHandlers: Map<string, Array<(e: { payload: unknown }) => void>> }).__eventHandlers;
 
 beforeAll(() => {
@@ -194,6 +195,15 @@ afterEach(() => {
 	vi.restoreAllMocks();
 });
 
+/**
+ * すぐ下の describe で `{ timeout }` を付けた 1 件の重いテストの上限(Issue #1013・2026-12-13 由谷承認)。
+ *
+ * 負荷の高いフルスイート(8 コアで load average 50〜100)では vitest の既定の 5000ms を超え、
+ * アサーションが全部通っていても「Test timed out」で落ちた。判定は変えず、時間の上限だけを延ばす
+ * (#950・#957 と同じ型)。
+ */
+const HEAVY_TEST_TIMEOUT_MS = 30_000;
+
 describe('AC-74-62: 出し入れ(既定は隠す・「A」のボタン・View ▸ Show Formatting Toolbar・状態はアプリ全体で 1 つ)', () => {
 	it('Markdown の編集面: 既定ではツールバーは無く、header に「A」(format-toolbar-toggle・aria-pressed=false・aria-label)。押すと 2 段目に format-toolbar(role toolbar)。もう一度で消える', async () => {
 		const { container } = await mountMd();
@@ -246,7 +256,7 @@ describe('AC-74-62: 出し入れ(既定は隠す・「A」のボタン・View �
 		expect(q(second.container, 'format-toolbar'), '作り直しても残る').not.toBeNull();
 	});
 
-	it('コード・HTML・読み取り専用(SSH の Markdown)・閾値超えでは、localStorage が true でもツールバーも「A」も出ない', async () => {
+	it('コード・HTML・読み取り専用(SSH の Markdown)・閾値超えでは、localStorage が true でもツールバーも「A」も出ない', { timeout: HEAVY_TEST_TIMEOUT_MS }, async () => {
 		localStorage.setItem(FORMAT_TOOLBAR_STORAGE_KEY, 'true');
 		const txt = await mountText();
 		expect(q(txt.container, 'format-toolbar')).toBeNull();

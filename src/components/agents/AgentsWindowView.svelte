@@ -1,7 +1,8 @@
 <!--
 	The Agents window (req 94, contracts 1 and 5-11): the usage band, then the sessions grouped
 	machine -> root -> rows (stage 2b, contract 16): This Mac, then the ssh hosts chosen in the
-	Machines sheet (stage 2, contract 15). Groups and rows come in the order Rust gave them; the
+	Machines sheet (stage 2, contract 15; the sheet is MachinesSheet.svelte, shared with the document
+	windows' File > SSH Machines…, req 98). Groups and rows come in the order Rust gave them; the
 	status (symbol + label) is Rust's `display`; each row's place column starts with the place name.
 	A root heading folds and opens its rows; the folded roots are kept in the `storage` the page
 	hands in (machine name and root path only). msg / title / name / reason are untrusted and drawn
@@ -26,12 +27,8 @@
 		rootHeading,
 		rowPlaceText,
 		allRows,
-		filterEntries,
 		machineNote,
-		parseAddedHost,
 		remoteReason,
-		sheetEntries,
-		toggleHost,
 		type AgentRow,
 		type AgentsSnapshot,
 		type MachineGroup,
@@ -52,6 +49,7 @@
 		toggleRootCollapsed,
 		type CollapsedRoot
 	} from '$lib/agents/collapsed-roots';
+	import MachinesSheet from './MachinesSheet.svelte';
 
 	interface Props {
 		snapshot: AgentsSnapshot | null;
@@ -71,6 +69,11 @@
 		onSetRemoteHosts?: (hosts: string[]) => void;
 		/** Where the folded roots are kept (the window's Web Storage). Without one they are not remembered. */
 		storage?: Pick<Storage, 'getItem' | 'setItem'> | null;
+		/**
+		 * Req 98 contract 11: File > SSH Machines… with this window in front. Each time it grows, the sheet opens as
+		 * Machines… opens it; the value the view is made with opens nothing.
+		 */
+		openMachinesSignal?: number;
 		/** Req 103: a row with a root outside the Vellis group was pressed: open (or bring forward) its root's window. */
 		onOpenRoot?: (key: string) => void;
 		/** Req 103: the keys of the rows whose root already has a Vellis window (a press brings it forward). */
@@ -90,6 +93,7 @@
 		onLoadSshHosts,
 		onSetRemoteHosts,
 		storage = null,
+		openMachinesSignal = 0,
 		onOpenRoot,
 		openRootKeys = [],
 		rootWindowNames = []
@@ -107,8 +111,6 @@
 
 	let showExample = $state(false);
 	let sheetOpen = $state(false);
-	let filterText = $state('');
-	let addText = $state('');
 	let selectedKey = $state<string | null>(null);
 	let openChildren = $state<Record<string, boolean>>({});
 	/** Contract 16 (t7): the folded roots, read once when the view is made. */
@@ -119,24 +121,19 @@
 	const costTotal = $derived(snapshot && usage ? estimatedCostTotal(usage, allRows(snapshot)) : null);
 	const staleLabel = $derived(snapshot?.stale ? lastUpdatedLabel(snapshot.updated_at_ms, now) : null);
 
-	const entries = $derived(sshHosts ? filterEntries(sheetEntries(sshHosts), filterText) : []);
-	const addedHost = $derived(parseAddedHost(addText));
-
 	function openSheet() {
 		sheetOpen = true;
 		onLoadSshHosts?.();
 	}
 
-	function setCheck(host: string, on: boolean) {
-		if (!sshHosts) return;
-		onSetRemoteHosts?.(toggleHost(sshHosts.selected, host, on));
-	}
-
-	function addHost() {
-		if (!sshHosts || addedHost === null) return;
-		onSetRemoteHosts?.(toggleHost(sshHosts.selected, addedHost, true));
-		addText = '';
-	}
+	let seenMachinesSignal = untrack(() => openMachinesSignal);
+	$effect(() => {
+		const signal = openMachinesSignal;
+		if (signal === seenMachinesSignal) return;
+		const grew = signal > seenMachinesSignal;
+		seenMachinesSignal = signal;
+		if (grew) untrack(openSheet);
+	});
 
 	/** This Mac: the empty message unless the list failed. A remote: only once read with no rows. */
 	function showsEmpty(machine: MachineGroup, roots: readonly RootGroup[]): boolean {
@@ -280,67 +277,7 @@
 	</header>
 
 	{#if sheetOpen}
-		<section class="machines-sheet" data-testid="machines-sheet" aria-label="Machines">
-			<p class="machines-lead">Show Claude Code sessions on these ssh hosts.</p>
-			{#if sshHosts === null}
-				<p class="machines-loading" data-testid="machines-loading">Loading hosts…</p>
-			{:else}
-				{#each sshHosts.warnings as warning, i (i)}
-					<p class="machines-warning" data-testid="machines-warning">{warning}</p>
-				{/each}
-				<input
-					class="machines-input"
-					type="search"
-					data-testid="machines-filter"
-					placeholder="Filter"
-					aria-label="Filter"
-					bind:value={filterText}
-				/>
-				<ul class="machines-list" data-testid="machines-list">
-					{#each entries as entry (entry.host)}
-						<li class="machines-entry" data-testid="machine-entry-{entry.host}">
-							<label>
-								<input
-									type="checkbox"
-									data-testid="machine-check-{entry.host}"
-									checked={entry.selected}
-									onchange={(event) => setCheck(entry.host, event.currentTarget.checked)}
-								/>
-								<span class="machines-host">{entry.host}</span>
-								{#if !entry.inConfig}<span class="machines-hint">not in ssh config</span>{/if}
-							</label>
-						</li>
-					{/each}
-				</ul>
-				<div class="machines-add">
-					<input
-						class="machines-input"
-						type="text"
-						data-testid="machines-add-input"
-						placeholder="user@host:port"
-						aria-label="Other host"
-						autocomplete="off"
-						spellcheck="false"
-						bind:value={addText}
-						onkeydown={(event) => {
-							if (event.key === 'Enter') addHost();
-						}}
-					/>
-					<button
-						type="button"
-						class="agents-button"
-						data-testid="machines-add"
-						disabled={addedHost === null}
-						onclick={addHost}>Add</button
-					>
-				</div>
-			{/if}
-			<div class="machines-footer">
-				<button type="button" class="agents-button" data-testid="machines-done" onclick={() => (sheetOpen = false)}
-					>Done</button
-				>
-			</div>
-		</section>
+		<MachinesSheet {sshHosts} onSetRemoteHosts={(hosts) => onSetRemoteHosts?.(hosts)} onDone={() => (sheetOpen = false)} />
 	{/if}
 
 	{#if snapshot}
@@ -639,85 +576,6 @@
 
 	.agent-row.stale {
 		opacity: 0.55;
-	}
-
-	.machines-sheet {
-		display: flex;
-		flex-direction: column;
-		gap: var(--space-2);
-		margin: var(--space-2) var(--space-3);
-		padding: var(--space-2) var(--space-3);
-		border: 1px solid var(--color-border-strong);
-		border-radius: var(--radius-sm);
-		background: var(--color-bg-raised);
-	}
-
-	.machines-lead,
-	.machines-loading,
-	.machines-warning {
-		margin: 0;
-		font-size: var(--text-xs);
-		color: var(--color-text-secondary);
-	}
-
-	.machines-warning {
-		color: var(--color-danger);
-	}
-
-	.machines-input {
-		font: inherit;
-		font-size: var(--text-xs);
-		padding: 2px var(--space-2);
-		border: 1px solid var(--color-border-strong);
-		border-radius: var(--radius-sm);
-		background: var(--color-bg-surface);
-		color: var(--color-text-primary);
-	}
-
-	.machines-list {
-		margin: 0;
-		padding: 0;
-		list-style: none;
-		max-height: 240px;
-		overflow: auto;
-	}
-
-	.machines-entry label {
-		display: flex;
-		align-items: center;
-		gap: var(--space-2);
-		padding: 2px 0;
-		cursor: pointer;
-	}
-
-	.machines-host {
-		font-family: var(--font-mono);
-		font-size: var(--text-xs);
-	}
-
-	.machines-hint {
-		font-size: var(--text-xs);
-		color: var(--color-text-muted);
-	}
-
-	.machines-add {
-		display: flex;
-		gap: var(--space-2);
-	}
-
-	.machines-add .machines-input {
-		flex: 1;
-		min-width: 0;
-	}
-
-	.machines-footer {
-		display: flex;
-		justify-content: flex-end;
-	}
-
-	.agents-button:disabled {
-		cursor: default;
-		opacity: 0.5;
 	}
 
 	/* Issue #979 (案B): each root is a card on the window ground, indented under its machine. */

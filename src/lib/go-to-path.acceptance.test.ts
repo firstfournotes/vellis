@@ -904,6 +904,8 @@ describe('AC-60-20: 依存追加ゼロ・Tauri command 追加ゼロ・不変フ�
 			// 要件92 第2段で改めた(2026-11-30 由谷承認): OS のタブをやめ(契約17)、`new_tab` / `set_tab_title` を撤去。
 			// 窓の文書セッションを URI の集合にする `retain_documents` を new_window の直後に追加(AC-92-19)。
 			'retain_documents',
+			// 要件107 で改めた(2026-12-12 由谷承認 R1): ssh の接続先を見る command(retain_documents の直後。中身の固定は src-tauri/tests/acceptance_req107.rs)。
+			'terminal_ssh_status',
 			'search_in_folder',
 			'search_in_folder_page',
 			'search_in_folder_reset',

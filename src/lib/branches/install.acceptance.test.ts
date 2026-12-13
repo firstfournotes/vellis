@@ -53,8 +53,8 @@ import { stageInstallRestore } from './restore';
 import { WORKSPACE_STORAGE_KEY, parseWorkspaceSnapshot, serializeWorkspaceSnapshot } from '$lib/layout/workspace-persist';
 import { RELOAD_STATE_STORAGE_KEY } from '$lib/reload-state';
 import { emptyWorkspace, openDocument } from '$lib/layout/tabs';
+import { CJK } from '$lib/cjk.testkit';
 
-const CJK = /[　-ヿ㐀-鿿豈-﫿＀-￯]/;
 const NAME = 'dev-req-96-stage1 #3（2026-12-07 09:00 JST）';
 const TARGET: InstallTarget = { kind: 'dev', tag: 'dev/req-96-stage1/3' };
 

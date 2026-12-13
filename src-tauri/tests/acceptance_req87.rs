@@ -10,7 +10,7 @@
 //! - AC-87-3 `preview` は dev-features を含まない・自動の更新の確かめをしない(既存の release の守りと同じ形)(契約1・4)
 //!
 //! 本ファイルの外: AC-87-4(About)・AC-87-5(dev-release.yml)・AC-87-7(手順の文書)は
-//! `src/lib/dev-release.acceptance.test.ts`、AC-87-6(install-dev.sh)は `src/lib/install-dev.acceptance.test.ts`。
+//! `private-tests/dev-release.acceptance.test.ts`、AC-87-6(install-dev.sh)は `private-tests/install-dev.acceptance.test.ts`。
 //! preview のビルドが dev-features を**コンパイルしない**こと(CI の `tauri build` の行)は
 //! AC-87-5 側(`dev-release.yml` の静的な検査)で見る。
 //!

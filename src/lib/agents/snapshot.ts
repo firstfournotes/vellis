@@ -396,9 +396,12 @@ export function machineNote(remote: RemoteInfo | null | undefined): string | nul
 
 /** Contract 15 (s4): the one line under a failing machine's heading; null otherwise. */
 export function remoteReason(remote: RemoteInfo | null | undefined): string | null {
-	if (!remote) return null;
-	const { phase } = remote;
-	return phase.kind === 'cant_connect' || phase.kind === 'cant_read' ? phase.reason : null;
+	return phaseReason(remote?.phase);
+}
+
+/** The reason of a failing phase (can't connect / can't read); null otherwise. */
+export function phaseReason(phase: RemotePhase | null | undefined): string | null {
+	return phase?.kind === 'cant_connect' || phase?.kind === 'cant_read' ? phase.reason : null;
 }
 
 /** Contract 15 (s1): the chosen hosts first in their order (those not in the config too), then the rest of the config in file order; each once. */

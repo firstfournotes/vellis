@@ -66,11 +66,9 @@ import {
 	recentFileOpenFailedMessage,
 	shouldShowRecentFiles,
 } from './recent-files';
+import { CJK } from '$lib/cjk.testkit';
 
 const invokeMock = vi.mocked(invoke);
-
-/** CJK を含まない=英語の判定(要件#51 の走査と同じ考え方)。 */
-const CJK = /[　-ヿ㐀-鿿豈-﫿＀-￯]/;
 
 beforeEach(() => {
 	invokeMock.mockReset();

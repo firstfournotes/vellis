@@ -11,6 +11,7 @@
 //! so tests can start `/bin/sh`.
 
 pub mod session;
+pub mod ssh_host;
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -204,7 +205,7 @@ pub fn terminal_env(
     env
 }
 
-fn decoded_absolute_path(encoded: &str, uri: &str) -> Result<String, String> {
+pub(crate) fn decoded_absolute_path(encoded: &str, uri: &str) -> Result<String, String> {
     let decoded = percent_encoding::percent_decode_str(encoded)
         .decode_utf8()
         .map_err(|_| format!("not a valid path: {uri}"))?

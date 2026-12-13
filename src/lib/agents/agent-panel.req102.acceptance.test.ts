@@ -349,13 +349,15 @@ describe('AC-102-13: 見つからないとき・ssh の root(「+」の灰色と
 		expect(agentPanelLaunchState({ ...all, codexFound: false })).toEqual({ claude: true, codex: false, notice: null });
 	});
 
-	it('ssh の root → 両方灰色・Agents are not available for remote folders.(ほかより先)', () => {
+	// 要件108 ステージ2 で改め(承認済みの書き換え R4・2026-12-12 由谷): ssh の root でも「+」で作れる(契約13)。灰色はつながらない・
+	// 読めないときだけ(契約14。agent-panel.req108.acceptance.test.ts)
+	it('ssh の root → 両方押せる・Agents are not available for remote folders. は出さない(要件108 契約13)', () => {
 		expect(AGENTS_PANEL_REMOTE_MESSAGE).toBe('Agents are not available for remote folders.');
-		expect(agentPanelLaunchState({ ...all, remote: true })).toEqual({ claude: false, codex: false, notice: AGENTS_PANEL_REMOTE_MESSAGE });
+		expect(agentPanelLaunchState({ ...all, remote: true })).toEqual({ claude: true, codex: true, notice: null });
 		expect(agentPanelLaunchState({ remote: true, tmuxAvailable: false, claudeFound: false, codexFound: false })).toEqual({
-			claude: false,
-			codex: false,
-			notice: AGENTS_PANEL_REMOTE_MESSAGE,
+			claude: true,
+			codex: true,
+			notice: null,
 		});
 	});
 

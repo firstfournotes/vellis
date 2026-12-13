@@ -48,8 +48,8 @@ import { activeTab, emptyWorkspace, newTerminalTab, newWebTab, openDocument, pla
 import { findBranchesTab, newBranchesTab, openBranchesTab } from './branches-tab';
 import { MENU_BRANCHES_EVENT, buildTabMenu, type TabMenuItem } from './tab-menu';
 import { parseWorkspaceSnapshot, serializeWorkspaceSnapshot } from './workspace-persist';
+import { CJK } from '$lib/cjk.testkit';
 
-const CJK = /[　-ヿ㐀-鿿豈-﫿＀-￯]/;
 const clean: ContentContext = { isDirty: () => false };
 const BRANCHES: TabContent = { kind: 'branches' };
 const DOC = 'file:///r/a.md';

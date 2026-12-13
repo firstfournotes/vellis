@@ -486,6 +486,15 @@ describe('項目 16: raw の間は .markdown-body に zoom を掛けず、CodeMi
  */
 const BIG_DOC_TEST_TIMEOUT_MS = 15_000;
 
+/**
+ * F9 の「別の閾値超えの文書」のテストの上限(Issue #1013・2026-12-13 由谷承認)。
+ *
+ * 閾値超えの文書を mount したうえで、もう 1 つの閾値超えの文書を描画するため、負荷の高いフルスイート
+ * (8 コアで load average 50〜100)では BIG_DOC_TEST_TIMEOUT_MS(15000ms)も超えて落ちた。判定は変えず、
+ * このテストだけ上限を延ばす(it に付けた上限が describe の上限より優先される)。
+ */
+const HEAVY_TEST_TIMEOUT_MS = 30_000;
+
 // この describe のテストはどれも閾値超えの文書を mount する。上限は describe に付け、中のテストに引き継がせる。
 describe('項目 21・契約18: 閾値を超えた Markdown(今の描画)でも Raw Source で raw に入れる', { timeout: BIG_DOC_TEST_TIMEOUT_MS }, () => {
 	it('知らせの窓で Raw Source → raw-source-editor が出て handle(kind markdown・raw true)が登録され、もう一度で今の描画に戻る', async () => {
@@ -759,7 +768,7 @@ describe('F9・判断 10 に依存: 閾値超えの raw のまま別の文書を
 	const big1 = `# Big one\n\nfirst\n\n${'a'.repeat(MARKDOWN_EDIT_LIMIT_BYTES)}\n`;
 	const big2 = `# Big two\n\nsecond\n\n${'b'.repeat(MARKDOWN_EDIT_LIMIT_BYTES)}\n`;
 
-	it('別の閾値超えの文書 → 今の描画(+知らせ)で開き raw でない・handle なし・印 false', async () => {
+	it('別の閾値超えの文書 → 今の描画(+知らせ)で開き raw でない・handle なし・印 false', { timeout: HEAVY_TEST_TIMEOUT_MS }, async () => {
 		const r = await mountMd(big1, {}, 'file:///Users/a/notes/big1.md');
 		await emitRawSource();
 		expect(q(r.container, RAW)).not.toBeNull();

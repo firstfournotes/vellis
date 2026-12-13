@@ -12,6 +12,13 @@ const config = {
     adapter: adapter({
       fallback: "index.html",
     }),
+    // private-tests/ (not published; tests that read private files — Issue #826)
+    // is type-checked by `pnpm check` too. The generated include is kept as is.
+    typescript: {
+      config: (tsconfig) => {
+        tsconfig.include = [...(tsconfig.include ?? []), "../private-tests/**/*.ts"];
+      },
+    },
   },
 };
 

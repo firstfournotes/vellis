@@ -36,8 +36,7 @@ import {
 	tmuxSessionGoneMessage,
 	tmuxWheelAction,
 } from './tmux-panel';
-
-const CJK = /[　-ヿ㐀-鿿豈-﫿＀-￯]/;
+import { CJK } from '$lib/cjk.testkit';
 
 describe('AC-95-12・契約3・9・10: 文言は英語で値固定', () => {
 	test('案内と空の文言', () => {

@@ -80,12 +80,10 @@ import { windowState } from '../stores/window-state.svelte';
 // 要件92 第2段で改めた(2026-11-30 由谷承認): 開く宛先は中央領域のタブ(workspace の store)。
 import { workspace } from '../stores/workspace.svelte';
 import { emptyWorkspace, tabsOf } from '$lib/layout/tabs';
+import { CJK } from '$lib/cjk.testkit';
 
 const invokeMock = vi.mocked(invoke);
 const confirmMock = vi.mocked(confirmDiscardEdits);
-
-/** CJK を含まない=英語の判定(要件#51 の走査と同じ考え方)。 */
-const CJK = /[　-ヿ㐀-鿿豈-﫿＀-￯]/;
 
 const ROOT = 'file:///Users/x/notes';
 const OTHER_ROOT = 'file:///Users/x/other';

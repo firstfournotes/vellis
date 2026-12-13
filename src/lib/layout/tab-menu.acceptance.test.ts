@@ -55,15 +55,13 @@ import {
 	type TabMenuItem,
 	type TabMenuItemId,
 } from './tab-menu';
+import { CJK } from '$lib/cjk.testkit';
 
 const clean = { isDirty: () => false };
 const A = 'file:///Users/a/notes/a.md';
 const B = 'file:///Users/a/notes/b.md';
 const C = 'file:///Users/a/notes/c.md';
 const SSH = 'ssh://user@host/srv/notes/remote.md';
-
-/** CJK を含まない=英語の判定(要件#51 の走査と同じ考え方)。 */
-const CJK = /[　-ヿ㐀-鿿豈-﫿＀-￯]/;
 
 function threeDocs(): Workspace {
 	let ws = emptyWorkspace();

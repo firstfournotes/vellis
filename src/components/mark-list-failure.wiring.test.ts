@@ -47,11 +47,9 @@ import { invoke } from '$lib/ipc';
 import type { Mark } from '$lib/annotation';
 import MarkList from './MarkList.svelte';
 import { marksStore } from '../stores/marks.svelte';
+import { CJK } from '$lib/cjk.testkit';
 
 const invokeMock = vi.mocked(invoke);
-
-/** CJK を含まない=英語の判定(要件#51 の走査と同じ考え方)。 */
-const CJK = /[　-ヿ㐀-鿿豈-﫿＀-￯]/;
 
 // ---------------------------------------------------------------------------
 // 失敗の理由(Rust の Err(String) の素通し)と、期待する文言

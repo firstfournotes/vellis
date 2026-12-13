@@ -785,7 +785,8 @@ fn ac74_7_raw_source_is_a_check_item_right_after_toggle_full_width() {
     // 要件91(2026-11-27)で改めた(docs/requirements/req-91.md「要件側の更新」): View ▸ Show Audio Spectrum も CheckMenuItem。3 → 4。
     // 要件92 第1段で改めた(2026-11-30 由谷承認): View ▸ Show Left Sidebar / Show Right Sidebar と View ▸ Panels の helper `panel_item` も CheckMenuItem。4 → 7。
     // 要件94 で更新(2026-12-04 由谷承認): Window ▸ Agents も CheckMenuItem。7 → 8。
-    assert_eq!(code.matches("CheckMenuItem::with_id(").count(), 8, "Raw Source, Show Formatting Toolbar (第4段 4-2), the alert kinds' helper (要件90), Show Audio Spectrum (要件91), Show Left / Right Sidebar and the panels' helper panel_item (要件92), Window ▸ Agents (要件94) are the only CheckMenuItems");
+    // Issue #970 で改めた(2026-12-10 11:56 由谷承認): View ▸ Appearance ▸ Terminal の 3 項目の helper `terminal_theme_item` も CheckMenuItem。8 → 9。
+    assert_eq!(code.matches("CheckMenuItem::with_id(").count(), 9, "Raw Source, Show Formatting Toolbar (第4段 4-2), the alert kinds' helper (要件90), Show Audio Spectrum (要件91), Show Left / Right Sidebar and the panels' helper panel_item (要件92), Window ▸ Agents (要件94), the Appearance ▸ Terminal items' helper terminal_theme_item (Issue #970) are the only CheckMenuItems");
 
     let view = submenu_call_with_label(&code, "View").expect("menu.rs must build a \"View\" submenu");
     let idents = slice_idents(view);
@@ -860,7 +861,13 @@ fn ac74_7_build_removes_format_and_raw_source_when_editor_file_is_off() {
     assert!(!body.contains(".remove(&format_menu)") && !body.contains(".remove(&raw_source_item)"), "Format / Raw Source are always built: {body}");
     assert!(!body.contains(".remove("), "build removes nothing after the removal round");
     assert!(!body.contains("is_enabled(") && !body.contains("EDITOR_FILE") && !body.contains("EDITOR_INLINE"), "no flag in build: {body}");
-    assert_eq!(code.matches(".remove(").count(), 1, "menu.rs: the only `.remove(` is rebuild_theme_items'");
+    // Issue #810(2026-12-10 由谷承認): build の外の補助関数 hide_devtools_items_unless_enabled が View ▸ Toggle Developer Tools と
+    // その上の区切り線を外す(`.remove(` の字面は 1 つ)。build の本文の 0 はそのまま。
+    assert_eq!(
+        code.matches(".remove(").count(),
+        2,
+        "menu.rs: the only `.remove(` are rebuild_theme_items' and hide_devtools_items_unless_enabled' (Issue #810)"
+    );
 }
 
 /// 10. `emit_to_focused` は前面の窓(focused_or_first_window)へ payload 付きで emit_to。`handle_menu_open_click` はそのまま。

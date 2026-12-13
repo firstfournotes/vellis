@@ -50,6 +50,11 @@ export interface CapturedIpc {
 	ok: boolean;
 	/** Parsed JSON response body (the raw text when it is not JSON). */
 	body: unknown;
+	/**
+	 * The answer has come and `ok` / `body` are final (set last). A command answering `()` keeps `body` null, so
+	 * `body !== null` cannot tell it apart from "not answered yet"; `ok` alone is set before the body is read.
+	 */
+	done?: boolean;
 }
 
 /**
@@ -113,6 +118,7 @@ export async function installGateRecorder(): Promise<void> {
 							args: typeof init?.body === 'string' ? parse(init.body) : null,
 							ok: false,
 							body: 'blocked by gate check',
+							done: true,
 						});
 					}
 					return Promise.resolve(
@@ -134,6 +140,7 @@ export async function installGateRecorder(): Promise<void> {
 					return originalFetch.call(this, input, init).then(async (res) => {
 						entry.ok = res.headers.get('Tauri-Response') !== 'error';
 						entry.body = parse(await res.clone().text());
+						entry.done = true;
 						return res;
 					});
 				}

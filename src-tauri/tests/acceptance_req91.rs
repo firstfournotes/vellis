@@ -373,7 +373,8 @@ fn ac91_8_show_audio_spectrum_is_the_fourth_check_item() {
     let checks: Vec<usize> = code.match_indices("CheckMenuItem::with_id(").map(|(i, _)| i).collect();
     // 要件92 第1段で改めた(2026-11-30 由谷承認): Show Left / Right Sidebar and the panels' helper `panel_item` are CheckMenuItems too. 4 → 7.
     // 要件94 で更新(2026-12-04 由谷承認): Window ▸ Agents も CheckMenuItem。7 → 8。
-    assert_eq!(checks.len(), 8, "Raw Source, Show Formatting Toolbar, alert_kind_item, Show Audio Spectrum, Show Left / Right Sidebar, panel_item and Window ▸ Agents (要件94) are the CheckMenuItems");
+    // Issue #970 で改めた(2026-12-10 11:56 由谷承認): View ▸ Appearance ▸ Terminal の 3 項目の helper `terminal_theme_item` も CheckMenuItem。8 → 9。
+    assert_eq!(checks.len(), 9, "Raw Source, Show Formatting Toolbar, alert_kind_item, Show Audio Spectrum, Show Left / Right Sidebar, panel_item, Window ▸ Agents (要件94) and terminal_theme_item (Issue #970) are the CheckMenuItems");
     let calls: Vec<&str> = checks.iter().map(|&at| balanced_call(&code, at)).collect();
     assert!(calls.iter().any(|c| c.contains("SHOW_SPECTRUM_ITEM_ID")), "one of them is Show Audio Spectrum: {calls:?}");
 }

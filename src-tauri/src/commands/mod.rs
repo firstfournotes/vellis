@@ -20,6 +20,7 @@ pub mod search;
 pub mod terminal;
 pub mod terminal_clipboard;
 pub mod terminal_drop;
+pub mod terminal_ssh;
 #[cfg(feature = "webdriver")]
 pub mod test_helpers;
 pub mod theme;

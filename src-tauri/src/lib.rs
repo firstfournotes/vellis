@@ -195,6 +195,8 @@ pub(crate) fn run_app(
         .manage(tmux::TmuxState::default())
         // The terminals attached to background sessions of Claude Code (要件102 契約8).
         .manage(agent_panel::ClaudeAttachState::default())
+        // What the Agents panels of ssh root windows last read of each machine (要件108 契約15).
+        .manage(agent_panel::remote::RemotePanelReads::default())
         // The branch tree's startup hand-off per window and the install's quit gate (要件96).
         .manage(commands::branches::BranchesPending::default())
         .manage(commands::branches::InstallGateState::default())
@@ -425,6 +427,7 @@ pub(crate) fn run_app(
         switch_root_confirmed,
         new_window,
         retain_documents,
+        commands::terminal_ssh::terminal_ssh_status,
         search_in_folder,
         search_in_folder_page,
         search_in_folder_reset,
@@ -530,6 +533,7 @@ pub(crate) fn run_app(
         switch_root_confirmed,
         new_window,
         retain_documents,
+        commands::terminal_ssh::terminal_ssh_status,
         search_in_folder,
         search_in_folder_page,
         search_in_folder_reset,
@@ -634,8 +638,13 @@ pub(crate) fn run_app(
     // off for every window the config describes, here at run time so that
     // `tauri.conf.json` stays as it is. The page keeps a dropped file from
     // replacing the window's content (`src/lib/file-drop-guard.ts`).
+    // The Web inspector (Command + Option + I, Inspect Element) exists only
+    // where devtools_menu is on — a local dev build (Issue #810): the
+    // `devtools` feature of the tauri crate would otherwise make every
+    // webview inspectable, a shipped release too.
     for window in context.config_mut().app.windows.iter_mut() {
         window.drag_drop_enabled = false;
+        window.devtools = Some(crate::features::is_enabled(crate::features::DEVTOOLS_MENU));
     }
     let self_check_window = if self_check_session.is_some() {
         let windows = &mut context.config_mut().app.windows;
@@ -728,6 +737,10 @@ pub(crate) fn run_app(
                 id if id == menu::NEW_TMUX_SESSION_ITEM_ID => {
                     // tmux のパネルも窓の中の部品なので、フォーカス中の窓へ投げて任せる(要件95 契約2)。
                     menu::handle_menu_open_click(app_handle, menu::MENU_NEW_TMUX_SESSION_EVENT);
+                }
+                id if id == menu::SSH_MACHINES_ITEM_ID => {
+                    // SSH のマシンのシートも窓の中の部品なので、フォーカス中の窓へ投げて任せる(要件98 契約11)。
+                    menu::handle_menu_open_click(app_handle, menu::MENU_SSH_MACHINES_EVENT);
                 }
                 id if id == menu::NEW_AGENT_SESSION_ITEM_ID => {
                     // Agents のパネルも窓の中の部品なので、フォーカス中の窓へ投げて任せる(要件102 契約2)。
@@ -926,6 +939,11 @@ pub(crate) fn run_app(
                 id if id.starts_with(menu::FORMAT_ITEM_ID_PREFIX) => {
                     // Format ▸ の項目はすべて ID を payload に前面の窓へ(要件#74 契約8)。
                     menu::emit_to_focused(app_handle, menu::MENU_FORMAT_EVENT, id.to_string());
+                }
+                id if let Some(mode) = menu::terminal_theme_of_item_id(id) => {
+                    // The terminal's colours rewrite appearance.terminalTheme in settings.json only;
+                    // the theme watcher broadcasts to every window (one route, Issue #970).
+                    menu::handle_terminal_theme_click(app_handle, mode);
                 }
                 id if id.starts_with(menu::APPEARANCE_THEME_ITEM_PREFIX) => {
                     // テーマは settings.json の appearance.theme だけを書き換える。全窓へ

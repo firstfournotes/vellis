@@ -164,7 +164,8 @@ pub fn place_of(
 const PROC_PIDT_SHORTBSDINFO: libc::c_int = 13;
 
 /// `struct proc_bsdshortinfo` (`sys/proc_info.h`; not in the `libc` crate).
-/// Every field is there for the layout; only the parent and the name are read.
+/// Every field is there for the layout; only the parent, the name and the
+/// user ids are read.
 #[repr(C)]
 #[allow(dead_code)]
 struct ProcBsdShortInfo {
@@ -190,6 +191,12 @@ const _: () = assert!(std::mem::size_of::<ProcBsdShortInfo>() == 64);
 /// is answered for another user's process too, such as the `login` (root)
 /// between a terminal app and its shell, so the walk does not stop there.
 fn short_info(pid: i32) -> Option<(i32, String)> {
+    short_info_raw(pid)
+        .map(|info| (info.pbsi_ppid as i32, c_chars_to_string(&info.pbsi_comm).unwrap_or_default()))
+}
+
+/// `proc_pidinfo(PROC_PIDT_SHORTBSDINFO)` of `pid` as it is.
+fn short_info_raw(pid: i32) -> Option<ProcBsdShortInfo> {
     if pid <= 0 {
         return None;
     }
@@ -206,7 +213,16 @@ fn short_info(pid: i32) -> Option<(i32, String)> {
             size,
         )
     };
-    (written == size).then(|| (info.pbsi_ppid as i32, c_chars_to_string(&info.pbsi_comm).unwrap_or_default()))
+    (written == size).then_some(info)
+}
+
+/// The name (`p_comm`) and the effective and the real user id of `pid`, or
+/// `None` when there is no such process (requirements.md #107 契約4 の 1: the
+/// arguments are read only for this user's own processes).
+pub fn name_and_uids_of(pid: i32) -> Option<(String, libc::uid_t, libc::uid_t)> {
+    short_info_raw(pid).map(|info| {
+        (c_chars_to_string(&info.pbsi_comm).unwrap_or_default(), info.pbsi_uid, info.pbsi_ruid)
+    })
 }
 
 /// What `proc_pidinfo(PROC_PIDTBSDINFO)` reports for `pid`, or `None` when
@@ -279,7 +295,7 @@ fn arg_max() -> usize {
 /// argv of `pid` (`sysctl(KERN_PROCARGS2)`): `argc`, the executable's path,
 /// padding NULs, then the `argc` arguments. Empty when it cannot be read (for
 /// example, another user's process).
-fn args_of(pid: i32) -> Vec<String> {
+pub(crate) fn args_of(pid: i32) -> Vec<String> {
     if pid <= 0 {
         return Vec::new();
     }

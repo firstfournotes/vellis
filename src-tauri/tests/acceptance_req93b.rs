@@ -450,8 +450,9 @@ fn commands_the_thirteen_web_tab_commands_follow_terminal_dropped_paths_in_both_
     // 要件76 ステージ2 の main への取り込み(2026-12-10・由谷 OK のあと。main に合わせる): tmux_pane_path を要件94 の 9 command の後(一覧の末尾。webdriver 版は __test_list_windows の前)に足して 87 / 86。
     // 要件102 ステージ1 周回2 で改めた(2026-12-10 由谷承認 3): agent_panel_list・agent_panel_set_shown・agent_panel_open・agent_panel_new_session・claude_attach_open の 5 command を tmux_pane_path の直後(webdriver 版は __test_list_windows の前)に足して 92 / 91。
     // 要件103 で改めた(2026-12-10 由谷承認 2): agents_open_root・agents_root_windows・agent_root_pending の 3 command を claude_attach_open の直後(webdriver 版は __test_list_windows の前)に足して 95 / 94。
-    assert_eq!(lists[0].len(), 96, "webdriver list: 51 + terminal_dropped_paths (#908) + 13 + 7 tmux commands (要件95) + 9 agents commands (要件94) + tmux_pane_path (要件76 ステージ2) + 5 agent panel commands (要件102) + 3 agent root commands (要件103)");
-    assert_eq!(lists[1].len(), 95, "default list: 50 + terminal_dropped_paths (#908) + 13 + 7 tmux commands (要件95) + 9 agents commands (要件94) + tmux_pane_path (要件76 ステージ2) + 5 agent panel commands (要件102) + 3 agent root commands (要件103)");
+    // 要件107 で改めた(2026-12-12 由谷承認 R1): ssh の接続先を見る command `terminal_ssh_status` を両方の一覧の retain_documents の直後に 1 つ足して 97 / 96(並び・名前のほかの assert は変えない)。
+    assert_eq!(lists[0].len(), 97, "webdriver list: 51 + terminal_dropped_paths (#908) + 13 + 7 tmux commands (要件95) + 9 agents commands (要件94) + tmux_pane_path (要件76 ステージ2) + 5 agent panel commands (要件102) + 3 agent root commands (要件103)");
+    assert_eq!(lists[1].len(), 96, "default list: 50 + terminal_dropped_paths (#908) + 13 + 7 tmux commands (要件95) + 9 agents commands (要件94) + tmux_pane_path (要件76 ステージ2) + 5 agent panel commands (要件102) + 3 agent root commands (要件103)");
 }
 
 #[test]
@@ -845,13 +846,15 @@ fn ac93_15_web_tab_create_requires_the_frame_probe_before_adding_the_child() {
 
 // 要件95 段階1 で改めた(2026-12-05 由谷承認・docs/requirements/req-95.md 契約2 の 1): New Terminal Tab の直後に New tmux Session。19 → 20。
 // 要件102 ステージ1 で改めた(2026-12-10 由谷承認 2・docs/requirements/req-102.md 契約2 の 1): New tmux Session の直後に New Agent Session…。20 → 21。
-const EXPECTED_FILE: [&str; 21] = [
+// 要件98 ステージ2 で改めた(2026-12-10 由谷承認・docs/requirements/req-98.md 契約11): New tmux Session の近く(要件102 の New Agent Session… の直後)に SSH Machines…。21 → 22。
+const EXPECTED_FILE: [&str; 22] = [
     "new_window_item",
     "new_tab_item",
     "duplicate_window_item",
     "new_terminal_tab_item",
     "new_tmux_session_item",
     "new_agent_session_item",
+    "ssh_machines_item",
     "web_sep",
     "open_repository_on_web_item",
     "open_file_on_web_item",
@@ -931,7 +934,7 @@ fn ac93_10_file_menu_groups_the_web_items_after_new_terminal_tab_behind_a_separa
     let code = menu_rs_code();
     let file = submenu_call_with_label(&code, "File").expect("menu.rs must build a \"File\" submenu");
     let idents = submenu_item_idents(file);
-    assert_eq!(idents, EXPECTED_FILE, "the File menu must hold exactly these 21 entries in this order: found {idents:?}");
+    assert_eq!(idents, EXPECTED_FILE, "the File menu must hold exactly these 22 entries in this order: found {idents:?}");
     let separators = separator_bindings(&code);
     assert!(separators.contains("web_sep"), "`web_sep` must be a `PredefinedMenuItem::separator` binding (separators: {separators:?})");
     for label in ["View", "Window", "Edit", "Go", "Format"] {

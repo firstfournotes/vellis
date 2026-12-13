@@ -76,15 +76,13 @@ import {
 	type ContentKindDefinition,
 	type TabContent,
 } from './tab-content';
+import { CJK } from '$lib/cjk.testkit';
 
 const neverDirty: ContentContext = { isDirty: () => false };
 const dirtyFor = (uri: string): ContentContext => ({ isDirty: (u) => u === uri });
 
 const doc = (uri: string): TabContent => ({ kind: 'document', uri });
 const EMPTY: TabContent = { kind: 'empty' };
-
-/** CJK を含まない=英語の判定(要件#51 の走査と同じ考え方)。 */
-const CJK = /[　-ヿ㐀-鿿豈-﫿＀-￯]/;
 
 // ---------------------------------------------------------------------------
 // 契約16 の 1 — 表の形

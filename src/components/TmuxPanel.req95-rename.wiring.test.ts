@@ -58,9 +58,9 @@ vi.mock('$lib/ipc', () => ({ invoke: (cmd: string, args?: Record<string, unknown
 
 import TmuxPanel from './TmuxPanel.svelte';
 import { TMUX_REFRESH_INTERVAL_MS } from '$lib/tmux-panel';
+import { CJK } from '$lib/cjk.testkit';
 
 const ROOT = 'file:///Users/t/ffn/works/product-vellis';
-const CJK = /[　-ヿ㐀-鿿豈-﫿＀-￯]/;
 
 const listCalls = () => calls.filter((c) => c.cmd === 'tmux_list');
 const renameCalls = () => calls.filter((c) => c.cmd === 'tmux_rename_session');

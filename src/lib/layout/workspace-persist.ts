@@ -7,7 +7,7 @@
  * 保存値が壊れている・知らない形のときは黙って既定で始める(契約19 の 3)。部分的に壊れた値は正して受け入れる。
  */
 import { normalizeTree } from './group-tree';
-import { isTabContent, type TabContent } from './tab-content';
+import { isTabContent, tmuxContent, type TabContent } from './tab-content';
 import { viewOf, type TabViews } from './tab-view';
 import { WORKSPACE_VERSION, type Group, type GroupId, type GroupTree, type Tab, type TabId, type Workspace } from './tabs';
 
@@ -69,6 +69,7 @@ function parseWorkspace(value: unknown): Workspace | null {
 	// タブ: 中身が受け入れられないもの(知らない kind・uri の無い document)は捨てる。
 	// terminal は空のタブに戻す(要件76 契約7: セッションは reload で閉じる。捨てるとグループが空になり得る)。
 	// tmux は種類とセッション名を保つ(要件95 契約8 の 1)。セッション名が不正なものは空のタブ(契約8 の 4)。
+	// 要件98 契約14: マシン(host)も保つ。host が不正なものも空のタブ(この Mac のタブに読み替えない)。
 	// claude-attach は種類と id と名前を保つ(要件102 契約8 の 5)。形の悪いものは空のタブ。
 	const tabs: Record<TabId, Tab> = {};
 	for (const [id, raw] of Object.entries(rawTabs)) {
@@ -84,7 +85,7 @@ function parseWorkspace(value: unknown): Workspace | null {
 				: raw.content.kind === 'web'
 					? { kind: 'web', url: raw.content.url }
 					: raw.content.kind === 'tmux'
-						? { kind: 'tmux', session: raw.content.session }
+						? tmuxContent(raw.content.session, raw.content.host)
 						: raw.content.kind === 'branches'
 							? { kind: 'branches' }
 							: raw.content.kind === 'claude-attach'

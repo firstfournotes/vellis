@@ -85,8 +85,17 @@ function* sampleN(): Generator<number> {
 	for (const n of SPARSE_N) yield n;
 }
 
+/**
+ * すぐ下の describe で `{ timeout }` を付けた 1 件の重いテストの上限(Issue #1013・2026-12-13 由谷承認)。
+ *
+ * 負荷の高いフルスイート(8 コアで load average 50〜100)では vitest の既定の 5000ms を超え、
+ * アサーションが全部通っていても「Test timed out」で落ちた。判定は変えず、時間の上限だけを延ばす
+ * (#950・#957 と同じ型)。
+ */
+const HEAVY_TEST_TIMEOUT_MS = 30_000;
+
 describe('AC-40-追10: 参考フレームの切り捨てに丸めのぶんの手前の許容を持たせる(要件#40 追補10・backlog 232)', () => {
-	it('フィクスチャの前提: 25fps 以外では境目の丸めに切り上げ・切り捨ての両方が起きる(切り捨て側が r_n − 1 の難しい側)', () => {
+	it('フィクスチャの前提: 25fps 以外では境目の丸めに切り上げ・切り捨ての両方が起きる(切り捨て側が r_n − 1 の難しい側)', { timeout: HEAVY_TEST_TIMEOUT_MS }, () => {
 		for (const { label, fps } of FPS_CASES) {
 			let roundedDown = 0;
 			let roundedUp = 0;

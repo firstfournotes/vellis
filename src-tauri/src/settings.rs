@@ -42,6 +42,18 @@ pub const FILES_EXCLUDE_KEY: &str = "files.exclude";
 pub const SEARCH_EXCLUDE_KEY: &str = "search.exclude";
 /// Key of the theme in use (requirements.md #56 契約 3).
 pub const APPEARANCE_THEME_KEY: &str = "appearance.theme";
+/// Key of the colours of the terminal alone (Issue #970): `"app"` follows the
+/// app's appearance, `"light"` / `"dark"` pin the terminal to that side.
+pub const APPEARANCE_TERMINAL_THEME_KEY: &str = "appearance.terminalTheme";
+/// The values of [`APPEARANCE_TERMINAL_THEME_KEY`], in the order of the menu
+/// (View ▸ Appearance ▸ Terminal). Must match `TERMINAL_THEMES` in
+/// `src/lib/terminal-theme.ts`.
+pub const TERMINAL_THEMES: [&str; 3] = ["app", "light", "dark"];
+
+/// `mode` as one of [`TERMINAL_THEMES`] (lowercase only), `None` otherwise.
+pub(crate) fn known_terminal_theme(mode: &str) -> Option<&'static str> {
+    TERMINAL_THEMES.iter().copied().find(|known| *known == mode)
+}
 /// Event sent to every window after Vellis saved `settings.json`
 /// (契約7). Must match `SETTINGS_CHANGED_EVENT` in `src/lib/settings.ts`.
 pub const SETTINGS_CHANGED_EVENT: &str = "settings_changed";
@@ -194,6 +206,20 @@ pub fn appearance_theme_of(object: &serde_json::Map<String, Value>) -> Result<St
         Some(Value::String(name)) => Ok(name.clone()),
         Some(_) => Err(format!(
             "Settings file has errors; using the default theme (the value of {APPEARANCE_THEME_KEY} must be a string)"
+        )),
+    }
+}
+
+/// `appearance.terminalTheme` of a settings object (Issue #970): one of
+/// [`TERMINAL_THEMES`] as written (lowercase only), `"app"` when the key is
+/// missing, or the warning when it is not a string or not one of the three.
+/// The caller uses `"app"` on a warning, like [`appearance_theme_of`].
+pub fn terminal_theme_of(object: &serde_json::Map<String, Value>) -> Result<String, String> {
+    match object.get(APPEARANCE_TERMINAL_THEME_KEY) {
+        None => Ok(TERMINAL_THEMES[0].to_string()),
+        Some(Value::String(mode)) if known_terminal_theme(mode).is_some() => Ok(mode.clone()),
+        Some(_) => Err(format!(
+            "Settings file has errors; the terminal follows the app (the value of {APPEARANCE_TERMINAL_THEME_KEY} must be \"app\", \"light\" or \"dark\")"
         )),
     }
 }

@@ -18,9 +18,12 @@
 //! - [`claude_attach_args`] / [`claude_attach_check`] / [`ClaudeAttachState`]:
 //!   the `claude-attach` tabs (契約8)
 //! - [`create_agent_session`]: a new tmux session running an agent (契約9)
+//! - [`remote`]: the panel of an ssh root's window (requirements.md #108
+//!   ステージ2)
 
 pub mod codex;
 pub mod relay;
+pub mod remote;
 
 use std::collections::{BTreeMap, HashMap};
 use std::ops::Deref;
@@ -392,6 +395,26 @@ pub enum AgentPanelOpen {
     Nothing,
 }
 
+/// What `agent_panel_open` answers (要件108 契約12): an [`AgentPanelOpen`],
+/// flat, and for the panel of an ssh root's window that window's SSH machine
+/// (`[user@]host[:port]` of its root, decided in Rust), where the page opens
+/// the tmux session. A local root's answer is the [`AgentPanelOpen`]'s JSON
+/// unchanged.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentPanelOpenAnswer {
+    #[serde(flatten)]
+    pub open: AgentPanelOpen,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub host: Option<String>,
+}
+
+impl From<AgentPanelOpen> for AgentPanelOpenAnswer {
+    fn from(open: AgentPanelOpen) -> Self {
+        AgentPanelOpenAnswer { open, host: None }
+    }
+}
+
 /// What `agent_panel_list` answers (`AgentPanelListing` in
 /// `src/lib/agents/agent-panel.ts`).
 #[derive(Clone, Debug, Serialize)]
@@ -402,7 +425,7 @@ pub struct AgentPanelListing {
     /// The root written as the rows' cwd are (with `~`).
     pub root_display: String,
     pub home: String,
-    /// An ssh root (契約10 の 4): no rows.
+    /// An ssh root (要件108 契約11: the rows are that machine's).
     pub remote: bool,
     pub tmux_available: bool,
     pub claude_found: bool,

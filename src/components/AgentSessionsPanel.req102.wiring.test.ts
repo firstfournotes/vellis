@@ -24,8 +24,8 @@
  * DOM:
  * - 行 `data-testid="agents-row-<key>"`(`sortAgentPanelRows` の順・中身は `agentPanelRowView`)。状態の記号と文字は
  *   `data-testid="agents-status-<key>"` で、色は `style:color="var(<statusColorToken>)"`(Agents の窓と同じ)
- * - 行が無い → `agents-empty`(`No agents in this folder.`)。ssh の root → `agents-notice` に `AGENTS_PANEL_REMOTE_MESSAGE`・
- *   `agents-new`(「+」)が disabled・行も空の文言も出さない
+ * - 行が無い → `agents-empty`(`No agents in this folder.`)。ssh の root → 要件108 ステージ2 で改め(R3): そのマシンの root の下の行を
+ *   出し、「+」も押せる(もとは `agents-notice` に `AGENTS_PANEL_REMOTE_MESSAGE`・「+」が disabled・行も空の文言も出さない)
  * - `agentPanelLaunchState(listing)` の notice は `agents-notice`・灰色の項目は「+」のメニューの `role="menuitem"` が disabled
  * - 一覧の取得の失敗(`listing.failure`)は `agents-failure` に 1 行(行はそのまま出す)
  * - 種類を選ぶと名前の欄 `agents-name-input`(既定値= `listing.defaultName`)。Enter で作る・Escape でやめる。誤りは `agents-name-error`
@@ -155,9 +155,9 @@ import {
 } from '$lib/agents/agent-panel';
 import { AGENTS_SNAPSHOT_EVENT, type AgentRow } from '$lib/agents/snapshot';
 import { statusColorToken } from '$lib/agents/status-color';
+import { CJK } from '$lib/cjk.testkit';
 
 const ROOT = 'file:///Users/someone/work/vellis';
-const CJK = /[　-ヿ㐀-鿿豈-﫿＀-￯]/;
 const of = (cmd: string) => calls.filter((c) => c.cmd === cmd);
 const menuItems = () => [...document.querySelectorAll<HTMLElement>('[role="menu"] [role="menuitem"]')];
 const menuItem = (text: string) => {
@@ -370,12 +370,14 @@ describe('AC-102-13: 「+」の灰色と 1 行(契約10)', () => {
 		expect(of('agent_panel_new_session')).toHaveLength(0);
 	});
 
-	it('ssh の root → Agents are not available for remote folders.・「+」が灰色・行も空の文言も出さない', async () => {
-		listing = { ...listing, remote: true, rows: [] };
+	// 要件108 ステージ2 で改め(承認済みの書き換え R3・2026-12-12 由谷): ssh の root はそのマシンの root の下の行を出し、「+」で作れる(契約11・13)
+	it('ssh の root → 行を出す・Agents are not available for remote folders. は出さない・「+」は押せる(要件108 契約11・13)', async () => {
+		listing = { ...listing, remote: true };
 		mount({ rootUri: 'ssh://mini/Users/someone/work' });
-		await waitFor(() => expect(text(screen.getByTestId('agents-notice'))).toBe(AGENTS_PANEL_REMOTE_MESSAGE));
+		await waitFor(() => expect(screen.getByTestId('agents-row-pid:4101')).toBeTruthy());
 		expect(AGENTS_PANEL_REMOTE_MESSAGE).toBe('Agents are not available for remote folders.');
-		expect((screen.getByTestId('agents-new') as HTMLButtonElement).disabled).toBe(true);
+		expect(screen.queryByTestId('agents-notice')).toBeNull();
+		expect((screen.getByTestId('agents-new') as HTMLButtonElement).disabled).toBe(false);
 		expect(screen.queryByTestId('agents-empty')).toBeNull();
 	});
 });
@@ -584,15 +586,15 @@ describe('reviewer 3: File ▸ New Agent Session… は、ssh の root と tmux 
 		expect(screen.getByTestId('agents-row-terminal:7')).toBeTruthy();
 	});
 
-	it('ssh の root → openLaunchMenu を呼んでもメニューは出ない(remote の 1 行はそのまま)', async () => {
+	// 要件108 ステージ2 で改め(承認済みの書き換え R3・2026-12-12 由谷): ssh の root でも「+」のメニューが出る(契約13)
+	it('ssh の root → openLaunchMenu でメニューが出る(要件108 契約13・remote の 1 行は出さない)', async () => {
 		listing = { ...listing, remote: true, rows: [] };
 		const { component } = mount({ rootUri: 'ssh://mini/Users/someone/work' });
-		await waitFor(() => expect(text(screen.getByTestId('agents-notice'))).toBe(AGENTS_PANEL_REMOTE_MESSAGE));
+		await waitFor(() => expect(screen.getByTestId('agents-empty')).toBeTruthy());
 		(component as unknown as { openLaunchMenu: () => void }).openLaunchMenu();
-		await settled();
-		expect(menuItems()).toHaveLength(0);
-		expect(document.querySelector('.agents-menu-launch')).toBeNull();
-		expect(text(screen.getByTestId('agents-notice'))).toBe(AGENTS_PANEL_REMOTE_MESSAGE);
+		await waitFor(() => expect(menuItems().map((el) => el.textContent?.trim())).toEqual(['Claude Code', 'Codex']));
+		expect(document.querySelector('.agents-menu-launch')).not.toBeNull();
+		expect(screen.queryByTestId('agents-notice')).toBeNull();
 	});
 
 	it('tmux があり ssh でない → 今までどおり開く(claude が無くても、灰色の項目つきで開く)', async () => {

@@ -63,9 +63,7 @@ import {
 	confirmClosingTerminals,
 	handleCloseRequestedWithTerminals,
 } from './terminal-close';
-
-/** CJK を含まない=英語の判定(要件#51 の走査と同じ考え方)。 */
-const CJK = /[　-ヿ㐀-鿿豈-﫿＀-￯]/;
+import { CJK } from '$lib/cjk.testkit';
 
 const busyOf = (busy: readonly string[]) => vi.fn(async (tabId: string) => busy.includes(tabId));
 

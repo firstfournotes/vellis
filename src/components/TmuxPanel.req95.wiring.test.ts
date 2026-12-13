@@ -71,9 +71,9 @@ import {
 	TMUX_REFRESH_INTERVAL_MS,
 	endSessionMessage,
 } from '$lib/tmux-panel';
+import { CJK } from '$lib/cjk.testkit';
 
 const ROOT = 'file:///Users/t/ffn/works/product-vellis';
-const CJK = /[　-ヿ㐀-鿿豈-﫿＀-￯]/;
 
 const listCalls = () => calls.filter((c) => c.cmd === 'tmux_list');
 const menuItems = () => [...document.querySelectorAll<HTMLElement>('[role="menu"] [role="menuitem"]')];
@@ -267,15 +267,19 @@ describe('AC-95-12: tmux が無いとき・ssh の root のときの案内と灰
 		expect(screen.queryByTestId('tmux-empty')).toBeNull();
 	});
 
-	it('remote=true(ssh の root): 1 行の案内、+ と ▾ と全部を出す は disabled、行は無い', async () => {
-		listing = { available: true, remote: true, defaultName: 'x', rows: [] };
+	// 要件108 R1 で書き換え(2026-12-12 由谷承認): ssh の root は案内の 1 行ではなく、窓のホストのセッションを行で出す
+	// (要件108 ステージ1。詳しくは TmuxPanel.req108.wiring.test.ts)。
+	// #1004 で書き換え(2026-12-13 由谷の指示: ssh の窓の Show all は無くす): もとは「+ と ▾ と全部を出す は使える」。
+	// 全部を出す(Show all)のチェックは ssh の root では出さない(詳しくは TmuxPanel.issue1004.wiring.test.ts)。
+	it('remote=true(ssh の root): 窓のホストのセッションを行で出し、+ と ▾ は使える・全部を出す のチェックは出ない(案内の 1 行は出さない)', async () => {
+		listing = { available: true, remote: true, host: 'host', defaultName: 'x', rows: [VELLIS] } as Listing;
 		mount({ rootUri: 'ssh://host/srv/x' });
-		await waitFor(() => expect(screen.getByTestId('tmux-notice').textContent).toContain('tmux sessions are not available for remote folders.'));
-		expect((screen.getByTestId('tmux-new') as HTMLButtonElement).disabled).toBe(true);
-		expect((screen.getByTestId('tmux-new-agent') as HTMLButtonElement).disabled).toBe(true);
-		expect((screen.getByTestId('tmux-show-all') as HTMLInputElement).disabled).toBe(true);
-		expect(document.querySelectorAll('[data-testid^="tmux-row-"]')).toHaveLength(0);
-		expect(screen.queryByTestId('tmux-empty')).toBeNull();
+		await waitFor(() => expect(screen.getByTestId('tmux-row-$4')).toBeTruthy());
+		expect(document.body.textContent).not.toContain('tmux sessions are not available for remote folders.');
+		expect((screen.getByTestId('tmux-new') as HTMLButtonElement).disabled).toBe(false);
+		expect((screen.getByTestId('tmux-new-agent') as HTMLButtonElement).disabled).toBe(false);
+		expect(screen.queryByTestId('tmux-show-all')).toBeNull();
+		expect(screen.queryByTestId('tmux-notice')).toBeNull();
 	});
 
 	it('普段は + と ▾ と全部を出す は使える', async () => {

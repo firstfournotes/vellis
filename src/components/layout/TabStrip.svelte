@@ -13,6 +13,8 @@
 	- 要件92 第4段: タブのドラッグはアプリの中のポインタ追跡((p) 確定。HTML5 の DnD は使わない)。ここは押し始め(`onTabPointerDown`)を
 	  外(MainArea)へ渡すだけで、3 px の見分け・落とす先・印は MainArea と `stores/drag.svelte`。リストの空いたところのダブルクリックは
 	  `onEmptyDoubleClick`(グループの最大化=(ag))
+	- 色(Issue #969): 選んでいるタブ=本文の地の色(--color-bg-surface)・選んでいないタブ=リストの地の一段濃い色
+	  (--color-bg-base)。ライト・ダーク・左右に分けたグループのリストとも同じ
 	- 印刷では描かない(<style> の印刷用の規則で隠す。print.css は触らない)
 -->
 <script lang="ts" module>
@@ -167,7 +169,7 @@
 		overflow-x: auto;
 		overflow-y: hidden;
 		scrollbar-width: none;
-		background-color: var(--color-bg-surface);
+		background-color: var(--color-bg-base);
 		border-bottom: 1px solid var(--color-border);
 	}
 
@@ -200,7 +202,7 @@
 	}
 
 	.tab.active {
-		background-color: var(--color-bg-base);
+		background-color: var(--color-bg-surface);
 		color: var(--color-text-primary);
 	}
 

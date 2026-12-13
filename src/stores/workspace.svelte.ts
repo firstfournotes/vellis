@@ -271,6 +271,17 @@ class WorkspaceStore {
 	}
 
 	/**
+	 * 要件98 契約14: newTmuxTab の SSH のマシンの版。そのマシン(`host`)のセッションに ssh で attach する tmux のタブを作る。
+	 */
+	newRemoteTmuxTab(session: string, host: string): TabId {
+		this.#leave(this.activeTabId);
+		const { workspace, tabId } = newTmuxTabIn(this.state, session, host);
+		this.state = workspace;
+		windowState.clearDocument();
+		return tabId;
+	}
+
+	/**
 	 * 要件102 契約7 の 3: Claude Code の background のセッション(`claude agents --json` の id)につなぐタブを今のタブの右隣に作って表にする
 	 * (今のタブが空なら置き換える)。表のタブは文書でなくなるので、窓の今の文書を外す(newTmuxTab と同じ)。
 	 */

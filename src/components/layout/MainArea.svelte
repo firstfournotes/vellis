@@ -39,6 +39,7 @@
 	import { afterRelease, dragSession, trackPress, type DragPayload } from '../../stores/drag.svelte';
 	import { keepsMounted } from '$lib/layout/tab-content';
 	import { tabLabels } from '$lib/layout/tab-label';
+	import type { SshHost } from '$lib/layout/ssh-title';
 	import { webOverlay } from '$lib/web-tab/overlay.svelte';
 	import { buildTabMenu, type TabMenuEntry, type TabMenuItem, type TabMenuItemId } from '$lib/layout/tab-menu';
 
@@ -57,7 +58,8 @@
 		onDrop,
 		onToggleMaximize,
 		area = null,
-		onArea
+		onArea,
+		sshHosts = {}
 	}: {
 		/** 窓の Workspace(store の state)。 */
 		ws: Workspace;
@@ -93,13 +95,15 @@
 		area?: Size | null;
 		/** 測った中央領域の大きさ(ResizeObserver)。 */
 		onArea?: (size: Size) => void;
+		/** 要件107: タブの id → ssh のホスト(ssh が前面のターミナルのタブだけ)。そのタブの見出しは `ssh: <ホスト>`。 */
+		sshHosts?: Readonly<Record<TabId, SshHost>>;
 	} = $props();
 
 	const groupIds = $derived(leafOrder(ws.tree));
 	/** グループが 2 つ以上のときだけフォーカスの下線を出す(契約15 の 2)。 */
 	const showFocus = $derived(groupIds.length > 1);
 
-	const labels = $derived(tabLabels(Object.values(ws.tabs)));
+	const labels = $derived(tabLabels(Object.values(ws.tabs), sshHosts));
 
 	/** (af) 最大化中のグループ(無ければ null)。他のグループ・境目・その枠は hidden。 */
 	const maximized = $derived(maximizedGroup(ws));

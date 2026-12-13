@@ -16,8 +16,11 @@ export const PLAYBACK_SPEEDS: readonly number[] = Object.freeze([0.5, 0.75, 1, 1
 /** 既定の速度(契約1)。新しく開いたファイルはここから。 */
 export const DEFAULT_PLAYBACK_SPEED = 1;
 
+/** 速度のキーの字面(契約3)。速度のボタンの title と、ショートカットの一覧(要件105 契約4)が同じ字面を使う。 */
+export const PLAYBACK_SPEED_KEYS = 'Shift + . / Shift + ,';
+
 /** 速度のボタンの title(契約2)。速度のキーはプレーヤーの aria-label ではなくここで知らせる(契約3)。 */
-export const PLAYBACK_SPEED_TITLE = 'Playback Speed (Shift + . / Shift + ,)';
+export const PLAYBACK_SPEED_TITLE = `Playback Speed (${PLAYBACK_SPEED_KEYS})`;
 
 /** ボタンとメニューの表示の文字(`0.5×` … `2×`)。数の文字列化は末尾の 0 を付けない。 */
 export function formatPlaybackSpeed(rate: number): string {

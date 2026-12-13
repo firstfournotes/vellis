@@ -180,6 +180,8 @@ export interface AgentPanelLaunchInput {
 	tmuxAvailable: boolean;
 	claudeFound: boolean;
 	codexFound: boolean;
+	/** Reading the agents failed (the listing's line). Looked at for an ssh root only (req 108 contract 14). */
+	failure?: string | null;
 }
 
 /** Which items of the "+" menu can be pressed (false = greyed out) and the one line the panel shows. */
@@ -190,12 +192,20 @@ export interface AgentPanelLaunchState {
 }
 
 /**
- * Contract 10: an ssh root → both greyed, the remote line; no tmux → both greyed, 'tmux is not installed.';
- * no claude → Claude Code greyed, req 94's line; no codex → Codex greyed (no line).
+ * Contract 10: no tmux → both greyed, 'tmux is not installed.'; no claude → Claude Code greyed, req 94's line;
+ * no codex → Codex greyed (no line).
+ *
+ * Req 108 contracts 13・14: an ssh root makes the session on its machine, so both can be pressed — whether that
+ * machine has tmux, claude or codex is not known here (a session that cannot be made says why in the name field).
+ * Only when its agents could not be read (`failure`) are both greyed, with that line.
  */
 export function agentPanelLaunchState(input: AgentPanelLaunchInput): AgentPanelLaunchState {
 	const { remote, tmuxAvailable, claudeFound, codexFound } = input;
-	if (remote) return { claude: false, codex: false, notice: AGENTS_PANEL_REMOTE_MESSAGE };
+	if (remote) {
+		return input.failure
+			? { claude: false, codex: false, notice: input.failure }
+			: { claude: true, codex: true, notice: null };
+	}
 	if (!tmuxAvailable) return { claude: false, codex: false, notice: TMUX_NOT_INSTALLED_MESSAGE };
 	return { claude: claudeFound, codex: codexFound, notice: claudeFound ? null : CLAUDE_NOT_FOUND_MESSAGE };
 }
@@ -243,7 +253,8 @@ export interface AgentPanelListing extends AgentPanelLaunchInput {
 /** What `agent_panel_open` answers: what the page does after Rust has looked the row up again. */
 export type AgentPanelOpenAnswer =
 	| { action: 'shown' }
-	| { action: 'tmux'; session: string }
-	| { action: 'attach'; id: string; name: string }
+	/** `host`: the SSH machine of an ssh root's window (req 108 contract 12); none for a local root. */
+	| { action: 'tmux'; session: string; host?: string }
+	| { action: 'attach'; id: string; name: string; host?: string }
 	| { action: 'notice'; text: string }
 	| { action: 'nothing' };

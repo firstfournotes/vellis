@@ -23,9 +23,13 @@
 	 *
 	 * The outermost element keeps the `root-picker` class: `print.css` leaves it out of printing and
 	 * the existing gates look for it (契約1 (r)).
+	 *
+	 * The tmux section (要件98 stage 1) lists this Mac's tmux sessions grouped by root (Rust's `tmux_list` with
+	 * `roots`). A row first asks `tmux_reveal` (a tab already holding it comes to the front); otherwise it opens
+	 * the group's root like a Recent Folders row, then `onOpenTmux` lets the page attach a tmux tab.
 	 */
-	import { onMount, tick } from 'svelte';
-	import { open as openDialog } from '@tauri-apps/plugin-dialog';
+	import { onMount, tick, untrack } from 'svelte';
+	import { message, open as openDialog } from '@tauri-apps/plugin-dialog';
 	import { invoke } from '$lib/ipc';
 	import { getBuildInfo } from '$lib/buildInfo';
 	import { listen } from '$lib/events';
@@ -84,6 +88,30 @@
 		type ContextMenuItemId,
 		type DashboardMenuTarget
 	} from '$lib/context-menu';
+	import {
+		END_SESSION_BUTTON,
+		END_SESSION_CANCEL,
+		END_SESSION_TITLE,
+		TMUX_EMPTY_MESSAGE,
+		TMUX_NOT_INSTALLED_MESSAGE,
+		TMUX_REFRESH_INTERVAL_MS,
+		endSessionMessage,
+		openedBadge
+	} from '$lib/tmux-panel';
+	import {
+		ADD_SSH_MACHINE_LABEL,
+		DASHBOARD_TMUX_HEADING,
+		REMOTE_TMUX_NOT_INSTALLED_MESSAGE,
+		REMOTE_TMUX_REFRESH_INTERVAL_MS,
+		THIS_MAC_LABEL,
+		dashboardRemoteTmuxRoots,
+		dashboardTmuxRoots,
+		endTmuxSessionFailedMessage,
+		sshMachineHomeUri,
+		type DashboardTmuxListing,
+		type TmuxRootGroup
+	} from '$lib/dashboard-tmux';
+	import { SSH_BADGE, machineNote, remoteReason, type RemoteInfo, type RemotePhase } from '$lib/agents/snapshot';
 	import { contextMenu } from '../stores/context-menu.svelte';
 	import { bookmarks } from '../stores/bookmarks.svelte';
 	import { windowState, type DocumentPayload, type Entry } from '../stores/window-state.svelte';
@@ -101,7 +129,15 @@
 		onOpened,
 		onClose,
 		onPickFolder,
-		onOpenFile
+		onOpenFile,
+		tmuxActive = false,
+		onOpenTmux,
+		onRevealLocalTmux,
+		remoteHosts = [],
+		onAddSshMachine,
+		sheetOpen = false,
+		onRevealRemoteTmux,
+		onOpenRemoteTmux
 	}: {
 		/** The page's note (a failed launch root, a failed Select Folder…). */
 		error: string | null;
@@ -118,6 +154,28 @@
 		onPickFolder: () => void;
 		/** Open… (the page runs File ▸ Open…'s sequence). Omitted = the button does nothing. */
 		onOpenFile?: () => void;
+		/** 要件98 契約6: the tmux section is read again every TMUX_REFRESH_INTERVAL_MS while true (the window is in front). */
+		tmuxActive?: boolean;
+		/** 要件98 契約7: a tmux row opened its root (after `onOpened`); the page attaches a tmux tab to `session`. */
+		onOpenTmux?: (session: string, detachOthers: boolean) => void;
+		/**
+		 * 要件98 契約7 の 1: a tmux row asks this first. True = a tab of this window holds the session and the page
+		 * brought it to the front (the root stays; nothing more to do). Omitted / false = ask `tmux_reveal`.
+		 */
+		onRevealLocalTmux?: (session: string) => boolean;
+		/** 要件98 契約10・12: the SSH machines (`agents.remoteHosts`, in order); their sessions follow This Mac's. */
+		remoteHosts?: string[];
+		/** 要件98 契約11: Add SSH Machine… was pressed (the page opens the Machines sheet). */
+		onAddSshMachine?: () => void;
+		/**
+		 * 要件98 契約11: the page's Machines sheet is open over the Dashboard. Escape is then the sheet's (it closes
+		 * itself only): the Dashboard lets it pass untouched.
+		 */
+		sheetOpen?: boolean;
+		/** 要件98 契約14: `onRevealLocalTmux` for a session of the SSH machine `host`. */
+		onRevealRemoteTmux?: (host: string, session: string) => boolean;
+		/** 要件98 契約14: a remote row opened its root (after `onOpened`); the page attaches a tmux tab through ssh. */
+		onOpenRemoteTmux?: (host: string, session: string, detachOthers: boolean) => void;
 	} = $props();
 
 	const ARROWS = new Set(['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown']);
@@ -326,8 +384,9 @@
 
 	// --- Opening(契約5) --------------------------------------------------------
 
-	async function openTarget(target: DashboardOpenTarget) {
-		if (opening) return;
+	/** Opens a press's target; true when `onOpened` was called (the root, or the root behind, is shown). */
+	async function openTarget(target: DashboardOpenTarget): Promise<boolean> {
+		if (opening) return false;
 		opening = true;
 		try {
 			const plan = planDashboardOpen(target, currentRoot);
@@ -336,7 +395,7 @@
 			if (plan.root === null && (plan.doc === null || plan.doc === currentDoc)) {
 				note = null;
 				onOpened(null, null);
-				return;
+				return true;
 			}
 			// 要件92 (aa): no unsaved edits question — the page carries the tabs and their edits over.
 			let root: RootPayload | null = null;
@@ -345,7 +404,7 @@
 					root = await invoke<RootPayload>('set_root', { uri: plan.root });
 				} catch (err) {
 					note = openFolderFailedMessage(err);
-					return;
+					return false;
 				}
 			}
 			let doc: DocumentPayload | null = null;
@@ -358,14 +417,15 @@
 						note = null;
 						onOpened(root, null);
 						alert(openFileFailedMessage(err));
-						return;
+						return true;
 					}
 					note = openFileFailedMessage(err);
-					return;
+					return false;
 				}
 			}
 			note = null;
 			onOpened(root, doc);
+			return true;
 		} finally {
 			opening = false;
 		}
@@ -393,6 +453,236 @@
 		} catch (err) {
 			alert(openInNewWindowFailedMessage(err));
 		}
+	}
+
+	// --- tmux(要件98 ステージ1) --------------------------------------------------
+
+	/** The last answer of `tmux_list` (null until one arrives; a failed read keeps the one before). */
+	let tmuxListing = $state<DashboardTmuxListing | null>(null);
+	/** Why the last read of `tmux_list` failed (TmuxPanel's 1 line). Cleared by the next answer. */
+	let tmuxError = $state<string | null>(null);
+	let tmuxGroups = $derived(tmuxListing?.groups ?? []);
+	/** The rows in the order drawn (across the groups, then the machines): ↑ / ↓ move along it (契約9). */
+	let tmuxOrder = $derived([
+		...tmuxGroups.flatMap((g) => g.rows.map((r) => r.id)),
+		...remoteHosts.flatMap((host) =>
+			(remoteTmux[host]?.last?.groups ?? []).flatMap((g) => g.rows.map((r) => tmuxRowKey(host, r.id)))
+		)
+	]);
+	/** The row the section's one Tab stop is on (by id, so a refresh that reorders keeps it). */
+	let tmuxFocusId = $state<string | null>(null);
+	let tmuxStopId = $derived(
+		tmuxFocusId !== null && tmuxOrder.includes(tmuxFocusId) ? tmuxFocusId : (tmuxOrder[0] ?? null)
+	);
+	/** The known roots (契約3). Null until Recent Folders are read: groups drawn without them would regroup at once. */
+	let tmuxRoots = $derived(historyLoaded ? dashboardTmuxRoots(bookmarks.list, history) : null);
+	/** A row's right-click menu (契約8). Position in the window (the menu is fixed). */
+	let tmuxMenu = $state<{ root: string; session: string; host: string | null; x: number; y: number } | null>(null);
+	/** A `tmux_list` is on its way: the next read waits for it (a slow read must not stack up behind the clock). */
+	let tmuxReading = false;
+	/** A read that must not be dropped (the known roots changed, End Session…) came while one was on its way. */
+	let tmuxReadAgain = false;
+	/** The Dashboard is gone (closed while `tmux_reveal` was answering): a row's press must not change the root. */
+	let unmounted = false;
+
+	// --- tmux of the SSH machines(要件98 ステージ2) -----------------------------------
+
+	/** One SSH machine's side of the section. */
+	interface RemoteTmux {
+		/** The last answer read (kept while the machine fails: drawn faded). Null until one is read. */
+		last: DashboardTmuxListing | null;
+		/** When `last` was read (for `as of HH:MM`). */
+		readAtMs: number | null;
+		/** Why the latest read failed (null = it did not). */
+		failure: Extract<RemotePhase, { kind: 'cant_connect' | 'cant_read' }> | null;
+	}
+	let remoteTmux = $state<Record<string, RemoteTmux>>({});
+	/** The machines with a `tmux_list` on its way (a slow machine never stacks reads up, nor holds the others). */
+	const remoteReading = new Set<string>();
+	/** The machines whose known roots changed while a read was on its way: read once more after it. */
+	const remoteReadAgain = new Set<string>();
+	/** The known roots each machine was last read with (a machine added, or its roots changed, is read at once). */
+	const remoteReadWith = new Map<string, string>();
+
+	/** 要件94's heading words for one machine: Connecting… / Can't connect · as of HH:MM / none. */
+	function remoteInfo(state: RemoteTmux | undefined): RemoteInfo {
+		const phase: RemotePhase = state?.failure ?? (state?.last ? { kind: 'ok' } : { kind: 'connecting' });
+		return { phase, stale: Boolean(state?.failure && state.last), as_of_ms: state?.readAtMs ?? null };
+	}
+
+	async function refreshRemote(host: string, again = false) {
+		if (!historyLoaded || unmounted) return;
+		if (remoteReading.has(host)) {
+			if (again) remoteReadAgain.add(host);
+			return;
+		}
+		remoteReading.add(host);
+		const roots = dashboardRemoteTmuxRoots(bookmarks.list, history, host);
+		let next: DashboardTmuxListing | null = null;
+		let failure: RemoteTmux['failure'] = null;
+		try {
+			next = await invoke<DashboardTmuxListing | null>('tmux_list', { showAll: true, roots, host });
+			const phase = next?.remoteFailure;
+			if (phase && (phase.kind === 'cant_connect' || phase.kind === 'cant_read')) failure = phase;
+		} catch (err) {
+			// Not one of the machines any more, or the call itself failed: told as "Can't connect".
+			failure = { kind: 'cant_connect', reason: err instanceof Error ? err.message : String(err) };
+		} finally {
+			remoteReading.delete(host);
+		}
+		// Taken out of the list (or the Dashboard closed) while reading: forget the answer.
+		if (unmounted || !remoteHosts.includes(host)) return;
+		const before = remoteTmux[host] ?? { last: null, readAtMs: null, failure: null };
+		if (failure) remoteTmux[host] = { ...before, failure };
+		else if (next) remoteTmux[host] = { last: next, readAtMs: Date.now(), failure: null };
+		if (remoteReadAgain.delete(host)) void refreshRemote(host);
+	}
+
+	// 契約12・13: each machine is read once its known roots are known, again when they change, and at once when it
+	// is added; a machine taken out of the list is dropped.
+	$effect(() => {
+		const hosts = remoteHosts;
+		if (!historyLoaded) return;
+		const list = bookmarks.list;
+		const recent = history;
+		untrack(() => {
+			for (const host of Object.keys(remoteTmux)) if (!hosts.includes(host)) delete remoteTmux[host];
+			for (const host of [...remoteReadWith.keys()]) if (!hosts.includes(host)) remoteReadWith.delete(host);
+			for (const host of hosts) {
+				const key = JSON.stringify(dashboardRemoteTmuxRoots(list, recent, host));
+				if (remoteReadWith.get(host) === key) continue;
+				remoteReadWith.set(host, key);
+				void refreshRemote(host, true);
+			}
+		});
+	});
+
+	// 契約13: every REMOTE_TMUX_REFRESH_INTERVAL_MS while the window is in front, and at once when it comes to the
+	// front (a machine still answering is skipped). Hidden = unmounted (the cleanup stops it).
+	$effect(() => {
+		if (!tmuxActive) return;
+		const readAll = () => {
+			for (const host of remoteHosts) void refreshRemote(host);
+		};
+		untrack(readAll);
+		const timer = setInterval(readAll, REMOTE_TMUX_REFRESH_INTERVAL_MS);
+		return () => clearInterval(timer);
+	});
+
+	/** A row's place in the section's order: this Mac's by id, a machine's by host and id (ids repeat across servers). */
+	function tmuxRowKey(host: string | null, id: string): string {
+		return host === null ? id : `${host}\n${id}`;
+	}
+
+	/** `again` = read once more after the one on its way (otherwise a read during another is just skipped). */
+	async function refreshTmux(again = false) {
+		const roots = tmuxRoots;
+		if (roots === null) return;
+		if (tmuxReading) {
+			if (again) tmuxReadAgain = true;
+			return;
+		}
+		tmuxReading = true;
+		try {
+			const next = await invoke<DashboardTmuxListing | null>('tmux_list', { showAll: true, roots });
+			tmuxListing = next ?? null;
+			tmuxError = null;
+		} catch (err) {
+			console.warn('tmux_list failed:', err);
+			tmuxError = err instanceof Error ? err.message : String(err);
+		} finally {
+			tmuxReading = false;
+		}
+		if (tmuxReadAgain && !unmounted) {
+			tmuxReadAgain = false;
+			void refreshTmux();
+		}
+	}
+
+	// Read once the known roots are known, and again when they change (a bookmark or Recent Folder added or removed).
+	$effect(() => {
+		if (tmuxRoots === null) return;
+		untrack(() => void refreshTmux(true));
+	});
+
+	// 契約6: every TMUX_REFRESH_INTERVAL_MS while the window is in front, and at once when it comes to the front
+	// (TmuxPanel's). At mount the known roots are not read yet, so the first read is the effect above's.
+	// Hidden = unmounted (the cleanup stops it).
+	$effect(() => {
+		if (!tmuxActive) return;
+		untrack(() => void refreshTmux());
+		const timer = setInterval(() => void refreshTmux(), TMUX_REFRESH_INTERVAL_MS);
+		return () => clearInterval(timer);
+	});
+
+	/**
+	 * 契約7: a row (or Open / Open and Detach Others). A tab already holding the session comes to the front
+	 * (`tmux_reveal`; a failure counts as "not open"). Otherwise the group's root opens the way a Recent Folders
+	 * row does, and only then the page attaches a tmux tab (`onOpenTmux`). 要件98 契約14: with `host`, a session of
+	 * that SSH machine (`onRevealRemoteTmux`・`tmux_reveal` with `host`・`onOpenRemoteTmux`).
+	 */
+	async function openTmuxSession(root: string, session: string, detachOthers: boolean, host: string | null = null) {
+		tmuxMenu = null;
+		// A tab of this window not attached yet (restored, never shown) is unknown to Rust's `tmux_reveal`.
+		// 契約14: a machine's session (`host`) is looked for among that machine's tabs only.
+		if (host === null ? onRevealLocalTmux?.(session) : onRevealRemoteTmux?.(host, session)) return;
+		let revealed = false;
+		try {
+			revealed = (await invoke<boolean>('tmux_reveal', host === null ? { session } : { session, host })) === true;
+		} catch (err) {
+			console.warn('tmux_reveal failed; opening the root', err);
+		}
+		// Closed while waiting: leave the root. (Not after openTarget: onOpened itself closes the Dashboard.)
+		if (revealed || unmounted) return;
+		if (!(await openTarget({ kind: 'folder', uri: root }))) return;
+		// 契約14: the page attaches a machine's session through ssh.
+		if (host === null) onOpenTmux?.(session, detachOthers);
+		else onOpenRemoteTmux?.(host, session, detachOthers);
+	}
+
+
+	/** 契約8: End Session… ends the session only when the sheet's answer is End Session (要件95 契約9). */
+	async function endTmuxSession(session: string) {
+		tmuxMenu = null;
+		let confirmed = false;
+		try {
+			const answer = await message(endSessionMessage(session), {
+				title: END_SESSION_TITLE,
+				kind: 'warning',
+				buttons: { ok: END_SESSION_BUTTON, cancel: END_SESSION_CANCEL }
+			});
+			confirmed = answer === END_SESSION_BUTTON;
+		} catch (err) {
+			console.warn('End Session sheet failed:', err);
+		}
+		if (!confirmed) return;
+		try {
+			await invoke('tmux_kill_session', { session });
+		} catch (err) {
+			note = endTmuxSessionFailedMessage(err);
+		}
+		void refreshTmux(true);
+	}
+
+	function openTmuxMenu(e: MouseEvent, root: string, session: string, host: string | null = null) {
+		e.preventDefault();
+		contextMenu.close();
+		tmuxMenu = { root, session, host, x: e.clientX, y: e.clientY };
+	}
+
+	function handleTmuxRowKeyDown(e: KeyboardEvent, id: string) {
+		if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+		e.preventDefault();
+		const next = listMove(tmuxOrder.indexOf(id), e.key, tmuxOrder.length);
+		tmuxFocusId = tmuxOrder[next] ?? null;
+		focusRow('.tmux-session-row', next);
+	}
+
+	/** A press outside the tmux menu closes it. */
+	function handleWindowPointerDown(e: PointerEvent) {
+		if (!tmuxMenu) return;
+		if (e.target instanceof Element && e.target.closest('.tmux-menu')) return;
+		tmuxMenu = null;
 	}
 
 	// --- Bookmarks(契約7・8) ---------------------------------------------------
@@ -604,7 +894,7 @@
 	 * in the capture phase so this decides before the menu's own Escape closes it.
 	 */
 	function handleWindowKeyDown(e: KeyboardEvent) {
-		if (e.key !== 'Escape' || e.isComposing) return;
+		if (e.key !== 'Escape' || e.isComposing || sheetOpen) return;
 		if (drag) {
 			e.preventDefault();
 			cancelDrag();
@@ -612,6 +902,11 @@
 		}
 		if (contextMenu.open) {
 			contextMenu.close();
+			return;
+		}
+		if (tmuxMenu) {
+			e.preventDefault();
+			tmuxMenu = null;
 			return;
 		}
 		onClose();
@@ -649,6 +944,7 @@
 		});
 		return () => {
 			disposed = true;
+			unmounted = true;
 			unlisten?.();
 		};
 	});
@@ -672,7 +968,7 @@
 	}
 </script>
 
-<svelte:window onkeydowncapture={handleWindowKeyDown} />
+<svelte:window onkeydowncapture={handleWindowKeyDown} onpointerdown={handleWindowPointerDown} />
 
 <div class="root-picker dashboard" bind:this={rootEl}>
 	<div class="dashboard-content">
@@ -764,62 +1060,118 @@
 		</section>
 
 		<div class="lower">
-			<section class="dashboard-recent-folders">
-				<h2 class="section-header">
-					<Icon name="history" size={14} />{RECENT_FOLDERS_HEADING}{#if recentView.summary}<span
-							class="sub">{recentView.summary}</span
-						>{/if}
-				</h2>
-				{#if recentView.rows.length > 0}
-					<div class="list">
-						{#each recentView.rows as row, i (row.uri)}
-							<!-- 行= 行のボタンと × を兄弟に並べる包み(契約10 追補a。ボタンを入れ子にしない)。 -->
-							<div class="recent-row">
-								<button
-									class="recent-folder"
-									class:missing={row.missing}
-									title={row.uri}
-									tabindex={i === recentStop ? 0 : -1}
-									onclick={() => void openTarget({ kind: 'folder', uri: row.uri })}
-									oncontextmenu={(e) => openRecentMenu(e, row.uri)}
-									onkeydown={(e) => handleRecentKeyDown(e, i, row.uri)}
-									onfocus={() => (recentFocus = i)}
-								>
-									<span class="row-icon folder-icon"><Icon name={row.ssh ? 'server' : 'folder'} size={20} /></span>
-									<span class="row-text">
-										<span class="row-name">{row.label}</span>
-										<span class="row-path">{row.path}</span>
-									</span>
-									{#if row.ssh}
-										<span class="ssh-badge">SSH</span>
-									{/if}
-								</button>
-								<!--
-									× は Tab の止まり先にしない(Delete キーが同じことをする=契約13 追補a)。押してもフォーカスを
-									取らない: macOS の WebKit はマウスでフォーカスを取らないボタンの mousedown でフォーカスを body
-									に落とすので、既定を止めて元の場所に残す(外した後のフォーカスの規則がそれを見る)。
-									右クリックは行と同じメニュー(WebKit の既定のメニューを出さない)。
-								-->
-								<button
-									class="recent-remove"
-									aria-label={REMOVE_FROM_RECENT_FOLDERS_LABEL}
-									title={REMOVE_FROM_RECENT_FOLDERS_LABEL}
-									tabindex="-1"
-									onmousedown={(e) => e.preventDefault()}
-									onclick={() => void removeRecentFolder(row.uri)}
-									oncontextmenu={(e) => openRecentMenu(e, row.uri)}><Icon name="x" size={14} /></button
-								>
-							</div>
-						{/each}
-					</div>
-				{:else}
-					<p class="empty">{NO_RECENT_FOLDERS_MESSAGE}</p>
-				{/if}
-				{#if recentView.toggleLabel}
-					<!-- 見出しの右に描くが、Tab の順は行の後(契約13 (am))。 -->
-					<button class="section-action" onclick={() => (expanded = !expanded)}>{recentView.toggleLabel}</button>
-				{/if}
-			</section>
+			<!-- 左の列= Recent Folders の下に tmux(要件98 契約1)。DOM の順= Tab の順(Recent Folders → tmux → Recently Modified)。 -->
+			<div class="lower-start">
+				<section class="dashboard-recent-folders">
+					<h2 class="section-header">
+						<Icon name="history" size={14} />{RECENT_FOLDERS_HEADING}{#if recentView.summary}<span
+								class="sub">{recentView.summary}</span
+							>{/if}
+					</h2>
+					{#if recentView.rows.length > 0}
+						<div class="list">
+							{#each recentView.rows as row, i (row.uri)}
+								<!-- 行= 行のボタンと × を兄弟に並べる包み(契約10 追補a。ボタンを入れ子にしない)。 -->
+								<div class="recent-row">
+									<button
+										class="recent-folder"
+										class:missing={row.missing}
+										title={row.uri}
+										tabindex={i === recentStop ? 0 : -1}
+										onclick={() => void openTarget({ kind: 'folder', uri: row.uri })}
+										oncontextmenu={(e) => openRecentMenu(e, row.uri)}
+										onkeydown={(e) => handleRecentKeyDown(e, i, row.uri)}
+										onfocus={() => (recentFocus = i)}
+									>
+										<span class="row-icon folder-icon"><Icon name={row.ssh ? 'server' : 'folder'} size={20} /></span>
+										<span class="row-text">
+											<span class="row-name">{row.label}</span>
+											<span class="row-path">{row.path}</span>
+										</span>
+										{#if row.ssh}
+											<span class="ssh-badge">SSH</span>
+										{/if}
+									</button>
+									<!--
+										× は Tab の止まり先にしない(Delete キーが同じことをする=契約13 追補a)。押してもフォーカスを
+										取らない: macOS の WebKit はマウスでフォーカスを取らないボタンの mousedown でフォーカスを body
+										に落とすので、既定を止めて元の場所に残す(外した後のフォーカスの規則がそれを見る)。
+										右クリックは行と同じメニュー(WebKit の既定のメニューを出さない)。
+									-->
+									<button
+										class="recent-remove"
+										aria-label={REMOVE_FROM_RECENT_FOLDERS_LABEL}
+										title={REMOVE_FROM_RECENT_FOLDERS_LABEL}
+										tabindex="-1"
+										onmousedown={(e) => e.preventDefault()}
+										onclick={() => void removeRecentFolder(row.uri)}
+										oncontextmenu={(e) => openRecentMenu(e, row.uri)}><Icon name="x" size={14} /></button
+									>
+								</div>
+							{/each}
+						</div>
+					{:else}
+						<p class="empty">{NO_RECENT_FOLDERS_MESSAGE}</p>
+					{/if}
+					{#if recentView.toggleLabel}
+						<!-- 見出しの右に描くが、Tab の順は行の後(契約13 (am))。 -->
+						<button class="section-action" onclick={() => (expanded = !expanded)}>{recentView.toggleLabel}</button>
+					{/if}
+				</section>
+
+				<section class="dashboard-tmux">
+					<h2 class="section-header"><Icon name="window" size={14} />{DASHBOARD_TMUX_HEADING}</h2>
+					<!-- 要件98 契約11: Machines のシートを開く(ページが開く)。Tab の止まり先にはしない(キーボードは File ▸ SSH Machines…)。 -->
+					<button class="section-action tmux-add-machine" tabindex="-1" onclick={() => onAddSshMachine?.()}
+						>{ADD_SSH_MACHINE_LABEL}</button
+					>
+					<h3 class="tmux-machine">{THIS_MAC_LABEL}</h3>
+					{#if tmuxError}
+						<!-- 読めなかった理由の 1 行(要件95 のパネルと同じ)。前の一覧は残す。 -->
+						<p class="empty tmux-error" role="status">{tmuxError}</p>
+					{/if}
+					{#if tmuxListing && !tmuxListing.available}
+						<p class="empty">{TMUX_NOT_INSTALLED_MESSAGE}</p>
+					{:else if tmuxListing && tmuxGroups.length === 0}
+						<p class="empty">{TMUX_EMPTY_MESSAGE}</p>
+					{:else if tmuxGroups.length > 0}
+						{@render tmuxGroupList(tmuxGroups, null)}
+					{/if}
+					{#each remoteHosts as host (host)}
+						{@const machine = remoteTmux[host]}
+						{@const info = remoteInfo(machine)}
+						{@const machineNoteText = machineNote(info)}
+						{@const reason = remoteReason(info)}
+						{@const listing = machine?.last ?? null}
+						{@const groups = listing?.groups ?? []}
+						<!-- 要件98 契約12・13: SSH のマシン。失敗しても前の一覧を薄く残す(data-stale)。 -->
+						<div class="tmux-remote-machine" data-host={host} data-stale={info.stale ? '' : undefined}>
+							<!-- 契約15: そのマシンの home を root で開く。 -->
+							<button
+								class="tmux-machine tmux-machine-heading"
+								data-host={host}
+								title={sshMachineHomeUri(host, listing?.home ?? null)}
+								tabindex="-1"
+								onclick={() => void openTarget({ kind: 'folder', uri: sshMachineHomeUri(host, listing?.home ?? null) })}
+							>
+								<span class="tmux-machine-name">{host}</span>
+								<span class="tmux-machine-ssh">{SSH_BADGE}</span>
+								{#if machineNoteText}<span class="tmux-machine-note">({machineNoteText})</span>{/if}
+							</button>
+							{#if reason}
+								<p class="empty tmux-error tmux-machine-reason">{reason}</p>
+							{/if}
+							{#if listing && !listing.available}
+								<p class="empty">{REMOTE_TMUX_NOT_INSTALLED_MESSAGE}</p>
+							{:else if listing && groups.length === 0}
+								<p class="empty">{TMUX_EMPTY_MESSAGE}</p>
+							{:else if groups.length > 0}
+								{@render tmuxGroupList(groups, host)}
+							{/if}
+						</div>
+					{/each}
+				</section>
+			</div>
 
 			<section class="dashboard-recently-modified">
 				<h2 class="section-header">
@@ -871,6 +1223,25 @@
 		<footer class="tip">{DASHBOARD_TIP}</footer>
 	</div>
 
+	{#if tmuxMenu}
+		{@const target = tmuxMenu}
+		<!-- tmux の行の右クリック(要件98 契約8= 要件95 の TmuxPanel と同じ 3 項目。Rename はパネルの持ち場)。 -->
+		<div class="tmux-menu" role="menu" style:left={`${target.x}px`} style:top={`${target.y}px`}>
+			<button class="tmux-menu-item" role="menuitem" onclick={() => void openTmuxSession(target.root, target.session, false, target.host)}
+				>Open</button
+			>
+			<button class="tmux-menu-item" role="menuitem" onclick={() => void openTmuxSession(target.root, target.session, true, target.host)}
+				>Open and Detach Others</button
+			>
+			<!-- 要件98 契約17: リモートで動かすのは一覧と attach だけ(End Session… はこの Mac の行だけ)。 -->
+			{#if target.host === null}
+				<button class="tmux-menu-item" role="menuitem" onclick={() => void endTmuxSession(target.session)}
+					>End Session…</button
+				>
+			{/if}
+		</div>
+	{/if}
+
 	<!-- タイルと行の右クリックのメニュー(契約14 (an)= 同じストア・窓に開くメニューは 1 つ)。 -->
 	<ContextMenu
 		onDuplicateWindow={() => {}}
@@ -878,6 +1249,56 @@
 		onDashboardItem={handleDashboardItem}
 	/>
 </div>
+
+<!--
+  The groups of one machine's sessions (This Mac's: host = null; an SSH machine's: its host). The rows of an SSH
+  machine carry data-host and its key (ids repeat across servers: tmuxRowKey).
+-->
+{#snippet tmuxGroupList(groups: TmuxRootGroup[], host: string | null)}
+	<div class="list">
+		{#each groups as group (group.root)}
+			<div class="tmux-group">
+				<!-- 組の見出し= その root を開くだけ(Recent Folders の行と同じ)。矢印で止まるのは行だけ(契約9)。 -->
+				<button
+					class="tmux-group-heading"
+					title={group.root}
+					tabindex="-1"
+					onclick={() => void openTarget({ kind: 'folder', uri: group.root })}
+				>
+					<span class="row-icon folder-icon"><Icon name="folder" size={16} /></span>
+					<span class="tmux-group-name">{group.name}</span>
+					<span class="tmux-group-path">{group.path}</span>
+				</button>
+				{#each group.rows as row (row.id)}
+					{@const badge = openedBadge(row.opened)}
+					{@const key = tmuxRowKey(host, row.id)}
+					<button
+						class="tmux-session-row"
+						data-session={row.name}
+						data-host={host ?? undefined}
+						tabindex={key === tmuxStopId ? 0 : -1}
+						onclick={() => void openTmuxSession(group.root, row.name, false, host)}
+						oncontextmenu={(e) => openTmuxMenu(e, group.root, row.name, host)}
+						onkeydown={(e) => handleTmuxRowKeyDown(e, key)}
+						onfocus={() => (tmuxFocusId = key)}
+					>
+						<span class="tmux-row-line">
+							<span class="tmux-row-name">{row.name}</span>
+							{#if badge}
+								<span class="tmux-row-opened"><span aria-hidden="true">{badge.symbol}</span> {badge.text}</span>
+							{/if}
+							<span class="when">{row.age}</span>
+						</span>
+						{#if row.title}
+							<span class="tmux-row-title">{row.title}</span>
+						{/if}
+						<span class="row-path">{row.folder}</span>
+					</button>
+				{/each}
+			</div>
+		{/each}
+	</div>
+{/snippet}
 
 <style>
 	/*
@@ -1234,6 +1655,14 @@
 		}
 	}
 
+	/* 下の段の左の列(Recent Folders の下に tmux=要件98 契約1)。 */
+	.lower-start {
+		min-width: 0;
+		display: flex;
+		flex-direction: column;
+		gap: 28px;
+	}
+
 	/* 行の一覧(モックの `.rf-list`)。 */
 	.list {
 		display: flex;
@@ -1363,6 +1792,179 @@
 	.scan-note {
 		margin-top: 8px;
 		font-size: var(--text-sm);
+	}
+
+	/* tmux の区画(要件98)。マシンの見出し → ルートの組(見出し+行)。行の中身は要件95 のパネルと同じ項目。 */
+	.tmux-machine {
+		margin: 0 0 6px;
+		color: var(--color-text-secondary);
+		font-size: var(--text-sm);
+		font-weight: 600;
+	}
+
+	.tmux-error {
+		margin-bottom: 8px;
+		color: var(--color-danger);
+	}
+
+	/* SSH のマシン(要件98 ステージ2)。見出し= ホスト名・小さな ssh・状態の 1 行。読めなくなったら前の一覧を薄く。 */
+	.tmux-remote-machine {
+		margin-top: 12px;
+	}
+
+	.tmux-remote-machine[data-stale] .list {
+		opacity: 0.55;
+	}
+
+	.tmux-machine-heading {
+		display: flex;
+		align-items: baseline;
+		gap: 6px;
+		padding: 0;
+		border: none;
+		background: transparent;
+		font-family: inherit;
+		text-align: left;
+		cursor: pointer;
+	}
+
+	.tmux-machine-heading:hover .tmux-machine-name {
+		text-decoration: underline;
+	}
+
+	.tmux-machine-ssh {
+		padding: 0 4px;
+		border: 1px solid var(--color-border);
+		border-radius: var(--radius-sm);
+		color: var(--color-text-muted);
+		font-size: var(--text-xs);
+		font-weight: 500;
+	}
+
+	.tmux-machine-note {
+		color: var(--color-text-muted);
+		font-size: var(--text-xs);
+		font-weight: 400;
+	}
+
+	.tmux-group + .tmux-group {
+		margin-top: 4px;
+	}
+
+	.tmux-group-heading,
+	.tmux-session-row {
+		box-sizing: border-box;
+		width: 100%;
+		border: none;
+		border-radius: 6px;
+		background: transparent;
+		font: inherit;
+		text-align: left;
+		cursor: pointer;
+	}
+
+	.tmux-group-heading {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		padding: 6px 10px 2px;
+		color: var(--color-text-secondary);
+	}
+
+	.tmux-session-row {
+		display: flex;
+		flex-direction: column;
+		gap: 2px;
+		padding: 6px 10px 6px 34px;
+		color: var(--color-text-primary);
+	}
+
+	.tmux-group-heading:hover,
+	.tmux-session-row:hover {
+		background-color: var(--color-bg-hover);
+	}
+
+	.tmux-group-name {
+		flex: none;
+		font-size: 12.5px;
+		font-weight: 600;
+	}
+
+	.tmux-group-path,
+	.tmux-row-name,
+	.tmux-row-title {
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
+	.tmux-group-path {
+		color: var(--color-text-muted);
+		font-family: var(--font-mono);
+		font-size: 11.5px;
+	}
+
+	.tmux-row-line {
+		display: flex;
+		align-items: baseline;
+		gap: var(--space-2);
+		min-width: 0;
+	}
+
+	.tmux-row-name {
+		font-size: 13.5px;
+		font-weight: 500;
+		line-height: 1.3;
+	}
+
+	.tmux-row-opened {
+		flex: none;
+		color: var(--color-accent-text);
+		font-size: var(--text-xs);
+		white-space: nowrap;
+	}
+
+	.tmux-row-title {
+		color: var(--color-text-secondary);
+		font-size: 12px;
+	}
+
+	/* 行の右クリックのメニュー(TmuxPanel の .tmux-menu と同じトークン)。押した所に出す。 */
+	.tmux-menu {
+		position: fixed;
+		z-index: 100;
+		min-width: 180px;
+		padding: 5px;
+		border-radius: var(--radius-md);
+		background-color: var(--color-bg-raised);
+		box-shadow: var(--shadow-2);
+	}
+
+	.tmux-menu-item {
+		display: flex;
+		align-items: center;
+		box-sizing: border-box;
+		width: 100%;
+		height: 26px;
+		padding: 0 8px;
+		border: none;
+		border-radius: var(--radius-sm);
+		background: none;
+		color: var(--color-text-primary);
+		font: inherit;
+		text-align: left;
+		white-space: nowrap;
+		cursor: pointer;
+	}
+
+	.tmux-menu-item:hover {
+		background-color: var(--color-accent);
+		color: var(--color-on-accent);
+	}
+
+	.tmux-menu-item:focus-visible {
+		outline: 2px solid var(--color-focus-ring);
+		outline-offset: -2px;
 	}
 
 	/* 足元(Tip)。 */

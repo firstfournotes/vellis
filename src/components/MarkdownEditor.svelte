@@ -60,6 +60,7 @@
 	import { workspace } from '../stores/workspace.svelte';
 	import { invoke } from '$lib/ipc';
 	import { isExternal, resolveAppUri } from '$lib/uri';
+	import { openLinkInWebTab } from '$lib/external-link';
 	import { mountMermaid } from '$lib/mermaid-mounter';
 	import { openFileFailedMessage } from '$lib/open-document';
 	import { openInNewWindowFailedMessage } from '$lib/open-in-new-window';
@@ -1006,7 +1007,8 @@
 
 	async function navigate(href: string, how: LinkOpenHow) {
 		if (isExternal(href)) {
-			await openUrl(href);
+			// 要件99 契約2 の 3: Git のホストのページは修飾キーに関わらず今の窓の Web のタブ(Web のタブに「新しい窓」は無い)。
+			if (!openLinkInWebTab(href)) await openUrl(href);
 			return;
 		}
 		if (href.startsWith('#')) {

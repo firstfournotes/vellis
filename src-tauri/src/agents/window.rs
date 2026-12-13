@@ -69,6 +69,8 @@ pub fn show_agents_window(app: &AppHandle) -> tauri::Result<()> {
                 .inner_size(DEFAULT_WIDTH, DEFAULT_HEIGHT)
                 .min_inner_size(MIN_WIDTH, MIN_HEIGHT)
                 .disable_drag_drop_handler()
+                // The Web inspector only where devtools_menu is on (Issue #810).
+                .devtools(crate::features::is_enabled(crate::features::DEVTOOLS_MENU))
                 .build()?;
             window.set_focus()?;
             window.as_ref().window()

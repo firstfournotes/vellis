@@ -78,12 +78,10 @@ import { windowState, type DocumentPayload, type Entry } from '../stores/window-
 import { contextMenu } from '../stores/context-menu.svelte';
 import { render as renderMarkdown } from '../markdown/renderer';
 import type { SourceIndex } from '../markdown/types';
+import { CJK } from '$lib/cjk.testkit';
 
 const invokeMock = vi.mocked(invoke);
 const confirmMock = vi.mocked(confirmDiscardEdits);
-
-/** CJK を含まない=英語の判定(要件#51 の走査と同じ考え方)。 */
-const CJK = /[　-ヿ㐀-鿿豈-﫿＀-￯]/;
 
 // ---------------------------------------------------------------------------
 // 失敗の理由(Rust の Err(String) の素通し)と、期待する文言

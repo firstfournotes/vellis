@@ -4,8 +4,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::cli_install::InstallCliResult;
 use crate::print::{PrintAvailability, PrintItemState};
+use crate::settings::{known_terminal_theme, TERMINAL_THEMES};
 use crate::update_check::ManualCheckOutcome;
-use tauri::menu::{AboutMetadataBuilder, CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
+use tauri::menu::{AboutMetadataBuilder, CheckMenuItem, IsMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::{AppHandle, Emitter, Listener, Manager, Runtime, Wry};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 use tauri_plugin_opener::OpenerExt;
@@ -190,6 +191,14 @@ pub const MENU_NEW_AGENT_SESSION_EVENT: &str = "menu_new_agent_session";
 /// Accelerator for New Agent Session…: Control + Shift + A (requirements.md
 /// #102 契約2 の 1; Shift + Command + A stays Window ▸ Agents).
 pub const NEW_AGENT_SESSION_ACCELERATOR: &str = "Ctrl+Shift+A";
+
+/// Stable identifier for File ▸ SSH Machines… (requirements.md #98 契約11):
+/// near New tmux Session (after New Agent Session…), no shortcut.
+pub const SSH_MACHINES_ITEM_ID: &str = "ssh-machines";
+/// Event emitted to the focused window when "SSH Machines…" is clicked: the
+/// window opens the Machines sheet (the one of the Agents window, 要件94).
+/// Same spelling as `MENU_SSH_MACHINES_EVENT` in `src/lib/dashboard-tmux.ts`.
+pub const MENU_SSH_MACHINES_EVENT: &str = "menu_ssh_machines";
 
 /// File ▸ Open Repository on Web (requirements.md #93 契約2 の 1): the root's
 /// remote's top page in a new Web tab. No shortcut (契約2 の 4).
@@ -546,6 +555,14 @@ pub const APPEARANCE_MENU_ID: &str = "appearance-menu";
 pub const APPEARANCE_THEME_ITEM_PREFIX: &str = "appearance-theme:";
 pub const APPEARANCE_DEFAULT_THEME_ITEM_ID: &str = "appearance-theme:default";
 
+/// View ▸ Appearance ▸ Terminal ▸ (Issue #970): the colours of the terminal
+/// alone — Same as App, Light, Dark — as check items that work like radio
+/// buttons. Choosing one rewrites `appearance.terminalTheme` in settings.json.
+pub const APPEARANCE_TERMINAL_MENU_ID: &str = "appearance-terminal-menu";
+/// Head of the id of a Terminal item: `appearance-terminal-app` and so on
+/// (apart from [`APPEARANCE_THEME_ITEM_PREFIX`]).
+pub const APPEARANCE_TERMINAL_ITEM_ID_PREFIX: &str = "appearance-terminal-";
+
 /// Stable identifier for View ▸ Appearance ▸ Export Default Theme…
 /// (requirements.md #56 AC-56-23・theme-architecture (e)): the last item of
 /// Appearance, behind a separator. No check mark, no shortcut.
@@ -757,6 +774,39 @@ pub fn alert_kind_label(kind: &str) -> Option<&'static str> {
         "caution" => Some("Caution"),
         _ => None,
     }
+}
+
+/// The id of the View ▸ Appearance ▸ Terminal item of `mode` (Issue #970).
+pub fn terminal_theme_item_id(mode: &str) -> String {
+    format!("{APPEARANCE_TERMINAL_ITEM_ID_PREFIX}{mode}")
+}
+
+/// The mode of a View ▸ Appearance ▸ Terminal item id; `None` for any other id.
+pub fn terminal_theme_of_item_id(id: &str) -> Option<&str> {
+    id.strip_prefix(APPEARANCE_TERMINAL_ITEM_ID_PREFIX).and_then(known_terminal_theme)
+}
+
+/// The English label of the Terminal item of `mode`.
+pub fn terminal_theme_label(mode: &str) -> Option<&'static str> {
+    match mode {
+        "app" => Some("Same as App"),
+        "light" => Some("Light"),
+        "dark" => Some("Dark"),
+        _ => None,
+    }
+}
+
+/// The checks of the three Terminal items (in [`TERMINAL_THEMES`]' order) for
+/// `mode`: the one chosen only. A value that is not one of the three is shown
+/// as Same as App, which is what the terminal then does.
+pub fn terminal_theme_checks(mode: &str) -> [bool; 3] {
+    let shown = terminal_theme_in_effect(mode);
+    TERMINAL_THEMES.map(|item| item == shown)
+}
+
+/// `mode` when it is one of [`TERMINAL_THEMES`], else `"app"`.
+fn terminal_theme_in_effect(mode: &str) -> &'static str {
+    known_terminal_theme(mode).unwrap_or(TERMINAL_THEMES[0])
 }
 
 /// Show All Alerts is enabled only while every kind is hidden (契約1).
@@ -1001,6 +1051,9 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
     // New Agent Session… right after New tmux Session (requirements.md #102 契約2 の 1).
     let new_agent_session_item =
         MenuItem::with_id(app, NEW_AGENT_SESSION_ITEM_ID, "New Agent Session…", true, Some(NEW_AGENT_SESSION_ACCELERATOR))?;
+    // SSH Machines… near New tmux Session, after New Agent Session… (requirements.md #98 契約11 / (g);
+    // 要件102 が New tmux Session の直後を先に取った). No shortcut.
+    let ssh_machines_item = MenuItem::with_id(app, SSH_MACHINES_ITEM_ID, "SSH Machines…", true, None::<&str>)?;
     // 要件93 契約2 の 4: New Terminal Tab の直後に区切りを置いて Web の項目をまとめる(ショートカットなし)。
     // 灰色は前面の窓の報告で決める(listen_web_menu_state)。
     let web_sep = PredefinedMenuItem::separator(app)?;
@@ -1059,6 +1112,7 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
             &new_terminal_tab_item,
             &new_tmux_session_item,
             &new_agent_session_item,
+            &ssh_machines_item,
             &web_sep,
             &open_repository_on_web_item,
             &open_file_on_web_item,
@@ -1349,6 +1403,19 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
         true,
         None::<&str>,
     )?;
+    // Terminal ▸ (Issue #970) follows the modes: the colours of the terminal
+    // alone, checked on what settings.json holds when the menu is built.
+    let terminal_in_effect = terminal_theme_now(app);
+    let appearance_terminal_app_item = terminal_theme_item(app, "app", &terminal_in_effect)?;
+    let appearance_terminal_light_item = terminal_theme_item(app, "light", &terminal_in_effect)?;
+    let appearance_terminal_dark_item = terminal_theme_item(app, "dark", &terminal_in_effect)?;
+    let appearance_terminal_menu = Submenu::with_id_and_items(
+        app,
+        APPEARANCE_TERMINAL_MENU_ID,
+        "Terminal",
+        true,
+        &[&appearance_terminal_app_item, &appearance_terminal_light_item, &appearance_terminal_dark_item],
+    )?;
     let appearance_theme_sep = PredefinedMenuItem::separator(app)?;
     let appearance_default_item = MenuItem::with_id(
         app,
@@ -1377,6 +1444,7 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
             &appearance_light_item,
             &appearance_dark_item,
             &appearance_system_item,
+            &appearance_terminal_menu,
             &appearance_theme_sep,
             &appearance_default_item,
             &appearance_export_sep,
@@ -1471,6 +1539,7 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
             &toggle_devtools,
         ],
     )?;
+    hide_devtools_items_unless_enabled(&view_menu, &[&view_sep, &toggle_devtools])?;
 
     // Go menu (requirements.md #60 契約①・追補c = 2026-09-20 由谷「新たに "Go"
     // メニューを追加して、そこに入れてください」). One item for now, and the place
@@ -1519,8 +1588,8 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
 }
 
 /// Position of the first theme of `themes/` in View ▸ Appearance: after Light,
-/// Dark, System, the separator and Default.
-const THEME_LIST_START: usize = 5;
+/// Dark, System, Terminal, the separator and Default.
+const THEME_LIST_START: usize = 6;
 
 /// The View ▸ Appearance item of the user's theme `name` (a file stem of
 /// `themes/`, labelled as it is).
@@ -1532,6 +1601,13 @@ fn theme_item<R: Runtime>(app: &AppHandle<R>, name: &str) -> tauri::Result<MenuI
         true,
         None::<&str>,
     )
+}
+
+/// The View ▸ Appearance ▸ Terminal check item of `mode` (Issue #970):
+/// enabled, checked when `current` (the setting in effect) chooses it, no
+/// accelerator. The single place the three Terminal items are made.
+fn terminal_theme_item<R: Runtime>(app: &AppHandle<R>, mode: &str, current: &str) -> tauri::Result<CheckMenuItem<R>> {
+    CheckMenuItem::with_id(app, terminal_theme_item_id(mode), terminal_theme_label(mode).unwrap_or(mode), true, mode == terminal_theme_in_effect(current), None::<&str>)
 }
 
 /// The View ▸ Alerts check item of `kind`: enabled, checked (shown by default),
@@ -1551,12 +1627,35 @@ fn panel_item<R: Runtime>(app: &AppHandle<R>, panel: &str) -> tauri::Result<Chec
     CheckMenuItem::with_id(app, panel_item_id(panel), panel_menu_label(panel).unwrap_or(panel), true, panel_default_shown(panel), None::<&str>)
 }
 
+/// Whether View ▸ Toggle Developer Tools (and the Web inspector itself) is there on `channel` (Issue #810): the
+/// `devtools_menu` flag — true only for channel=dev with dev-features compiled (a kind=dev flag ignores
+/// `VELLIS_FLAGS` and the ops kill).
+pub fn devtools_item_shown(channel: crate::channel::Channel, dev_features_compiled: bool) -> bool {
+    crate::features::resolve_by_name(crate::features::DEVTOOLS_MENU, channel, dev_features_compiled, &[], false)
+}
+
 /// The Marks panel exists in the development build only (requirements.md #92 契約3): its check goes right
 /// after Search (before Agents and tmux, the table's order) when `ai_marks` is on. Kept out of [`build`], which reads no flag
 /// (requirement #74 2-5).
 fn insert_marks_panel_item<R: Runtime>(app: &AppHandle<R>, panels_menu: &Submenu<R>) -> tauri::Result<()> {
     if crate::features::is_enabled(crate::features::AI_MARKS) {
         panels_menu.insert(&panel_item(app, "marks")?, 3)?;
+    }
+    Ok(())
+}
+
+/// Toggle Developer Tools and the separator above it stay in a local dev build only (Issue #810): they are
+/// taken off View when `devtools_menu` is off (anything but channel=dev with dev-features compiled), where the
+/// webviews have no inspector either (they are built with `devtools` off). Kept out of [`build`], which reads
+/// no flag (requirement #74 2-5).
+fn hide_devtools_items_unless_enabled<R: Runtime>(
+    view_menu: &Submenu<R>,
+    items: &[&dyn IsMenuItem<R>],
+) -> tauri::Result<()> {
+    if !crate::features::is_enabled(crate::features::DEVTOOLS_MENU) {
+        for item in items {
+            view_menu.remove(*item)?;
+        }
     }
     Ok(())
 }
@@ -1568,14 +1667,7 @@ fn insert_marks_panel_item<R: Runtime>(app: &AppHandle<R>, panels_menu: &Submenu
 /// list, so Export stays the last item. Failures are logged: a stale list
 /// still works, and a theme can be chosen in settings.json too.
 pub fn rebuild_theme_items<R: Runtime>(app: &AppHandle<R>, names: &[String]) {
-    let appearance = app.menu().and_then(|menu| {
-        menu.items().unwrap_or_default().into_iter().find_map(|kind| {
-            kind.as_submenu()
-                .and_then(|submenu| submenu.get(APPEARANCE_MENU_ID))
-                .and_then(|found| found.as_submenu().cloned())
-        })
-    });
-    let Some(appearance) = appearance else {
+    let Some(appearance) = appearance_submenu(app) else {
         tracing::warn!("Appearance submenu '{}' not found in the app menu", APPEARANCE_MENU_ID);
         return;
     };
@@ -1610,6 +1702,78 @@ pub fn rebuild_theme_items<R: Runtime>(app: &AppHandle<R>, names: &[String]) {
             tracing::warn!("failed to put back the Appearance item '{}': {}", item.id().as_ref(), e);
         }
     }
+}
+
+/// View ▸ Appearance in the app menu (one level down from the bar).
+fn appearance_submenu<R: Runtime>(app: &AppHandle<R>) -> Option<Submenu<R>> {
+    app.menu().and_then(|menu| find_bar_submenu(&menu, APPEARANCE_MENU_ID))
+}
+
+/// The submenu `id` one level down from the menu bar (View ▸ Appearance,
+/// View ▸ Alerts, View ▸ Panels …).
+fn find_bar_submenu<R: Runtime>(menu: &Menu<R>, id: &str) -> Option<Submenu<R>> {
+    menu.items().unwrap_or_default().into_iter().find_map(|kind| {
+        kind.as_submenu()
+            .and_then(|submenu| submenu.get(id))
+            .and_then(|found| found.as_submenu().cloned())
+    })
+}
+
+/// Put the checks of View ▸ Appearance ▸ Terminal on `mode` (Issue #970): the
+/// one chosen checked, the other two not. All three are set every time, since
+/// muda flips only the item clicked.
+pub fn sync_terminal_theme_checks<R: Runtime>(app: &AppHandle<R>, mode: &str) {
+    let terminal = appearance_submenu(app)
+        .and_then(|appearance| appearance.get(APPEARANCE_TERMINAL_MENU_ID))
+        .and_then(|found| found.as_submenu().cloned());
+    let Some(terminal) = terminal else {
+        tracing::warn!("Terminal submenu '{}' not found in the app menu", APPEARANCE_TERMINAL_MENU_ID);
+        return;
+    };
+    for (item_mode, checked) in TERMINAL_THEMES.iter().zip(terminal_theme_checks(mode)) {
+        let id = terminal_theme_item_id(item_mode);
+        let Some(item) = terminal.get(&id).and_then(|found| found.as_check_menuitem().cloned()) else {
+            continue;
+        };
+        if let Err(e) = item.set_checked(checked) {
+            tracing::warn!("failed to set the check of {} to {}: {}", id, checked, e);
+        }
+    }
+}
+
+/// Handle View ▸ Appearance ▸ Terminal ▸ Same as App / Light / Dark (Issue
+/// #970): write `mode` as `appearance.terminalTheme` into settings.json — that
+/// key only, the others keep their order; a missing file is created like
+/// Settings… does — and put the three checks on it. A broken file is left as
+/// it is, with one dialog, and the checks go back to the setting in effect.
+///
+/// Nothing is sent to the windows from here: the theme watcher (`theme.rs`)
+/// sees the write and broadcasts the resolved theme, so there is one route.
+pub fn handle_terminal_theme_click(app: &AppHandle<Wry>, mode: &str) {
+    let Some(path) = crate::settings::default_settings_path() else {
+        tracing::warn!("Appearance: no home directory to keep the settings file in");
+        sync_terminal_theme_checks(app, &terminal_theme_now(app));
+        return;
+    };
+    if let Err(message) = crate::theme::set_terminal_theme(&path, mode) {
+        tracing::warn!("Appearance: {}", message);
+        sync_terminal_theme_checks(app, &terminal_theme_now(app));
+        app.dialog()
+            .message(message)
+            .title("Vellis Theme")
+            .kind(MessageDialogKind::Warning)
+            .show(|_| {});
+        return;
+    }
+    sync_terminal_theme_checks(app, mode);
+    crate::theme::poke_watcher(app);
+}
+
+/// The terminal's colours in effect (the resolved theme's `terminal`).
+fn terminal_theme_now<R: Runtime>(app: &AppHandle<R>) -> String {
+    app.try_state::<crate::theme::ThemeState>()
+        .map(|state| state.current().terminal)
+        .unwrap_or_default()
 }
 
 /// Handle a theme of View ▸ Appearance (requirements.md #56 契約 3・由谷決定 8):
@@ -1925,11 +2089,7 @@ struct AlertsState {
 
 /// The View ▸ Alerts submenu (two levels down: menu bar ▸ View ▸ Alerts).
 fn find_alerts_submenu<R: Runtime>(menu: &Menu<R>) -> Option<Submenu<R>> {
-    menu.items().unwrap_or_default().into_iter().find_map(|kind| {
-        kind.as_submenu()
-            .and_then(|submenu| submenu.get(ALERTS_MENU_ID))
-            .and_then(|found| found.as_submenu().cloned())
-    })
+    find_bar_submenu(menu, ALERTS_MENU_ID)
 }
 
 /// Keep View ▸ Alerts on the app-wide settings (requirements.md #90 契約1・7):
@@ -1990,11 +2150,7 @@ struct SideLayoutState {
 
 /// The View ▸ Panels submenu (two levels down: menu bar ▸ View ▸ Panels).
 fn find_panels_submenu<R: Runtime>(menu: &Menu<R>) -> Option<Submenu<R>> {
-    menu.items().unwrap_or_default().into_iter().find_map(|kind| {
-        kind.as_submenu()
-            .and_then(|submenu| submenu.get(PANELS_MENU_ID))
-            .and_then(|found| found.as_submenu().cloned())
-    })
+    find_bar_submenu(menu, PANELS_MENU_ID)
 }
 
 /// Keep View ▸ Show Left / Right Sidebar and the View ▸ Panels checks on the app-wide layout (requirements.md
@@ -2448,8 +2604,16 @@ fn apply_close_target(app: &AppHandle<Wry>, target: CloseTarget) {
 
 /// Handle the "Toggle Developer Tools" menu click — opens or closes the
 /// Webview inspector on the currently focused window. Requires the `devtools`
-/// feature on the `tauri` crate, which is enabled in `Cargo.toml`.
+/// feature on the `tauri` crate, which is enabled in `Cargo.toml`. Does nothing
+/// unless `devtools_menu` is on (channel=dev with dev-features compiled, Issue
+/// #810), so neither a stray menu event nor the shortcut opens the inspector
+/// anywhere else (a development release, a shipped release). There the
+/// webviews are built with `devtools` off as well, so WebKit's own
+/// Command + Option + I and Inspect Element have no inspector to open.
 pub fn handle_toggle_devtools_click(app: &AppHandle<Wry>) {
+    if !crate::features::is_enabled(crate::features::DEVTOOLS_MENU) {
+        return;
+    }
     let Some(window) = focused_or_first_window(app) else {
         return;
     };

@@ -75,7 +75,10 @@ export default defineConfig({
 					name: 'unit',
 					environment: 'jsdom',
 					globals: false,
-					include: ['src/**/*.{test,spec}.ts'],
+					// private-tests/ は公開されないフォルダ(publish-allowlist.txt に無い)。公開されない
+					// ファイル(.github/・RELEASE-CHECKLIST.md・scripts/install-dev.sh など)を読むテストは
+					// ここに置き、公開側の pnpm test を赤にしない(Issue #826)
+					include: ['src/**/*.{test,spec}.ts', 'private-tests/**/*.{test,spec}.ts'],
 					exclude: [...configDefaults.exclude, 'src/**/*.wiring.test.ts'],
 					execArgv: workerExecArgv,
 				},

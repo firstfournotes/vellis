@@ -45,6 +45,95 @@ use crate::tmux::parse_pane_sessions;
 // The one command (契約15 (s2))
 // ---------------------------------------------------------------------------
 
+/// The start of the commands run on a remote (this one and 要件98's
+/// `REMOTE_TMUX_COMMAND`): `vl_home` = `$HOME`, `vl_path` = the `PATH` of an
+/// interactive login shell (`$SHELL -ilc`, then `-lc`; else the command's
+/// own), with `$HOME/.local/bin` added. A macro so that both constants stay
+/// one `concat!` of literals.
+macro_rules! login_path_prelude {
+    () => {
+        r#"vl_home="${HOME:-}"
+vl_path=""
+for vl_flags in -ilc -lc; do
+  if [ -z "$vl_path" ] && [ -n "${SHELL:-}" ]; then
+    vl_out=$("$SHELL" "$vl_flags" 'printf "__VELLIS_PATH_BEGIN__%s__VELLIS_PATH_END__" "$PATH"' </dev/null 2>/dev/null)
+    case "$vl_out" in
+      *__VELLIS_PATH_BEGIN__*__VELLIS_PATH_END__*)
+        vl_path=${vl_out##*__VELLIS_PATH_BEGIN__}
+        vl_path=${vl_path%%__VELLIS_PATH_END__*}
+        ;;
+    esac
+  fi
+done
+[ -n "$vl_path" ] || vl_path="${PATH:-}"
+if [ -n "$vl_home" ]; then
+  case ":$vl_path:" in
+    *":$vl_home/.local/bin:"*) ;;
+    *) vl_path="$vl_path:$vl_home/.local/bin" ;;
+  esac
+fi
+"#
+    };
+}
+pub(crate) use login_path_prelude;
+
+/// The watchdog of a remote's tmux call (Issue #963; 要件98 契約13 reuses it):
+/// `<var>=$( … )` runs `"$vl_tmux" -u <args> 2>/dev/null </dev/null` through a
+/// relay (`| cat`: a tmux client hands its stdout to the server, so killing
+/// the client alone would not close the capture) and, beside it, a watchdog
+/// that sleeps `$vl_twd` (the command sets it from
+/// `${VELLIS_TMUX_WATCHDOG_SECS:-2}`), then sends TERM to the client, the
+/// relay and their children (`pgrep -P`). When tmux ends first, the watchdog
+/// and its `sleep` are stopped at once. After it, `<var>` holds what tmux
+/// printed and `vl_ttail` is `0` when the watchdog cut the call (anything
+/// else: it ended on its own). Indented for the inside of an `if`. A macro so
+/// that both commands stay one `concat!` of literals.
+macro_rules! tmux_watchdog {
+    ($var:literal, $args:literal) => {
+        concat!(
+            "  ",
+            $var,
+            r#"=$(
+    ( "$vl_tmux" -u "#,
+            $args,
+            r#" 2>/dev/null </dev/null | cat ) 3>&- &
+    vl_tp=$!
+    (
+      trap 'kill "$vl_tnap" 2>/dev/null; exit 1' TERM
+      sleep "$vl_twd" &
+      vl_tnap=$!
+      wait "$vl_tnap" || exit 1
+      trap '' TERM
+      vl_tall=$vl_tp
+      vl_tring=$vl_tp
+      while [ -n "$vl_tring" ]; do
+        vl_tring=$(pgrep -P "$vl_tring" 2>/dev/null | tr '\n' ',')
+        vl_tring=${vl_tring%,}
+        [ -z "$vl_tring" ] || vl_tall="$vl_tall,$vl_tring"
+      done
+      kill -TERM $(printf '%s\n' "$vl_tall" | tr ',' ' ') 2>/dev/null
+      exit 0
+    ) </dev/null >/dev/null 2>&1 3>&- &
+    vl_tdog=$!
+    wait "$vl_tp"
+    kill -TERM "$vl_tdog" 2>/dev/null
+    wait "$vl_tdog"
+    printf '\n__VL_TRC__ %s' "$?"
+  )
+  vl_ttail=${"#,
+            $var,
+            r#"##*__VL_TRC__ }
+  "#,
+            $var,
+            r#"=$(printf '%s' "${"#,
+            $var,
+            r#"%__VL_TRC__*}")
+"#
+        )
+    };
+}
+pub(crate) use tmux_watchdog;
+
 /// The command run on every remote host, in the user's login shell (POSIX sh
 /// syntax that zsh and bash read the same way; fish and csh are not served).
 /// It takes the `PATH` of an interactive login shell (`$SHELL -ilc`, then
@@ -96,30 +185,13 @@ use crate::tmux::parse_pane_sessions;
 /// (`printf '%s'`, `[ -d "…" ]`), never run. Only after a good run of
 /// claude; otherwise the section is empty. The root itself is decided here
 /// by [`resolve_root`] ([`RemoteRead::root_of`]).
-pub const REMOTE_COMMAND: &str = r###"exec 3>&1
+pub const REMOTE_COMMAND: &str = concat!(
+    r#"exec 3>&1
 vl_wd="${VELLIS_WATCHDOG_SECS:-12}"
 vl_twd="${VELLIS_TMUX_WATCHDOG_SECS:-2}"
-vl_home="${HOME:-}"
-vl_path=""
-for vl_flags in -ilc -lc; do
-  if [ -z "$vl_path" ] && [ -n "${SHELL:-}" ]; then
-    vl_out=$("$SHELL" "$vl_flags" 'printf "__VELLIS_PATH_BEGIN__%s__VELLIS_PATH_END__" "$PATH"' </dev/null 2>/dev/null)
-    case "$vl_out" in
-      *__VELLIS_PATH_BEGIN__*__VELLIS_PATH_END__*)
-        vl_path=${vl_out##*__VELLIS_PATH_BEGIN__}
-        vl_path=${vl_path%%__VELLIS_PATH_END__*}
-        ;;
-    esac
-  fi
-done
-[ -n "$vl_path" ] || vl_path="${PATH:-}"
-if [ -n "$vl_home" ]; then
-  case ":$vl_path:" in
-    *":$vl_home/.local/bin:"*) ;;
-    *) vl_path="$vl_path:$vl_home/.local/bin" ;;
-  esac
-fi
-vl_claude=""
+"#,
+    login_path_prelude!(),
+    r###"vl_claude=""
 vl_tmux=""
 vl_rest="$vl_path:"
 while [ -n "$vl_rest" ]; do
@@ -197,34 +269,9 @@ ps -A -o pid=,ppid=,comm=,args= 2>/dev/null | cut -b 1-512
 echo __VELLIS_PS_END__
 echo __VELLIS_TMUX_BEGIN__
 if [ -n "$vl_tmux" ] && [ -n "$vl_claude" ] && [ -z "$vl_cut" ]; then
-  vl_panes=$(
-    ( "$vl_tmux" -u list-panes -a -F '#{pane_pid} #{session_name}' 2>/dev/null </dev/null | cat ) 3>&- &
-    vl_tp=$!
-    (
-      trap 'kill "$vl_tnap" 2>/dev/null; exit 1' TERM
-      sleep "$vl_twd" &
-      vl_tnap=$!
-      wait "$vl_tnap" || exit 1
-      trap '' TERM
-      vl_tall=$vl_tp
-      vl_tring=$vl_tp
-      while [ -n "$vl_tring" ]; do
-        vl_tring=$(pgrep -P "$vl_tring" 2>/dev/null | tr '\n' ',')
-        vl_tring=${vl_tring%,}
-        [ -z "$vl_tring" ] || vl_tall="$vl_tall,$vl_tring"
-      done
-      kill -TERM $(printf '%s\n' "$vl_tall" | tr ',' ' ') 2>/dev/null
-      exit 0
-    ) </dev/null >/dev/null 2>&1 3>&- &
-    vl_tdog=$!
-    wait "$vl_tp"
-    kill -TERM "$vl_tdog" 2>/dev/null
-    wait "$vl_tdog"
-    printf '\n__VL_TRC__ %s' "$?"
-  )
-  vl_ttail=${vl_panes##*__VL_TRC__ }
-  vl_panes=$(printf '%s' "${vl_panes%__VL_TRC__*}")
-  if [ "$vl_ttail" != 0 ] && [ -n "$vl_panes" ]; then
+"###,
+    tmux_watchdog!("vl_panes", "list-panes -a -F '#{pane_pid} #{session_name}'"),
+    r###"  if [ "$vl_ttail" != 0 ] && [ -n "$vl_panes" ]; then
     printf '%s\n' "$vl_panes" | cut -b 1-512 | head -n 1024
   fi
 fi
@@ -288,7 +335,8 @@ if [ -n "$vl_claude" ] && [ -z "$vl_cut" ] && [ "$vl_code" = 0 ]; then
 fi
 echo __VELLIS_ROOTS_END__
 echo __VELLIS_REMOTE_END__
-"###;
+"###
+);
 
 /// Everything before this line is dropped (the rc files' greetings).
 pub const REMOTE_MARK_BEGIN: &str = "__VELLIS_REMOTE_BEGIN__";
@@ -387,7 +435,7 @@ pub enum RemoteFailure {
 
 /// The value of a one-line mark: `None` when `line` is not that mark, else
 /// what follows it, trimmed.
-fn mark_value<'a>(line: &'a str, mark: &str) -> Option<&'a str> {
+pub(crate) fn mark_value<'a>(line: &'a str, mark: &str) -> Option<&'a str> {
     let rest = line.strip_prefix(mark)?;
     if rest.is_empty() || rest.starts_with(char::is_whitespace) {
         Some(rest.trim())
@@ -630,6 +678,12 @@ pub fn remote_place_of(pid: i32, facts: &HashMap<i32, ProcessFacts>) -> Place {
 /// What one good run gave.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RemoteRead {
+    /// The `claude` found on the host (an absolute path when found on an
+    /// absolute folder of its `PATH`).
+    pub claude: String,
+    /// The `PATH` the run searched for `claude` and ran it with
+    /// (`__VELLIS_SEARCHED__`). Untrusted: the remote's output.
+    pub searched: String,
     pub sessions: Vec<ClaudeSession>,
     pub ps: Vec<PsEntry>,
     pub home: Option<String>,
@@ -648,14 +702,22 @@ impl RemoteRead {
     /// report → the cwd itself.
     pub fn root_of(&self, cwd: Option<&str>) -> Option<String> {
         let cwd = cwd.filter(|c| !c.is_empty())?;
-        let Some(fact) = self.git_facts.get(cwd) else {
+        let Some(git_at) = self.reported_git_at(cwd) else {
             return Some(cwd.to_string());
         };
-        let git_at = |dir: &str| match fact {
+        resolve_root(Some(cwd), &git_at)
+    }
+
+    /// 契約16: the `.git` of each folder up from `cwd` as the run reported
+    /// it (the folder the run found one in looks as reported, any other has
+    /// none), for a walk of [`crate::git_root`] that never looks at this
+    /// Mac's files. A cwd the run did not report → `None`.
+    pub fn reported_git_at(&self, cwd: &str) -> Option<impl Fn(&str) -> GitEntry + '_> {
+        let fact = self.git_facts.get(cwd)?;
+        Some(move |dir: &str| match fact {
             Some((at, entry)) if at == dir => entry.clone(),
             _ => GitEntry::Missing,
-        };
-        resolve_root(Some(cwd), &git_at)
+        })
     }
 }
 
@@ -781,9 +843,9 @@ fn tmux_panes_of_output(stdout: &str) -> HashMap<i32, String> {
 pub fn parse_remote_output(stdout: &str) -> Result<RemoteRead, RemoteFailure> {
     let RemoteOutput { claude, searched, home, version, agents_stdout, exit_code, stderr_first_line, ps } =
         split_remote_output(stdout)?;
-    if claude.is_none() {
+    let Some(claude) = claude else {
         return Err(RemoteFailure::ClaudeNotFound { searched });
-    }
+    };
     if exit_code != Some(0) {
         if stderr_first_line.to_lowercase().contains("unknown command") {
             return Err(RemoteFailure::NoAgentsCommand { version });
@@ -797,6 +859,8 @@ pub fn parse_remote_output(stdout: &str) -> Result<RemoteRead, RemoteFailure> {
         )));
     }
     Ok(RemoteRead {
+        claude,
+        searched,
         sessions,
         ps: parse_ps(&ps),
         home,
@@ -829,7 +893,13 @@ pub fn remote_failure_of_fs_error(e: &FsError) -> RemoteFailure {
 /// the rest "Can't read sessions"; the reason is
 /// [`remote_failure_message`].
 pub fn remote_phase_of(host: &str, failure: &RemoteFailure) -> RemotePhase {
-    let reason = remote_failure_message(host, failure);
+    phase_with_reason(failure, remote_failure_message(host, failure))
+}
+
+/// The phase of `failure` with the line `reason`: the connection failures
+/// and the cut-off are "Can't connect", the rest "Can't read" (shared with
+/// 要件98's `remote_tmux_phase_of`).
+pub(crate) fn phase_with_reason(failure: &RemoteFailure, reason: String) -> RemotePhase {
     match failure {
         RemoteFailure::ConnectTimedOut
         | RemoteFailure::AuthFailed
@@ -841,7 +911,7 @@ pub fn remote_phase_of(host: &str, failure: &RemoteFailure) -> RemotePhase {
 }
 
 /// Untrusted text from a remote, made safe to show on one line.
-fn clean(text: &str, max: usize) -> String {
+pub(crate) fn clean(text: &str, max: usize) -> String {
     shorten_msg(&sanitize_untrusted_text(text), max)
 }
 
@@ -1010,7 +1080,7 @@ pub struct SshHostList {
 
 /// `[user@]host[:port]` as the ssh layer's authority (`None` when it is not
 /// a valid host).
-fn authority_of_target(target: &str) -> Option<Authority> {
+pub(crate) fn authority_of_target(target: &str) -> Option<Authority> {
     if !is_valid_host_target(target) {
         return None;
     }
@@ -1036,11 +1106,28 @@ struct HostPoller {
 }
 
 /// The tasks of the hosts in the setting, and the connections they share.
-#[derive(Default)]
 struct RemotePollers {
     hosts: Mutex<HashMap<String, HostPoller>>,
     #[cfg(feature = "provider-ssh")]
     pool: Arc<crate::fs::ssh::ExecPool>,
+}
+
+impl Default for RemotePollers {
+    fn default() -> Self {
+        Self {
+            hosts: Mutex::default(),
+            #[cfg(feature = "provider-ssh")]
+            pool: shared_exec_pool(),
+        }
+    }
+}
+
+/// The one connection per host that the Agents window's pollers and the
+/// Dashboard's remote tmux (要件98 契約12) share.
+#[cfg(feature = "provider-ssh")]
+pub fn shared_exec_pool() -> Arc<crate::fs::ssh::ExecPool> {
+    static POOL: std::sync::OnceLock<Arc<crate::fs::ssh::ExecPool>> = std::sync::OnceLock::new();
+    POOL.get_or_init(|| Arc::new(crate::fs::ssh::ExecPool::new())).clone()
 }
 
 impl RemotePollers {
@@ -1184,12 +1271,25 @@ async fn host_loop(
 /// `REMOTE_RUN_TIMEOUT` (opening the connection included) → `TimedOut`.
 #[cfg(feature = "provider-ssh")]
 async fn run_once(pool: &crate::fs::ssh::ExecPool, host: &str) -> Result<RemoteRead, RemoteFailure> {
+    parse_remote_output(&run_fixed_command(pool, host, REMOTE_COMMAND).await?)
+}
+
+/// One run of a fixed `command` on `host` over the shared connection, cut off
+/// after `REMOTE_RUN_TIMEOUT` (opening the connection included) → `TimedOut`;
+/// its standard output (over `REMOTE_OUTPUT_MAX_BYTES` → `Unreadable`). Also
+/// runs 要件98's `REMOTE_TMUX_COMMAND`.
+#[cfg(feature = "provider-ssh")]
+pub async fn run_fixed_command(
+    pool: &crate::fs::ssh::ExecPool,
+    host: &str,
+    command: &str,
+) -> Result<String, RemoteFailure> {
     let Some(authority) = authority_of_target(host) else {
         return Err(RemoteFailure::Unreachable(format!("\"{host}\" is not a host to connect to.")));
     };
     // The pool's own limit ends the run; this one only backs it up.
     let backstop = REMOTE_RUN_TIMEOUT + std::time::Duration::from_secs(1);
-    let ran = tokio::time::timeout(backstop, pool.exec(&authority, REMOTE_COMMAND, REMOTE_RUN_TIMEOUT)).await;
+    let ran = tokio::time::timeout(backstop, pool.exec(&authority, command, REMOTE_RUN_TIMEOUT)).await;
     let output = match ran {
         Err(_) => return Err(RemoteFailure::TimedOut),
         Ok(Err(e)) if crate::fs::ssh::is_exec_timeout(&e) => return Err(RemoteFailure::TimedOut),
@@ -1201,5 +1301,5 @@ async fn run_once(pool: &crate::fs::ssh::ExecPool, host: &str) -> Result<RemoteR
             "The output is larger than {REMOTE_OUTPUT_MAX_BYTES} bytes."
         )));
     }
-    parse_remote_output(&String::from_utf8_lossy(&output.stdout))
+    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }

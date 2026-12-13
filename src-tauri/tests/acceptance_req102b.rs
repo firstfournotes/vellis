@@ -1076,8 +1076,9 @@ fn ac102_14_the_five_commands_follow_tmux_pane_path_in_both_handler_lists() {
         assert_eq!(&list[anchor + 1..anchor + 1 + PANEL_COMMANDS.len()], &PANEL_COMMANDS.map(String::from), "{which}: the 5 follow tmux_pane_path and terminal_set_clipboard in this order");
     }
     // 要件103 で改めた(2026-12-10 由谷承認 2・docs/requirements/req-103.md の 2026-12-11 の判断=本数 2 つだけ): agents_open_root・agents_root_windows・agent_root_pending の 3 command を claude_attach_open の直後(webdriver 版は __test_list_windows の前)に足して 95 / 94。上の「5 つが tmux_pane_path の直後にこの順」と下の「__test_list_windows が最後」は変えない。
-    assert_eq!(lists[0].len(), 96, "webdriver list: 87 + 5 (要件102) + terminal_set_clipboard (#989) + 3 (要件103)");
-    assert_eq!(lists[1].len(), 95, "default list: 86 + 5 (要件102) + terminal_set_clipboard (#989) + 3 (要件103)");
+    // 要件107 で改めた(2026-12-12 由谷承認 R1): ssh の接続先を見る command `terminal_ssh_status` を両方の一覧の retain_documents の直後に 1 つ足して 97 / 96(並び・名前のほかの assert は変えない)。
+    assert_eq!(lists[0].len(), 97, "webdriver list: 87 + 5 (要件102) + terminal_set_clipboard (#989) + 3 (要件103)");
+    assert_eq!(lists[1].len(), 96, "default list: 86 + 5 (要件102) + terminal_set_clipboard (#989) + 3 (要件103)");
     assert_eq!(lists[0].last().map(String::as_str), Some("__test_list_windows"), "the webdriver helper stays last");
 }
 

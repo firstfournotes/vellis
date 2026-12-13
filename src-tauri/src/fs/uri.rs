@@ -4,6 +4,15 @@ use serde::Serialize;
 
 use crate::errors::UriError;
 
+/// `file://` + the path as it is: the app URI form (nothing escaped; the same
+/// string as `Uri::with_path` for a `file` URI, read back by `Uri::parse`).
+/// The page escapes `%#?` only right before handing it to `new URL`
+/// (`appUriToUrl` in src/lib/uri.ts) and undoes it with `urlToAppUri`
+/// (Issue #845・#917).
+pub fn file_uri(path: &Path) -> String {
+    format!("file://{}", path.display())
+}
+
 /// Parsed URI with scheme, optional authority, and path.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Uri {
@@ -69,7 +78,7 @@ impl Uri {
             let canonical = std::fs::canonicalize(&abs).map_err(|e| {
                 UriError::Canonicalize(format!("{}: {}", abs.display(), e))
             })?;
-            let raw = format!("file://{}", canonical.display());
+            let raw = file_uri(&canonical);
             Ok(Self {
                 scheme: "file".into(),
                 authority: None,
@@ -84,6 +93,7 @@ impl Uri {
         let path = new_path.as_ref().to_path_buf();
         let raw = match &self.authority {
             Some(auth) => format!("{}://{}{}", self.scheme, auth.to_string(), path.display()),
+            None if self.scheme == "file" => file_uri(&path),
             None => format!("{}://{}", self.scheme, path.display()),
         };
         Self {

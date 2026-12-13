@@ -1,0 +1,41 @@
+# 要件99 AC-99-1 の表(契約1 の振り分けの規則)。Rust(src-tauri/tests/acceptance_req99.rs=要件93 の host_allowed / classify)と
+# TypeScript(src/lib/external-link.acceptance.test.ts=画面の linkOpensInWebTab)の両方が、この 1 つの表を読んで同じ答えを確かめる。
+# 列(タブ区切り): remote(窓の root の webRepository.webUrl。`-` は null)・url(押したリンク)・expect(web=Web のタブ / browser=既定のブラウザ)・note
+# `#` で始まる行と空の行は読まない。行を消さない(両方のテストが AC の行が揃っていることも確かめる)。
+#
+# --- AC-99-1: webUrl=https://github.com/firstfournotes/product-vellis のとき Web のタブ
+https://github.com/firstfournotes/product-vellis	https://github.com/firstfournotes/product-vellis/issues/978	web	AC: same owner
+https://github.com/firstfournotes/product-vellis	https://github.com/anthropics/claude-code/pull/1	web	AC: another owner
+https://github.com/firstfournotes/product-vellis	https://GitHub.com/x	web	AC: case
+https://github.com/firstfournotes/product-vellis	https://gist.github.com/someone/1	web	AC: below github.com
+https://github.com/firstfournotes/product-vellis	https://gitlab.com/grp/sub/repo	web	AC: gitlab.com
+# --- AC-99-1: 同じ remote で既定のブラウザ
+https://github.com/firstfournotes/product-vellis	http://github.com/firstfournotes/x	browser	AC: http
+https://github.com/firstfournotes/product-vellis	https://raw.githubusercontent.com/firstfournotes/x/main/a.md	browser	AC: not below github.com
+https://github.com/firstfournotes/product-vellis	https://someone.github.io/	browser	AC: github.io
+https://github.com/firstfournotes/product-vellis	https://github.com.evil.example/x	browser	AC: suffix trick
+https://github.com/firstfournotes/product-vellis	https://evilgithub.com/x	browser	AC: prefix trick
+https://github.com/firstfournotes/product-vellis	https://example.com/	browser	AC: other site
+https://github.com/firstfournotes/product-vellis	mailto:a@example.com	browser	AC: mailto
+# --- AC-99-1: root の remote のホスト(iii)と、webRepository が null のとき
+https://gitlab.example.co.jp/grp/repo	https://gitlab.example.co.jp/other/x	web	AC: the remote's host
+-	https://gitlab.example.co.jp/other/x	browser	AC: no webRepository
+# --- 足した行(test-writer 2026-12-10): 要件93 の host_allowed と同じ答えになることを、端の形でも確かめる
+https://gitlab.example.co.jp/grp/repo	https://GITLAB.EXAMPLE.CO.JP/x	web	extra: the remote's host, case
+https://gitlab.example.co.jp/grp/repo	https://sub.gitlab.example.co.jp/x	browser	extra: the remote's host matches exactly (no subdomain)
+https://gitlab.example.co.jp/grp/repo	https://github.com/a/b	web	extra: builtin hosts stay with another remote
+https://GitLab.Example.CO.JP/grp/repo	https://gitlab.example.co.jp/x	web	extra: the remote URL's host in capitals
+not-a-url	https://gitlab.example.co.jp/other/x	browser	extra: an unreadable remote counts as none
+not-a-url	https://github.com/a/b	web	extra: an unreadable remote keeps the builtin hosts
+-	https://github.com/firstfournotes/product-vellis/issues/978	web	extra: builtin hosts without webRepository
+-	https://example.com/	browser	extra: other site without webRepository
+https://github.com/firstfournotes/product-vellis	https://github.com	web	extra: no path
+https://github.com/firstfournotes/product-vellis	https://github.com./x	web	extra: a trailing dot (host_matches drops it)
+https://github.com/firstfournotes/product-vellis	https://github.com:8443/x	web	extra: a port
+https://github.com/firstfournotes/product-vellis	HTTPS://github.com/x	web	extra: the scheme in capitals
+https://github.com/firstfournotes/product-vellis	https://github.com/firstfournotes/product-vellis/issues/978?tab=a#issuecomment-1	web	extra: query and fragment
+https://github.com/firstfournotes/product-vellis	ftp://github.com/x	browser	extra: another scheme
+https://github.com/firstfournotes/product-vellis	javascript:alert(1)	browser	extra: javascript
+https://github.com/firstfournotes/product-vellis	github.com/x	browser	extra: no scheme (not a URL)
+https://github.com/firstfournotes/product-vellis	https://notgitlab.com/x	browser	extra: prefix trick on gitlab.com
+https://github.com/firstfournotes/product-vellis	https://gitlab.com.evil.example/x	browser	extra: suffix trick on gitlab.com

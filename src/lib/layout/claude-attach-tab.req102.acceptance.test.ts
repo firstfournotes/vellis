@@ -62,8 +62,8 @@ import {
 } from './claude-attach-tabs';
 import { buildTabMenu, type TabMenuItem } from './tab-menu';
 import { parseWorkspaceSnapshot, serializeWorkspaceSnapshot } from './workspace-persist';
+import { CJK } from '$lib/cjk.testkit';
 
-const CJK = /[　-ヿ㐀-鿿豈-﫿＀-￯]/;
 const clean: ContentContext = { isDirty: () => false };
 const ATTACH = (sessionId: string, name = 'fix-tests'): TabContent =>
 	({ kind: 'claude-attach', sessionId, name }) as unknown as TabContent;

@@ -363,6 +363,10 @@ fn appearance_theme_prefix_and_default_id_are_fixed() {
 
 /// 4. Appearance サブメニューは 1 つで、Light / Dark / System・区切り・Default の順に始まる。
 ///    Export Default Theme… は第1段の末尾か第2段(契約 7)= あるなら区切りの後の末尾に置く。無い間は判定しない。
+///
+/// Issue #970 で改めた(2026-12-10 11:56 由谷承認=View ▸ Appearance に Terminal の項目を足すことで並び・数・項目を固定している
+/// 既存テストを新しい並びに合わせる): System の直後に Terminal ▸(`submenu_binding(&code, "Terminal")`)が入り、区切りは [3] → [4]・
+/// Default は [4] → [5]。最低の項目数は 5 → 6。Light / Dark / System が先頭で、区切りの後に Default が来ることは同じ。
 #[test]
 fn appearance_submenu_starts_with_modes_then_separator_then_default() {
     let code = menu_rs_code();
@@ -373,13 +377,15 @@ fn appearance_submenu_starts_with_modes_then_separator_then_default() {
     let light = menu_item_binding(&code, "APPEARANCE_LIGHT_ITEM_ID");
     let dark = menu_item_binding(&code, "APPEARANCE_DARK_ITEM_ID");
     let system = menu_item_binding(&code, "APPEARANCE_SYSTEM_ITEM_ID");
+    let terminal = submenu_binding(&code, "Terminal");
     let default = menu_item_binding(&code, "APPEARANCE_DEFAULT_THEME_ITEM_ID");
-    assert!(idents.len() >= 5, "Appearance must hold at least Light / Dark / System / ─ / Default ({idents:?})");
+    assert!(idents.len() >= 6, "Appearance must hold at least Light / Dark / System / Terminal ▸ / ─ / Default ({idents:?})");
     assert_eq!(idents[0], light, "Appearance[0] must be Light ({idents:?})");
     assert_eq!(idents[1], dark, "Appearance[1] must be Dark ({idents:?})");
     assert_eq!(idents[2], system, "Appearance[2] must be System ({idents:?})");
-    assert!(separators.contains(idents[3]), "Appearance[3] must be a separator ({idents:?}; separators: {separators:?})");
-    assert_eq!(idents[4], default, "Appearance[4] must be Default ({idents:?})");
+    assert_eq!(idents[3], terminal, "Appearance[3] must be Terminal ▸ (Issue #970) ({idents:?})");
+    assert!(separators.contains(idents[4]), "Appearance[4] must be a separator ({idents:?}; separators: {separators:?})");
+    assert_eq!(idents[5], default, "Appearance[5] must be Default ({idents:?})");
 
     if str_const(&code, "EXPORT_DEFAULT_THEME_ITEM_ID").is_some() {
         let export = menu_item_binding(&code, "EXPORT_DEFAULT_THEME_ITEM_ID");
@@ -413,8 +419,9 @@ fn default_theme_item_is_a_plain_menu_item_labelled_default() {
     // 要件91(2026-11-27)で改めた(docs/requirements/req-91.md「要件側の更新」): View ▸ Show Audio Spectrum(SHOW_SPECTRUM_ITEM_ID)も CheckMenuItem なので 4 つ。
     // 要件92 第1段で改めた(2026-11-30 由谷承認): View ▸ Show Left Sidebar / Show Right Sidebar(SHOW_LEFT/RIGHT_SIDEBAR_ITEM_ID)と View ▸ Panels の helper `panel_item` も CheckMenuItem なので 7 つ。
     // 要件94 で更新(2026-12-04 由谷承認): Window ▸ Agents(AGENTS_ITEM_ID)も CheckMenuItem なので 8 つ。
+    // Issue #970 で改めた(2026-12-10 11:56 由谷承認): View ▸ Appearance ▸ Terminal の 3 項目を helper `terminal_theme_item` 1 か所で作るので 9 つ。
     let checks: Vec<usize> = code.match_indices("CheckMenuItem::with_id(").map(|(i, _)| i).collect();
-    assert_eq!(checks.len(), 8, "the only check marks in menu.rs are View ▸ Raw Source (要件74 契約23), View ▸ Show Formatting Toolbar (要件74 4-2・決定 4-5), the alert kinds' helper alert_kind_item (要件90), View ▸ Show Audio Spectrum (要件91), View ▸ Show Left / Right Sidebar and the panels' helper panel_item (要件92 第1段), Window ▸ Agents (要件94)");
+    assert_eq!(checks.len(), 9, "the only check marks in menu.rs are View ▸ Raw Source (要件74 契約23), View ▸ Show Formatting Toolbar (要件74 4-2・決定 4-5), the alert kinds' helper alert_kind_item (要件90), View ▸ Show Audio Spectrum (要件91), View ▸ Show Left / Right Sidebar and the panels' helper panel_item (要件92 第1段), Window ▸ Agents (要件94), the Appearance ▸ Terminal items' helper terminal_theme_item (Issue #970)");
     let check_calls: Vec<&str> = checks.iter().map(|&at| &code[at..code[at..].find(')').unwrap() + at]).collect();
     assert!(check_calls.iter().any(|c| c.contains("RAW_SOURCE_ITEM_ID")), "one CheckMenuItem is Raw Source: {check_calls:?}");
     assert!(check_calls.iter().any(|c| c.contains("SHOW_FORMAT_TOOLBAR_ITEM_ID")), "the other CheckMenuItem is Show Formatting Toolbar: {check_calls:?}");

@@ -11,8 +11,13 @@
 	 * - 名前の入力欄(既定値= Rust が決めた defaultName)。Enter で `tmux_new_session`、Escape でやめる
 	 * - Web 側から送るのは名前・起動の種類(3 値)・真偽だけ(契約11 の 1)。tmux の設定には触れない(契約12 の 4)
 	 * - 文言は英語(要件51)
+	 * - 要件108: ssh の root の窓では、Rust がそのマシン(`listing.host`)の root の下のセッションを返す。行・作る・終わらせるは
+	 *   手元と同じ部品で、開くは `onOpen(名前, detachOthers, host)`・終わらせるは `{ session, remote: true }`・Rename Session… は灰色。
+	 *   取り直しは TMUX_REMOTE_REFRESH_INTERVAL_MS ごと・前の読みが終わる前に次を始めない・作る / 終わらせる / 開くの直後にすぐ。
+	 *   読みの途中に来た刻みは捨てて次の刻みで読む。操作の直後の取り直しは、読みの途中なら終わった直後に 1 回(active の間だけ。#1021)。
+	 *   読めない(`remoteFailure`)・tmux が無いときは行の代わりに 1 行を出し、「+」と ▾ を灰色にする
 	 */
-	import { onMount, tick } from 'svelte';
+	import { onMount, tick, untrack } from 'svelte';
 	import { message } from '@tauri-apps/plugin-dialog';
 	import { invoke } from '$lib/ipc';
 	import {
@@ -26,7 +31,7 @@
 		TMUX_NOT_INSTALLED_MESSAGE,
 		TMUX_PANEL_STORAGE_KEY,
 		TMUX_REFRESH_INTERVAL_MS,
-		TMUX_REMOTE_ROOT_MESSAGE,
+		TMUX_REMOTE_REFRESH_INTERVAL_MS,
 		endSessionMessage,
 		openedBadge,
 		parseTmuxPanelState,
@@ -35,6 +40,8 @@
 		type TmuxListing,
 		type TmuxSessionRow
 	} from '$lib/tmux-panel';
+	import { REMOTE_TMUX_NOT_INSTALLED_MESSAGE } from '$lib/dashboard-tmux';
+	import { phaseReason } from '$lib/agents/snapshot';
 
 	let {
 		rootUri,
@@ -45,8 +52,8 @@
 		rootUri: string | null;
 		/** 真の間だけ定期的に読み直す(パネルが表に出ていて窓が前面=契約4 の 5)。 */
 		active: boolean;
-		/** 行のクリック・Open・Open and Detach Others・作った直後。 */
-		onOpen: (session: string, detachOthers: boolean) => void;
+		/** 行のクリック・Open・Open and Detach Others・作った直後。ssh の root の窓では 3 つ目にそのマシン(要件108)。 */
+		onOpen: (session: string, detachOthers: boolean, host?: string) => void;
 	} = $props();
 
 	function readShowAll(): boolean {
@@ -79,18 +86,37 @@
 	let renameInput: HTMLInputElement | undefined = $state();
 	let panelEl: HTMLDivElement | undefined = $state();
 
-	const blocked = $derived(listing === null || !listing.available || listing.remote);
-	const showAllDisabled = $derived(listing !== null && (listing.remote || !listing.available));
+	/** 要件108 契約7: ssh の root の窓か(取り直しの間隔・重ねないの判定)。Rust の答えを待たずに窓の root で決める。 */
+	const sshRoot = $derived(rootUri?.startsWith('ssh://') ?? false);
+	/** 要件108: ssh の root の窓で、Rust がそのマシンを読んだ答え(行き先は `listing.host`)。 */
+	const remoteHost = $derived(listing?.host ?? null);
+	/** 要件108 契約8: そのマシンにつながらない・読めないときの 1 行(Rust の remote_tmux_failure_message の文)。 */
+	const remoteFailure = $derived(phaseReason(listing?.remoteFailure));
+	const blocked = $derived(listing === null || !listing.available || remoteFailure !== null);
+	const showAllDisabled = $derived(listing !== null && !listing.available);
+	/** #1004: 効いている Show all。ssh の root の窓では常に false(手元の値 showAll と控えは保つ)。 */
+	const listShowAll = $derived(sshRoot ? false : showAll);
 
 	function messageOf(err: unknown): string {
 		return err instanceof Error ? err.message : String(err);
 	}
 
 	let generation = 0;
-	async function refresh(): Promise<void> {
+	/**
+	 * 要件108 契約7: ssh の root の窓では読みを重ねない。読みの途中に来た取り直しは、`queue` が真(操作の直後)なら終わった
+	 * 直後に 1 回読み(ssh の root で active の間だけ)、偽(定期の刻み)なら捨てて次の刻みで読む(#1021)。手元の root は重ねてよい。
+	 */
+	let reading = false;
+	let readAgain = false;
+	async function refresh(queue = true): Promise<void> {
+		if (reading && sshRoot) {
+			if (queue) readAgain = true;
+			return;
+		}
 		const mine = ++generation;
+		reading = true;
 		try {
-			const next = await invoke<TmuxListing>('tmux_list', { showAll });
+			const next = await invoke<TmuxListing>('tmux_list', { showAll: listShowAll });
 			if (mine !== generation) return;
 			listing = next;
 			error = null;
@@ -104,6 +130,13 @@
 		} catch (err) {
 			if (mine !== generation) return;
 			error = messageOf(err);
+		} finally {
+			if (mine === generation) {
+				reading = false;
+				const again = readAgain && sshRoot && active;
+				readAgain = false;
+				if (again) void refresh();
+			}
 		}
 	}
 
@@ -113,21 +146,67 @@
 		if (!active) {
 			if (!loadedOnce) {
 				loadedOnce = true;
-				void refresh();
+				untrack(() => void refresh());
 			}
 			return;
 		}
 		loadedOnce = true;
-		void refresh();
-		const timer = setInterval(() => void refresh(), TMUX_REFRESH_INTERVAL_MS);
+		untrack(() => void refresh());
+	});
+
+	// 間隔は手元 TMUX_REFRESH_INTERVAL_MS・ssh の root TMUX_REMOTE_REFRESH_INTERVAL_MS(要件108 契約7)。root が変わったら刻み直す。
+	$effect(() => {
+		if (!active) return;
+		const interval = sshRoot ? TMUX_REMOTE_REFRESH_INTERVAL_MS : TMUX_REFRESH_INTERVAL_MS;
+		const timer = setInterval(() => void refresh(false), interval);
 		return () => clearInterval(timer);
 	});
 
-	// root が変わったら読み直す(最初の 1 回は上の effect が読む)。
+	/** 開く(行・Open・Open and Detach Others・作った直後)。ssh の root ならそのマシンを付け、すぐ取り直す(要件108 契約4・7)。 */
+	function open(session: string, detachOthers: boolean) {
+		if (remoteHost === null) {
+			onOpen(session, detachOthers);
+			return;
+		}
+		onOpen(session, detachOthers, remoteHost);
+		void refresh();
+	}
+
+	/**
+	 * 要件108: タブがこの窓の ssh の root のマシンに attach した後(Rust がタブを数えた後)に呼ぶ。開いた印(here)を次の
+	 * 定期の読みまで待たせない(開いた直後の取り直しは attach より先に終わることがある)。読みの途中なら終わった直後に 1 回。
+	 */
+	export function tabAttached(): void {
+		if (active && sshRoot) void refresh();
+	}
+
+	/**
+	 * 要件108: root を替えたとき(ssh の root が関わる切り替え)、前の root の一覧・メニュー・入力欄を捨て(答えが来るまで行は無く
+	 * 「+」・▾ は灰色)、読みの途中の印を戻して新しい root ですぐ読む(前の読みの遅い答えは generation で捨てる)。
+	 */
+	function forgetRoot() {
+		generation++;
+		reading = false;
+		readAgain = false;
+		listing = null;
+		error = null;
+		menu = null;
+		pendingLaunch = null;
+		closeNameInput();
+		closeRename();
+	}
+
+	// root が変わったら読み直す(最初の 1 回は上の effect が読む)。手元どうしの切り替えは一覧を残したまま読み直す(要件95)。
 	let lastRoot: string | null | undefined = undefined;
 	$effect(() => {
 		const root = rootUri;
-		if (lastRoot !== undefined && lastRoot !== root) void refresh();
+		if (lastRoot !== undefined && lastRoot !== root) {
+			const wasSsh = lastRoot?.startsWith('ssh://') ?? false;
+			untrack(() => {
+				if (wasSsh || sshRoot) forgetRoot();
+				void refresh();
+			});
+		}
 		lastRoot = root;
 	});
 
@@ -180,8 +259,9 @@
 		try {
 			const created = await invoke<{ id: string; name: string }>('tmux_new_session', { name: nameValue, launch });
 			closeNameInput();
-			onOpen(created?.name ?? nameValue, false);
-			void refresh();
+			// An ssh root's open() reads the listing again itself.
+			open(created?.name ?? nameValue, false);
+			if (remoteHost === null) void refresh();
 		} catch (err) {
 			nameError = messageOf(err);
 		} finally {
@@ -212,12 +292,14 @@
 
 	function openFromMenu(row: TmuxSessionRow, detachOthers: boolean) {
 		menu = null;
-		onOpen(row.name, detachOthers);
+		open(row.name, detachOthers);
 	}
 
 	/** 契約14 の 2: その行の名前のところを、今の名前の入った入力欄にする(フォーカス・全選択は focusOnMount)。 */
 	function startRename(row: TmuxSessionRow) {
 		menu = null;
+		// 要件108 (d): ssh の root の窓では名前を変えない。
+		if (remoteHost !== null) return;
 		renaming = { id: row.id, from: row.name };
 		renameValue = row.name;
 		renameError = null;
@@ -259,6 +341,9 @@
 	/** 契約9: 確認の後だけ終わらせる。 */
 	async function endSession(row: TmuxSessionRow) {
 		menu = null;
+		// 要件108: 確認の間に root が替わったら、前の root の行は終わらせない(行き先も確認を出したときのまま)。
+		const root = rootUri;
+		const remote = remoteHost !== null;
 		// One `message` sheet (AC-769-1): only the End Session answer ends it; Cancel, Esc, anything else does not.
 		let confirmed = false;
 		try {
@@ -272,9 +357,9 @@
 			// No dialog, no ending.
 			error = messageOf(err);
 		}
-		if (!confirmed) return;
+		if (!confirmed || root !== rootUri) return;
 		try {
-			await invoke('tmux_kill_session', { session: row.name });
+			await invoke('tmux_kill_session', remote ? { session: row.name, remote: true } : { session: row.name });
 		} catch (err) {
 			error = messageOf(err);
 		}
@@ -325,16 +410,18 @@
 			disabled={blocked}
 			onclick={toggleAgentMenu}>▾</button
 		>
-		<label class="tmux-show-all">
-			<input
-				type="checkbox"
-				data-testid="tmux-show-all"
-				checked={showAll}
-				disabled={showAllDisabled}
-				onchange={(event) => setShowAll((event.currentTarget as HTMLInputElement).checked)}
-			/>
-			Show All
-		</label>
+		{#if !sshRoot}
+			<label class="tmux-show-all">
+				<input
+					type="checkbox"
+					data-testid="tmux-show-all"
+					checked={showAll}
+					disabled={showAllDisabled}
+					onchange={(event) => setShowAll((event.currentTarget as HTMLInputElement).checked)}
+				/>
+				Show All
+			</label>
+		{/if}
 	</div>
 
 	{#if menu?.kind === 'agent'}
@@ -358,6 +445,9 @@
 				aria-label="Session Name"
 				placeholder="Session Name"
 				spellcheck="false"
+				autocomplete="off"
+				autocapitalize="off"
+				autocorrect="off"
 				value={nameValue}
 				oninput={(event) => {
 					nameValue = (event.currentTarget as HTMLInputElement).value;
@@ -378,17 +468,22 @@
 		<p class="tmux-error" data-testid="tmux-error" role="status">{error}</p>
 	{/if}
 
-	{#if listing?.remote}
+	{#if remoteFailure !== null}
+		<!-- 要件108 契約8: 最後に読めた行は出さない(古い行を押させない)。 -->
 		<div class="tmux-notice" data-testid="tmux-notice">
-			<p>{TMUX_REMOTE_ROOT_MESSAGE}</p>
+			<p>{remoteFailure}</p>
 		</div>
 	{:else if listing && !listing.available}
 		<div class="tmux-notice" data-testid="tmux-notice">
-			<p>{TMUX_NOT_INSTALLED_MESSAGE}</p>
-			<p>{TMUX_INSTALL_HINT}</p>
+			{#if remoteHost !== null}
+				<p>{REMOTE_TMUX_NOT_INSTALLED_MESSAGE}</p>
+			{:else}
+				<p>{TMUX_NOT_INSTALLED_MESSAGE}</p>
+				<p>{TMUX_INSTALL_HINT}</p>
+			{/if}
 		</div>
 	{:else if listing && listing.rows.length === 0}
-		<p class="tmux-empty" data-testid="tmux-empty">{showAll ? TMUX_EMPTY_MESSAGE : TMUX_EMPTY_IN_FOLDER_MESSAGE}</p>
+		<p class="tmux-empty" data-testid="tmux-empty">{listShowAll ? TMUX_EMPTY_MESSAGE : TMUX_EMPTY_IN_FOLDER_MESSAGE}</p>
 	{:else if listing}
 		<div class="tmux-list">
 			{#each listing.rows as row (row.id)}
@@ -406,7 +501,7 @@
 						type="button"
 						class="tmux-row"
 						data-testid="tmux-row-{row.id}"
-						onclick={() => onOpen(row.name, false)}
+						onclick={() => open(row.name, false)}
 						oncontextmenu={(event) => openRowMenu(event, row)}
 					>
 						{@render rowLine(row, false)}
@@ -424,8 +519,13 @@
 			<button type="button" class="tmux-menu-item" role="menuitem" onclick={() => openFromMenu(row, true)}
 				>Open and Detach Others</button
 			>
-			<button type="button" class="tmux-menu-item" role="menuitem" onclick={() => startRename(row)}
-				>Rename Session…</button
+			<button
+				type="button"
+				class="tmux-menu-item"
+				role="menuitem"
+				disabled={remoteHost !== null}
+				aria-disabled={remoteHost !== null}
+				onclick={() => startRename(row)}>Rename Session…</button
 			>
 			<button type="button" class="tmux-menu-item" role="menuitem" onclick={() => void endSession(row)}
 				>End Session…</button
@@ -446,6 +546,9 @@
 				type="text"
 				aria-label="Session Name"
 				spellcheck="false"
+				autocomplete="off"
+				autocapitalize="off"
+				autocorrect="off"
 				value={renameValue}
 				oninput={(event) => {
 					renameValue = (event.currentTarget as HTMLInputElement).value;
@@ -695,9 +798,14 @@
 		cursor: pointer;
 	}
 
-	.tmux-menu-item:hover {
+	.tmux-menu-item:hover:not(:disabled) {
 		background-color: var(--color-accent);
 		color: var(--color-on-accent);
+	}
+
+	.tmux-menu-item:disabled {
+		color: var(--color-text-muted);
+		cursor: default;
 	}
 
 	.tmux-menu-item:focus-visible {

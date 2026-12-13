@@ -986,18 +986,19 @@ fn ac106_4_vellis_rows_remote_rows_and_rows_without_a_root_are_as_before() {
     assert_eq!(plan(&snapshot, "pid:1", &windows, &order), focus("vellis-1", "pid:1"));
     // Vellis の組の行: その窓とタブへ(要件94 契約7 のまま)。
     assert_eq!(plan(&snapshot, "terminal:7", &windows, &order), Some(RootOpenPlan::Terminal { session_id: 7 }), "a Vellis row goes to its tab, whatever window shows its worktree");
-    // リモートの行: ssh の root(リポジトリ)で探す。この Mac の同じパスの窓も、ssh の worktree のフォルダの窓も選ばない。セッションの key は渡さない。
+    // リモートの行: ssh の root(リポジトリ)で探す。この Mac の同じパスの窓も、ssh の worktree のフォルダの窓も選ばない。
+    // 要件108 ステージ2 契約12b で改め・R6・由谷の指示 2026-12-13: セッションの key を渡す(もとは `session_key: None`=渡さない)。
     for key in ["remote:mini:pid:3", "remote:mini:bg:nightly"] {
         assert_eq!(
             plan(&snapshot, key, &windows, &order),
-            Some(RootOpenPlan::Open { root: format!("ssh://mini{proj}"), session_key: None }),
+            Some(RootOpenPlan::Open { root: format!("ssh://mini{proj}"), session_key: Some(key.to_string()) }),
             "{key}: a remote row opens its ssh root as before"
         );
         let mut with_root = windows.clone();
         with_root.push(w("vellis-5", &format!("ssh://mini{proj}")));
         assert_eq!(
             plan(&snapshot, key, &with_root, &order),
-            Some(RootOpenPlan::Focus { label: "vellis-5".to_string(), session_key: None }),
+            Some(RootOpenPlan::Focus { label: "vellis-5".to_string(), session_key: Some(key.to_string()) }),
             "{key}: … or the window of that ssh root"
         );
     }

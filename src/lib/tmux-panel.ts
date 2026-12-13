@@ -6,8 +6,12 @@
  * - ホイール(契約6 の 6): 端末がマウスの報告を求めていないとき、xterm.js に渡さずに tmux の copy-mode でスクロールする
  */
 
+import type { RemotePhase } from './agents/snapshot';
+
 /** 契約4 の 5: パネルが表に出ている間に一覧を取り直す間隔。 */
 export const TMUX_REFRESH_INTERVAL_MS = 2000;
+/** 要件108 契約7: ssh の root の窓で、そのマシンの一覧を取り直す間隔(前の読みが終わる前に次を始めない)。 */
+export const TMUX_REMOTE_REFRESH_INTERVAL_MS = 5000;
 /** 契約6 の 6: 1 回のホイールで送る行数の上限(Rust の TMUX_SCROLL_MAX_LINES と同じ)。 */
 export const TMUX_WHEEL_MAX_LINES = 50;
 /** 契約6 の 1: ほかの窓へ「このターミナルのタブを表に」の合図(Rust の TMUX_REVEAL_TAB_EVENT と同じ綴り)。payload `{ terminalId }`。 */
@@ -15,6 +19,13 @@ export const TMUX_REVEAL_TAB_EVENT = 'tmux_reveal_tab';
 /** 契約14 の 5: 全窓へ「セッションの名前が変わった」の知らせ(Rust の TMUX_SESSION_RENAMED_EVENT と同じ綴り)。payload `TmuxSessionRenamed`。 */
 export const TMUX_SESSION_RENAMED_EVENT = 'tmux_session_renamed';
 export interface TmuxSessionRenamed {
+	from: string;
+	to: string;
+}
+/** 要件98: 全窓へ「SSH のマシンのセッションの名前が変わった」の知らせ(Rust の TMUX_REMOTE_SESSION_RENAMED_EVENT と同じ綴り)。 */
+export const TMUX_REMOTE_SESSION_RENAMED_EVENT = 'tmux_remote_session_renamed';
+export interface TmuxRemoteSessionRenamed {
+	host: string;
 	from: string;
 	to: string;
 }
@@ -64,10 +75,18 @@ export interface TmuxSessionRow {
 
 /** `tmux_list` の答え。 */
 export interface TmuxListing {
+	/** tmux が見つかった(要件108: ssh の root ならそのマシンに)。 */
 	available: boolean;
+	/** 窓の root が ssh のフォルダ。 */
 	remote: boolean;
 	defaultName: string;
 	rows: TmuxSessionRow[];
+	/** 要件108 契約1: ssh の root の窓のマシン(Rust が窓の root から決める)。開く・作る・終わらせるの行き先。 */
+	host?: string;
+	/** 要件98 ステージ2・要件108: そのマシンの `$HOME`。 */
+	home?: string;
+	/** 要件98 ステージ2・要件108 契約8: そのマシンを読めなかった理由(要件94 の `RemotePhase`)。 */
+	remoteFailure?: RemotePhase;
 }
 
 /** 開いている所の記号と語(色だけに頼らない)。どこでもなければ null。 */

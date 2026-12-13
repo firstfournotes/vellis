@@ -17,8 +17,8 @@
 import type { FileType } from './file-type';
 
 /**
- * 編集に入れるファイル種別。text はその場編集、markdown / html は
- * 「ソース編集モード」= RAW をプレーンテキストとして編集する(契約②)。
+ * 編集に入れるファイル種別(契約②)。text はコード・plain text の CodeMirror の面、
+ * markdown は ProseMirror の面と raw。html は種別としては入れるが、今は html を編集する面が無い。
  */
 export type EditableKind = Extract<FileType, 'text' | 'markdown' | 'html'>;
 
@@ -27,7 +27,7 @@ const EDITABLE_KINDS: ReadonlySet<FileType> = new Set<FileType>(['text', 'markdo
 /**
  * この文書を編集モードへ入れてよいか(契約①②)。
  *
- * 画像・3D・動画・PDF・バイナリは `<pre contenteditable>` 経路の対象外なので不可。
+ * 画像・3D・動画・PDF・バイナリは編集する面を持たないので不可。
  * SSH root は種別を問わず不可 — 初版の `SshProvider::write_text` は Unsupported で、
  * 保存できない文書を編集させると必ず捨てる編集になる(SSH は読み取り専用のまま)。
  */

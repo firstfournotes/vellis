@@ -16,6 +16,7 @@
 import { bundledThemes } from 'shiki';
 import { invoke } from './ipc';
 import { listen } from './events';
+import type { TerminalThemeMode } from './terminal-theme';
 
 /** 解決済みのテーマを全窓へ配るイベント名。Rust の `theme::THEME_CHANGED_EVENT` と同綴り。 */
 export const THEME_CHANGED_EVENT = 'theme_changed';
@@ -36,6 +37,8 @@ export type ResolvedTheme = {
 	dark: Record<string, string>;
 	code: [string, string];
 	warnings: string[];
+	/** ターミナルだけの配色(Issue #970・settings.json の `appearance.terminalTheme`)。無ければ 'app' と同じ。 */
+	terminal?: TerminalThemeMode;
 };
 
 function declarations(values: Record<string, string>, indent: string): string {

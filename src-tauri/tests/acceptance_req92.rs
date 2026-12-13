@@ -582,10 +582,11 @@ fn ac92_18_panel_item_helper_builds_the_check_items_from_the_pure_functions() {
     assert!(body.contains("panel_menu_label("), "the label comes from panel_menu_label: {body}");
     assert!(body.contains("panel_default_shown("), "the initial check comes from panel_default_shown: {body}");
     // 要件94 で更新(2026-12-04 由谷承認): Window ▸ Agents も CheckMenuItem。7 → 8。
+    // Issue #970 で改めた(2026-12-10 11:56 由谷承認): View ▸ Appearance ▸ Terminal の 3 項目の helper `terminal_theme_item` も CheckMenuItem。8 → 9。
     assert_eq!(
         code.matches("CheckMenuItem::with_id(").count(),
-        8,
-        "Raw Source, Show Formatting Toolbar, alert_kind_item, Show Audio Spectrum, Show Left Sidebar, Show Right Sidebar, panel_item and Window ▸ Agents (要件94) are the only CheckMenuItems"
+        9,
+        "Raw Source, Show Formatting Toolbar, alert_kind_item, Show Audio Spectrum, Show Left Sidebar, Show Right Sidebar, panel_item, Window ▸ Agents (要件94) and terminal_theme_item (Issue #970) are the only CheckMenuItems"
     );
 }
 

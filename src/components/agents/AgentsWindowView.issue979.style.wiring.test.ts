@@ -1531,6 +1531,7 @@ describe('Issue #979: no new design token', () => {
 
 	it('no new .svelte file next to the view (the card is drawn by AgentsWindowView.svelte itself)', () => {
 		const here = readdirSync(resolve(REPO_ROOT, 'src/components/agents')).filter((f) => f.endsWith('.svelte')).sort();
-		expect(here).toEqual(['AgentsWindowView.svelte', 'WaitingCount.svelte']);
+		// 要件98 ステージ2(2026-12-10): Machines のシートを MachinesSheet.svelte に切り出した(契約11。カードではない)。部品の集合への追加=由谷の常の扱い(承認不要・記帳する)。
+		expect(here).toEqual(['AgentsWindowView.svelte', 'MachinesSheet.svelte', 'WaitingCount.svelte']);
 	});
 });

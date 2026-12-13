@@ -357,6 +357,8 @@
 				type="text"
 				spellcheck="false"
 				autocomplete="off"
+				autocapitalize="off"
+				autocorrect="off"
 				placeholder="Enter a URL (https://github.com/…)"
 				bind:this={urlInput}
 				bind:value={urlField}
@@ -381,6 +383,10 @@
 				class="web-url"
 				type="text"
 				placeholder="Find in page"
+				spellcheck="false"
+				autocomplete="off"
+				autocapitalize="off"
+				autocorrect="off"
 				bind:this={findInput}
 				bind:value={findQuery}
 				onkeydown={onFindKey}

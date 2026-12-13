@@ -929,6 +929,8 @@ fn ac95_2_file_menu_places_new_tmux_session_right_after_new_terminal_tab() {
             "new_tmux_session_item",
             // 要件102 ステージ1 で改めた(2026-12-10 由谷承認 2・docs/requirements/req-102.md 契約2 の 1): New tmux Session の直後に New Agent Session…。20 → 21。
             "new_agent_session_item",
+            // 要件98 ステージ2 で改めた(2026-12-10 由谷承認・docs/requirements/req-98.md 契約11): New tmux Session の近く(要件102 の New Agent Session… の直後)に SSH Machines…。21 → 22。
+            "ssh_machines_item",
             "web_sep",
             "open_repository_on_web_item",
             "open_file_on_web_item",
@@ -945,7 +947,7 @@ fn ac95_2_file_menu_places_new_tmux_session_right_after_new_terminal_tab() {
             "save_sep",
             "print_item",
         ],
-        "File: 21 entries, New tmux Session right after New Terminal Tab: {idents:?}"
+        "File: 22 entries, New tmux Session right after New Terminal Tab: {idents:?}"
     );
     for label in ["View", "Window", "Edit", "Go", "Format"] {
         if let Some(call) = submenu_call_with_label(&code, label) {
@@ -990,8 +992,9 @@ fn ac95_11_the_six_commands_follow_web_tab_local_file_in_both_handler_lists() {
     // 要件76 ステージ2 の main への取り込み(2026-12-10・由谷 OK のあと。main に合わせる): tmux_pane_path を要件94 の 9 command の後(一覧の末尾。webdriver 版は __test_list_windows の前)に足して 87 / 86。
     // 要件102 ステージ1 周回2 で改めた(2026-12-10 由谷承認 3): agent_panel_list・agent_panel_set_shown・agent_panel_open・agent_panel_new_session・claude_attach_open の 5 command を tmux_pane_path の直後(webdriver 版は __test_list_windows の前)に足して 92 / 91。
     // 要件103 で改めた(2026-12-10 由谷承認 2): agents_open_root・agents_root_windows・agent_root_pending の 3 command を claude_attach_open の直後(webdriver 版は __test_list_windows の前)に足して 95 / 94。
-    assert_eq!(lists[0].len(), 96, "webdriver list: 65 + 7 tmux commands + 9 agents commands (要件94) + tmux_pane_path (要件76 ステージ2) + 5 agent panel commands (要件102) + 3 agent root commands (要件103) + terminal_set_clipboard (#989): {:?}", lists[0]);
-    assert_eq!(lists[1].len(), 95, "default list: 64 + 7 tmux commands + 9 agents commands (要件94) + tmux_pane_path (要件76 ステージ2) + 5 agent panel commands (要件102) + 3 agent root commands (要件103) + terminal_set_clipboard (#989): {:?}", lists[1]);
+    // 要件107 で改めた(2026-12-12 由谷承認 R1): ssh の接続先を見る command `terminal_ssh_status` を両方の一覧の retain_documents の直後に 1 つ足して 97 / 96(並び・名前のほかの assert は変えない)。
+    assert_eq!(lists[0].len(), 97, "webdriver list: 65 + 7 tmux commands + 9 agents commands (要件94) + tmux_pane_path (要件76 ステージ2) + 5 agent panel commands (要件102) + 3 agent root commands (要件103) + terminal_set_clipboard (#989): {:?}", lists[0]);
+    assert_eq!(lists[1].len(), 96, "default list: 64 + 7 tmux commands + 9 agents commands (要件94) + tmux_pane_path (要件76 ステージ2) + 5 agent panel commands (要件102) + 3 agent root commands (要件103) + terminal_set_clipboard (#989): {:?}", lists[1]);
     assert_eq!(lists[0].last().map(String::as_str), Some("__test_list_windows"), "the webdriver helper stays last");
 }
 

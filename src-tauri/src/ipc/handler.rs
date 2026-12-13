@@ -146,7 +146,8 @@ async fn handle_open_path(
 
     // A file URI has no root yet — `init_window` derives it from the parent
     // and retitles the window then (requirements.md #17).
-    let title = crate::window::title::derive_window_title(args.root.as_deref());
+    // An ssh root also names its host (requirements.md #107 契約3 の追補 4).
+    let title = crate::terminal::ssh_host::window_title_for_root(args.root.as_deref(), None);
 
     // The front window is read before the new one is registered, which makes
     // the new one the active window (requirements.md #12 追補b 契約2).
@@ -166,7 +167,9 @@ async fn handle_open_path(
         // IPC-spawned windows aren't smaller than first-launch ones.
         .inner_size(1280.0, 800.0)
         // Let drags reach WKWebView (requirements.md #74 第3段 3-5, as in lib.rs).
-        .disable_drag_drop_handler();
+        .disable_drag_drop_handler()
+        // The Web inspector only where devtools_menu is on (Issue #810).
+        .devtools(crate::features::is_enabled(crate::features::DEVTOOLS_MENU));
     // 要件92 追補a 契約1: the title bar is an overlay — the traffic lights stay, the
     // page draws the band (TitleBar.svelte) from their right to the window's edge.
     #[cfg(target_os = "macos")]
@@ -402,7 +405,7 @@ pub(crate) async fn handle_switch_root(
     // The window is named after its root folder, so an IPC root switch
     // retitles it just like the `set_root` command does (requirements.md #17).
     // Best-effort: the root switch itself has already succeeded.
-    let title = crate::window::title::derive_window_title(Some(&new_root.raw));
+    let title = crate::terminal::ssh_host::window_title_for_root(Some(&new_root.raw), None);
     if let Some(window) = app.get_window(label) {
         if let Err(e) = window.set_title(&title) {
             tracing::warn!(

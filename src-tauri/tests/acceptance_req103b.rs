@@ -532,8 +532,9 @@ fn ac103_6_the_three_commands_follow_claude_attach_open_in_both_handler_lists() 
         );
     }
     // main への取り込み(2026-12-12): #989 の terminal_set_clipboard が入って 96 / 95。
-    assert_eq!(lists[0].len(), 96, "webdriver list: 92 + terminal_set_clipboard (#989) + 3 (要件103)");
-    assert_eq!(lists[1].len(), 95, "default list: 91 + terminal_set_clipboard (#989) + 3 (要件103)");
+    // 要件107 で改めた(2026-12-12 由谷承認 R1): ssh の接続先を見る command `terminal_ssh_status` を両方の一覧の retain_documents の直後に 1 つ足して 97 / 96(並び・名前のほかの assert は変えない)。
+    assert_eq!(lists[0].len(), 97, "webdriver list: 92 + terminal_set_clipboard (#989) + 3 (要件103)");
+    assert_eq!(lists[1].len(), 96, "default list: 91 + terminal_set_clipboard (#989) + 3 (要件103)");
     assert_eq!(lists[0].last().map(String::as_str), Some("__test_list_windows"), "the webdriver helper stays last");
     assert_eq!(lists[1].last().map(String::as_str), Some("agent_root_pending"), "the default list ends with the three");
 
@@ -842,11 +843,13 @@ fn ac103_4_the_new_code_opens_no_session_itself_and_the_panels_command_stays_the
 fn ac103_5_a_remote_row_is_handled_by_the_same_plan_and_nothing_connects_from_here() {
     let code = commands_code();
     let body = open_root_body();
-    // リモートかどうかで command の側は分けない: 決めるのは root_open_plan(`ssh://<host><root>` と session_key: None)。
+    // リモートかどうかで command の側は分けない: 決めるのは root_open_plan(`ssh://<host><root>` と session_key。要件108 契約12b で
+    // リモートの行も Some(key)=承認済みの書き換え R5。もとは None)。
     for needle in ["ssh://", "remote:", ".remote", "RemoteMachine", "RemoteInfo"] {
         assert!(!code.contains(needle), "{COMMANDS_FILE}: must not contain {needle:?} (the ssh root is made by root_open_plan)");
     }
-    // セッションの引き渡しは session_key のあるときだけ(リモートの行は None=タブを作らせない)。
+    // セッションの引き渡しは session_key のあるときだけ(要件108 契約12b でリモートの行も key を持つ=行き先の ssh の root の窓が
+    // パネルと同じ関数でタブを作る。もとは None=タブを作らせない)。
     for arm in ["Focus", "Open"] {
         let region = plan_arm(&body, arm);
         assert!(region.contains("session_key"), "the {arm} arm hands a key over only when the plan carries one: {region}");

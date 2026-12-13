@@ -4,6 +4,7 @@
 	import { listen } from '$lib/events';
 	import { openUrl } from '@tauri-apps/plugin-opener';
 	import { isExternal } from '$lib/uri';
+	import { openLinkInWebTab } from '$lib/external-link';
 	import { sha256 } from '$lib/annotation';
 	import { mountMermaid } from '$lib/mermaid-mounter';
 	import { planSelectionCopy } from '$lib/copy-selection';
@@ -571,11 +572,9 @@
 	let pendingFindIndex = $state<number | null>(null);
 
 	/**
-	 * 契約⑤の「編集の確定」を再検索の契機にするための印。
-	 *
-	 * 確定・破棄・掴み直しでは表示テキストが変わるのに、それだけでは下の依存が
-	 * どれも動かないことがある(ブロック編集の破棄など)。ハイライトを外した側から
-	 * 1つ進めて、探し直しを頼む。
+	 * 再検索(契約⑤)を頼む印。Markdown の面の文書が変わると、`handleMdDocChange` が
+	 * 間をおいて 1 つ進める。面の中で表示テキストが変わっても、下の再検索の依存は
+	 * どれも動かないことがあるので、この印で探し直しを頼む。
 	 */
 	let findRefresh = $state(0);
 
@@ -612,8 +611,8 @@
 	 * 契約②: いま「表示されているテキスト」を持つ木。
 	 *
 	 * - html = 要件#53 の `buildEditSurface` で作る**読み取り専用**の複製面
-	 * - それ以外 = 本文コンテナ(レンダリング済み Markdown / `<pre>` / ソース編集の
-	 *   `<pre>` のいずれもここに居る)
+	 * - それ以外 = 本文コンテナ(Markdown の ProseMirror の面と、SSH・閾値超えの読み取り専用の
+	 *   描画がここに居る)。CodeMirror の面(コード・plain text・raw =`cmFind`)は自分で探す
 	 */
 	let findTarget = $derived.by(() => {
 		if (!findOpen) return null;
@@ -765,8 +764,8 @@
 	 * 再検索(契約⑤)。
 	 *
 	 * 契機は入力欄の変化・別の文書を開いた(`html` / `index` / `document` の
-	 * 差し替え)・外部変更の取り込み(同じ経路で props が差し替わる)・編集モードの
-	 * 出入りと編集の確定(対象の木も表示テキストも入れ替わる)。どれも下の依存の
+	 * 差し替え)・外部変更の取り込み(同じ経路で props が差し替わる)・Markdown の面の
+	 * 文書の変化(`findRefresh`)・面の raw の表示への出入り(`mdRaw`)。どれも下の依存の
 	 * どれかを動かすので、契機を個別に張らずにこの1つで足りる。
 	 *
 	 * 再検索のたびに現在の一致は**先頭へ戻す**(契約④)。
@@ -829,10 +828,10 @@
 		// 要件#74 第2段: Markdown の面は CSS Custom Highlight API でだけ塗る(フォールバックの <mark> は ProseMirror の
 		// DOM を書き換えてしまう)。変換中は張り直さない。
 		if (mdFaceActive && (mdComposing || !detectHighlightApi())) return;
-		// キャレットが対象の中の編集面にあるあいだは触らない。フォールバックの
-		// `<mark>` を挿すとキャレットが飛ぶ ―― 打つたびにそれが起きると編集に
-		// ならない。件数は上の effect が出し続けるので「探せない」わけではなく、
-		// 出ないのは色だけ。確定・破棄で編集が畳まれたら、その契機で張り直す。
+		// キャレットが対象の中の `contenteditable` にあるあいだは触らない。フォールバックの
+		// `<mark>` を挿すとキャレットが飛ぶ。件数は上の effect が出し続けるので、出ないのは
+		// 色だけ。ここに来る容器(読み取り専用の描画・html の検索の複製面)は編集の面では
+		// ないので、ふだんは当たらない守り。
 		if (!mdFaceActive && caretInsideEditable(container)) return;
 		const api = detectHighlightApi();
 		clearHighlights(container, api);
@@ -889,11 +888,11 @@
 	 * 現在の一致を見える位置へ運ぶ(契約④・追補c(2))。
 	 *
 	 * 運ぶ基準は**一致の文字範囲そのもの**(`Range` の矩形)で、要素ではない ――
-	 * ソース編集中の `<pre contenteditable>` には子要素が無く、要素単位で中央寄せ
-	 * すると `<pre>` 全体=文書の真ん中へ飛ぶ(backlog 179)。動かすのは閲覧面の
+	 * 長い段落やコードブロックの `<pre>` のように 1 つの要素が長い文字列を持つと、
+	 * 要素単位の中央寄せではその要素の真ん中へ飛ぶ(backlog 179)。動かすのは閲覧面の
 	 * スクロール容器(`article.viewer`)の `scrollTop` だけで、`scrollIntoView` は
-	 * 使わない ―― 閲覧・ソース編集・html の複製面(Shadow DOM 内の Range でも
-	 * 矩形は取れる)のどれも同じ経路を通る。
+	 * 使わない ―― 本文コンテナ(Markdown の面・読み取り専用の描画)と
+	 * html の読み取り専用の複製面(Shadow DOM 内の Range でも矩形は取れる)のどれも同じ経路を通る。
 	 */
 	function scrollToCurrentMatch(container: Element, ranges: MatchRange[], current: number) {
 		const match = ranges[current];
@@ -958,9 +957,8 @@
 	}
 
 	/**
-	 * 契約①: Edit メニュー「Find…」(⌘F)。⌘E が +page.svelte 経由でウインドウの
-	 * モードを動かすのと違い、検索バーは Viewer の中で完結する一時 UI なので
-	 * ここで直に受ける。
+	 * 契約①: Edit メニュー「Find…」(⌘F)。検索バーは Viewer の中で完結する一時 UI
+	 * なので、+page.svelte を経由せずここで直に受ける。
 	 *
 	 * Tauri の外(テストの JSDOM)では購読そのものが失敗するが、それでマウントが
 	 * 壊れてはいけない ―― 既存の wiring テストは `$lib/events` をモックしていない。
@@ -1037,11 +1035,9 @@
 	/**
 	 * 契約⑤: Esc の宛先。
 	 *
-	 * 検索バーが開いていれば**バーが先に食う**(バーは編集より手前の一時 UI)。
-	 * 編集の破棄より先に決着させるため document の capture で受け、後段の
-	 * ハンドラ(要件#48/#49/#52/#53 の Esc)には渡さない。逆に、こちらより先に
-	 * 登録された編集側のハンドラは `findOpen` を見て譲る ―― どちらの登録順でも
-	 * 結論が同じになるように両側から挟む。
+	 * 検索バーが開いていれば**バーが先に食う**(バーは文書より手前の一時 UI)。
+	 * 面などほかの Esc より先に決着させるため document の capture で受け、
+	 * 後段のハンドラには渡さない。
 	 *
 	 * IME の変換中の Esc は IME に委ねる(閉じない)。
 	 */
@@ -1174,10 +1170,11 @@
 		const href = target.getAttribute('href');
 		if (!href) return;
 
-		// External links (http/https/mailto/tel) are delegated to the OS.
+		// External links (http/https/mailto/tel) are delegated to the OS, except the Git hosts' pages, which open in a
+		// Web tab (要件99 契約1・2 の 2).
 		if (isExternal(href)) {
 			e.preventDefault();
-			openUrl(href);
+			if (!openLinkInWebTab(href)) openUrl(href);
 			return;
 		}
 

@@ -405,11 +405,16 @@ fn generate_handler_lists(code: &str) -> Vec<Vec<String>> {
 /// 1. `REGISTRY` は `editor_inline`・`ai_marks`(この順)で始まる。名前の定数も同じ綴り。
 ///    要件74 第1段(2026-11-16・契約21・棚卸し 8=要件側更新): 3 本目に `editor_file` が入る(中身は acceptance_req74.rs の AC-74-24)。
 ///    要件74 第2段 2-5(2026-11-17 仮・契約21・AC-74-46=要件側更新): `editor_inline` と `editor_file` は撤去。REGISTRY は `ai_marks` だけ。
+///    Issue #810(2026-12-10 由谷承認=既存テストの書き換え): `devtools_menu` が `ai_marks` の後に入る(中身は acceptance_issue810.rs)。
 #[test]
 fn ac84_1_registry_holds_editor_inline_then_ai_marks() {
     assert_eq!(AI_MARKS, "ai_marks");
     let names: Vec<&str> = REGISTRY.iter().map(|f| f.name).collect();
-    assert_eq!(names, vec!["ai_marks"], "REGISTRY holds ai_marks alone after the removal round (要件74 契約21・AC-74-46)");
+    assert_eq!(
+        names,
+        vec!["ai_marks", "devtools_menu"],
+        "REGISTRY holds ai_marks (要件74 契約21・AC-74-46) then devtools_menu (Issue #810)"
+    );
 }
 
 /// 2. 要件84 の 2 本はどちらも `kind == Dev`・`default_dev == true`・`default_release == false`。
@@ -603,6 +608,8 @@ fn ac84_4_file_and_edit_slices_are_unchanged() {
             "new_tmux_session_item",
             // 要件102 ステージ1 で改めた(2026-12-10 由谷承認 2・docs/requirements/req-102.md 契約2 の 1): New tmux Session の直後に New Agent Session…。20 → 21。
             "new_agent_session_item",
+            // 要件98 ステージ2 で改めた(2026-12-10 由谷承認・docs/requirements/req-98.md 契約11): New tmux Session の近く(要件102 の New Agent Session… の直後)に SSH Machines…。21 → 22。
+            "ssh_machines_item",
             // 要件93 段階1 で改めた(2026-12-03 由谷承認・docs/requirements/req-93.md 契約2 の 4): New Terminal Tab の直後に区切りと
             // File ▸ Open Repository on Web / Open File on Web / Open URL…(ショートカットなし)。15 → 19。
             "web_sep",
@@ -669,7 +676,13 @@ fn ac84_4_no_other_menu_item_is_removed() {
     let code = menu_rs_code();
     let body = fn_body(&code, "build");
     assert_eq!(body.matches(".remove(").count(), 0, "build removes nothing after the removal round");
-    assert_eq!(code.matches(".remove(").count(), 1, "menu.rs: the only `.remove(` is rebuild_theme_items' (View ▸ Appearance)");
+    // Issue #810(2026-12-10 由谷承認): build の外の補助関数 hide_devtools_items_unless_enabled が View ▸ Toggle Developer Tools と
+    // その上の区切り線を外す(`.remove(` の字面は 1 つ)。build の本文の 0 はそのまま。
+    assert_eq!(
+        code.matches(".remove(").count(),
+        2,
+        "menu.rs: the only `.remove(` are rebuild_theme_items' and hide_devtools_items_unless_enabled' (Issue #810)"
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -952,7 +965,8 @@ fn ac84_6_generate_handler_lists_are_unchanged() {
     // 要件102 ステージ1 周回2 で改めた(2026-12-10 由谷承認 3): Agents のパネルの 5 command を tmux_pane_path の直後に足す。86 → 91。
     // 要件103 で改めた(2026-12-10 由谷承認 2): Agents の窓の行から root の窓を開く 3 command を claude_attach_open の直後に足す。91 → 94。
     // Issue #989 の terminal_set_clipboard は main の並びのまま tmux_pane_path の直後(main への取り込み 2026-12-12)。91 → 92 → 95。
-    const COMMON: [&str; 95] = [
+    // 要件107 で改めた(2026-12-12 由谷承認 R1): ssh の接続先を見る command `terminal_ssh_status` を retain_documents の直後に 1 つ足す。95 → 96(webdriver 版は 97)。
+    const COMMON: [&str; 96] = [
         "init_window",
         "open_document",
         "open_binary_document",
@@ -962,6 +976,8 @@ fn ac84_6_generate_handler_lists_are_unchanged() {
         "switch_root_confirmed",
         "new_window",
         "retain_documents",
+        // 要件107(2026-12-12 由谷承認 R1): ターミナルのタブの ssh の接続先と窓のタイトル(中身の固定は acceptance_req107.rs)。
+        "terminal_ssh_status",
         "search_in_folder",
         "search_in_folder_page",
         "search_in_folder_reset",
@@ -1067,8 +1083,8 @@ fn ac84_6_generate_handler_lists_are_unchanged() {
     assert_eq!(lists.len(), 2, "lib.rs builds the invoke handler twice (webdriver / not)");
     let mut webdriver: Vec<&str> = COMMON.to_vec();
     webdriver.push("__test_list_windows");
-    assert_eq!(lists[0], webdriver, "webdriver list: 96 commands (51, 要件76 + 要件92; + terminal_dropped_paths, #908; + 13 web_tab commands, 要件93 段階1; + 7 tmux commands, 要件95; + 5 branches commands, 要件96; + 9 agents commands, 要件94; + tmux_pane_path, 要件76 ステージ2; + 5 agent panel commands, 要件102; + 3 agent root commands, 要件103)");
-    assert_eq!(lists[1], COMMON.to_vec(), "default list: 95 commands (50, 要件76 + 要件92; + terminal_dropped_paths, #908; + 13 web_tab commands, 要件93 段階1; + 7 tmux commands, 要件95; + 5 branches commands, 要件96; + 9 agents commands, 要件94; + tmux_pane_path, 要件76 ステージ2; + 5 agent panel commands, 要件102; + 3 agent root commands, 要件103)");
+    assert_eq!(lists[0], webdriver, "webdriver list: 97 commands (51, 要件76 + 要件92; + terminal_dropped_paths, #908; + 13 web_tab commands, 要件93 段階1; + 7 tmux commands, 要件95; + 5 branches commands, 要件96; + 9 agents commands, 要件94; + tmux_pane_path, 要件76 ステージ2; + 5 agent panel commands, 要件102; + 3 agent root commands, 要件103; + terminal_ssh_status, 要件107)");
+    assert_eq!(lists[1], COMMON.to_vec(), "default list: 96 commands (50, 要件76 + 要件92; + terminal_dropped_paths, #908; + 13 web_tab commands, 要件93 段階1; + 7 tmux commands, 要件95; + 5 branches commands, 要件96; + 9 agents commands, 要件94; + tmux_pane_path, 要件76 ステージ2; + 5 agent panel commands, 要件102; + 3 agent root commands, 要件103; + terminal_ssh_status, 要件107)");
 }
 
 // ---------------------------------------------------------------------------

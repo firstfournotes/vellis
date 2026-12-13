@@ -398,13 +398,15 @@ fn wait_until(timeout: Duration, mut cond: impl FnMut() -> bool) -> bool {
 // Open File on Web(`open_file_on_web_item`)・Open URL…(`open_url_item`)。15 → 19(値は acceptance_req93b.rs が固定)。
 // 要件95 段階1 で改めた(2026-12-05 由谷承認・docs/requirements/req-95.md 契約2 の 1): New Terminal Tab の直後に New tmux Session。19 → 20。
 // 要件102 ステージ1 で改めた(2026-12-10 由谷承認 2・docs/requirements/req-102.md 契約2 の 1): New tmux Session の直後に New Agent Session…。20 → 21。
-const EXPECTED_FILE: [&str; 21] = [
+// 要件98 ステージ2 で改めた(2026-12-10 由谷承認・docs/requirements/req-98.md 契約11): New tmux Session の近く(要件102 の New Agent Session… の直後)に SSH Machines…。21 → 22。
+const EXPECTED_FILE: [&str; 22] = [
     "new_window_item",
     "new_tab_item",
     "duplicate_window_item",
     "new_terminal_tab_item",
     "new_tmux_session_item",
     "new_agent_session_item",
+    "ssh_machines_item",
     "web_sep",
     "open_repository_on_web_item",
     "open_file_on_web_item",
@@ -482,14 +484,31 @@ fn ac76_15_file_menu_places_new_terminal_tab_right_after_duplicate_window() {
     let code = menu_rs_code();
     let file = submenu_call_with_label(&code, "File").expect("menu.rs must build a \"File\" submenu");
     let idents = submenu_item_idents(file);
-    assert_eq!(idents, EXPECTED_FILE, "the File menu must hold exactly these 21 entries in this order: found {idents:?}");
+    assert_eq!(idents, EXPECTED_FILE, "the File menu must hold exactly these 22 entries in this order: found {idents:?}");
 }
 
 /// 5. 最上位の「Terminal」メニューは無い。View・Window・Edit・Go にも New Terminal Tab は無い(契約2)。
+///
+/// Issue #970 で改めた(2026-12-10 11:56 由谷承認=View ▸ Appearance に Terminal の項目を足すことで項目を固定している既存テストを
+/// 新しい並びに合わせる): View ▸ Appearance ▸ Terminal ▸(ターミナルだけの配色)が「Terminal」のラベルのサブメニューとして入るので、
+/// 「menu.rs のどこにも Terminal のサブメニューが無い」を「メニューバー(`Menu::with_items` の項目)に Terminal のサブメニューが無い」
+/// に改める。最上位に Terminal メニューを作らない(契約2)という判定の中身は同じ。
 #[test]
 fn ac76_15_no_terminal_menu_and_no_other_placement() {
     let code = menu_rs_code();
-    assert!(submenu_call_with_label(&code, "Terminal").is_none(), "no top-level Terminal menu (契約2)");
+    let bar_at = code.find("Menu::with_items(").expect("menu.rs builds the menu bar with Menu::with_items");
+    let bar = balanced_call(&code, bar_at);
+    let top_level = submenu_item_idents(bar);
+    let mut search = 0;
+    while let Some(rel) = code[search..].find("Submenu::with_") {
+        let start = search + rel;
+        let call = balanced_call(&code, start);
+        search = start + "Submenu::with_".len();
+        if first_string_literal(call) == Some("Terminal") {
+            let binding = let_binding_before(&code, start, "Terminal");
+            assert!(!top_level.contains(&binding), "no top-level Terminal menu (契約2): {binding} is in the menu bar {top_level:?}");
+        }
+    }
     for label in ["View", "Window", "Edit", "Go"] {
         let call = submenu_call_with_label(&code, label).unwrap_or_else(|| panic!("menu.rs builds a {label} submenu"));
         assert!(

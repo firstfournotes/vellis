@@ -15,11 +15,17 @@
 	 * Req 106: the window of a repository also lists the rows of its worktrees outside it. A row in a worktree shows
 	 * the worktree mark at its folder cell, and a row outside the root shows the worktree's folder name
 	 * (`agentPanelFolderView` with the answer's `worktrees`).
+	 *
+	 * Req 108 stage 2: an ssh root's window lists the agents of its machine under the root (Rust reads that machine
+	 * on its own, apart from the Agents window's list), so the panel reads again every
+	 * TMUX_REMOTE_REFRESH_INTERVAL_MS while it is in front and the window is focused — never two reads at once — and
+	 * right after a press or a new session. A press or a new session there answers the machine (`host`), handed to
+	 * `onOpenTmux`. When the machine cannot be read, its one line replaces the rows and "+" is greyed.
 	 */
 	import { onMount, tick, untrack } from 'svelte';
 	import { listen } from '@tauri-apps/api/event';
 	import { invoke } from '$lib/ipc';
-	import { TMUX_LAUNCH_LABELS } from '$lib/tmux-panel';
+	import { TMUX_LAUNCH_LABELS, TMUX_REMOTE_REFRESH_INTERVAL_MS } from '$lib/tmux-panel';
 	import {
 		AGENTS_PANEL_EMPTY_MESSAGE,
 		AGENTS_PANEL_NOTICE_MS,
@@ -38,6 +44,7 @@
 	let {
 		rootUri = null,
 		active = true,
+		windowFocused = true,
 		onOpenTmux,
 		onOpenAttach,
 		onLaunch
@@ -46,8 +53,13 @@
 		rootUri?: string | null;
 		/** Whether the panel is in front (Rust reads the list every 2 seconds while it is, contract 3 no 2). */
 		active?: boolean;
-		/** Open a tmux session the way of req 95 contract 6 (a tmux row, a new session). */
-		onOpenTmux?: (session: string, detachOthers: boolean) => void;
+		/** Whether the window is in front (req 108: an ssh root's panel reads its machine again only then). */
+		windowFocused?: boolean;
+		/**
+		 * Open a tmux session the way of req 95 contract 6 (a tmux row, a new session). `host`: the session is on that SSH
+		 * machine (an ssh root's window, req 108); it is passed only then.
+		 */
+		onOpenTmux?: (session: string, detachOthers: boolean, host?: string) => void;
 		/** Open (or bring to the front) the claude-attach tab of a background session (contract 7 no 3). */
 		onOpenAttach?: (sessionId: string, name: string) => void;
 		/** A kind was chosen in the "+" menu. */
@@ -76,24 +88,80 @@
 		listing === null ? { claude: true, codex: true, notice: null } : agentPanelLaunchState(listing)
 	);
 	const remote = $derived(listing?.remote ?? false);
-	const rows = $derived(listing === null ? [] : sortAgentPanelRows(listing.rows));
+	/** Req 108: an ssh root's window, decided from the root (before Rust's first answer too). */
+	const sshRoot = $derived(rootUri?.startsWith('ssh://') ?? false);
+	/** Req 108 contract 14: the machine of an ssh root could not be read — its line replaces the rows, "+" is greyed. */
+	const remoteFailed = $derived(remote && !!listing?.failure);
+	const rows = $derived(listing === null || remoteFailed ? [] : sortAgentPanelRows(listing.rows));
 
 	function messageOf(err: unknown): string {
 		return err instanceof Error ? err.message : String(err);
 	}
 
+	/** Req 108 contract 14: what an ssh root's panel shows when `agent_panel_list` itself failed (no row is kept). */
+	function remoteFailureListing(failure: string): AgentPanelListing {
+		return {
+			rows: [],
+			rootDisplay: listing?.rootDisplay ?? '',
+			home: listing?.home ?? '',
+			remote: true,
+			tmuxAvailable: false,
+			claudeFound: false,
+			codexFound: false,
+			failure,
+			defaultName: listing?.defaultName ?? '',
+			worktrees: {}
+		};
+	}
+
 	let generation = 0;
-	async function refresh(): Promise<void> {
+	/**
+	 * Req 108 contract 14 (= contract 7): an ssh root's panel never reads twice at once. A 5 s tick that comes meanwhile
+	 * is dropped (the next tick reads), so a slow machine is still read with the interval between; a read asked for by
+	 * an action (a press, "+", the panel or the window coming back to the front) runs once right after — only if the
+	 * panel is still in front and the window focused then.
+	 */
+	let reading = false;
+	let readAgain = false;
+	async function refresh(queue = true): Promise<void> {
+		const ssh = sshRoot;
+		if (ssh && reading) {
+			if (queue) readAgain = true;
+			return;
+		}
 		const mine = ++generation;
+		reading = true;
 		try {
 			const next = await invoke<AgentPanelListing>('agent_panel_list');
 			if (mine !== generation || !next) return;
 			listing = next;
 		} catch (err) {
 			if (mine !== generation) return;
-			// Keep the rows read last; say why they are not new.
-			if (listing) listing = { ...listing, failure: messageOf(err) };
+			if (ssh) {
+				// The machine could not be read: no old row is left to press (contract 8).
+				listing = remoteFailureListing(messageOf(err));
+			} else if (listing) {
+				// Keep the rows read last; say why they are not new.
+				listing = { ...listing, failure: messageOf(err) };
+			}
+		} finally {
+			if (mine === generation) {
+				reading = false;
+				const again = readAgain && sshRoot && active && windowFocused;
+				readAgain = false;
+				if (again) void refresh();
+			}
 		}
+	}
+
+	/** Req 108: the root changed to or from an ssh root — drop the old rows, menus and fields, and read the new root at once. */
+	function forgetRoot() {
+		generation++;
+		reading = false;
+		readAgain = false;
+		listing = null;
+		menu = null;
+		closeNameInput();
 	}
 
 	// Contract 3 no 2: tell Rust whether the panel is in front, each time that changes.
@@ -104,17 +172,38 @@
 		void invoke('agent_panel_set_shown', { shown }).catch(() => {});
 	});
 
-	// Read once when the panel comes, and again each time the root changes.
+	// Read once when the panel comes, and again each time the root changes. A change to or from an ssh root never
+	// shows the old root's rows meanwhile (req 108).
+	let lastRoot: string | null | undefined = undefined;
 	$effect(() => {
-		void rootUri;
-		untrack(() => void refresh());
+		const root = rootUri;
+		untrack(() => {
+			const wasSsh = lastRoot?.startsWith('ssh://') ?? false;
+			if (lastRoot !== undefined && lastRoot !== root && (wasSsh || sshRoot)) forgetRoot();
+			lastRoot = root;
+			void refresh();
+		});
+	});
+
+	// Req 108 contract 14 (= contract 7): an ssh root's panel reads its machine again every TMUX_REMOTE_REFRESH_INTERVAL_MS
+	// while it is in front and the window is focused (at once when that starts again after a first read).
+	$effect(() => {
+		if (!sshRoot || !active || !windowFocused) return;
+		untrack(() => {
+			if (listing !== null) void refresh();
+		});
+		const timer = setInterval(() => void refresh(false), TMUX_REMOTE_REFRESH_INTERVAL_MS);
+		return () => clearInterval(timer);
 	});
 
 	onMount(() => {
 		let disposed = false;
 		let unlisten: (() => void) | null = null;
 		// The list is sent to every window at once (Rust's `emit`), so the listener takes it from any target.
-		listen(AGENTS_SNAPSHOT_EVENT, () => void refresh())
+		// An ssh root's rows are not the Agents window's list: it reads on its own interval (req 108 contract 15).
+		listen(AGENTS_SNAPSHOT_EVENT, () => {
+			if (!sshRoot) void refresh();
+		})
 			.then((stop) => {
 				if (disposed) stop();
 				else unlisten = stop;
@@ -131,11 +220,12 @@
 	});
 
 	/**
-	 * Contract 2 no 2: open the kind menu (File ▸ New Agent Session… after the panel is shown). An ssh root or no tmux
-	 * (contract 10 no 1・4) only shows the panel, its line saying why — the same as the greyed "+".
+	 * Contract 2 no 2: open the kind menu (File ▸ New Agent Session… after the panel is shown). No tmux (contract 10
+	 * no 4), or an ssh root whose machine cannot be read (req 108 contract 14), only shows the panel, its line saying
+	 * why — the same as the greyed "+". An ssh root makes the session on its machine (req 108 contract 13).
 	 */
 	export function openLaunchMenu(): void {
-		if (listing && (listing.remote || !listing.tmuxAvailable)) return;
+		if (listing && (listing.remote ? remoteFailed : !listing.tmuxAvailable)) return;
 		menu = { kind: 'launch' };
 	}
 
@@ -169,14 +259,26 @@
 	async function createSession() {
 		if (creating) return;
 		creating = true;
+		// Req 108: the root this session is made for — an answer that comes after an ssh root changed opens nothing.
+		const root = rootUri;
+		const ssh = sshRoot;
 		try {
-			const created = await invoke<{ id: string; name: string }>('agent_panel_new_session', {
+			const created = await invoke<{ id: string; name: string; host?: string }>('agent_panel_new_session', {
 				kind: launchKind,
 				name: nameValue
 			});
+			if (ssh && rootUri !== root) return;
 			closeNameInput();
-			onOpenTmux?.(created?.name ?? nameValue, false);
+			const name = created?.name ?? nameValue;
+			// Req 108 contract 13: made on the ssh root's machine — its tab attaches there, and the list is read at once.
+			if (created?.host) {
+				onOpenTmux?.(name, false, created.host);
+				void refresh();
+			} else {
+				onOpenTmux?.(name, false);
+			}
 		} catch (err) {
+			if (ssh && rootUri !== root) return;
 			nameError = messageOf(err);
 		} finally {
 			creating = false;
@@ -211,14 +313,30 @@
 		showClickNotice(text);
 	}
 
-	/** Contract 7: Rust looks the row up again by its key and answers what to open (the one function of req 103). */
-	function open(key: string, detachOthers: boolean) {
+	/**
+	 * Contract 7: Rust looks the row up again by its key and answers what to open (the one function of req 103). Req 108
+	 * contract 12: an ssh root's answer names its machine (`host`); that panel reads its machine again right after.
+	 */
+	async function open(key: string, detachOthers: boolean) {
 		menu = null;
-		return openAgentRow(key, detachOthers, {
-			onOpenTmux: (session, detach) => onOpenTmux?.(session, detach),
-			onOpenAttach: (sessionId, name) => onOpenAttach?.(sessionId, name),
-			onNotice: showClickNotice
+		const ssh = sshRoot;
+		// Req 108: an answer for an ssh root that changed while it was awaited is not opened in the new root's window
+		// (the root, not `generation`: that grows with every read).
+		const root = rootUri;
+		const stale = () => ssh && rootUri !== root;
+		await openAgentRow(key, detachOthers, {
+			// The host is passed on only when Rust answered one (openAgentRow decides the arguments).
+			onOpenTmux: (...args) => {
+				if (!stale()) onOpenTmux?.(...args);
+			},
+			onOpenAttach: (sessionId, name) => {
+				if (!stale()) onOpenAttach?.(sessionId, name);
+			},
+			onNotice: (text) => {
+				if (!stale()) showClickNotice(text);
+			}
 		});
+		if (ssh && ssh === sshRoot) void refresh();
 	}
 
 	function openRowMenu(event: MouseEvent, row: AgentRow) {
@@ -261,7 +379,7 @@
 			aria-label="New Agent Session"
 			aria-haspopup="menu"
 			aria-expanded={menu?.kind === 'launch'}
-			disabled={remote}
+			disabled={remoteFailed}
 			onclick={toggleLaunchMenu}>+</button
 		>
 	</div>
@@ -290,6 +408,9 @@
 				aria-label="Session Name"
 				placeholder="Session Name"
 				spellcheck="false"
+				autocomplete="off"
+				autocapitalize="off"
+				autocorrect="off"
 				value={nameValue}
 				oninput={(event) => {
 					nameValue = (event.currentTarget as HTMLInputElement).value;
@@ -314,7 +435,7 @@
 		<p class="agents-line" data-testid="agents-click-notice" role="status">{clickNotice}</p>
 	{/if}
 
-	{#if listing && !remote}
+	{#if listing && !remoteFailed}
 		{#if rows.length === 0}
 			<p class="agents-empty" data-testid="agents-empty">{AGENTS_PANEL_EMPTY_MESSAGE}</p>
 		{:else}

@@ -588,7 +588,7 @@ export function drawSpectrum(
 
 export const SPECTRUM_HEIGHT_STORAGE_KEY = 'vellis.spectrum-height';
 export const MIN_SPECTRUM_HEIGHT = 48;
-export const DEFAULT_SPECTRUM_HEIGHT = 120;
+export const DEFAULT_SPECTRUM_HEIGHT = 180;
 const MAX_SPECTRUM_HEIGHT_RATIO = 0.4;
 
 /** [MIN_SPECTRUM_HEIGHT, 40 % of the window height]; the minimum wins in a tiny window. */

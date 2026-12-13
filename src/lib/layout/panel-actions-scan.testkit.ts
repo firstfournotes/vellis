@@ -26,11 +26,9 @@ export const FIND_IN_FOLDER_PATH = resolve(__dirname, '../../components/FindInFo
 export const MARK_LIST_PATH = resolve(__dirname, '../../components/MarkList.svelte');
 
 /**
- * CJK を含まない=英語の判定(要件#51 の走査と同じ考え方)。
- * 範囲は Unicode のエスケープで書く(文字そのものを書くと、このファイル自身が AC-51-1 の走査(`*.testkit.ts` は除かれない)に
- * 引っかかる)。U+3000–30FF(CJK 記号・かな)・U+3400–9FFF(拡張 A と統合漢字)・U+F900–FAFF(互換漢字)・U+FF00–FFEF(全角形)。
+ * CJK を含まない=英語の判定(要件#51 の走査と同じ考え方)。範囲の定義は `$lib/cjk.testkit` の 1 か所(Issue #944)。
  */
-export const CJK = /[\u3000-\u30FF\u3400-\u9FFF\uF900-\uFAFF\uFF00-\uFFEF]/;
+export { CJK } from '$lib/cjk.testkit';
 
 /** コメント(`/* … *\/`・`<!-- … -->`・行頭か空白・`;{(,` の後の `//`)を落とす。URL の `://` は残す。 */
 export function withoutComments(src: string): string {

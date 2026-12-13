@@ -6,7 +6,8 @@
  * VideoViewer.playback-speed-rebuild.wiring.test.ts、実機は tests/e2e/specs/req100-gate.e2e.ts。
  *
  * ## 判定するもの
- * - AC-100-2(ボタンとメニュー): 右の組(`.controls-right`)のボタンは「速度・消音」の順で、速度のボタン
+ * - AC-100-2(ボタンとメニュー): 右の組(`.controls-right`)のボタンは「波形のズームの 3 つ・速度・消音」の順で
+ *   (要件105 で改めた: 前は「速度・消音」の 2 つ。2026-12-11 由谷承認)、速度のボタン
  *   (`button.speed-button`)が消音のすぐ左。名前に `Speed` と今の速度(`1×`)を含み、中身は `.speed-value`(`1×`)・
  *   ▾ のアイコン(`#i-chev-d`)・`.control-label`(`Speed`)。title は `Playback Speed (Shift + . / Shift + ,)`・
  *   `aria-haspopup="menu"`・`aria-expanded`(開いているとき "true")。押すと `role="menu"` が出て、7 つの
@@ -118,7 +119,7 @@ const itemText = (el: Element) => norm(el.textContent);
 const menuItem = (text: string) => menuItems().find((el) => itemText(el) === text) ?? null;
 const checkedTexts = () => menuItems().filter((el) => el.getAttribute('aria-checked') === 'true').map(itemText);
 const pane = () => document.querySelector('[role="application"]') as HTMLElement;
-/** 右の組のボタン(メニューの項目は除く)。メニューが閉じていれば速度と消音だけ。 */
+/** 右の組のボタン(メニューの項目は除く)。メニューが閉じていれば、波形のズームの 3 つ・速度・消音(要件105)。 */
 const rightGroupButtons = () =>
 	Array.from(controlsRight()?.querySelectorAll('button') ?? []).filter((b) => !b.closest('[role="menu"]'));
 const muteButton = () => rightGroupButtons().find((b) => /^Mute(d)?$/.test(norm(b.textContent))) ?? null;
@@ -202,7 +203,7 @@ function watchCurrentTime(el: HTMLMediaElement): number[] {
 }
 
 describe('AC-100-2 速度のボタン(動画): 置き場・名前・中身', () => {
-	it('右の組のボタンは「速度・消音」の順で、速度のボタンが消音のすぐ左にある', async () => {
+	it('右の組のボタンは「ズームの 3 つ・速度・消音」の順で、速度のボタンが消音のすぐ左にある', async () => {
 		await renderInline();
 		expect(controlsRight(), '右の組(.controls-right)があること').not.toBeNull();
 		const buttons = rightGroupButtons();
@@ -213,7 +214,14 @@ describe('AC-100-2 速度のボタン(動画): 置き場・名前・中身', () 
 		expect(buttons.indexOf(speed as HTMLButtonElement), '速度のボタンは消音のすぐ左').toBe(
 			buttons.indexOf(mute as HTMLButtonElement) - 1,
 		);
-		expect(buttons, '右の組のボタンは速度と消音の 2 つ').toHaveLength(2);
+		// 要件105 で改めた(2026-12-11 由谷承認・req-105.md「要件側更新の承認」の 2): 右の組に波形のズームの 3 つが入り、2 つ → 5 つ。
+		// 「速度は消音のすぐ左」(上の判定)は変えない。足した 3 つがズームのボタンで、速度の左に並ぶことまで見る。
+		expect(buttons, '右の組のボタンはズームの 3 つ・速度・消音の 5 つ').toHaveLength(5);
+		expect(
+			buttons.slice(0, 3).map((b) => b.getAttribute('aria-label')),
+			'速度の左の 3 つは波形のズーム(Zoom In・Zoom Out・Reset)',
+		).toEqual(['Zoom In Waveform', 'Zoom Out Waveform', 'Reset Waveform Zoom']);
+		expect(buttons.indexOf(speed as HTMLButtonElement), '速度のボタンはズームの 3 つのすぐ右').toBe(3);
 	});
 
 	it('名前に Speed と今の速度(1×)を含むボタンが、ビューアの中にちょうど 1 つある', async () => {

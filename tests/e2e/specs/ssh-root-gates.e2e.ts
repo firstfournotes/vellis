@@ -37,7 +37,9 @@ const repoRoot = path.resolve(__dirname, '..', '..', '..');
  * (`VELLIS_E2E_SSH_ROOT`) and every read the app makes goes through sftp.
  *
  * Gates covered (one `it` each, see docs/requirements/req-NN.md「人間ゲート」):
- *  - #17 ⑥  the window title is the root folder's name, no user@host
+ *  - #17 ⑥  the window title is the root folder's name and the root's host
+ *            (`<folder> — ssh: <host>`, requirements.md #107 AC-107-8 / #1008),
+ *            no user and no port from the ssh authority
  *  - #18 ⑦  tree operations on an ssh root (expand / collapse / open / re-list;
  *            no live refresh inside subfolders is the documented limit)
  *  - #16 ⑤  images (PNG, SVG with a <script>) over ssh
@@ -63,6 +65,7 @@ const SSH_MODE = process.env.VELLIS_E2E_SSH_MODE === '1';
 /** Local path of the folder the sshd serves as the root. */
 const remoteRoot = process.env.VELLIS_E2E_SSH_ROOT ?? '';
 const alias = process.env.VELLIS_E2E_SSH_ALIAS ?? 'vellis-e2e';
+const sshPort = process.env.VELLIS_E2E_SSH_PORT ?? '';
 const configHome = process.env.XDG_CONFIG_HOME ?? '';
 const settingsFile = path.join(configHome, 'vellis', 'settings.json');
 const REPORT = 'ssh-report.jsonl';
@@ -187,6 +190,26 @@ async function listWindows(): Promise<WindowSnapshot[]> {
 
 async function windowTitle(label: string): Promise<{ ok: boolean; value: string | null; error: string | null }> {
 	return invokeFromPage<string>('plugin:window|title', { label });
+}
+
+/** The host of the root's ssh authority: no user, no port (requirements.md #107 契約3 の追補 4 / #1008). */
+function rootHost(): string {
+	const authority = rootUri.replace(/^ssh:\/\//, '').split('/')[0] ?? '';
+	const hostPort = authority.slice(authority.lastIndexOf('@') + 1);
+	return hostPort.startsWith('[') ? hostPort.slice(0, hostPort.indexOf(']') + 1) : (hostPort.split(':')[0] ?? '');
+}
+
+/**
+ * The name of an ssh root's window, with no terminal tab needed: the root folder's name (#17) and the root's host
+ * (requirements.md #107 AC-107-8 / #1008 — R2 E1〜E3 approved 2026-12-12): `<folder> — ssh: <host>`.
+ */
+const sshRootTitle = () => `${path.basename(remoteRoot)} — ssh: ${rootHost()}`;
+
+/** Neither the user nor the port of the ssh authority is in a window title (#17 ⑥, kept by #107 AC-107-8). */
+function expectNoUserOrPort(title: string | null): void {
+	expect(title ?? '').not.toContain('@');
+	expect(title ?? '').not.toMatch(/:\d/);
+	if (sshPort) expect(title ?? '').not.toContain(sshPort);
 }
 
 async function allWindowLabels(): Promise<string[]> {
@@ -583,13 +606,13 @@ describe('ssh root gates (#16 ⑤ #17 ⑥ #18 ⑦ #19 ⑦ #22 ④ #28 ⑤ #29 �
 		}
 	});
 
-	it('#17 ⑥: the window title is the root folder name — no user@host from the ssh authority', async () => {
+	it('#17 ⑥ / #107 AC-107-8: the window title is `<root folder> — ssh: <host>` — no user, no port from the ssh authority', async () => {
 		const t = await windowTitle('main');
-		report(REPORT, { gate: '17-6-title', rootUri, ...t });
+		report(REPORT, { gate: '17-6-title', rootUri, rootHost: rootHost(), ...t });
 		expect(t.ok).toBe(true);
-		expect(t.value).toBe(path.basename(remoteRoot));
-		expect(t.value).not.toContain('@');
-		expect(t.value).not.toContain(alias);
+		expect(rootHost()).toBe(alias);
+		expect(t.value).toBe(sshRootTitle());
+		expectNoUserOrPort(t.value);
 	});
 
 	it('#18 ⑦: tree operations on the ssh root — expand, open, collapse, re-list (live refresh only at the root = the documented limit)', async () => {
@@ -785,7 +808,8 @@ describe('ssh root gates (#16 ⑤ #17 ⑥ #18 ⑦ #19 ⑦ #22 ④ #28 ⑤ #29 �
 		});
 		expect('status' in fetched && fetched.status).toBe(200);
 		expect(svg.src.startsWith('vellis-asset://ssh/')).toBe(true);
-		expect(titleAfter.value).toBe(path.basename(remoteRoot));
+		expect(titleAfter.value).toBe(sshRootTitle());
+		expectNoUserOrPort(titleAfter.value);
 		expect(rec.dialogs).toEqual([]);
 		if (sourceShown !== null) expect(sourceShown.includes('<svg')).toBe(true);
 		expect(changeFailure).toBeNull();
@@ -1198,7 +1222,8 @@ describe('ssh root gates (#16 ⑤ #17 ⑥ #18 ⑦ #19 ⑦ #22 ④ #28 ⑤ #29 �
 		expect(call?.args).toMatchObject({ root: rootUri, path: plain });
 		expect(fresh.root).toBe(rootUri);
 		expect(fresh.initialPath).toBe(plain);
-		expect(title.value).toBe(path.basename(remoteRoot));
+		expect(title.value).toBe(sshRootTitle());
+		expectNoUserOrPort(title.value);
 		expect(rec.dialogs).toEqual([]);
 		await setIpcCapture([]);
 	});

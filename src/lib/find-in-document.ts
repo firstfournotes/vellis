@@ -12,8 +12,9 @@
  * ハイライトは **CSS Custom Highlight API** を第一候補にする(契約④)―― DOM を
  * 一切書き換えないので、要件#49 の `data-vellis-node-id` と要件#53 の
  * `data-vellis-hid` の索引に触れずに済む。API の無い環境では `<mark>` で包む
- * フォールバックに落ちるが、**編集の確定より前に必ず外す**(外さないと確定が
- * `<mark>` ごと原文へ焼き付く)。どちらの経路も機械判定できるよう、API の検出は
+ * フォールバックに落ちるが、これは DOM を書き換えるので、張り直す前とバーを閉じる・
+ * 文書を切り替えるときに**必ず外す**。Markdown の面(ProseMirror)では使わず、
+ * Highlight API だけで塗る。どちらの経路も機械判定できるよう、API の検出は
  * `detectHighlightApi` に切り出して注入できる形にしてある(JSDOM は
  * `CSS.highlights` を持たないので、そのままではフォールバックしか通らない)。
  *
@@ -222,7 +223,8 @@ function wrapSegment(owner: Document, job: WrapJob) {
  *   第一候補にする理由
  * - **API なし**: 各一致を `<mark data-vellis-find>` で包み、現在の一致にだけ
  *   `data-vellis-find-current` も付ける。表示テキストと索引属性(値・数)は
- *   変わらないが、**確定の前には必ず `clearHighlights` で外す**こと
+ *   変わらないが DOM の木は変わるので、**張り直す前と使い終えたら必ず
+ *   `clearHighlights` で外す**こと(Markdown の面=ProseMirror の DOM には使わない)
  *
  * `ranges` が空なら何もしない(空文字の語でハイライトを出さない=契約③)。
  */
@@ -270,9 +272,9 @@ export function rangeAtMatch(container: Element, match: MatchRange): Range | nul
 /**
  * 一致の文字範囲を、スクロール容器の**中央**へ運ぶ(要件#54 追補c)。
  *
- * 要素ではなく `Range` の矩形を基準にするのが要点 ―― ソース編集中の
- * `<pre contenteditable>` には子要素が無く、要素単位で中央寄せすると
- * `<pre>` 全体(=文書の真ん中)へ飛ぶ(backlog 179)。
+ * 要素ではなく `Range` の矩形を基準にするのが要点 ―― 長い段落やコードブロックの
+ * `<pre>` のように 1 つの要素が長い文字列を持つと、要素単位で中央寄せしたときに
+ * その要素の真ん中へ飛ぶ(backlog 179)。
  *
  * `scrollIntoView` / `scrollTo` を使わず `scrollTop` へ代入するのは、
  * **容器の中だけ**を動かしたいから(祖先まで巻き込まない)。上端より上へは
@@ -294,7 +296,7 @@ export function scrollRangeIntoContainer(container: HTMLElement, range: Range): 
  *
  * API 経路は登録名を捨てるだけ。フォールバックは `<mark>` を解いて `normalize()`
  * で分割したテキストノードを束ね直す ―― ここまでやって初めて `innerHTML` が適用前と
- * 同一に戻り、編集の確定が包む前の DOM を見られる。
+ * 同一に戻る。
  *
  * 経路を取り違えても取りこぼさないよう、どちらでも両方の後始末をする。
  */

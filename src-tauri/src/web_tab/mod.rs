@@ -26,7 +26,7 @@ use tauri::webview::{DownloadEvent, NewWindowResponse, PageLoadEvent, WebviewBui
 use tauri::{AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, Position, Rect, Runtime, Size, Url, WebviewUrl, Window};
 use tauri_plugin_opener::OpenerExt;
 
-use crate::fs::uri::Uri;
+use crate::fs::uri::{file_uri, Uri};
 use policy::{classify, loggable, normalize_input, Decision};
 
 /// Labels of child webviews (契約11 の 1). Never `main` / `vellis-*`.
@@ -602,6 +602,8 @@ pub fn web_tab_create<R: Runtime>(
     let blank = Url::parse("about:blank").map_err(|e| e.to_string())?;
     let builder = WebviewBuilder::new(&label, WebviewUrl::External(blank))
         .incognito(true)
+        // The Web inspector only where devtools_menu is on (Issue #810).
+        .devtools(crate::features::is_enabled(crate::features::DEVTOOLS_MENU))
         .focused(focus)
         // Drags reach the page (契約13 の 6).
         .disable_drag_drop_handler()
@@ -901,7 +903,8 @@ pub struct RepositoryInfo {
     pub web_url: String,
     /// `github` / `gitlab` / `unknown`.
     pub host: &'static str,
-    /// The working tree's top, as an app URI (`file://…`).
+    /// The working tree's top, as an app URI (`file://` + the path as it is;
+    /// nothing escaped. See `file_uri`).
     pub top: String,
 }
 
@@ -916,7 +919,7 @@ pub fn web_tab_repository(root: String) -> Option<RepositoryInfo> {
     Some(RepositoryInfo {
         web_url: remote.url.to_string(),
         host: remote.kind.as_str(),
-        top: format!("file://{}", repo.top.display()),
+        top: file_uri(&repo.top),
     })
 }
 
@@ -943,7 +946,8 @@ pub fn web_tab_page_url(uri: String, dir: bool) -> Option<PageUrlInfo> {
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct LocalFileInfo {
-    /// The app URI (`file://…`) of the file or folder.
+    /// The app URI (`file://` + the path as it is; nothing escaped. See
+    /// `file_uri`) of the file or folder.
     pub uri: String,
     pub is_dir: bool,
     /// The version the page showed.
@@ -961,7 +965,7 @@ pub fn web_tab_local_file(root: String, url: String) -> Option<LocalFileInfo> {
     let repo = repo::find_repository(&root)?;
     let local = repo.local_file_of(&page, &root)?;
     Some(LocalFileInfo {
-        uri: format!("file://{}", local.path.display()),
+        uri: file_uri(&local.path),
         is_dir: local.is_dir,
         notice: repo::local_version_notice(&local.version, &repo.head),
         version: local.version,

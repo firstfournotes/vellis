@@ -8,6 +8,7 @@
 import { contentTitle, contentTooltip, uriPath } from './tab-content';
 import { decodePercentLenient } from '$lib/uri';
 import type { Tab, TabId } from './tabs';
+import { sshTabTitle, sshTabTooltip, type SshHost } from './ssh-title';
 
 export interface TabLabel {
 	/** 見出し(contentTitle と同じ=文書はファイル名・空は New Tab)。 */
@@ -59,11 +60,23 @@ function hintsFor(group: Array<{ id: TabId; uri: string }>): Map<TabId, string |
 	return out;
 }
 
-/** 窓の中のタブ全部(グループをまたいでよい)から、タブごとの見出しを決める。 */
-export function tabLabels(tabs: readonly Tab[]): Record<TabId, TabLabel> {
+/**
+ * 窓の中のタブ全部(グループをまたいでよい)から、タブごとの見出しを決める。
+ * `sshHosts`(タブの id → ホスト。要件107)にあるターミナルのタブは `ssh: <ホスト>`・説明は `ssh: <利用者>@<ホスト>`。
+ * ターミナルでないタブは入っていても今のまま(契約2 の 3)。
+ */
+export function tabLabels(
+	tabs: readonly Tab[],
+	sshHosts?: Readonly<Record<TabId, SshHost>>
+): Record<TabId, TabLabel> {
 	const labels: Record<TabId, TabLabel> = {};
 	const byTitle = new Map<string, Array<{ id: TabId; uri: string }>>();
 	for (const tab of tabs) {
+		const ssh = tab.content.kind === 'terminal' ? sshHosts?.[tab.id] : undefined;
+		if (ssh) {
+			labels[tab.id] = { title: sshTabTitle(ssh), hint: null, tooltip: sshTabTooltip(ssh) };
+			continue;
+		}
 		const title = contentTitle(tab.content);
 		labels[tab.id] = { title, hint: null, tooltip: contentTooltip(tab.content) };
 		if (tab.content.kind !== 'document') continue;

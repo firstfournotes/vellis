@@ -67,6 +67,13 @@ pub struct FlagSpec {
 /// (feature list #48〜#51).
 pub const AI_MARKS: &str = "ai_marks";
 
+/// Issue #810: the Web inspector — View ▸ Toggle Developer Tools (and its
+/// separator), the Command + Option + I shortcut and the context menu's
+/// Inspect Element — in a local dev build only, never on a development
+/// release (preview) or a shipped release. Every webview is built with
+/// `devtools` set from this flag.
+pub const DEVTOOLS_MENU: &str = "devtools_menu";
+
 /// The single source of truth. Entries are added (and removed) per
 /// `docs/feature-flags.md` §3.7 lifecycle.
 pub const REGISTRY: &[FlagSpec] = &[
@@ -78,6 +85,15 @@ pub const REGISTRY: &[FlagSpec] = &[
         owner: "yutani",
         removal: "#812",
         description: "Current AI integration (marks, instructions, agent inbox, vellis --fix, drift and snapshot diff)",
+    },
+    FlagSpec {
+        name: DEVTOOLS_MENU,
+        kind: FlagKind::Dev,
+        default_dev: true,
+        default_release: false,
+        owner: "yutani",
+        removal: "#810",
+        description: "Web inspector (View > Toggle Developer Tools, Command + Option + I) in local development builds only",
     },
 ];
 
@@ -367,11 +383,15 @@ mod tests {
     /// 要件74 第1段(2026-11-16・契約21・棚卸し 8=要件側更新): 新しい編集の `editor_file` が 3 本目に入った。
     /// 要件74 第2段 2-5(2026-11-17・契約21・AC-74-46): `editor_inline` と `editor_file` を撤去し、`ai_marks` の 1 本だけ。
     /// 中身は `tests/acceptance_req74_removal.rs`。
+    /// Issue #810(2026-12-10 由谷承認=既存テストの書き換え): View ▸ Toggle Developer Tools を手元の dev ビルドだけに出す
+    /// `devtools_menu` が `ai_marks` の後(2 本目)に入った。中身は `tests/acceptance_issue810.rs`。
     #[test]
-    fn registry_holds_ai_marks_alone_after_the_editing_flags_were_removed() {
+    fn registry_holds_ai_marks_then_devtools_menu() {
         // requirements.md #74 契約21: editor_inline (#811) and editor_file (#820)
-        // went with the removal round; only ai_marks (#812) remains.
-        assert_eq!(REGISTRY.len(), 1);
+        // went with the removal round; ai_marks (#812) remains first.
+        // Issue #810: devtools_menu follows it.
+        assert_eq!(REGISTRY.len(), 2);
         assert_eq!(REGISTRY[0].name, AI_MARKS);
+        assert_eq!(REGISTRY[1].name, DEVTOOLS_MENU);
     }
 }

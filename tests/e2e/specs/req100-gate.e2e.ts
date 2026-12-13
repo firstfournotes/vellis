@@ -24,6 +24,9 @@ import {
  * `.speed-value` ("1×"), the chev-d icon and `.control-label` "Speed", title "Playback Speed (Shift + . / Shift + ,)";
  * class `speed-changed` when the speed is not 1; the menu is `[role="menu"].speed-menu` with seven
  * `[role="menuitemradio"]` "0.5×" … "2×"; the table is `PLAYBACK_SPEEDS` of src/lib/playback-speed.ts).
+ * Since requirement 105 (docs/requirements/req-105.md 契約2, the approved rewrite 4 of 2026-12-11) the right group also
+ * holds the three waveform zoom buttons, left of the speed button: Zoom In Waveform, Zoom Out Waveform, Reset Waveform
+ * Zoom, the speed button, Mute. The speed button is still the one right before Mute.
  *
  * A webdriver build on a real, unlocked screen. The spec sends REAL clicks and REAL keys itself
  * (scripts/gate-device/realinput.swift, pinned to the pid of the build under test; the click offset is calibrated with
@@ -38,8 +41,9 @@ import {
  *
  * What the gate judges (one JSON line per judgement in `$VELLIS_GATE_SHOTS/req100-report.jsonl`; a line without
  * `pass` is a fact; `gate: "environment"` = the environment stopped that gate, not the product):
- *  - V1 / A1 (clip.mp4 / take.wav): the right group's buttons are the speed button then Mute; the speed button shows
- *       "1×", its name holds "Speed", the title is "Playback Speed (Shift + . / Shift + ,)", no `speed-changed`, and
+ *  - V1 / A1 (clip.mp4 / take.wav): the right group's buttons are the three waveform zoom buttons (要件105), the
+ *       speed button, then Mute; the speed button shows "1×", its name holds "Speed", the title is
+ *       "Playback Speed (Shift + . / Shift + ,)", no `speed-changed`, and
  *       its computed `color` is the Mute button's (the usual colour), not the resolved `--color-accent`, in light and
  *       in dark (`<html data-theme>`, as req101's gate); the media element's `preservesPitch` is true. A real click on
  *       it opens the menu: seven items "0.5×" … "2×", only "1×" aria-checked="true", the focus on "1×". A real click on
@@ -111,6 +115,8 @@ const r3 = (n: number) => Math.round(n * 1000) / 1000;
 
 const SPEED_TEXTS = ['0.5×', '0.75×', '1×', '1.25×', '1.5×', '1.75×', '2×'];
 const SPEED_TITLE = 'Playback Speed (Shift + . / Shift + ,)';
+/** The right group's buttons in order (要件105 契約2: the waveform zoom sits left of the speed button); `speed` = the speed button. */
+const RIGHT_GROUP = ['Zoom In Waveform', 'Zoom Out Waveform', 'Reset Waveform Zoom', 'speed', 'Mute'];
 /** The fixture's tone per 2 s segment (req100-fixtures.sh): 0–2 s, 2–4 s, 4–6 s, then again. */
 const SEGMENT_S = 2;
 const SEGMENT_HZ = [250, 1000, 4000];
@@ -515,7 +521,7 @@ async function realShiftKey(gate: string, pid: number, kind: Kind, keycode: numb
 interface SpeedFacts {
 	viewer: boolean;
 	media: { playbackRate: number; defaultPlaybackRate: number; preservesPitch: unknown; webkitPreservesPitch: unknown; paused: boolean; currentTime: number; duration: number; seeking: boolean } | null;
-	/** The right group's buttons (menu items excluded), in order: `speed` or the button's name. */
+	/** The right group's buttons (menu items excluded), in order: `speed` or the button's name (its aria-label, else its text). */
 	right: string[];
 	speed: { text: string; name: string; title: string | null; haspopup: string | null; expanded: string | null; changed: boolean } | null;
 	menu: { items: Array<{ text: string; checked: string | null }>; focused: string | null } | null;
@@ -884,7 +890,7 @@ async function gateMenu(kind: Kind): Promise<void> {
 	const gate = `${GATE_PREFIX[kind]}1`;
 	await openMedia(gate, FILES[kind], kind);
 	const c0 = await readSpeed(kind);
-	must(gate, 'the right group is the speed button, then Mute', JSON.stringify(c0.right) === JSON.stringify(['speed', 'Mute']), { right: c0.right });
+	must(gate, 'the right group is the waveform zoom (Zoom In / Zoom Out / Reset, 要件105), the speed button, then Mute', JSON.stringify(c0.right) === JSON.stringify(RIGHT_GROUP), { right: c0.right });
 	const s0 = c0.speed!;
 	judge(gate, 'the speed button shows 1×, its name holds Speed, the title and aria-haspopup are as agreed, no speed-changed', s0.text === '1×' && s0.name.includes('Speed') && s0.title === SPEED_TITLE && s0.haspopup === 'menu' && !s0.changed, { speed: s0 });
 	judge(gate, 'the media element has preservesPitch = true', c0.media?.preservesPitch === true, { media: c0.media });

@@ -64,11 +64,9 @@ import { invoke } from '$lib/ipc';
 import { restoreSnapshot } from './reload-state';
 import { openFileFailedMessage } from './open-document';
 import { recentFileOpenFailedMessage } from './recent-files';
+import { CJK } from '$lib/cjk.testkit';
 
 const invokeMock = vi.mocked(invoke);
-
-/** CJK を含まない=英語の判定(要件#51 の走査と同じ考え方)。 */
-const CJK = /[　-ヿ㐀-鿿豈-﫿＀-￯]/;
 
 // backend の URI 表現に合わせた生文字列(既存の reload-state テストと同じ前提)
 const ROOT = 'file:///Users/a/work';

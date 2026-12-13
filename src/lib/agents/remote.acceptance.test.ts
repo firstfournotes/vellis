@@ -197,15 +197,26 @@ describe('AC-94-20: the Agents window page wires the two new commands and the sh
 
 	it('AgentsWindowView.svelte has the Machines… button, the sheet with checkboxes, the filter, the add input and Done; no password field', () => {
 		const view = code('../../components/agents/AgentsWindowView.svelte');
+		// 要件98 ステージ2 で改めた(2026-12-10 由谷承認・docs/requirements/req-98.md 契約11): Machines のシートを MachinesSheet.svelte に切り出したので、シートの分は 2 つをつないだ字面に当てる。
+		const sheetFile = code('../../components/agents/MachinesSheet.svelte');
+		const sheet = `${view}\n${sheetFile}`;
+		expect(view).toMatch(/<MachinesSheet\b/);
 		expect(view).toContain('MACHINES_LABEL');
-		for (const testid of ['agents-machines', 'machines-sheet', 'machines-filter', 'machines-list', 'machines-add-input', 'machines-add', 'machines-done', 'agents-machine-ssh', 'agents-machine-note', 'agents-machine-reason']) {
+		for (const testid of ['agents-machines', 'agents-machine-ssh', 'agents-machine-note', 'agents-machine-reason']) {
 			expect(view, `data-testid="${testid}"`).toContain(`data-testid="${testid}"`);
 		}
-		expect(view).toContain('type="checkbox"');
-		expect(view).toMatch(/data-testid="machine-check-\{/);
-		expect(view).toMatch(/data-testid="machine-entry-\{/);
+		for (const testid of ['machines-sheet', 'machines-filter', 'machines-list', 'machines-add-input', 'machines-add', 'machines-done']) {
+			expect(sheet, `data-testid="${testid}"`).toContain(`data-testid="${testid}"`);
+		}
+		expect(sheet).toContain('type="checkbox"');
+		expect(sheet).toMatch(/data-testid="machine-check-\{/);
+		expect(sheet).toMatch(/data-testid="machine-entry-\{/);
 		expect(view).not.toMatch(/type="password"/);
-		for (const fn of ['sheetEntries', 'filterEntries', 'parseAddedHost', 'toggleHost', 'machineNote', 'remoteReason', 'SSH_BADGE']) {
+		expect(sheetFile).not.toMatch(/type="password"/);
+		for (const fn of ['sheetEntries', 'filterEntries', 'parseAddedHost', 'toggleHost']) {
+			expect(sheet, `the sheet uses ${fn} from $lib/agents/snapshot (one place for the rules)`).toContain(fn);
+		}
+		for (const fn of ['machineNote', 'remoteReason', 'SSH_BADGE']) {
 			expect(view, `the view uses ${fn} from $lib/agents/snapshot (one place for the rules)`).toContain(fn);
 		}
 		expect(view).toContain('data-stale');
@@ -236,7 +247,8 @@ describe('AC-94-21: the stage-2 front-end code touches nothing it must not', () 
 		// ほかの語とほかのファイルの localStorage は今までどおり禁じる。
 		// そのページでも、localStorage が出てよいのは `typeof localStorage === 'undefined' ? null : localStorage` の形の 1 行だけ。
 		const STORAGE_PAGE = '../../routes/agents/+page.svelte';
-		for (const rel of ['./snapshot.ts', '../../components/agents/AgentsWindowView.svelte', STORAGE_PAGE]) {
+		// 要件98 ステージ2 で改めた(2026-12-10 由谷承認・docs/requirements/req-98.md 契約11): 走査に MachinesSheet.svelte を足す。
+		for (const rel of ['./snapshot.ts', '../../components/agents/AgentsWindowView.svelte', '../../components/agents/MachinesSheet.svelte', STORAGE_PAGE]) {
 			const src = code(rel);
 			expect(src.length, `${rel} exists`).toBeGreaterThan(0);
 			for (const needle of ['.ssh/', 'known_hosts', 'id_rsa', 'id_ed25519', 'password', 'passphrase', 'fetch(', 'WebSocket', 'localStorage', '.claude', 'oauth']) {

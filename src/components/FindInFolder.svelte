@@ -546,6 +546,8 @@
 					placeholder="Find in folder"
 					spellcheck="false"
 					autocomplete="off"
+					autocapitalize="off"
+					autocorrect="off"
 					value={query}
 					bind:this={inputEl}
 					oninput={handleInput}
@@ -611,6 +613,8 @@
 						placeholder="e.g. docs/**, *.md"
 						spellcheck="false"
 						autocomplete="off"
+						autocapitalize="off"
+						autocorrect="off"
 						value={include}
 						oninput={handleIncludeInput}
 					/>
@@ -626,6 +630,8 @@
 							placeholder="e.g. **/*.log, drafts/**"
 							spellcheck="false"
 							autocomplete="off"
+							autocapitalize="off"
+							autocorrect="off"
 							value={exclude}
 							oninput={handleExcludeInput}
 						/>

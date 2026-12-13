@@ -4,24 +4,27 @@
  * 作りの取り決め(loop-item・テストと実装の約束):
  * - 列 `.video-buttons` / `.audio-buttons` の直下に組 `.controls-left` / `.controls-center` / `.controls-right`
  * - 左と右の組のボタンの中身= `<svg class="ui-icon"><use href="#i-…">`(Icon.svelte)と `<span class="control-label">文字</span>`。
- *   文字がボタンの名前(− は U+2212)。title は今のまま(音声の秒の送りは新しい title)
+ *   文字がボタンの名前(− は U+2212)。title は今のまま(音声の秒の送りは新しい title)。
+ *   波形のズームの 3 つだけは、名前が aria-label(`Zoom In Waveform` など)で、文字は `Zoom In`・`Zoom Out`・`Fit All`(要件105)
  * - アイコン: −10 fr / −5 s = i-skip-back・−1 fr / −1 s = i-step-back・Play = i-play・Pause = i-pause・
  *   +1 fr / +1 s = i-step-fwd・+10 fr / +5 s = i-skip-fwd・Mute = i-volume・Muted = i-volume-x・波形の全体表示 = i-fit
- * - 波形のズームの 3 つは帯(`.video-waveform` / `.audio-waveform`)の中の `.waveform-zoom` へ。名前と title は今のまま。
- *   元に戻すボタンは `1×` をやめて i-fit。小さな名前 `.waveform-zoom-name`「Waveform」は aria-hidden
+ * - 波形のズームの 3 つは右の組(`.controls-right`)の中の `.waveform-zoom` に置き、速度のボタンの左に並べる。帯
+ *   (`.video-waveform` / `.audio-waveform`)の中には置かない。名前と title は今のまま。元に戻すボタンは `1×` をやめて i-fit
+ *   (要件105 で改めた: 要件101 では帯の右上に置き、小さな名前 `.waveform-zoom-name`「Waveform」を添えていた。下の「要件105 で改めた所」)
  * - 狭いとき: 列の幅(bind:clientWidth)が `mediaControlsCompact(width)`($lib/media-controls)で true なら列に class `compact`
  *
  * ## AC との対応(このファイルが見るもの)
- * - AC-101-1  動画の 3 組と順(左= −10 fr・−1 fr・Play・+1 fr・+10 fr/中央=位置の表示/右= Mute)・索引なしは左が Play だけ。
+ * - AC-101-1  動画の 3 組と順(左= −10 fr・−1 fr・Play・+1 fr・+10 fr/中央=位置の表示/右= ズームの 3 つ・Speed・Mute)・
+ *   索引なしは左が Play だけ。
  *   左の組を押すとコマが動く(働きは今のまま)。**左寄せ・中央・右寄せの位置は jsdom で測れないので実機のゲート(AC-101-8)**。
  *   CSS の器は src/lib/media-controls-source.req101.acceptance.test.ts
  * - AC-101-2  左右の組のボタンが `<use href="#i-…">` と `.control-label` の文字を持ち、文字=名前・アイコンは取り決めのもの・
  *   title は今のまま・再生中は Pause・消音中は Muted(aria-pressed)。**丸い形と地の色の computed は実機のゲート**
  *   (ソースの検査は media-controls-source.req101)
- * - AC-101-3  ズームの 3 つが帯の中の `.waveform-zoom` にあり列に無い・名前と title は今のまま・元に戻すに `1×` が無い・
- *   押してもシークが起きない(帯の click の伝わりを止める)・押すとズームは効く(窓指標が出て消える)
+ * - AC-101-3  ズームの 3 つが右の組の中の `.waveform-zoom` にあり、速度より左・帯の中に無い(要件105 で置き場を改めた)・
+ *   名前と title は今のまま・元に戻すに `1×` が無い・押してもシークが起きない・押すとズームは効く(窓指標が出て消える)
  * - AC-101-4  音声の 3 組(左= −5 s・−1 s・Play・+1 s・+5 s)・押すと currentTime が −5/−1/+1/+5 秒動き 0 と尺で止まる・
- *   ズームの 3 つは帯の中の `.waveform-zoom`
+ *   ズームの 3 つは右の組の中の `.waveform-zoom`(同上)
  * - AC-101-5  列の幅が境より狭いと列に `compact`・名前は変わらない(文字は DOM に残る)・広いと付かない。
  *   **文字が見えなくなること(computed)・1 行のままは実機のゲート**(CSS の形は media-controls-source.req101)
  *
@@ -34,6 +37,16 @@
  * 実装前の見立て(赤の理由): 3 つの組の class が無い・フレーム送りの名前が −10 / −1 / +1 / +10・ボタンにアイコンと
  * `.control-label` が無い・ズームの 3 つが列の中・元に戻すが `1×`・音声に秒の送りのボタンが無い・
  * `$lib/media-controls` が無い(compact のケース)。
+ *
+ * ## 要件105 で改めた所(2026-12-11 由谷承認・docs/requirements/req-105.md「要件側更新の承認」の 1)
+ * 要件105 契約2 で、波形のズームの 3 つを帯の右上から下の列の右の組(速度の左)へ移し、小さな名前「Waveform」を消した。
+ * 足した分と置き場の向きだけを書き換え、振る舞いの判定(押すとズームする・シークしない・名前と title)はそのまま残す:
+ * - 右の組のボタンの並び(動画の索引あり・索引なし・音声の 3 か所): `1× Speed`・`Mute` → ズームの 3 つ・`1× Speed`・`Mute`
+ * - ズームの置き場(動画・音声): 「帯の中の `.waveform-zoom` にあり列に無い」→「右の組の中の `.waveform-zoom` にあり、
+ *   速度より左・帯の中に無い」
+ * - 小さな名前 `.waveform-zoom-name`「Waveform」の判定(動画・音声の 2 行ずつ)は、名前が無くなるので削った
+ * - 押してもシークしない判定は、器を取る所だけ右の組に変えた(番兵・窓指標・帯のクリックの判定は元のまま)
+ * ズームの文字(Zoom In・Zoom Out・Fit All)・区切り・帯に名前が残っていないことは `media-controls.req105.wiring.test.ts` が見る。
  */
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/svelte';
@@ -187,6 +200,11 @@ function labelOf(button: HTMLElement): string | null {
 	return label ? (label.textContent ?? '').trim() : null;
 }
 
+/** `a` が文書の順で `b` より前にあるか(列は 1 行で折り返さないので、前=左)。 */
+function isBefore(a: Element, b: Element): boolean {
+	return (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
+}
+
 /** 列の幅の判定の境を、実装のモジュールから読む(無いときはこのケースだけ赤)。 */
 async function compactEdge(): Promise<number> {
 	const path = '../lib/media-controls';
@@ -275,12 +293,15 @@ const ZOOM_BUTTONS = [
 	{ name: 'Reset Waveform Zoom', title: 'Reset Waveform Zoom' },
 ] as const;
 
+/** 右の組のボタンの並び(要件105 で改めた: ズームの 3 つが速度の左に入った。前は `1× Speed`・`Mute` だけ)。 */
+const RIGHT_GROUP = ['Zoom In Waveform', 'Zoom Out Waveform', 'Reset Waveform Zoom', '1× Speed', 'Mute'];
+
 // ---------------------------------------------------------------------------
 // AC-101-1 — 動画の並び
 // ---------------------------------------------------------------------------
 
 describe('AC-101-1 動画の並び: 列が左・中央・右の 3 組(位置は実機のゲート AC-101-8)', () => {
-	it('索引ありの動画: 左= −10 fr・−1 fr・Play・+1 fr・+10 fr の順/中央=位置の表示/右= Speed・Mute', async () => {
+	it('索引ありの動画: 左= −10 fr・−1 fr・Play・+1 fr・+10 fr の順/中央=位置の表示/右= ズームの 3 つ・Speed・Mute', async () => {
 		await mountVideo({ indexed: true });
 
 		// 3 つの組は列の直下に、左・中央・右の順で並ぶ。
@@ -301,15 +322,15 @@ describe('AC-101-1 動画の並び: 列が左・中央・右の 3 組(位置は�
 		expect(center.querySelector('.video-frame'), '索引ありならフレームの表記も中央に').not.toBeNull();
 		expect(within(center).queryAllByRole('button')).toHaveLength(0);
 
-		expectButtonsInOrder(group('video', 'right'), ['1× Speed', 'Mute']);
+		expectButtonsInOrder(group('video', 'right'), RIGHT_GROUP);
 	});
 
-	it('索引なしの動画: 左の組は Play だけ(中央=位置の表示・右= Speed・Mute は同じ)', async () => {
+	it('索引なしの動画: 左の組は Play だけ(中央=位置の表示・右= ズームの 3 つ・Speed・Mute は同じ)', async () => {
 		await mountVideo({ indexed: false });
 
 		expectButtonsInOrder(group('video', 'left'), ['Play']);
 		expect(group('video', 'center').querySelector('.video-readout')).not.toBeNull();
-		expectButtonsInOrder(group('video', 'right'), ['1× Speed', 'Mute']);
+		expectButtonsInOrder(group('video', 'right'), RIGHT_GROUP);
 		// フレーム送りのボタンはどこにも無い(出し分けは今のまま)。
 		for (const name of ['−10 fr', '−1 fr', '+1 fr', '+10 fr']) {
 			expect(screen.queryByRole('button', { name })).toBeNull();
@@ -394,25 +415,26 @@ describe('AC-101-2 アイコンと文字: 左右の組のボタンが <use href=
 // AC-101-3 — 波形のズーム(動画)
 // ---------------------------------------------------------------------------
 
-describe('AC-101-3 波形のズーム: 3 つは帯の中の .waveform-zoom にあり列に無い・1× の文字が無い・押してもシークしない', () => {
-	it('動画: 3 つが .video-waveform の中の .waveform-zoom にあり、.video-buttons には無い・名前と title は今のまま', async () => {
+// 要件105 で改めた(2026-12-11 由谷承認): ズームの置き場が帯の右上から右の組(速度の左)へ。置き場の向きだけを反転し、
+// 名前・title・押したときの働きの判定はそのまま。小さな名前「Waveform」の判定は、名前が無くなるので削った。
+describe('AC-101-3 波形のズーム: 3 つは右の組の中の .waveform-zoom にあり帯の中に無い・1× の文字が無い・押してもシークしない', () => {
+	it('動画: 3 つが .video-buttons の右の組の中の .waveform-zoom にあり、速度より左・.video-waveform には無い・名前と title は今のまま', async () => {
 		await mountVideo({ indexed: false });
 		const band = document.querySelector('.video-waveform') as HTMLElement;
 		expect(band).not.toBeNull();
-		const zoom = band.querySelector('.waveform-zoom') as HTMLElement | null;
-		expect(zoom, '帯の中に .waveform-zoom').not.toBeNull();
+		const right = group('video', 'right');
+		const zoom = right.querySelector('.waveform-zoom') as HTMLElement | null;
+		expect(zoom, '右の組の中に .waveform-zoom').not.toBeNull();
+		const speed = within(right).getByRole('button', { name: '1× Speed' });
 
 		for (const spec of ZOOM_BUTTONS) {
 			const button = within(zoom!).getByRole('button', { name: spec.name });
 			expect(button.getAttribute('title')).toBe(spec.title);
-			expect(row('video').contains(button), `${spec.name} はボタンの列に無い`).toBe(false);
+			expect(isBefore(button, speed), `${spec.name} は速度のボタンより左`).toBe(true);
+			expect(band.contains(button), `${spec.name} は波形の帯の中に無い`).toBe(false);
 		}
-		expect(within(row('video')).queryByRole('button', { name: /Waveform/ })).toBeNull();
-
-		// 小さな名前「Waveform」(読み上げには出さない)。
-		const name = zoom!.querySelector('.waveform-zoom-name');
-		expect(name?.textContent?.trim()).toBe('Waveform');
-		expect(name?.getAttribute('aria-hidden')).toBe('true');
+		expect(within(band).queryByRole('button', { name: /Waveform/ })).toBeNull();
+		expect(band.querySelector('.waveform-zoom'), '帯の中に .waveform-zoom は無い').toBeNull();
 	});
 
 	it('動画: 元に戻すボタンに 1× の文字が無く、全体を表示のアイコン(i-fit)', async () => {
@@ -431,8 +453,9 @@ describe('AC-101-3 波形のズーム: 3 つは帯の中の .waveform-zoom に�
 		band.getBoundingClientRect = () => rectOf(0, AXIS_WIDTH + 2 * m);
 		canvas.getBoundingClientRect = () => rectOf(m, AXIS_WIDTH);
 		const indicator = () => document.querySelector('.seek-window-indicator');
-		const zoom = band.querySelector('.waveform-zoom') as HTMLElement | null;
-		expect(zoom, '帯の中に .waveform-zoom').not.toBeNull();
+		// 要件105 で改めた: 器を取る所だけ(帯の中 → 右の組の中)。下の振る舞いの判定は元のまま。
+		const zoom = group('video', 'right').querySelector('.waveform-zoom') as HTMLElement | null;
+		expect(zoom, '右の組の中に .waveform-zoom').not.toBeNull();
 
 		media.time = SENTINEL;
 		await press(within(zoom!).getByRole('button', { name: 'Zoom In Waveform' }));
@@ -452,7 +475,7 @@ describe('AC-101-3 波形のズーム: 3 つは帯の中の .waveform-zoom に�
 // AC-101-4 — 音声
 // ---------------------------------------------------------------------------
 
-describe('AC-101-4 音声: 同じ 3 組・左= −5 s・−1 s・Play・+1 s・+5 s・押すと秒が動き端で止まる・ズームは帯の右上', () => {
+describe('AC-101-4 音声: 同じ 3 組・左= −5 s・−1 s・Play・+1 s・+5 s・押すと秒が動き端で止まる・ズームは右の組(要件105 で改めた)', () => {
 	const AUDIO_LEFT = [
 		{ name: '−5 s', icon: '#i-skip-back', title: 'Seek back 5 s (←)' },
 		{ name: '−1 s', icon: '#i-step-back', title: 'Seek back 1 s (Shift+←)' },
@@ -461,7 +484,7 @@ describe('AC-101-4 音声: 同じ 3 組・左= −5 s・−1 s・Play・+1 s・+
 		{ name: '+5 s', icon: '#i-skip-fwd', title: 'Seek forward 5 s (→)' },
 	] as const;
 
-	it('音声: 左= −5 s・−1 s・Play・+1 s・+5 s の順/中央=位置の表示/右= Speed・Mute', async () => {
+	it('音声: 左= −5 s・−1 s・Play・+1 s・+5 s の順/中央=位置の表示/右= ズームの 3 つ・Speed・Mute', async () => {
 		await mountAudio();
 
 		const groups = Array.from(row('audio').children).filter((c) =>
@@ -481,7 +504,7 @@ describe('AC-101-4 音声: 同じ 3 組・左= −5 s・−1 s・Play・+1 s・+
 		expect(center.querySelector('.audio-readout')).not.toBeNull();
 		expect(center.querySelector('.audio-time')).not.toBeNull();
 		expect(within(center).queryAllByRole('button')).toHaveLength(0);
-		expectButtonsInOrder(group('audio', 'right'), ['1× Speed', 'Mute']);
+		expectButtonsInOrder(group('audio', 'right'), RIGHT_GROUP);
 	});
 
 	it('音声: 左右の組のボタンがアイコン・.control-label(=名前)・title を持つ(− は U+2212・title に CJK なし)', async () => {
@@ -553,24 +576,26 @@ describe('AC-101-4 音声: 同じ 3 組・左= −5 s・−1 s・Play・+1 s・+
 		expect(media.time).toBeCloseTo(300, 6);
 	});
 
-	it('音声: ズームの 3 つは .audio-waveform の中の .waveform-zoom にあり列に無い・1× が無い(i-fit)・押してもシークしない', async () => {
+	// 要件105 で改めた(2026-12-11 由谷承認): 置き場の向きだけを反転し、小さな名前「Waveform」の判定を削った。押してもシークしない判定は元のまま。
+	it('音声: ズームの 3 つは .audio-buttons の右の組の中の .waveform-zoom にあり、速度より左・.audio-waveform には無い・1× が無い(i-fit)・押してもシークしない', async () => {
 		const { media } = await mountAudio(60);
 		const band = document.querySelector('.audio-waveform') as HTMLElement;
 		expect(band).not.toBeNull();
-		const zoom = band.querySelector('.waveform-zoom') as HTMLElement | null;
-		expect(zoom, '帯の中に .waveform-zoom').not.toBeNull();
+		const right = group('audio', 'right');
+		const zoom = right.querySelector('.waveform-zoom') as HTMLElement | null;
+		expect(zoom, '右の組の中に .waveform-zoom').not.toBeNull();
+		const speed = within(right).getByRole('button', { name: '1× Speed' });
 
 		for (const spec of ZOOM_BUTTONS) {
 			const button = within(zoom!).getByRole('button', { name: spec.name });
 			expect(button.getAttribute('title')).toBe(spec.title);
-			expect(row('audio').contains(button), `${spec.name} はボタンの列に無い`).toBe(false);
+			expect(isBefore(button, speed), `${spec.name} は速度のボタンより左`).toBe(true);
+			expect(band.contains(button), `${spec.name} は波形の帯の中に無い`).toBe(false);
 		}
+		expect(band.querySelector('.waveform-zoom'), '帯の中に .waveform-zoom は無い').toBeNull();
 		const reset = within(zoom!).getByRole('button', { name: 'Reset Waveform Zoom' });
 		expect(reset.textContent ?? '').not.toContain('1×');
 		expect(iconOf(reset)).toBe('#i-fit');
-		const name = zoom!.querySelector('.waveform-zoom-name');
-		expect(name?.textContent?.trim()).toBe('Waveform');
-		expect(name?.getAttribute('aria-hidden')).toBe('true');
 
 		const canvas = band.querySelector('canvas.waveform-canvas') as HTMLCanvasElement;
 		canvas.getBoundingClientRect = () => rectOf(m, AXIS_WIDTH);

@@ -139,6 +139,7 @@ import { occurrenceIndex } from '$lib/find-in-folder';
 import * as findInFolderModule from '$lib/find-in-folder';
 // 要件92 #889 で改めた(2026-12-06 由谷承認 (ar)): SEARCH パネルの見出しの Close をページのソースから切り出す道具。
 import { actionsBranch, buttonsIn, pageSource } from '$lib/layout/panel-actions-scan.testkit';
+import { CJK } from '$lib/cjk.testkit';
 
 /**
  * 要件74 第2段 2-5(2026-11-17 仮・契約21・オーケストレーターの仮の承認=朝に由谷に確かめる): 今の編集の store の口
@@ -191,9 +192,6 @@ function makeCurrentDirty(edited: string) {
 
 const invokeMock = vi.mocked(invoke);
 const confirmMock = vi.mocked(confirmDiscardEdits);
-
-/** CJK を含まない=英語の判定(要件#51 の走査と同じ考え方)。 */
-const CJK = /[　-ヿ㐀-鿿豈-﫿＀-￯]/;
 
 const ROOT = 'file:///Users/x/notes';
 const HITS: SearchHit[] = [

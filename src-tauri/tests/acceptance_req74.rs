@@ -71,7 +71,7 @@ use vellis_lib::annotation::sha256_hex;
 use vellis_lib::commands::document::{check_expected_hash, content_hash, SAVE_CONFLICT_PREFIX};
 // 要件74 第2段 2-5(2026-11-17 仮・契約21・AC-74-24 → AC-74-46): `editor_file`(#820)と `editor_inline`(#811)は REGISTRY から外れ、
 // AC-74-24(フラグ)と AC-74-40(Save の出し分けと門)はこのファイルから外した。後継は acceptance_req74_removal.rs(AC-74-46)。
-use vellis_lib::features::{require_any_with, require_with, AI_MARKS, REGISTRY};
+use vellis_lib::features::{require_any_with, require_with, AI_MARKS, DEVTOOLS_MENU, REGISTRY};
 
 // ---------------------------------------------------------------------------
 // 共通ヘルパ — acceptance_req84.rs と同じ流儀(コメント落とし・括弧の対応)
@@ -283,10 +283,15 @@ fn generate_handler_lists(code: &str) -> Vec<Vec<String>> {
 // AC-74-24 → AC-74-46(撤去の後): REGISTRY は ai_marks だけ(詳細は acceptance_req74_removal.rs)
 // ---------------------------------------------------------------------------
 
+// Issue #810(2026-12-10 由谷承認=既存テストの書き換え): `devtools_menu` が `ai_marks` の後に入る(中身は acceptance_issue810.rs)。
 #[test]
 fn ac74_46_registry_holds_ai_marks_alone() {
     let names: Vec<&str> = REGISTRY.iter().map(|f| f.name).collect();
-    assert_eq!(names, vec![AI_MARKS], "REGISTRY = ai_marks alone after the removal round (契約21・AC-74-46)");
+    assert_eq!(
+        names,
+        vec![AI_MARKS, DEVTOOLS_MENU],
+        "REGISTRY = ai_marks (契約21・AC-74-46: the editing flags are removed) then devtools_menu (Issue #810)"
+    );
 }
 
 /// `require_any_with` は純関数として残る(門には使わない)。
@@ -529,8 +534,9 @@ fn ac74_23_generate_handler_lists_keep_45_and_44_commands() {
     // 要件76 ステージ2 の main への取り込み(2026-12-10・由谷 OK のあと。main に合わせる): tmux_pane_path を要件94 の 9 command の後(一覧の末尾。webdriver 版は __test_list_windows の前)に足して 87 / 86。
     // 要件102 ステージ1 周回2 で改めた(2026-12-10 由谷承認 3): agent_panel_list・agent_panel_set_shown・agent_panel_open・agent_panel_new_session・claude_attach_open の 5 command を tmux_pane_path の直後(webdriver 版は __test_list_windows の前)に足して 92 / 91。
     // 要件103 で改めた(2026-12-10 由谷承認 2): agents_open_root・agents_root_windows・agent_root_pending の 3 command を claude_attach_open の直後(webdriver 版は __test_list_windows の前)に足して 95 / 94。
-    assert_eq!(lists[0].len(), 96, "webdriver list (51, 要件76 + 要件92; + 13 web_tab commands, 要件93 段階1) + terminal_dropped_paths (#908) + 7 tmux commands (要件95) + 9 agents commands (要件94) + tmux_pane_path (要件76 ステージ2) + 5 agent panel commands (要件102) + 3 agent root commands (要件103)");
-    assert_eq!(lists[1].len(), 95, "default list (50, 要件76 + 要件92; + 13 web_tab commands, 要件93 段階1) + terminal_dropped_paths (#908) + 7 tmux commands (要件95) + 9 agents commands (要件94) + tmux_pane_path (要件76 ステージ2) + 5 agent panel commands (要件102) + 3 agent root commands (要件103)");
+    // 要件107 で改めた(2026-12-12 由谷承認 R1): ssh の接続先を見る command `terminal_ssh_status` を両方の一覧の retain_documents の直後に 1 つ足して 97 / 96(並び・名前のほかの assert は変えない)。
+    assert_eq!(lists[0].len(), 97, "webdriver list (51, 要件76 + 要件92; + 13 web_tab commands, 要件93 段階1) + terminal_dropped_paths (#908) + 7 tmux commands (要件95) + 9 agents commands (要件94) + tmux_pane_path (要件76 ステージ2) + 5 agent panel commands (要件102) + 3 agent root commands (要件103)");
+    assert_eq!(lists[1].len(), 96, "default list (50, 要件76 + 要件92; + 13 web_tab commands, 要件93 段階1) + terminal_dropped_paths (#908) + 7 tmux commands (要件95) + 9 agents commands (要件94) + tmux_pane_path (要件76 ステージ2) + 5 agent panel commands (要件102) + 3 agent root commands (要件103)");
     assert!(lists[0].contains(&"save_document".to_string()));
     assert!(lists[1].contains(&"save_document".to_string()));
 }

@@ -25,6 +25,7 @@
 	import { clampWaveformHeight, dragWaveformHeight } from '$lib/waveform-resize';
 	import { observeAppearance } from '$lib/theme';
 	import { mediaControlsCompact } from '$lib/media-controls';
+	import { COARSE_STEP_SECONDS, FINE_STEP_SECONDS, mediaShortcutGroups } from '$lib/media-shortcuts';
 	import {
 		DEFAULT_PLAYBACK_SPEED,
 		PLAYBACK_SPEEDS,
@@ -101,10 +102,9 @@
 		onDisplayed?: () => void;
 	} = $props();
 
-	/** ←/→ の秒送り(契約⑩)。音声にフレームは無いのでコマ送りを秒送りへ置き換える。 */
-	const COARSE_STEP_SECONDS = 5;
-	/** Shift 併用の細かい秒送り(契約⑩)。 */
-	const FINE_STEP_SECONDS = 1;
+	/** ショートカットの一覧(要件105 契約4)。音声は Playback・Seek・Waveform。 */
+	const shortcutGroups = mediaShortcutGroups('audio', { frameStepping: false });
+
 	/**
 	 * 横軸の器の左右の位置(px・要件#41 追補g 契約2)。器は帯の枠線の内側に置くので、
 	 * つまみの中心までの距離から枠線(1px)のぶんを引く ―― 枠線の太さを変えるときは
@@ -661,15 +661,6 @@
 	}
 
 	/**
-	 * 帯の右上のズームの器(要件101 契約3)で、クリック・ホイールを帯へ上げない。帯は click でシークし
-	 * wheel で拡大縮小するので、上げるとボタンを押しただけで位置が跳ぶ。pointerdown は止めない(帯は受けず、
-	 * 止めると window の「外側を押したら閉じる」や枠へのフォーカスに届かなくなる)。
-	 */
-	function keepInWaveformZoom(event: Event): void {
-		event.stopPropagation();
-	}
-
-	/**
 	 * 帯の上のホイール(要件#47 契約④)。
 	 *
 	 * - **Option+ホイール** = 倍率(アンカーはポインタの x ―― 摘まんだところが動かない)
@@ -1028,7 +1019,7 @@
 				></div>
 				<!--
 					帯の上のホイールで拡大縮小と横送り(契約⑦)。キーボード操作は設けない
-					―― ⌘+/− は要件#36 のビューアズームと衝突する。代わりの手は帯の右上の3ボタン。
+					―― ⌘+/− は要件#36 のビューアズームと衝突する。代わりの手は下のボタンの列の右の組にある波形のズームの 3 つ(要件105)。
 
 					`wheel` と `click` はここで受ける(帯は role の無い `<div>` なので、a11y 検査の
 					「対話要素でない要素のイベント」は出ない)。帯そのものがクリックでシークできる面で、左右の
@@ -1085,49 +1076,6 @@
 							<span class="waveform-lane-label" style="top: {label.y}px">{label.text}</span>
 						{/each}
 					{/if}
-					<!--
-						波形の時間軸ズーム(契約⑦・要件101 契約3)。動画と同じく帯の右上に置き、小さな名前
-						「Waveform」を添える。キーボードは割り当てないので、この3つがマウスだけで拡大縮小できる
-						唯一の手(帯上の Option+ホイールと並ぶ)。表示はアイコンだけで、読み上げ用の名前は
-						aria-label が持つ ―― 動画側と同じ語にしてあるのは、同じ操作を別の名前で呼ばないため。
-						器でクリック・ホイールを止める ―― 帯へ上がるとシークや拡大縮小が起きる(押下は止めない)。
-					-->
-					<!-- svelte-ignore a11y_no_static_element_interactions -->
-					<!-- svelte-ignore a11y_click_events_have_key_events -->
-					<div
-						class="waveform-zoom"
-						onclick={keepInWaveformZoom}
-						onwheel={keepInWaveformZoom}
-					>
-						<span class="waveform-zoom-name" aria-hidden="true">Waveform</span>
-						<button
-							type="button"
-							class="waveform-zoom-button"
-							title="Zoom In Waveform (×2)"
-							aria-label="Zoom In Waveform"
-							onclick={() => zoomWaveformBy(2)}
-						>
-							<Icon name="zoom-in" size={14} />
-						</button>
-						<button
-							type="button"
-							class="waveform-zoom-button"
-							title="Zoom Out Waveform (÷2)"
-							aria-label="Zoom Out Waveform"
-							onclick={() => zoomWaveformBy(0.5)}
-						>
-							<Icon name="zoom-out" size={14} />
-						</button>
-						<button
-							type="button"
-							class="waveform-zoom-button"
-							title="Reset Waveform Zoom"
-							aria-label="Reset Waveform Zoom"
-							onclick={resetWaveformZoom}
-						>
-							<Icon name="fit" size={14} />
-						</button>
-					</div>
 				</div>
 			{/if}
 		</div>
@@ -1192,8 +1140,9 @@
 
 				<!--
 					ボタンの列(要件101 契約3)。動画と同じ 3 つの組。左の組の秒の送りはキーの ←/→(5 秒)・
-					Shift + ←/→(1 秒)と同じ働き。左と右の組のボタンはアイコンと、その下の短い文字
-					(`.control-label`)でできていて、文字がそのままボタンの名前になる。列の幅が境より狭いと
+					Shift + ←/→(1 秒)と同じ働き。左と右の組のボタンはアイコン(24px・再生は 26px。要件105 契約1)と、
+					その下の短い文字(`.control-label`)でできていて、文字がそのままボタンの名前になる(波形のズームの
+					3 つだけは aria-label が名前)。列の幅が境より狭いと
 					`compact` で文字を見えなくしてアイコンだけにする(契約4。2 段に折り返さない)。
 				-->
 				<div class="audio-buttons" class:compact={controlsCompact} bind:clientWidth={buttonsWidth}>
@@ -1204,7 +1153,7 @@
 							title="Seek back {COARSE_STEP_SECONDS} s (←)"
 							onclick={() => seekBy(-COARSE_STEP_SECONDS)}
 						>
-							<Icon name="skip-back" />
+							<Icon name="skip-back" size={24} />
 							<span class="control-label">−{COARSE_STEP_SECONDS} s</span>
 						</button>
 						<button
@@ -1213,7 +1162,7 @@
 							title="Seek back {FINE_STEP_SECONDS} s (Shift+←)"
 							onclick={() => seekBy(-FINE_STEP_SECONDS)}
 						>
-							<Icon name="step-back" />
+							<Icon name="step-back" size={24} />
 							<span class="control-label">−{FINE_STEP_SECONDS} s</span>
 						</button>
 						<button
@@ -1222,7 +1171,7 @@
 							title={playing ? 'Pause (Space)' : 'Play (Space)'}
 							onclick={togglePlay}
 						>
-							<Icon name={playing ? 'pause' : 'play'} size={18} />
+							<Icon name={playing ? 'pause' : 'play'} size={26} />
 							<span class="control-label">{playing ? 'Pause' : 'Play'}</span>
 						</button>
 						<button
@@ -1231,7 +1180,7 @@
 							title="Seek forward {FINE_STEP_SECONDS} s (Shift+→)"
 							onclick={() => seekBy(FINE_STEP_SECONDS)}
 						>
-							<Icon name="step-fwd" />
+							<Icon name="step-fwd" size={24} />
 							<span class="control-label">+{FINE_STEP_SECONDS} s</span>
 						</button>
 						<button
@@ -1240,7 +1189,7 @@
 							title="Seek forward {COARSE_STEP_SECONDS} s (→)"
 							onclick={() => seekBy(COARSE_STEP_SECONDS)}
 						>
-							<Icon name="skip-fwd" />
+							<Icon name="skip-fwd" size={24} />
 							<span class="control-label">+{COARSE_STEP_SECONDS} s</span>
 						</button>
 					</div>
@@ -1252,10 +1201,51 @@
 					</div>
 
 					<!--
-						右の組。再生の仕方の設定(要件100 の再生速度・消音)。速度のボタンは今の速度と ▾ の印で、
-						押すと上へ 7 段のメニューを開く(バーは画面の下にあるため)。x1 以外は強調の色。
+						右の組。波形のズーム(要件105 契約2)・区切り・再生の仕方の設定(要件100 の再生速度・消音)。
+						速度のボタンは今の速度と ▾ の印で、押すと上へ 7 段のメニューを開く(バーは画面の下にあるため)。
+						x1 以外は強調の色。
 					-->
 					<div class="controls-right">
+						<!--
+							波形の時間軸ズーム(要件#47 契約④・要件105 契約2)。列のほかのボタンと同じ見た目(アイコンの下に文字)で、
+							区切りの線で速度・消音と分ける。キーボードは割り当てないので、**この 3 つがマウスだけで拡大縮小できる
+							唯一の手**(帯の上の Option + ホイールと並ぶ)。押した指は波形の上にないので、アンカーは帯の中央 ――
+							いま真ん中に見えているものが真ん中に残る。読み上げの名前は aria-label(何に効くかまで言う)。元に戻すは
+							「全体を表示」の ↔ のアイコン(#995)。帯の外に置くので、押しても帯のシークは起きない。
+						-->
+						<div class="waveform-zoom">
+							<button
+								type="button"
+								class="audio-button waveform-zoom-button"
+								title="Zoom In Waveform (×2)"
+								aria-label="Zoom In Waveform"
+								onclick={() => zoomWaveformBy(2)}
+							>
+								<Icon name="zoom-in" size={24} />
+								<span class="control-label">Zoom In</span>
+							</button>
+							<button
+								type="button"
+								class="audio-button waveform-zoom-button"
+								title="Zoom Out Waveform (÷2)"
+								aria-label="Zoom Out Waveform"
+								onclick={() => zoomWaveformBy(0.5)}
+							>
+								<Icon name="zoom-out" size={24} />
+								<span class="control-label">Zoom Out</span>
+							</button>
+							<button
+								type="button"
+								class="audio-button waveform-zoom-button"
+								title="Reset Waveform Zoom"
+								aria-label="Reset Waveform Zoom"
+								onclick={resetWaveformZoom}
+							>
+								<Icon name="fit" size={24} />
+								<span class="control-label">Fit All</span>
+							</button>
+						</div>
+						<span class="controls-separator" aria-hidden="true"></span>
 						<div class="speed-control" bind:this={speedControl}>
 							<button
 								type="button"
@@ -1302,10 +1292,26 @@
 							aria-pressed={audioMuted}
 							onclick={toggleMute}
 						>
-							<Icon name={audioMuted ? 'volume-x' : 'volume'} />
+							<Icon name={audioMuted ? 'volume-x' : 'volume'} size={24} />
 							<span class="control-label">{audioMuted ? 'Muted' : 'Mute'}</span>
 						</button>
 					</div>
+				</div>
+
+				<!--
+					ショートカットの一覧(要件105 契約4)。列のすぐ下の兄弟(列の中に置かない)。表は $lib/media-shortcuts が
+					キーの割り当ての定数から作る。読み上げに出す(速度のキーと Option / Shift + ホイールはここにしか無い)。
+					折り返さず、狭いときは右が見切れる。
+				-->
+				<div class="media-shortcuts" role="group" aria-label="Keyboard Shortcuts">
+					{#each shortcutGroups as group (group.title)}
+						<div class="media-shortcuts-group">
+							<span class="media-shortcuts-title">{group.title}</span>
+							{#each group.rows as row (row.keys)}
+								<span class="media-shortcuts-item"><kbd>{row.keys}</kbd><span>{row.action}</span></span>
+							{/each}
+						</div>
+					{/each}
 				</div>
 			</div>
 		{:else}
@@ -1364,20 +1370,49 @@
 		min-height: 0;
 		display: flex;
 		flex-direction: column;
-		justify-content: center;
 		overflow: hidden;
 		outline-offset: -2px;
 	}
 
-	/* 波形帯の器。中身の高さで立ち、収まらないときだけ縮む。 */
+	/*
+	 * 塊(帯と操作部)を縦の真ん中に置く(要件#43 契約①)のは、最初と最後の子の auto の上下の余白で行う。
+	 * 余りがあれば上下に等しく配られて真ん中に立ち、収まらないときは余白が 0 になって上から並ぶ ――
+	 * `justify-content: center` と違い、はみ出しても上(スペクトラムの境の掴み)は切れない(要件105)。
+	 * 足りない高さはまず操作部の一覧が縮んで受け(`.audio-controls`)、それでも足りないときは帯の器が縮んで下から切れる。
+	 * ボタンの列は残す。
+	 * `safe center` は WebKit での効き方を確かめていないので使わない。
+	 */
+	.audio-pane > :first-child {
+		margin-top: auto;
+	}
+
+	.audio-pane > :last-child {
+		margin-bottom: auto;
+	}
+
+	/*
+	 * 波形帯の器(スペクトラムと波形)。中身の高さで立ち、収まらないときは縮む。ただし縮む順は
+	 * ショートカットの一覧 → この器(要件105): 操作部の縮む係数(1000)がこの器(1)よりずっと大きいので、
+	 * 足りない高さはまず操作部(の中の一覧)が受け、操作部が下限(`.audio-controls` の min-height)で止まってから
+	 * この器が縮む。ボタンの列は削らない。
+	 * 縮んだときは上から並べて下を切る ―― 中身を真ん中に寄せたままだと、上のスペクトラムの境の掴みが切れて
+	 * 帯を低くできなくなる。中身が器より低いときの真ん中寄せは、ペインと同じく最初と最後の子の auto の余白で行う。
+	 */
 	.audio-stage {
 		flex: 0 1 auto;
 		min-height: 0;
 		display: flex;
 		flex-direction: column;
-		justify-content: center;
 		overflow: hidden;
 		padding: 0 12px;
+	}
+
+	.audio-stage > :first-child {
+		margin-top: auto;
+	}
+
+	.audio-stage > :last-child {
+		margin-bottom: auto;
 	}
 
 	/*
@@ -1562,8 +1597,23 @@
 		pointer-events: none;
 	}
 
+	/*
+	 * 操作部。ペインの縦が足りないときは、帯の器より先にここが縮む(要件105。縮む係数 1000 対 帯の器の 1)。
+	 * 中で縮むのはショートカットの一覧だけで(`.media-shortcuts` が下から切れる)、シークバーとボタンの列は縮まない。
+	 * 下限(min-height。中身の箱の高さ)は「一覧を除いた中身」= シークバー + 間 + ボタンの列 + 間 + 一覧の縮まない分:
+	 * - シークバー(`<input type="range">` の WebKit の既定の高さ。実測 16.42px)→ 余裕を見て 17px
+	 * - 間(`gap`)6px × 2(シークバーと列・列と一覧。一覧が 0 まで縮んでも間は残る)
+	 * - ボタンの列 = ボタン 44px + 下の文字の置き場 18px(`.audio-buttons` の padding-bottom)= 62px。
+	 *   compact(文字なし)は padding-bottom 0 なので 44px(下の `:has` の規則)
+	 * - 一覧の縮まない分 = 上の線 1px + padding-top 8px = 9px(高さを 0 にしても箱はこれより低くならない)
+	 * → 17 + 6 + 62 + 6 + 9 = 100px(compact は 82px)。ここで止まったあと、足りない残りは帯の器が受ける。
+	 * 下限がこれより少し大きくても、一覧の上の端が数 px 見えるだけで、ボタンの列とその下の文字は切れない。
+	 * この器自身には `overflow: hidden` を付けない ―― 速度のメニュー(要件100)はボタンの上へ開いて器の上端より
+	 * 上に出るので、切れてしまう。
+	 */
 	.audio-controls {
-		flex-shrink: 0;
+		flex: 0 1000 auto;
+		min-height: calc(17px + 6px + 62px + 6px + 9px);
 		display: flex;
 		flex-direction: column;
 		gap: 6px;
@@ -1572,9 +1622,14 @@
 		background-color: var(--color-bg-surface);
 	}
 
+	.audio-controls:has(> .audio-buttons.compact) {
+		min-height: calc(17px + 6px + 44px + 6px + 9px);
+	}
+
 	/* シークバーの器(契約⑦)。窓指標を重ねるための位置基準。 */
 	.audio-seek-track {
 		position: relative;
+		flex-shrink: 0;
 		width: 100%;
 	}
 
@@ -1608,17 +1663,22 @@
 	}
 
 	/*
-	 * ボタンの列(要件101 契約3。動画と同じ形)。3 つの組を grid の `1fr auto 1fr` に置く ―― 左右の列は同じ幅を分け合う
-	 * ので、左の組(5 つ)と右の組(1〜2 つ)の幅が違っても中央の組は列の真ん中に立つ。下の余白は
-	 * ボタンの下に垂らす文字(`.control-label`)の置き場で、文字を見えなくする狭い幅(`.compact`)では要らない。
+	 * ボタンの列(要件101 契約3。動画と同じ形)。3 つの組を grid の `1fr minmax(0, auto) 1fr` に置く ―― 左右の列は同じ幅を分け合う
+	 * ので、左の組(5 つ)と右の組(ズーム 3 つ・区切り・速度・消音。要件105 で左の組より広い)の幅が違っても
+	 * 中央の組は列の真ん中に立つ。下の余白はボタンの下に垂らす文字(`.control-label`。12px × 行の高さ 1.2 を
+	 * ボタンの 1px 下から)の置き場で、文字を見えなくする狭い幅(`.compact`)では要らない。
 	 * 1 行のまま(組の中も折り返さない)。境の幅の見積もりは src/lib/media-controls.ts。
+	 * 中央の列の下限は 0(`minmax(0, auto)`): 3 組が収まらないほど狭いときは、押す物の無い中央の組(位置の表示)が
+	 * 先に縮んで右が切れ、左右の組のボタンは列の外へ出ない(要件105 AC-105-8)。収まる幅では中央の列は中身の幅で、
+	 * 左右の列が残りを等分するので、中央の組は前と同じく列の真ん中に立つ。
 	 */
 	.audio-buttons {
+		flex-shrink: 0;
 		display: grid;
-		grid-template-columns: 1fr auto 1fr;
+		grid-template-columns: 1fr minmax(0, auto) 1fr;
 		align-items: center;
 		column-gap: 16px;
-		padding-bottom: 15px;
+		padding-bottom: 18px;
 	}
 
 	.audio-buttons.compact {
@@ -1626,7 +1686,8 @@
 	}
 
 	.controls-left,
-	.controls-right {
+	.controls-right,
+	.waveform-zoom {
 		display: flex;
 		flex-wrap: nowrap;
 		align-items: center;
@@ -1637,9 +1698,14 @@
 		justify-content: flex-start;
 	}
 
+	/*
+	 * 中央の組は列の中央の列いっぱい(= 中身の幅)。狭くて列が中身より細いときは、縮んで中を隠す
+	 * (位置の表示の枠は overflow: hidden なので枠ごと縮み、数字は左から見えて右が切れる。折り返さない)。
+	 */
 	.controls-center {
 		display: flex;
-		justify-content: center;
+		min-width: 0;
+		overflow: hidden;
 	}
 
 	.controls-right {
@@ -1647,17 +1713,17 @@
 	}
 
 	/*
-	 * 左と右の組のボタン(要件101 契約2)。枠なしで、アイコンと文字は `--color-text-secondary`。
+	 * 左と右の組のボタン(要件101 契約2・要件105 契約1)。枠なしで、アイコンと文字は `--color-text-secondary`。
 	 * 文字はボタンの下へ垂らす(絶対配置)ので、ボタンの箱はアイコンの大きさのまま ―― 丸い再生のボタンと
-	 * 高さをそろえ、アイコンの中心も文字の並びも 1 本の線に乗る。ホバーは `--color-bg-hover` を敷く。
+	 * 高さ(44px)をそろえ、アイコンの中心も文字の並びも 1 本の線に乗る。ホバーは `--color-bg-hover` を敷く。
 	 */
 	.audio-button {
 		position: relative;
 		display: inline-flex;
 		align-items: center;
 		justify-content: center;
-		min-width: 40px;
-		height: 36px;
+		min-width: 48px;
+		height: 44px;
 		box-sizing: border-box;
 		padding: 0 4px;
 		font: inherit;
@@ -1678,7 +1744,7 @@
 		top: calc(100% + 1px);
 		left: 50%;
 		transform: translateX(-50%);
-		font-size: var(--text-xs);
+		font-size: var(--text-sm);
 		font-weight: 500;
 		line-height: 1.2;
 		font-variant-numeric: tabular-nums;
@@ -1697,15 +1763,18 @@
 		clip: rect(0 0 0 0);
 	}
 
-	/* 丸い再生のボタンは 36px のまま。 */
+	/*
+	 * ボタンは文字の幅をやめてアイコン(24px)の幅まで詰める。波形のズームの 3 つ(広いときは 68px)も
+	 * ほかのボタンと同じ幅になる。丸い再生のボタンは 44px のまま。
+	 */
 	.audio-buttons.compact .audio-button:not(.audio-play) {
-		min-width: 32px;
+		min-width: 36px;
 	}
 
 	/* 再生は丸い大きなボタン(アクセントの地)。文字は列のほかの文字と同じ色で下に垂らす。 */
 	.audio-play {
-		width: 36px;
-		min-width: 36px;
+		width: 44px;
+		min-width: 44px;
 		padding: 0;
 		border-radius: 50%;
 		background-color: var(--color-accent);
@@ -1806,49 +1875,72 @@
 	}
 
 	/*
-	 * 波形のズームの器(契約⑦・要件101 契約3)。帯の右上に重ね、波形の再生ヘッド(z-index 1)より上に
-	 * 置く。小さな名前「Waveform」で、何に効くボタンかを示す。
+	 * 波形のズームの 3 つ(要件105 契約2)。右の組の中の流れに置き、ボタンは列のほかのボタンと同じ
+	 * `.audio-button`。箱は下の文字(Zoom In・Zoom Out・Fit All)の幅に合わせて広げ、隣の文字とくっつかない
+	 * ようにする(文字 12px で「Zoom Out」が 55px 前後。68px の箱 + 間 4px で、隣の文字の箱の間は 20px 前後)。
+	 * 狭いとき(`.compact`)は文字を隠すので広げず、ほかのボタンと同じ幅に詰まる。器 `.waveform-zoom` の並べ方は
+	 * 左右の組と同じ規則(`.controls-left, .controls-right`)。
 	 */
-	.waveform-zoom {
-		position: absolute;
-		top: 4px;
-		right: 4px;
-		z-index: 2;
+	.audio-buttons:not(.compact) .waveform-zoom-button {
+		min-width: 68px;
+	}
+
+	/* ズームと速度の間の区切りの線(読み上げに出さない飾り)。狭いときも残す。 */
+	.controls-separator {
+		flex: none;
+		width: 1px;
+		height: 32px;
+		margin: 0 6px;
+		background-color: var(--color-border);
+	}
+
+	/*
+	 * ショートカットの一覧(要件105 契約4・見本 D)。列のすぐ下に、機能でまとめた組を左から横に並べ、組の中は
+	 * 題の下に各行を縦に積む。題と行は 2 行に割れず(nowrap)、組は縮まないので、狭いときは右が見切れる
+	 * (高さは広いときと同じ)。色はトークンだけ。ペインの縦が足りないときは、操作部の中でこれだけが縮んで
+	 * 下から切れる(波形の帯を先に削らない。`.audio-controls` の規則)。
+	 */
+	.media-shortcuts {
+		flex: 0 1 auto;
+		min-height: 0;
 		display: flex;
-		align-items: center;
-		gap: 1px;
-		padding: 1px 2px 1px 6px;
-		border: 1px solid var(--color-border);
-		border-radius: var(--radius-sm);
-		background-color: var(--color-bg-raised);
-		box-shadow: var(--shadow-1);
-		cursor: default;
-	}
-
-	.waveform-zoom-name {
-		margin-right: 2px;
-		font-size: 10px;
-		font-weight: 600;
-		letter-spacing: 0.03em;
-		color: var(--color-text-muted);
-	}
-
-	.waveform-zoom-button {
-		display: inline-flex;
-		align-items: center;
-		justify-content: center;
-		width: 24px;
-		height: 22px;
-		padding: 0;
-		border: 0;
-		border-radius: 4px;
-		background-color: transparent;
+		align-items: flex-start;
+		gap: 32px;
+		padding-top: 8px;
+		border-top: 1px solid var(--color-border);
+		font-size: var(--text-xs);
+		line-height: 1.4;
 		color: var(--color-text-secondary);
-		cursor: pointer;
+		white-space: nowrap;
+		overflow: hidden;
 	}
 
-	.waveform-zoom-button:hover {
+	.media-shortcuts-group {
+		flex: none;
+		display: flex;
+		flex-direction: column;
+		gap: 3px;
+	}
+
+	.media-shortcuts-title {
+		font-weight: 600;
+		letter-spacing: 0.02em;
+		color: var(--color-text-primary);
+	}
+
+	.media-shortcuts-item {
+		display: flex;
+		align-items: baseline;
+		gap: 6px;
+	}
+
+	.media-shortcuts kbd {
+		padding: 0 5px;
+		border-radius: var(--radius-sm);
 		background-color: var(--color-bg-hover);
+		color: var(--color-text-primary);
+		font-family: inherit;
+		line-height: 1.6;
 	}
 
 	/*

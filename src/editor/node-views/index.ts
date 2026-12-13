@@ -527,6 +527,9 @@ class CodeBlockView implements NodeView {
 		chip.setAttribute('data-testid', 'code-lang-chip');
 		chip.setAttribute('aria-label', 'Code block language');
 		chip.setAttribute('spellcheck', 'false');
+		chip.setAttribute('autocomplete', 'off');
+		chip.setAttribute('autocapitalize', 'off');
+		chip.setAttribute('autocorrect', 'off');
 		chip.value = String(this.node.attrs.lang ?? '');
 		chip.addEventListener('change', () => this.applyLang(chip.value));
 		chip.addEventListener('keydown', (e) => {

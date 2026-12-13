@@ -47,12 +47,10 @@ import {
 	type ContextMenuEntry,
 	type ContextMenuItemId,
 } from './context-menu';
+import { CJK } from '$lib/cjk.testkit';
 
 const REPO_ROOT = resolve(__dirname, '../..');
 const read = (rel: string) => readFileSync(resolve(REPO_ROOT, rel), 'utf8');
-
-/** CJK を含まない=英語の判定(要件#51 の走査と同じ考え方)。 */
-const CJK = /[　-ヿ㐀-鿿豈-﫿＀-￯]/;
 
 const ROOT = 'file:///Users/x/notes';
 const FILE = `${ROOT}/docs/spec/a.md`;

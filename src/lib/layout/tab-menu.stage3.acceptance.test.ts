@@ -62,14 +62,13 @@ import {
 import { activeTab, closeTabs, emptyWorkspace, focusGroup as focusGroupViaTabs, newTerminalTab, openDocument, type Workspace } from './tabs';
 import { canSplit, focusGroup, leafOrder, splitGroup, type Size } from './group-tree';
 import { tabState } from './tab-state';
+import { CJK } from '$lib/cjk.testkit';
 
 const clean = { isDirty: () => false };
 const A = 'file:///Users/a/notes/a.md';
 const B = 'file:///Users/a/notes/b.md';
 const C = 'file:///Users/a/notes/c.md';
 const AREA: Size = { width: 1000, height: 600 };
-/** CJK を含まない=英語の判定(要件#51 の走査と同じ考え方)。 */
-const CJK = /[　-ヿ㐀-鿿豈-﫿＀-￯]/;
 
 const isItem = (e: TabMenuEntry): e is TabMenuItem => 'id' in e;
 const ids = (entries: TabMenuEntry[]) => entries.map((e) => (isItem(e) ? e.id : '─'));

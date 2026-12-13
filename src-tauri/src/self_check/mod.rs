@@ -415,6 +415,8 @@ pub(crate) fn build_window<R: tauri::Runtime>(
     config.background_throttling = Some(tauri::utils::config::BackgroundThrottlingPolicy::Disabled);
     // Drags reach WKWebView, as in the user's window (requirements.md #74 第3段 3-5).
     config.drag_drop_enabled = false;
+    // The Web inspector only where devtools_menu is on (Issue #810), as in the user's window (lib.rs).
+    config.devtools = Some(crate::features::is_enabled(crate::features::DEVTOOLS_MENU));
     let mut builder = tauri::WebviewWindowBuilder::from_config(app, &config)?;
     for script in SelfCheckSession::initialization_scripts() {
         builder = builder.initialization_script(script);

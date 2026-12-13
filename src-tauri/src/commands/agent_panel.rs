@@ -7,31 +7,54 @@
 //! (契約11 の 1): the row is looked up again in the latest list, its pid, tty
 //! and pane are Rust's own, the id given to `claude attach` comes from the last
 //! agents list, and tmux runs only through [`TmuxClient`].
+//!
+//! 要件108 ステージ2: in an ssh root's window the panel reads the root's SSH
+//! machine itself (要件94's fixed command, the host taken from the window's
+//! root, registered or not) and keeps that read apart from the Agents
+//! window's list ([`RemotePanelReads`]); a press, the "+" and a
+//! `claude-attach` tab go to that machine. Issue #1022: its range takes the
+//! rows of the repository's worktrees outside it too, and the answer names
+//! their worktree folders, both from that read (the machine's own report of
+//! `.git`, never this Mac's files), the way of 要件106 on This Mac.
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 
+use serde::Serialize;
 use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::{AppHandle, Manager, State, Window};
 
 use super::agents::agents_focus_session;
 use super::terminal::TerminalStarted;
-use super::tmux::{blocking, client, home_dir, login_shell, window_root, Root, TmuxCreated};
+use super::tmux::{
+    blocking, client, home_dir, login_shell, new_remote_session, remote_root_folder_name, run_remote, window_root, Root,
+    TmuxCreated,
+};
 use super::AppState;
 use crate::agent_panel::codex::find_codex;
+use crate::agent_panel::remote::{
+    remote_agent_pane_pid, remote_attach_key, remote_claude_attach_args, remote_open_plan, remote_pane_selected, remote_panel_read,
+    remote_panel_rows_and_worktrees, remote_root_display, remote_select_pane_command, RemotePanelOpenPlan, RemotePanelRead, RemotePanelReads,
+};
 use crate::agent_panel::{
     claude_attach_args, claude_attach_check, create_agent_session, mark_pressed_read, panel_rows, plan_for_key,
-    with_real_paths, worktree_folders, AgentLaunchKind, AgentPanelListAnswer, AgentPanelListing, AgentPanelOpen, ClaudeAttachState,
-    PanelOpenPlan, AGENT_PANE_NOT_FOUND_MESSAGE,
+    with_real_paths, worktree_folders, AgentLaunchKind, AgentPanelListAnswer, AgentPanelListing, AgentPanelOpen,
+    AgentPanelOpenAnswer, ClaudeAttachState, PanelOpenPlan, AGENT_PANE_NOT_FOUND_MESSAGE,
 };
-use crate::agents::{publish, AgentsState, AGENTS_COMMAND_TIMEOUT, CLAUDE_NOT_FOUND_MESSAGE};
+use crate::agents::remote::{remote_failure_message, RemoteFailure, REMOTE_COMMAND};
+use crate::agents::table::AgentRow;
+use crate::agents::{now_ms, publish, AgentsState, AGENTS_COMMAND_TIMEOUT, CLAUDE_NOT_FOUND_MESSAGE};
 use crate::git_root::read_git_entry;
 use crate::terminal::session::{SpawnSpec, TerminalManager};
 use crate::terminal::{
     apple_locale, available_locales, default_lang, local_host_name, terminal_allowed, terminal_env, TerminalEnvContext,
 };
-use crate::tmux::{default_tmux_session_name, TmuxState, TMUX_NOT_INSTALLED_MESSAGE, TMUX_REMOTE_ROOT_MESSAGE};
+use crate::tmux::remote::ssh_root_target;
+use crate::tmux::{
+    default_tmux_session_name, sanitize_tmux_session_name, TmuxState, TMUX_EMPTY_NAME_MESSAGE, TMUX_NOT_INSTALLED_MESSAGE,
+};
 
 fn caller(window: &Window) -> Result<String, String> {
     let label = window.label();
@@ -53,6 +76,68 @@ async fn claude_lookup(app: &AppHandle) -> Result<(Option<PathBuf>, String), Str
     blocking(move || Ok(app.state::<AgentsState>().claude_lookup())).await
 }
 
+/// 要件108 契約11・14: one run of 要件94's `REMOTE_COMMAND` on `host` (the
+/// window's own SSH machine), read and kept for the presses and the attaches
+/// of the panels. A failure forgets what was kept (no old row is pressed).
+async fn read_ssh_root(host: &str, reads: &RemotePanelReads) -> Result<Arc<RemotePanelRead>, RemoteFailure> {
+    // Numbered before it runs: a read begun earlier that ends later does not
+    // overwrite (or forget) what a later one kept (/code-review 指摘4).
+    let seq = reads.begin(host);
+    let stdout = run_remote(host, REMOTE_COMMAND).await;
+    // Dated when the read ended: its age is measured from what it saw
+    // (/code-review 2 回目 指摘3).
+    let read_at = now_ms();
+    let read = stdout.and_then(|stdout| remote_panel_read(host, &stdout, read_at)).map(Arc::new);
+    match &read {
+        Ok(read) => reads.keep(host, seq, read.clone(), read_at),
+        Err(_) => reads.forget(host, seq),
+    }
+    read
+}
+
+/// 要件108 契約11・14: the panel of the window whose root is `root_uri`
+/// (`ssh://…`): the agents of the root's machine under the root's path, and
+/// (Issue #1022) those of the repository's worktrees outside it, with the
+/// worktree folder of each listed row that runs in one. A failure to reach
+/// or read the machine is an answer too: its one line, no rows (契約8).
+async fn list_ssh_root(root_uri: &str, reads: &RemotePanelReads) -> Result<AgentPanelListAnswer, String> {
+    let (host, root_path) = ssh_root_target(root_uri)?;
+    let read = read_ssh_root(&host, reads).await;
+    let home = read.as_ref().ok().and_then(|read| read.home.as_deref());
+    let folder = remote_root_folder_name(&root_path, home);
+    let (rows, worktrees, taken, failure): (_, _, Vec<&str>, _) = match &read {
+        Ok(read) => {
+            // The names of the machine's tmux sessions that have panes.
+            let taken = read.tmux_panes.values().map(String::as_str).collect();
+            let rows = remote_panel_rows_and_worktrees(&read.rows, &root_path, home);
+            // The worktree folders of the rows listed only.
+            let worktrees = rows
+                .iter()
+                .filter_map(|row| Some((row.key.clone(), read.worktrees.get(&row.key)?.clone())))
+                .collect();
+            (rows, worktrees, taken, None)
+        }
+        Err(failure) => (Vec::new(), BTreeMap::new(), Vec::new(), Some(remote_failure_message(&host, failure))),
+    };
+    let readable = failure.is_none();
+    Ok(AgentPanelListAnswer {
+        listing: AgentPanelListing {
+            rows,
+            root_display: remote_root_display(&root_path, home),
+            home: home.unwrap_or_default().to_string(),
+            remote: true,
+            // Whether the machine has tmux, claude or codex is told when a
+            // session is made there (the page greys "+" on a failure only).
+            tmux_available: readable,
+            claude_found: readable,
+            codex_found: readable,
+            failure,
+            default_name: default_tmux_session_name(&folder, &taken),
+        },
+        worktrees,
+    })
+}
+
 /// 契約3・4・6・10: the rows under the window's root out of the one list, and
 /// what the "+" menu can start. 要件106: the window of a repository lists
 /// the rows of its worktrees outside it too, and the answer names the
@@ -64,9 +149,14 @@ pub async fn agent_panel_list(
     agents: State<'_, AgentsState>,
     terminals: State<'_, TerminalManager>,
     tmux: State<'_, TmuxState>,
+    remote_reads: State<'_, RemotePanelReads>,
 ) -> Result<AgentPanelListAnswer, String> {
     let label = caller(&window)?;
     let root = window_root(&state, &label).await;
+    // 要件108 契約11: an ssh root's window lists the agents of its machine.
+    if let Root::Remote(root_uri) = &root {
+        return list_ssh_root(root_uri, &remote_reads).await;
+    }
     let home = home_string();
     let folder = root.folder_name();
     let tmux_client = client(&window, &tmux).await;
@@ -76,7 +166,7 @@ pub async fn agent_panel_list(
     // The list last sent to the windows (the panel reads again on each);
     // made here only before the first one.
     let snapshot = agents.last_published().unwrap_or_else(|| Arc::new(agents.snapshot(&terminals)));
-    let (rows, root_display, remote, worktrees) = match &root {
+    let (rows, root_display, worktrees) = match &root {
         Root::Local(path) => {
             // The folder of each row is relative to the root as real paths
             // (a symlinked root, /tmp): code-review 9 / reviewer 2. Real paths
@@ -90,10 +180,10 @@ pub async fn agent_panel_list(
                 Ok((rows, root_display, worktrees))
             })
             .await?;
-            (rows, root_display, false, worktrees)
+            (rows, root_display, worktrees)
         }
-        Root::Remote => (Vec::new(), String::new(), true, Default::default()),
-        Root::None => (Vec::new(), String::new(), false, Default::default()),
+        // An ssh root answered above.
+        Root::Remote(_) | Root::None => (Vec::new(), String::new(), Default::default()),
     };
     let names = match tmux_client {
         Some(client) => blocking(move || Ok(client.list_sessions().unwrap_or_default())).await?,
@@ -106,7 +196,7 @@ pub async fn agent_panel_list(
             rows,
             root_display,
             home,
-            remote,
+            remote: false,
             tmux_available,
             claude_found: claude.is_some(),
             codex_found,
@@ -129,6 +219,79 @@ pub fn agent_panel_set_shown(shown: bool, window: Window, agents: State<'_, Agen
     Ok(())
 }
 
+/// 要件108 契約11・12b: the row `key` among the panel's rows of the machine
+/// `host` under `root_path` (Issue #1022: the range the list gives, the
+/// repository's worktrees outside it included), and the read it came from:
+/// the kept read first while it is fresh; an old read or a key not there is
+/// read again once (a window the Agents window has just opened has not read
+/// yet).
+async fn remote_row_of(host: &str, root_path: &str, key: &str, reads: &RemotePanelReads) -> Option<(Arc<RemotePanelRead>, AgentRow)> {
+    let find = |read: &RemotePanelRead| {
+        remote_panel_rows_and_worktrees(&read.rows, root_path, read.home.as_deref()).into_iter().find(|row| row.key == key)
+    };
+    if let Some(read) = reads.fresh(host, now_ms()) {
+        if let Some(row) = find(&read) {
+            return Some((read, row));
+        }
+    }
+    let read = read_ssh_root(host, reads).await.ok()?;
+    let row = find(&read)?;
+    Some((read, row))
+}
+
+/// 要件108 契約12: select, on `host`, the window and the pane whose pid is
+/// `pane_pid`; whether one was selected.
+async fn select_remote_pane(host: &str, pane_pid: i32) -> bool {
+    let Ok(command) = remote_select_pane_command(pane_pid) else {
+        return false;
+    };
+    run_remote(host, &command).await.is_ok_and(|stdout| remote_pane_selected(&stdout))
+}
+
+/// 要件108 契約12・12b: a press on the row `key` of the panel of an ssh root's
+/// window (`root_uri`). A tmux row: its pane is selected on the machine and
+/// its session handed to the page with the host; a background session: its
+/// `claude-attach` tab is brought to the front, else its id handed to the page;
+/// any other place: one line. Never starts a terminal.
+async fn open_ssh_root_row(
+    root_uri: &str,
+    key: &str,
+    app: &AppHandle,
+    terminals: State<'_, TerminalManager>,
+    attached: &ClaudeAttachState,
+    reads: &RemotePanelReads,
+) -> Result<AgentPanelOpenAnswer, String> {
+    let (host, root_path) = ssh_root_target(root_uri)?;
+    let Some((read, row)) = remote_row_of(&host, &root_path, key, reads).await else {
+        return Ok(AgentPanelOpen::Nothing.into());
+    };
+    let parent_of = |pid: i32| read.parents.get(&pid).copied();
+    let pane_pid = row.pid.and_then(|pid| remote_agent_pane_pid(pid, &parent_of, &read.tmux_panes));
+    let open = match remote_open_plan(&row, &read.sessions, pane_pid) {
+        None => AgentPanelOpen::Nothing,
+        Some(RemotePanelOpenPlan::TmuxPane { session, pane_pid }) => {
+            if select_remote_pane(&host, pane_pid).await {
+                AgentPanelOpen::Tmux { session }
+            } else {
+                AgentPanelOpen::Notice { text: AGENT_PANE_NOT_FOUND_MESSAGE.to_string() }
+            }
+        }
+        Some(RemotePanelOpenPlan::Attach { id, name }) => {
+            // A tab closed since it attached is not "already attached".
+            attached.retain_terminals(|owner, terminal_id| terminals.shell_pid(owner, terminal_id).is_ok());
+            match attached.locate(&remote_attach_key(&host, &id)) {
+                Some((_, terminal_id)) => {
+                    agents_focus_session(terminal_id, app.clone(), terminals)?;
+                    AgentPanelOpen::Shown
+                }
+                None => AgentPanelOpen::Attach { id, name },
+            }
+        }
+        Some(RemotePanelOpenPlan::Notice { text }) => AgentPanelOpen::Notice { text },
+    };
+    Ok(AgentPanelOpenAnswer { open, host: Some(host) })
+}
+
 /// 契約7: a press on the row `key`. The row is looked up again in the latest
 /// list (a key not there does nothing, 契約11 の 2); a `Done` row is seen in
 /// every window (契約3 の 4). Never starts a terminal: a Vellis tab and an
@@ -146,10 +309,16 @@ pub async fn agent_panel_open(
     terminals: State<'_, TerminalManager>,
     tmux: State<'_, TmuxState>,
     attached: State<'_, ClaudeAttachState>,
-) -> Result<AgentPanelOpen, String> {
+    remote_reads: State<'_, RemotePanelReads>,
+) -> Result<AgentPanelOpenAnswer, String> {
     let label = caller(&window)?;
-    let Root::Local(root) = window_root(&state, &label).await else {
-        return Ok(AgentPanelOpen::Nothing);
+    let root = match window_root(&state, &label).await {
+        Root::Local(root) => root,
+        // 要件108 契約12: a row of the ssh root's machine.
+        Root::Remote(root_uri) => {
+            return open_ssh_root_row(&root_uri, &key, &app, terminals, &attached, &remote_reads).await;
+        }
+        Root::None => return Ok(AgentPanelOpen::Nothing.into()),
     };
     // The same range as the list (要件106 契約1 の 4), its real paths compared
     // on a blocking thread (契約6 の 2).
@@ -157,24 +326,24 @@ pub async fn agent_panel_open(
     let rows = blocking(move || Ok(panel_rows(&snapshot, &root, &home))).await?;
     let sessions = agents.sessions().unwrap_or_default();
     let Some(plan) = plan_for_key(&rows, &key, &sessions) else {
-        return Ok(AgentPanelOpen::Nothing);
+        return Ok(AgentPanelOpen::Nothing.into());
     };
     if let Some(row) = rows.iter().find(|row| row.key == key) {
         mark_pressed_read(&agents, row);
         publish(&app);
     }
-    match plan {
+    let open = match plan {
         PanelOpenPlan::Terminal { session_id } => {
             agents_focus_session(session_id, app.clone(), terminals)?;
-            Ok(AgentPanelOpen::Shown)
+            AgentPanelOpen::Shown
         }
         PanelOpenPlan::TmuxPane { tty } => {
             let Some(tmux_client) = client(&window, &tmux).await else {
-                return Ok(AgentPanelOpen::Notice { text: AGENT_PANE_NOT_FOUND_MESSAGE.to_string() });
+                return Ok(AgentPanelOpen::Notice { text: AGENT_PANE_NOT_FOUND_MESSAGE.to_string() }.into());
             };
             match blocking(move || tmux_client.select_agent_pane(&tty)).await {
-                Ok(Some(pane)) => Ok(AgentPanelOpen::Tmux { session: pane.session_name }),
-                Ok(None) | Err(_) => Ok(AgentPanelOpen::Notice { text: AGENT_PANE_NOT_FOUND_MESSAGE.to_string() }),
+                Ok(Some(pane)) => AgentPanelOpen::Tmux { session: pane.session_name },
+                Ok(None) | Err(_) => AgentPanelOpen::Notice { text: AGENT_PANE_NOT_FOUND_MESSAGE.to_string() },
             }
         }
         PanelOpenPlan::Attach { id, name } => {
@@ -183,13 +352,36 @@ pub async fn agent_panel_open(
             match attached.locate(&id) {
                 Some((_, terminal_id)) => {
                     agents_focus_session(terminal_id, app.clone(), terminals)?;
-                    Ok(AgentPanelOpen::Shown)
+                    AgentPanelOpen::Shown
                 }
-                None => Ok(AgentPanelOpen::Attach { id, name }),
+                None => AgentPanelOpen::Attach { id, name },
             }
         }
-        PanelOpenPlan::Notice { text } => Ok(AgentPanelOpen::Notice { text }),
-    }
+        PanelOpenPlan::Notice { text } => AgentPanelOpen::Notice { text },
+    };
+    Ok(open.into())
+}
+
+/// What `agent_panel_new_session` answers (要件108 契約13): the session made,
+/// flat, and for an ssh root's window the SSH machine it was made on (where
+/// the page attaches its tab). A local root's answer is as before.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentPanelCreated {
+    #[serde(flatten)]
+    pub created: TmuxCreated,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub host: Option<String>,
+}
+
+/// 要件108 契約13: a new session named `name` (cleaned) on the machine of the
+/// window's ssh root `root_uri`, in the root's folder, running `kind` — the
+/// way of the tmux panel's "+" (要件108 契約5).
+async fn new_ssh_root_session(root_uri: &str, kind: AgentLaunchKind, name: &str) -> Result<AgentPanelCreated, String> {
+    let (host, _) = ssh_root_target(root_uri)?;
+    let clean = sanitize_tmux_session_name(name).ok_or_else(|| TMUX_EMPTY_NAME_MESSAGE.to_string())?;
+    let created = new_remote_session(root_uri, clean, kind.tmux_launch()).await?;
+    Ok(AgentPanelCreated { created, host: Some(host) })
 }
 
 /// 契約9: a new tmux session in the window's root running `kind`, the way of
@@ -202,18 +394,49 @@ pub async fn agent_panel_new_session(
     state: State<'_, AppState>,
     agents: State<'_, AgentsState>,
     tmux: State<'_, TmuxState>,
-) -> Result<TmuxCreated, String> {
+) -> Result<AgentPanelCreated, String> {
     let label = caller(&window)?;
     let root = match window_root(&state, &label).await {
         Root::Local(dir) if dir.is_dir() => dir,
         Root::Local(dir) => return Err(format!("Folder not found: {}.", dir.display())),
-        Root::Remote => return Err(TMUX_REMOTE_ROOT_MESSAGE.to_string()),
+        // 要件108 契約13: made on the ssh root's machine.
+        Root::Remote(root_uri) => return new_ssh_root_session(&root_uri, kind, &name).await,
         Root::None => return Err("This window has no folder.".to_string()),
     };
     let tmux_client = client(&window, &tmux).await.ok_or_else(|| TMUX_NOT_INSTALLED_MESSAGE.to_string())?;
     let (id, name) = blocking(move || create_agent_session(&tmux_client, &name, &root, kind)).await?;
     agents.wake(false);
-    Ok(TmuxCreated { id, name })
+    Ok(AgentPanelCreated { created: TmuxCreated { id, name }, host: None })
+}
+
+/// 要件108 契約12 (j): how a `claude-attach` tab of an ssh root's window
+/// (`root_uri`) runs: the background session `id` must be one of the
+/// machine's agents list (the kept read, else read again once), and the tab's
+/// login shell runs `ssh -t <host> '<claude>' attach '<id>'` with the `claude`
+/// that read found. The host is the window's root's, never the page's.
+struct RemoteAttach {
+    args: Vec<String>,
+    /// What the tab is remembered by ([`remote_attach_key`]).
+    key: String,
+    /// The machine's home (`~` in that tab).
+    home: Option<String>,
+}
+
+async fn remote_attach(root_uri: &str, id: &str, reads: &RemotePanelReads) -> Result<RemoteAttach, String> {
+    let (host, _) = ssh_root_target(root_uri)?;
+    let listed = |read: &RemotePanelRead| claude_attach_check(id, Some(&read.sessions)).is_ok();
+    let read = match reads.fresh(&host, now_ms()) {
+        Some(read) if listed(&read) => Ok(read),
+        _ => read_ssh_root(&host, reads).await,
+    };
+    // A machine that cannot be read is not "gone": its own line.
+    claude_attach_check(id, read.as_ref().ok().map(|read| read.sessions.as_slice()))?;
+    let read = read.map_err(|failure| remote_failure_message(&host, &failure))?;
+    Ok(RemoteAttach {
+        args: remote_claude_attach_args(&host, &read.claude, id, read.path.as_deref())?,
+        key: remote_attach_key(&host, id),
+        home: read.home.clone(),
+    })
 }
 
 /// 契約8: a `claude-attach` tab — the login shell running
@@ -235,22 +458,33 @@ pub async fn claude_attach_open(
     agents: State<'_, AgentsState>,
     terminals: State<'_, TerminalManager>,
     attached: State<'_, ClaudeAttachState>,
+    remote_reads: State<'_, RemotePanelReads>,
 ) -> Result<TerminalStarted, String> {
     let label = caller(&window)?;
-    let sessions = match agents.sessions() {
-        Some(sessions) => Some(sessions),
-        None => {
-            let app = window.app_handle().clone();
-            blocking(move || Ok(app.state::<AgentsState>().sessions_after_first_read(AGENTS_COMMAND_TIMEOUT))).await?
-        }
-    };
-    claude_attach_check(&session_id, sessions.as_deref())?;
-    let (claude, _) = claude_lookup(window.app_handle()).await?;
-    let claude = claude.ok_or_else(|| CLAUDE_NOT_FOUND_MESSAGE.to_string())?;
-    let args = claude_attach_args(&claude, &session_id).ok_or_else(|| "Not a background session id.".to_string())?;
-    let cwd = match window_root(&state, &label).await {
-        Root::Local(dir) if dir.is_dir() => dir,
-        _ => home_dir(),
+    let root = window_root(&state, &label).await;
+    let remote = matches!(root, Root::Remote(_));
+    // 要件108 契約12 (j): an ssh root's window attaches on its machine.
+    let (args, cwd, record, tab_home) = if let Root::Remote(root_uri) = &root {
+        let attach = remote_attach(root_uri, &session_id, &remote_reads).await?;
+        // The local PTY starts at home: the folder is the machine's business.
+        (attach.args, home_dir(), attach.key, attach.home)
+    } else {
+        let sessions = match agents.sessions() {
+            Some(sessions) => Some(sessions),
+            None => {
+                let app = window.app_handle().clone();
+                blocking(move || Ok(app.state::<AgentsState>().sessions_after_first_read(AGENTS_COMMAND_TIMEOUT))).await?
+            }
+        };
+        claude_attach_check(&session_id, sessions.as_deref())?;
+        let (claude, _) = claude_lookup(window.app_handle()).await?;
+        let claude = claude.ok_or_else(|| CLAUDE_NOT_FOUND_MESSAGE.to_string())?;
+        let args = claude_attach_args(&claude, &session_id).ok_or_else(|| "Not a background session id.".to_string())?;
+        let cwd = match root {
+            Root::Local(dir) if dir.is_dir() => dir,
+            _ => home_dir(),
+        };
+        (args, cwd, session_id.clone(), Some(home_string()))
     };
 
     // The same PTY and environment as a terminal tab.
@@ -291,15 +525,16 @@ pub async fn claude_attach_open(
     // 契約8 の 3: closing the tab only detaches; the background session goes on.
     terminals.exempt_from_busy(&label, id)?;
     let _ = terminal_slot.set(id);
-    attached.register(&label, id, &session_id);
+    attached.register(&label, id, &record);
     if exited.load(Ordering::SeqCst) {
         attached.forget_terminal(&label, id);
     }
     Ok(TerminalStarted {
         id,
         notice: None,
-        base_dir: Some(cwd_str),
-        home: Some(home_string()),
+        // A remote tab's links are the machine's: no folder of this Mac.
+        base_dir: (!remote).then_some(cwd_str),
+        home: tab_home,
         host_name: local_host_name(),
     })
 }

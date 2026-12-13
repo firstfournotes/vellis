@@ -50,8 +50,8 @@ import { emptyWorkspace, newTerminalTab, openDocument, planMoveTabToNewWindow, t
 import { findTmuxTab, newTmuxTab, resetTmuxTab, tabOfTerminal, tmuxTabs } from './tmux-tabs';
 import { MENU_NEW_TMUX_SESSION_EVENT, buildTabMenu, type TabMenuItem } from './tab-menu';
 import { parseWorkspaceSnapshot, serializeWorkspaceSnapshot } from './workspace-persist';
+import { CJK } from '$lib/cjk.testkit';
 
-const CJK = /[　-ヿ㐀-鿿豈-﫿＀-￯]/;
 const clean: ContentContext = { isDirty: () => false };
 const TMUX = (session: string): TabContent => ({ kind: 'tmux', session });
 const DOC = 'file:///r/a.md';

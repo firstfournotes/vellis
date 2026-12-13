@@ -57,6 +57,7 @@
 import { describe, expect, test } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { CJK } from '$lib/cjk.testkit';
 
 const SRC = resolve(__dirname, '../..');
 const read = (rel: string) => readFileSync(resolve(SRC, rel), 'utf-8');
@@ -261,7 +262,7 @@ describe('契約10 ベルの印: ringBell / clearBell を使い、印の集合�
 		expect(src).toMatch(/class="tab-bell"/);
 		const aria = src.match(/class="tab-bell"[^>]*aria-label="([^"]*)"/) ?? src.match(/aria-label="([^"]*)"[^>]*class="tab-bell"/);
 		expect(aria, 'tab-bell has an aria-label').not.toBeNull();
-		expect(/[　-ヿ㐀-鿿豈-﫿＀-￯]/.test(aria![1])).toBe(false);
+		expect(CJK.test(aria![1])).toBe(false);
 	});
 });
 

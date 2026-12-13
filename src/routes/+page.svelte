@@ -15,6 +15,7 @@
 	import ProvenancePanel from '../components/ProvenancePanel.svelte';
 	import DiffView from '../components/DiffView.svelte';
 	import Dashboard from '../components/Dashboard.svelte';
+	import MachinesSheet from '../components/agents/MachinesSheet.svelte';
 	import UpdateBanner from '../components/UpdateBanner.svelte';
 	import Sidebar from '../components/layout/Sidebar.svelte';
 	import SideDivider from '../components/layout/SideDivider.svelte';
@@ -81,12 +82,27 @@
 	import { terminalTargetOf, treeDropPaths, type GroupDropTarget } from '$lib/layout/drop';
 	import { restoreScrollTops } from '$lib/layout/scroll-restore';
 	import type { DragPayload } from '../stores/drag.svelte';
-	import { findTmuxTab, renameTmuxTabs, resetTmuxTab, tabOfTerminal } from '$lib/layout/tmux-tabs';
+	import {
+		findTmuxTab,
+		renameRemoteTmuxTabs,
+		renameTmuxTabs,
+		resetTmuxTab,
+		tabOfTerminal,
+		tmuxFailureEmptiesTab
+	} from '$lib/layout/tmux-tabs';
 	import { findClaudeAttachTab, resetClaudeAttachTab } from '$lib/layout/claude-attach-tabs';
-	import { TMUX_REVEAL_TAB_EVENT, TMUX_SESSION_RENAMED_EVENT, shouldPollTmux, type TmuxSessionRenamed } from '$lib/tmux-panel';
+	import {
+		TMUX_REMOTE_SESSION_RENAMED_EVENT,
+		TMUX_REVEAL_TAB_EVENT,
+		TMUX_SESSION_RENAMED_EVENT,
+		shouldPollTmux,
+		type TmuxRemoteSessionRenamed,
+		type TmuxSessionRenamed
+	} from '$lib/tmux-panel';
 	import { announceTabState, registerTabStateReporter } from '$lib/layout/tab-state';
 	import { contentTitle, keepsMounted } from '$lib/layout/tab-content';
-	import { AGENTS_SHOW_TERMINAL_EVENT } from '$lib/agents/snapshot';
+	import { AGENTS_SHOW_TERMINAL_EVENT, type SshHostList } from '$lib/agents/snapshot';
+	import { MENU_SSH_MACHINES_EVENT } from '$lib/dashboard-tmux';
 	import { AGENTS_OPEN_ROW_EVENT, NOT_UNDER_THIS_FOLDER_NOTICE, type AgentsOpenRow } from '$lib/agents/agent-root';
 	import { openAgentRow } from '$lib/agents/agent-panel-open';
 	import { confirmClosingTerminals, handleCloseRequestedWithTerminals } from '$lib/terminal-close';
@@ -115,6 +131,7 @@
 		toDocumentUri
 	} from '$lib/html-link';
 	import { openUrl, revealItemInDir } from '@tauri-apps/plugin-opener';
+	import { openLinkInWebTab, setExternalLinkTarget } from '$lib/external-link';
 	import { imageSrcWithVersion } from '$lib/image-watch';
 	import { panelRegistry, type PanelId, type Side } from '$lib/layout/panel-registry';
 	import {
@@ -133,6 +150,14 @@
 	} from '$lib/layout/side-layout';
 	import { loadSideLayout, saveSideLayout, watchSideLayout } from '$lib/layout/persist';
 	import { windowTitleFor } from '$lib/layout/title-bar';
+	import {
+		SSH_STATUS_COMMAND,
+		createSshStatusPoller,
+		sshHostsByTab,
+		windowSshHost,
+		windowTitleWithSsh,
+		type SshHost
+	} from '$lib/layout/ssh-title';
 	import {
 		MENU_RESET_PANEL_LAYOUT_EVENT,
 		MENU_SHOW_LEFT_SIDEBAR_EVENT,
@@ -1868,6 +1893,55 @@
 		void invoke('agents_terminal_shown', { sessionId }).catch(() => {});
 	}
 
+	// 要件107: ssh が前面のターミナルのタブは、タブの名前を `ssh: <ホスト>`、フォーカスのタブなら窓のタイトルにも
+	// `— ssh: <ホスト>` を足す。ホストを見つけるのと窓の名前を変えるのは Rust(terminal_ssh_status)。渡すのはフォーカスの
+	// タブのセッションの番号だけ(契約4 の 2)。見るのは窓が見えている間の 2 秒ごとと、フォーカスのタブ・root が替わったとき。
+	type SshHostsAnswer = Record<number, SshHost>;
+	/** セッションの番号 → ホスト(最後の答え)。 */
+	let sshHostsBySession = $state.raw<SshHostsAnswer>({});
+	/** タブの id → ホスト(MainArea の見出し)。 */
+	const sshHostsOfTabs = $derived.by(() => {
+		void terminalSessionsVersion;
+		return sshHostsByTab(terminalSessions, sshHostsBySession);
+	});
+	/**
+	 * 表のタブがターミナル(kind `terminal`)か。tmux・claude-attach などのタブは ssh の判定に入れない(契約3 の 1)。
+	 * 真偽だけを $derived にし、タブの中身が変わっても種類が変わらなければ知らせ直さない。
+	 */
+	const frontTabIsTerminal = $derived(workspace.state.tabs[workspace.activeTabId]?.content.kind === 'terminal');
+	/** フォーカスのタブのホスト(Dashboard の間・ターミナルのタブでない・ssh でなければ null)。帯の文字に足す。 */
+	const focusedSshHost = $derived(
+		(rootPicker.open || !frontTabIsTerminal ? null : sshHostsOfTabs[workspace.activeTabId]) ?? null
+	);
+	const sshPoller = createSshStatusPoller({
+		query: (focused) => invoke<SshHostsAnswer>(SSH_STATUS_COMMAND, { focused }),
+		onHosts: (hosts) => (sshHostsBySession = hosts),
+		isVisible: () => document.visibilityState === 'visible'
+	});
+
+	// フォーカスのタブのセッション(Dashboard の間・ターミナルのタブでなければ null)を知らせる。セッションが後から決まったとき・
+	// root が替わったとき(窓のタイトルの今の名前が変わる=契約3 の 3)も知らせ直し、すぐ見る。
+	$effect(() => {
+		void terminalSessionsVersion;
+		void windowState.root;
+		announceSshFocus(workspace.activeTabId, rootPicker.open, frontTabIsTerminal);
+	});
+
+	function announceSshFocus(tabId: TabId, dashboardOpen: boolean, isTerminal: boolean) {
+		const sessionId = dashboardOpen || !isTerminal ? null : (terminalSessions.get(tabId) ?? null);
+		untrack(() => sshPoller.focusChanged(sessionId));
+	}
+
+	onMount(() => {
+		const onVisibility = () => sshPoller.visibilityChanged();
+		document.addEventListener('visibilitychange', onVisibility);
+		sshPoller.start();
+		return () => {
+			document.removeEventListener('visibilitychange', onVisibility);
+			sshPoller.stop();
+		};
+	});
+
 	// 要件94 契約7: Agents の窓で選んだ行のターミナルのタブを表にする(窓を前面にするのは Rust)。フォーカスは表になった
 	// タブへ当てる(既存の $effect は表が変わったときだけ当てるので、もう表のタブにも当てる)。前面になったときの知らせ(契約5)も。
 	onMount(() => {
@@ -2080,11 +2154,123 @@
 		}
 	}
 
-	/** openTmuxTab が tmux_reveal の答えを待っているセッション名。 */
+	/**
+	 * 要件98 契約14: openTmuxTab の SSH のマシンの版。そのマシンのセッションのタブ(この Mac の同じ名前とは別)がこの窓にあれば
+	 * 表にし、ほかの窓にあれば Rust がその窓を前に出す(`tmux_reveal` に host)。どこにも無ければ ssh で attach するタブを作る。
+	 */
+	async function openRemoteTmuxTab(host: string, session: string, detachOthers: boolean) {
+		if (rootPicker.open || !windowState.root) return;
+		const existing = findTmuxTab(workspace.state, session, host);
+		if (existing !== null) {
+			void workspace.activate(existing);
+			return;
+		}
+		// 鍵は host と名前(この Mac の同じ名前のセッションの問い合わせとは別に数える)。
+		const pendingKey = `${host}\n${session}`;
+		if (pendingTmuxOpen.has(pendingKey)) return;
+		pendingTmuxOpen.add(pendingKey);
+		try {
+			let revealed = false;
+			try {
+				revealed = await invoke<boolean>('tmux_reveal', { session, host });
+			} catch (err) {
+				console.warn('tmux_reveal failed; opening a new tab', err);
+			}
+			if (revealed) return;
+			const opened = findTmuxTab(workspace.state, session, host);
+			if (opened !== null) {
+				void workspace.activate(opened);
+				return;
+			}
+			const tabId = workspace.newRemoteTmuxTab(session, host);
+			tmuxDetach[tabId] = detachOthers;
+		} finally {
+			pendingTmuxOpen.delete(pendingKey);
+		}
+	}
+
+	/**
+	 * 要件108: tmux のセッションを開く。host があればその SSH のマシンのリモートの tmux のタブ(openRemoteTmuxTab)、無ければ
+	 * この Mac の openTmuxTab(TmuxPanel の onOpen・AgentSessionsPanel の onOpenTmux)。
+	 */
+	function openTmuxTabOn(session: string, detachOthers: boolean, host?: string) {
+		if (host) void openRemoteTmuxTab(host, session, detachOthers);
+		else void openTmuxTab(session, detachOthers);
+	}
+
+	/**
+	 * 要件98 契約7: Dashboard の tmux の行で root を開いた後(onOpened の後)に、その窓に tmux のタブを作る。onOpened が
+	 * Dashboard を閉じて root を替えたのを画面に反映してから(openTmuxTab は Dashboard の間は何もしない)。
+	 */
+	async function openTmuxFromDashboard(session: string, detachOthers: boolean) {
+		await tick();
+		await openTmuxTab(session, detachOthers);
+	}
+
+	/** 要件98 契約14: openTmuxFromDashboard の SSH のマシンの版(root は Dashboard が ssh:// に替えた後)。 */
+	async function openRemoteTmuxFromDashboard(host: string, session: string, detachOthers: boolean) {
+		await tick();
+		await openRemoteTmuxTab(host, session, detachOthers);
+	}
+
+	/**
+	 * 要件98 契約7 の 1: Dashboard の tmux の行を押したとき、この窓のタブがそのセッションを持っていれば(まだ attach して
+	 * いない=表にしていないタブも)Dashboard を閉じてそのタブを表にする(root は替えない)。持っていなければ false。
+	 */
+	function revealLocalTmuxFromDashboard(session: string, host?: string): boolean {
+		if (!rootPicker.returnable || !windowState.root) return false;
+		// 要件98 契約14: host を渡したときは、その SSH のマシンのセッションのタブだけ。
+		const tab = findTmuxTab(workspace.state, session, host);
+		if (tab === null) return false;
+		closeDashboard();
+		void workspace.activate(tab);
+		return true;
+	}
+
+	/** openTmuxTab / openRemoteTmuxTab が tmux_reveal の答えを待っているセッション名(SSH のマシンのものは host と名前)。 */
 	const pendingTmuxOpen = new Set<string>();
 
-	/** 契約8 の 2・3: 付け直せなかった(セッションが無い・tmux が無い)tmux のタブを空のタブに戻し、1 行で知らせる。 */
+	// --- SSH のマシンの一覧(要件98 契約10・11。要件94 の agents.remoteHosts を共有) --------------------------
+
+	/** `agents_ssh_hosts` の答え(~/.ssh/config のホストと選んだマシン)。読めるまで null。 */
+	let sshHosts = $state<SshHostList | null>(null);
+	/** File ▸ SSH Machines… / Dashboard の Add SSH Machine… で開く Machines のシート。 */
+	let machinesSheetOpen = $state(false);
+
+	function loadSshHosts() {
+		void invoke<SshHostList>('agents_ssh_hosts')
+			.then((list) => {
+				if (list) sshHosts = list;
+			})
+			.catch((err) => console.warn('agents_ssh_hosts failed:', err));
+	}
+
+	/** File ▸ SSH Machines… と Add SSH Machine…: 同じシートを開き、一覧を読み直す。 */
+	function openMachinesSheet() {
+		machinesSheetOpen = true;
+		loadSshHosts();
+	}
+
+	/** シートで変えた一覧を settings.json に書き(Agents の窓と同じ command)、読み直す。 */
+	function setRemoteHosts(hosts: string[]) {
+		void invoke('agents_set_remote_hosts', { hosts })
+			.catch((err) => console.warn('agents_set_remote_hosts failed:', err))
+			.finally(loadSshHosts);
+	}
+
+	// Dashboard が出るたびに一覧を読み直す(Agents の窓で変えた分も、その tmux を出すため)。
+	$effect(() => {
+		if (rootPicker.open) untrack(loadSshHosts);
+	});
+
+	/**
+	 * 契約8 の 2・3: 付け直せなかった(セッションが無い・tmux が無い)tmux のタブを空のタブに戻し、1 行で知らせる。
+	 * 要件98: リモートのタブは、つながらない・読めない・登録から外れただけなら残す(TerminalView が 1 行を書き、次に表に
+	 * したとき付け直す)。
+	 */
 	function tmuxAttachFailed(tabId: TabId, message: string) {
+		const content = workspace.state.tabs[tabId]?.content;
+		if (content?.kind !== 'tmux' || !tmuxFailureEmptiesTab(message, content.session, content.host)) return;
 		workspace.state = resetTmuxTab(workspace.state, tabId);
 		tmuxNotices[tabId] = message;
 	}
@@ -2139,7 +2325,9 @@
 		if (rootPicker.open && rootPicker.returnable) closeDashboard();
 		if (rootPicker.open || !windowState.root) return;
 		void openAgentRow(key, false, {
-			onOpenTmux: openTmuxTab,
+			// 要件108 契約12b: ssh の root の窓では Rust が答えたマシンのリモートの tmux のタブで開く。
+			onOpenTmux: (session, detachOthers, host) =>
+				host ? void openRemoteTmuxTab(host, session, detachOthers) : void openTmuxTab(session, detachOthers),
 			onOpenAttach: openClaudeAttachTab,
 			onNotice: (text) => void showAgentsNotice(text),
 			// 周回4: 行き先の窓が行を持っていない(リポジトリのフォルダの外の worktree など)ときも、黙らずに 1 行を出す
@@ -2245,6 +2433,16 @@
 		if (notice) webNotices[tabId] = notice;
 		return tabId;
 	}
+
+	// 要件99 契約1・3: 文書・ターミナル・HTML の表示で押した Git のホストのリンクは、この窓の Web のタブで開く。
+	// remote は押したときの root のリポジトリ・開くのは openNewWebTab(root を選ぶ画面の間は開かない)。
+	onMount(() => {
+		setExternalLinkTarget({
+			remoteWebUrl: () => webRepository?.webUrl ?? null,
+			openWebTab: (url) => openNewWebTab(url)
+		});
+		return () => setExternalLinkTarget(null);
+	});
 
 	/** File ▸ Open Repository on Web(契約2 の 1): root の remote の最上位のページ。 */
 	function openRepositoryOnWeb() {
@@ -2484,16 +2682,30 @@
 			listen(MENU_MOVE_TAB_TO_NEW_WINDOW_EVENT, () => void moveTabToNewWindow(workspace.activeTabId)),
 			listen(MENU_NEW_TERMINAL_TAB_EVENT, () => openNewTerminalTab()),
 			listen(MENU_NEW_TMUX_SESSION_EVENT, () => void openNewTmuxSession()),
+			// 要件98 契約11: File ▸ SSH Machines… は前面の窓に Machines のシートを開く(Dashboard の Add SSH Machine… と同じ)。
+			listen(MENU_SSH_MACHINES_EVENT, () => openMachinesSheet()),
 			listen(MENU_NEW_AGENT_SESSION_EVENT, () => void openNewAgentSession()),
 			// 契約6 の 1: ほかの窓のクリックで、この窓のそのタブを表にする(Rust が窓を前に出した後に届く)。
+			// 要件98 契約7: Dashboard の下のタブは見えないので、Dashboard が開いていれば閉じてからタブを表にする(Dashboard の tmux の行から来たときも)。
 			listen<{ terminalId: number }>(TMUX_REVEAL_TAB_EVENT, (event) => {
 				const tab = tabOfTerminal(terminalSessions, event.payload.terminalId);
-				if (tab) void workspace.activate(tab);
+				if (!tab) return;
+				if (rootPicker.open) closeDashboard();
+				void workspace.activate(tab);
 			}),
 			// 契約14 の 5: セッションの名前が変わった(どの窓で変えても・この窓も Rust が知らせる)。タブの session だけを付け替え、
 			// PTY はそのまま(TerminalView は初めて表になったときの 1 回だけ attach する)。
 			listen<TmuxSessionRenamed>(TMUX_SESSION_RENAMED_EVENT, (event) => {
 				workspace.state = renameTmuxTabs(workspace.state, event.payload.from, event.payload.to);
+			}),
+			// 要件98: SSH のマシンのセッションの名前が変わった(Rust が一覧の ID で気づく)。そのマシンのタブだけを付け替える。
+			listen<TmuxRemoteSessionRenamed>(TMUX_REMOTE_SESSION_RENAMED_EVENT, (event) => {
+				workspace.state = renameRemoteTmuxTabs(
+					workspace.state,
+					event.payload.host,
+					event.payload.from,
+					event.payload.to
+				);
 			}),
 			listen(MENU_OPEN_URL_EVENT, () => openNewWebTab('')),
 			listen(MENU_OPEN_REPOSITORY_ON_WEB_EVENT, () => openRepositoryOnWeb()),
@@ -3032,9 +3244,12 @@
 		if (!doc || detectFileType(doc.uri) !== 'html') return;
 		const action = decideHtmlLink({ url, token: htmlLinks.token, docUri: doc.uri });
 		if (action.kind === 'external') {
-			openUrl(action.url).catch((err) => {
-				console.warn('[html-link] could not hand the URL to the OS:', err);
-			});
+			// 要件99 契約2 の 4: Git のホストのページは Web のタブで、ほかは今までどおり OS へ。
+			if (!openLinkInWebTab(action.url)) {
+				openUrl(action.url).catch((err) => {
+					console.warn('[html-link] could not hand the URL to the OS:', err);
+				});
+			}
 			return;
 		}
 		if (action.kind !== 'open') return;
@@ -3255,7 +3470,7 @@
 	<symbol id="i-skip-fwd" viewBox="0 0 24 24"><polygon points="3,6 12,12 3,18" fill="currentColor" stroke="none"/><polygon points="12,6 21,12 12,18" fill="currentColor" stroke="none"/></symbol>
 	<symbol id="i-volume" viewBox="0 0 24 24"><path d="M4 9.5v5h3.5l5 4v-13l-5 4z"/><path d="M16 9.5a3.5 3.5 0 0 1 0 5M18.5 7a7 7 0 0 1 0 10"/></symbol>
 	<symbol id="i-volume-x" viewBox="0 0 24 24"><path d="M4 9.5v5h3.5l5 4v-13l-5 4z"/><path d="M16 9.5l5 5M21 9.5l-5 5"/></symbol>
-	<symbol id="i-fit" viewBox="0 0 24 24"><path d="M4 9V5.5A1.5 1.5 0 0 1 5.5 4H9M15 4h3.5A1.5 1.5 0 0 1 20 5.5V9M20 15v3.5a1.5 1.5 0 0 1-1.5 1.5H15M9 20H5.5A1.5 1.5 0 0 1 4 18.5V15"/></symbol>
+	<symbol id="i-fit" viewBox="0 0 24 24"><path d="M4 12h16M8 8l-4 4 4 4M16 8l4 4-4 4"/></symbol>
 </svg>
 
 <!--
@@ -3305,21 +3520,22 @@
 			/>
 		{/if}
 	{:else if id === 'agents'}
-		<!-- 要件102: root の下で動いているエージェント。表に出ている間は取り直しを 2 秒にする(契約3 の 2)。 -->
+		<!-- 要件102: root の下で動いているエージェント。表に出ている間は取り直しを 2 秒にする(契約3 の 2)。要件108: ssh の root の窓ではそのマシンのエージェントを、表に出ていて窓が前面の間 5 秒ごとに読み、onOpenTmux の host でそのマシンの tmux のタブを開く。 -->
 		<AgentSessionsPanel
 			bind:this={agentsPanel}
 			rootUri={windowState.root}
 			active={isPanelShown(sideLayout, 'agents')}
-			onOpenTmux={openTmuxTab}
+			windowFocused={windowFocused}
+			onOpenTmux={openTmuxTabOn}
 			onOpenAttach={openClaudeAttachTab}
 		/>
 	{:else if id === 'tmux'}
-		<!-- 要件95: root の下の tmux のセッション。一覧を取り直すのは表に出ていて窓が前面のときだけ(契約4 の 5)。 -->
+		<!-- 要件95: root の下の tmux のセッション。一覧を取り直すのは表に出ていて窓が前面のときだけ(契約4 の 5)。要件108: ssh の root の窓では onOpen の host でそのマシンの tmux のタブを開く。 -->
 		<TmuxPanel
 			bind:this={tmuxPanel}
 			rootUri={windowState.root}
 			active={shouldPollTmux({ shown: isPanelShown(sideLayout, 'tmux'), windowFocused })}
-			onOpen={openTmuxTab}
+			onOpen={openTmuxTabOn}
 		/>
 	{/if}
 {/snippet}
@@ -3405,9 +3621,13 @@
 		要件92 追補a: タイトルバーの帯(窓は Overlay)。信号機ボタンが左上に重なるので .app の最初の子。Dashboard の間も出す
 		(窓を動かすため)が、サイドバーが無いので切り替えボタンは出さない(契約7)。切り替えは View ▸ Show … Sidebar と同じ純関数。
 		文字は窓のタイトルと同じ(契約3): 起動時の履歴選択画面(戻る先の無い Dashboard)の間は Rust と同じくアプリ名。
+		ssh の root ならターミナルが無くても root のホストを足す(要件107 契約3 の追補 4・5。フォーカスのタブの ssh が優先)。
 	-->
 	<TitleBar
-		title={windowTitleFor(rootPicker.open && !rootPicker.returnable ? null : windowState.root || null)}
+		title={windowTitleWithSsh(
+			windowTitleFor(rootPicker.open && !rootPicker.returnable ? null : windowState.root || null),
+			windowSshHost(rootPicker.open && !rootPicker.returnable ? null : windowState.root || null, focusedSshHost)
+		)}
 		fullscreen={windowFullscreen}
 		showSidebarToggles={!rootPicker.open}
 		leftSidebarShown={!sideLayout.sides.left.collapsed}
@@ -3432,6 +3652,14 @@
 				onClose={() => handleDashboardTrigger('escape')}
 				onPickFolder={selectFolderFromPicker}
 				onOpenFile={openFileFromDashboard}
+				tmuxActive={windowFocused}
+				onOpenTmux={openTmuxFromDashboard}
+				onRevealLocalTmux={revealLocalTmuxFromDashboard}
+				remoteHosts={sshHosts?.selected ?? []}
+				onAddSshMachine={openMachinesSheet}
+				sheetOpen={machinesSheetOpen}
+				onOpenRemoteTmux={openRemoteTmuxFromDashboard}
+				onRevealRemoteTmux={(host, session) => revealLocalTmuxFromDashboard(session, host)}
 			/>
 		{:else}
 			<!--
@@ -3504,6 +3732,7 @@
 				onToggleMaximize={(groupId) => void toggleMaximizeGroup(groupId)}
 				area={workspace.area}
 				onArea={(size) => (workspace.area = size)}
+				sshHosts={sshHostsOfTabs}
 			>
 				<!-- 要件76: ターミナルのタブの中身(表でなくても描いたまま隠す)。部品は動的 import(AC-76-23)。 -->
 				{#snippet kept(tab, isFront)}
@@ -3528,6 +3757,7 @@
 								bind:this={terminalViews[tab.id]}
 								zoom={zoomLevel}
 								folder={tab.content.folder}
+								front={isFront}
 								rootUri={windowState.root ?? undefined}
 								onOpenLink={openLinkFromTerminal}
 								onClose={() => void workspace.close([tab.id])}
@@ -3543,13 +3773,17 @@
 							<TerminalView
 								bind:this={terminalViews[tab.id]}
 								zoom={zoomLevel}
-								tmux={{ session: tab.content.session, detachOthers: tmuxDetach[tab.id] ?? false }}
+								tmux={{ session: tab.content.session, detachOthers: tmuxDetach[tab.id] ?? false, host: tab.content.host }}
 								front={isFront}
 								rootUri={windowState.root ?? undefined}
 								onOpenLink={openLinkFromTerminal}
 								onClose={() => void workspace.close([tab.id])}
 								onBell={() => (terminalBells = ringBell(terminalBells, tab.id, workspace.activeTabId))}
-								onStarted={(id) => rememberTerminalSession(tab.id, id)}
+								onStarted={(id) => {
+									rememberTerminalSession(tab.id, id);
+									// 要件108: SSH のマシンのタブが attach したら TMUX パネルを読み直す(開いた印 here をすぐ出す)。
+									if (tab.content.kind === 'tmux' && tab.content.host !== undefined) tmuxPanel?.tabAttached();
+								}}
 								onTmuxFailed={(message) => tmuxAttachFailed(tab.id, message)}
 								tabTitle={contentTitle(tab.content)}
 								rootName={windowTitleFor(windowState.root || null)}
@@ -3687,6 +3921,25 @@
 	</div>
 	<StatusBar />
 </div>
+
+{#if machinesSheetOpen}
+	<!--
+		要件98 契約11: File ▸ SSH Machines… と Dashboard の Add SSH Machine… が開く Machines のシート(Agents の窓と同じ部品)。
+		Escape(シートが window で受けて onDone)と外側のクリックで閉じる。開いている間は Dashboard に sheetOpen を渡し、
+		Dashboard が Escape で閉じないようにする。
+	-->
+	<div
+		class="machines-sheet-backdrop"
+		role="presentation"
+		onclick={(event) => {
+			if (event.target === event.currentTarget) machinesSheetOpen = false;
+		}}
+	>
+		<div class="machines-sheet-frame" role="dialog" aria-modal="true" aria-label="SSH Machines">
+			<MachinesSheet {sshHosts} onSetRemoteHosts={setRemoteHosts} onDone={() => (machinesSheetOpen = false)} />
+		</div>
+	</div>
+{/if}
 
 <!-- 要件#84 契約5: 指示のダイアログと差分表示は今の AI 連携(配布版では描かない)。 -->
 {#if legacy.ai}
@@ -3855,5 +4108,23 @@
 	.app.resizing-panel :global(*) {
 		cursor: ns-resize;
 		user-select: none;
+	}
+
+	/* 要件98 契約11: Machines のシートを窓の上に重ねる(中身は MachinesSheet.svelte)。 */
+	.machines-sheet-backdrop {
+		position: fixed;
+		inset: 0;
+		z-index: 1000;
+		display: flex;
+		align-items: flex-start;
+		justify-content: center;
+		padding-top: 64px;
+	}
+
+	.machines-sheet-frame {
+		width: min(420px, calc(100vw - 32px));
+		border-radius: var(--radius-sm);
+		background: var(--color-bg-raised);
+		box-shadow: var(--shadow-2);
 	}
 </style>

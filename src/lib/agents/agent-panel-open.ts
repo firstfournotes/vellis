@@ -9,8 +9,11 @@ import { invoke } from '$lib/ipc';
 import type { AgentPanelOpenAnswer } from './agent-panel';
 
 export interface AgentRowOpenHandlers {
-	/** Open a tmux session the way of req 95 contract 6. */
-	onOpenTmux?: (session: string, detachOthers: boolean) => void;
+	/**
+	 * Open a tmux session the way of req 95 contract 6. `host`: the session is on that SSH machine (an ssh root's
+	 * window, req 108 contract 12); it is passed only when Rust answered one.
+	 */
+	onOpenTmux?: (session: string, detachOthers: boolean, host?: string) => void;
 	/** Open (or bring to the front) the claude-attach tab of a background session. */
 	onOpenAttach?: (sessionId: string, name: string) => void;
 	/** The one line of a row that could not be opened. */
@@ -34,7 +37,8 @@ export async function openAgentRow(key: string, detachOthers: boolean, handlers:
 	}
 	switch (answer?.action) {
 		case 'tmux':
-			handlers.onOpenTmux?.(answer.session, detachOthers);
+			if (answer.host) handlers.onOpenTmux?.(answer.session, detachOthers, answer.host);
+			else handlers.onOpenTmux?.(answer.session, detachOthers);
 			break;
 		case 'attach':
 			handlers.onOpenAttach?.(answer.id, answer.name);

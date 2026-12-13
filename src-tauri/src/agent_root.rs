@@ -7,7 +7,8 @@
 //!   its root. The window then shows the row's session itself, through the
 //!   same function as a press in its Agents panel (要件102), when it is handed
 //!   the row's key ([`AgentsOpenRow`] for a window already open,
-//!   [`AgentRootPending`] for a new one). A remote row hands over no key.
+//!   [`AgentRootPending`] for a new one). A remote row hands its key to the
+//!   window of its ssh root too (要件108 契約12b).
 //! - [`keys_with_root_window`]: the rows whose press brings a window that is
 //!   already open to the front (契約3 の 2).
 //! - [`RowWorktrees`] (requirements.md #106 契約3・4): the same two answers
@@ -89,8 +90,10 @@ fn plan_for_row(machine: &MachineGroup, row: &AgentRow, windows: &WindowPlaces, 
         }
     }
     let root = row_root(machine, row)?;
-    // A remote row shows no session (契約1 の 3).
-    let session_key = local.then(|| row.key.clone());
+    // 要件108 契約12b: a remote row hands its key to the ssh root's window too
+    // (its Agents panel shows the session the same way); 要件103 契約1 の 3
+    // handed none.
+    let session_key = Some(row.key.clone());
     Some(match windows.window_for(focus_order, &root) {
         Some(label) => RootOpenPlan::Focus { label, session_key },
         None => RootOpenPlan::Open { root, session_key },

@@ -1,0 +1,1096 @@
+import { browser } from '@wdio/globals';
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import {
+	assertIpcInterceptionWorks,
+	emitMenu,
+	installGateRecorder,
+	invokeFromPage,
+	readCapturedIpc,
+	readGateRecord,
+	report,
+	restoreGateRecorder,
+	setIpcBlock,
+	setIpcCapture,
+	waitForAppMounted,
+	waitForExplorerRow,
+	type CapturedIpc,
+} from '../gate-helpers';
+
+/**
+ * Requirement #99 (a GitHub / GitLab / root-remote URL opens in a Vellis Web tab) — AC-99-7, the device gate
+ * (docs/requirements/req-99.md 契約2 の 1・契約3).
+ *
+ * A webdriver build on a real, unlocked screen. The terminal is the one of requirement #76 stage 2 (the same root,
+ * throwaway home and tmux server as req76-stage2-gate.e2e.ts — run-gate-spec.sh req99 makes them with
+ * req76-fixtures.sh). The spec prints links in a terminal tab (or runs a fake TUI that shows them), finds each
+ * link's characters in the DOM rows and sends a REAL Command + click there (realinput, pinned to the pid of the
+ * build under test; the pointer rests on the link first, as a person's does).
+ *
+ * Nothing leaves the machine. For the whole run the page's IPC is wrapped at the fetch layer (gate-helpers):
+ *  - `plugin:opener|open_url` is BLOCKED (its calls kept): no browser ever opens,
+ *  - `web_tab_create` and `web_tab_navigate` are BLOCKED (their calls kept): the Web tab is made in the tab strip,
+ *    but no child web view is created and nothing is loaded from github.com. The URL it would have loaded is read
+ *    from the blocked call (`args.url`).
+ *
+ * The links (the same text in scripts/gate-device/req99-fake-tui.py):
+ *   Q1 https://github.com/firstfournotes/vellis-gate-99/issues/1      a plain GitHub URL
+ *   Q2 open-gh-99   (OSC 8 → https://github.com/firstfournotes/vellis-gate-99/pull/2)
+ *   Q3 https://example.com/vellis-gate-99                             not a Git host
+ *
+ * `local` (VELLIS_GATE_VARIANT; run-gate-spec.sh req99 local): a plain shell in a terminal tab prints the three rows.
+ *  - W0  File ▸ New Terminal Tab: a terminal tab with the shell's prompt
+ *  - W1  Command + click on Q1: a NEW tab right after the terminal tab, in front, holding a Web tab
+ *        (`[data-testid="web-tab"]`); `web_tab_create` was asked for with exactly Q1's URL; no `open_url`;
+ *        the terminal tab is still there
+ *  - W2  Command + click on Q2 (OSC 8): the same, with the OSC 8 target's URL
+ *  - W3  Command + click on Q3: `open_url` exactly once with Q3's URL; no new tab; no `web_tab_create`
+ *
+ * `tui` (run-gate-spec.sh req99 tui): the fake TUI (alternate screen, mouse reporting `?1003h` `?1006h`, as Claude
+ * Code; every byte it receives goes to a file) runs in a plain terminal tab (T0〜T3) and in a tab of the throwaway
+ * tmux server (T0t〜T3t). The same three judgements as W1〜W3, and for each click: no button press / release
+ * reached the TUI (契約3 の 2「ターミナルには押したことを送らない」). T0 / T0t also send one click WITHOUT Command
+ * on Q1 as the control: it must reach the TUI as a press and a release and open nothing (it proves that the
+ * instrument sees what is sent).
+ *
+ * One JSON line per judgement in `$VELLIS_GATE_SHOTS/req99-report.jsonl` (`pass`; a line without `pass` is a fact;
+ * `gate: "environment"` = the environment stopped that gate, not the product). The last `it` of each variant fails
+ * when any judgement failed, any gate was stopped by the environment or any gate was never judged, so the wdio exit
+ * status is the verdict — an environment stop is never green.
+ *
+ * 判断の記録 (test-writer 2026-12-10):
+ *  1. A spec and a driver of their own (req99-gate.e2e.ts, req99-gate.sh), not rows added to req76's: req-99.md says
+ *     “req76-gate.sh の tui と local に行を足して”, but the loop does not rewrite existing tests; the variants are the
+ *     same (`local`, `tui`) and the root / home / tmux server are req76's (req76-fixtures.sh), so it is the same place.
+ *  2. The Web tab is judged in the tab strip and in the blocked `web_tab_create` call. The page itself is not
+ *     loaded (no github.com), so whether the page shows, and whether the login is kept, is the trial's
+ *     (req-99.md「試用での確認項目」1).
+ *  3. The window's root is not a repository (webRepository = null), so these gates see the built-in hosts
+ *     (契約1 の 2 (i)). The root remote's host (iii) is the unit tests' (src/lib/external-link.acceptance.test.ts).
+ *  4. The helpers below are copies of req76-stage2-gate.e2e.ts's (realClick, calibrate, placeWindow, startTerminal,
+ *     linkPoint, the front): that spec is left as it is, and a spec file cannot be imported (its `describe`s would
+ *     run too).
+ *
+ * Build and run (from the repository root):
+ *   pnpm tauri build --debug --no-bundle -f webdriver,dev-features
+ *   cp src-tauri/target/debug/vellis <out>/vellis-gate99
+ *   xcrun swiftc -O scripts/gate-device/axtool.swift    -o <out>/axtool
+ *   xcrun swiftc -O scripts/gate-device/realinput.swift -o <out>/realinput     # Accessibility for this terminal
+ *   export VELLIS_GATE_BIN=<out>/vellis-gate99 VELLIS_GATE_AXTOOL=<out>/axtool VELLIS_GATE_OUT=<out> VELLIS_GATE_REALINPUT=<out>/realinput
+ *   scripts/gate-device/req99-gate.sh all        # local, then tui
+ * Optional, as req76's: VELLIS_GATE_WINDOW_AT="x,y" | "x,y,w,h" (the gate moves its OWN window there first) and
+ * VELLIS_GATE_IGNORE_OVERLAY_OWNERS="ChatGPT" (realinput looks past those applications' click-through windows).
+ * Runs only under those scripts (VELLIS_GATE_DEVICE=1). Not run on a device when written (2026-12-10): the
+ * red / green verdict belongs to the test runner.
+ */
+
+const DEVICE = process.env.VELLIS_GATE_DEVICE === '1';
+const VARIANT = process.env.VELLIS_GATE_VARIANT ?? 'local';
+const axtool = process.env.VELLIS_GATE_AXTOOL ?? '';
+const realinput = process.env.VELLIS_GATE_REALINPUT ?? '';
+const bin = process.env.VELLIS_GATE_BIN ?? '';
+const base = process.env.VELLIS_GATE_REQ99_BASE ?? '';
+const appHome = process.env.VELLIS_E2E_APP_HOME ?? '';
+const tmuxTmp = process.env.TMUX_TMPDIR ?? '';
+const REPORT = 'req99-report.jsonl';
+
+const localRoot = base ? path.join(base, 'root') : '';
+const probeDir = base ? path.join(base, 'probe') : '';
+const fileUri = (abs: string) => `file://${abs}`;
+/** One word for the shell: single quotes, a `'` as `'\''`. */
+const sq = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
+const pause = (ms: number) => browser.pause(ms);
+
+const URL_GH = 'https://github.com/firstfournotes/vellis-gate-99/issues/1';
+const URL_GH_OSC8 = 'https://github.com/firstfournotes/vellis-gate-99/pull/2';
+const OSC8_LABEL = 'open-gh-99';
+const URL_OTHER = 'https://example.com/vellis-gate-99';
+/** The rows, as they read on the terminal (the shell's printf and the fake TUI print the same text). */
+const ROW = {
+	gh: `Q1 ${URL_GH}`,
+	osc8: `Q2 ${OSC8_LABEL}`,
+	other: `Q3 ${URL_OTHER}`,
+	words: 'Q4 plain words',
+};
+
+const OPEN_URL = 'plugin:opener|open_url';
+const WEB_CREATE = 'web_tab_create';
+const WEB_NAVIGATE = 'web_tab_navigate';
+const BLOCK = [OPEN_URL, WEB_CREATE, WEB_NAVIGATE];
+const CAPTURE = ['terminal_spawn', 'tmux_open', OPEN_URL, WEB_CREATE, WEB_NAVIGATE];
+const NEW_TERMINAL_TAB_EVENT = 'menu_new_terminal_tab';
+const NEW_TMUX_SESSION_EVENT = 'menu_new_tmux_session';
+/** The prompt of the throwaway home's shell settings (req76-fixtures.sh). */
+const PROMPT = 'g76$';
+const EMPTY_TAB_TITLE = 'New Tab';
+const TUI_PYTHON = '/usr/bin/python3';
+const TUI_TMUX_SESSION = 'req99gate';
+
+// --- judgement ---------------------------------------------------------------------------------
+
+const fails: string[] = [];
+const environments: string[] = [];
+const judged = new Set<string>();
+
+function judge(gate: string, item: string, pass: boolean, extra: Record<string, unknown> = {}): boolean {
+	judged.add(gate);
+	report(REPORT, { gate, variant: VARIANT, item, pass, ...extra });
+	if (!pass) fails.push(`${gate}: ${item}`);
+	return pass;
+}
+function fact(gate: string, item: string, extra: Record<string, unknown> = {}): void {
+	report(REPORT, { gate, variant: VARIANT, item, ...extra });
+}
+/** The environment, not the product, stopped `gate`: one `environment` row (no `pass`), the `it` ends. */
+function environment(gate: string, reason: string, extra: Record<string, unknown> = {}): never {
+	environments.push(`${gate}: ${reason}`);
+	report(REPORT, { gate: 'environment', for: gate, variant: VARIANT, reason, ...extra });
+	throw new Error(`environment (${gate}): ${reason}`);
+}
+/** A product judgement the rest of the `it` depends on: judged, and the `it` ends when it failed. */
+function must(gate: string, item: string, pass: boolean, extra: Record<string, unknown> = {}): void {
+	if (!judge(gate, item, pass, extra)) throw new Error(`${gate}: ${item}`);
+}
+function verdict(gates: string[]): void {
+	const never = gates.filter((g) => !judged.has(g));
+	report(REPORT, { gate: 'verdict', variant: VARIANT, fails, environments, never_judged: never });
+	if (fails.length || environments.length || never.length) {
+		throw new Error(`req99 ${VARIANT}: ${fails.length} failed, ${environments.length} stopped by the environment, never judged: ${never.join(', ') || 'none'}`);
+	}
+}
+
+// --- the tools (pid-pinned child processes) -------------------------------------------------------
+
+function tool(exe: string, args: string[]): Record<string, unknown>[] {
+	let out: string;
+	try {
+		out = execFileSync(exe, args, {
+			encoding: 'utf8',
+			timeout: 30_000,
+			env: { ...process.env, AXTOOL_EXPECT_EXE: bin, REALINPUT_EXPECT_EXE: bin },
+		});
+	} catch (e) {
+		const err = e as { stderr?: string; message?: string };
+		throw new Error(`${path.basename(exe)} ${args.join(' ')} failed: ${err.stderr?.trim() || err.message}`);
+	}
+	return out
+		.split('\n')
+		.filter(Boolean)
+		.map((line) => JSON.parse(line) as Record<string, unknown>);
+}
+const ax = (args: string[]) => tool(axtool, args);
+const ri = (args: string[]) => tool(realinput, args);
+
+function appPid(): number {
+	const pids = ax(['pids-of-exe', bin]).map((r) => r.pid as number);
+	if (pids.length !== 1) throw new Error(`expected one app process of ${bin}, found ${JSON.stringify(pids)}`);
+	return pids[0]!;
+}
+
+function screenLocked(): boolean {
+	try {
+		const out = execFileSync('ioreg', ['-n', 'Root', '-d1', '-a'], { encoding: 'utf8', timeout: 10_000 });
+		return /<key>CGSSessionScreenIsLocked<\/key>\s*<true\/>/.test(out);
+	} catch {
+		return false;
+	}
+}
+
+interface FrontInfo {
+	ok: boolean;
+	frontmost: boolean;
+	focused_window: { title: string } | null;
+}
+
+async function ensureFront(gate: string, pid: number): Promise<void> {
+	let f = ri(['front', String(pid)])[0] as unknown as FrontInfo;
+	if (!f.ok) {
+		ax(['raise', String(pid), '0']);
+		const deadline = Date.now() + 5_000;
+		while (Date.now() < deadline) {
+			await pause(200);
+			f = ri(['front', String(pid)])[0] as unknown as FrontInfo;
+			if (f.ok) break;
+		}
+	}
+	if (!f.ok) environment(gate, 'the app could not be made frontmost with a focused window', { front: f });
+}
+function frontOk(pid: number): boolean {
+	try {
+		return (ri(['front', String(pid)])[0] as unknown as FrontInfo).ok;
+	} catch {
+		return false;
+	}
+}
+/** Who has the front (axtool `frontapp`); never throws. */
+function frontApp(pid: number): { pid: number; name: string; app: boolean; error?: string } {
+	try {
+		const a = ax(['frontapp'])[0] ?? {};
+		const p = Number(a.pid ?? 0);
+		return { pid: p, name: String(a.name ?? ''), app: p === pid };
+	} catch (e) {
+		return { pid: 0, name: '', app: false, error: String(e) };
+	}
+}
+/** Ask the front back for the app (axtool `raise`, then `activate`); never throws, writes no row. */
+async function takeFront(pid: number, timeout: number): Promise<boolean> {
+	for (const how of [['raise', String(pid), '0'], ['activate', String(pid)]]) {
+		try {
+			ax(how);
+		} catch {
+			// the wait below tells
+		}
+		const deadline = Date.now() + timeout / 2;
+		while (Date.now() < deadline) {
+			await pause(200);
+			if (frontOk(pid)) return true;
+		}
+	}
+	return frontOk(pid);
+}
+
+// --- real input: the screen ---------------------------------------------------------------------
+
+interface Rect {
+	x: number;
+	y: number;
+	width: number;
+	height: number;
+}
+interface Screen {
+	pid: number;
+	frame: { x: number; y: number; w: number; h: number; number: number };
+	dx: number;
+	dy: number;
+	route: 'pid' | 'hid';
+}
+let screen: Screen | null = null;
+let realInputBlocked: string | null = null;
+let lastOwnInput = 0;
+
+function toScreen(clientX: number, clientY: number): { x: number; y: number } {
+	if (!screen) throw new Error('screen not calibrated');
+	return { x: Math.round(screen.frame.x + screen.dx + clientX), y: Math.round(screen.frame.y + screen.dy + clientY) };
+}
+function refreshFrame(pid: number): void {
+	if (!screen) return;
+	const w = largestOnScreen(pid);
+	if (w) screen.frame = { x: w.x as number, y: w.y as number, w: w.w as number, h: w.h as number, number: w.number as number };
+}
+
+interface MouseRec {
+	type: string;
+	clientX: number;
+	clientY: number;
+	meta: boolean;
+	target: string;
+	inXterm: boolean;
+}
+async function installMouseHook(): Promise<void> {
+	await browser.execute(() => {
+		const w = window as unknown as { __gate99mouse?: MouseRec[] };
+		if (w.__gate99mouse) return;
+		const list: MouseRec[] = [];
+		w.__gate99mouse = list;
+		const describe = (t: EventTarget | null) => (t instanceof Element ? `${t.tagName.toLowerCase()}.${(t.getAttribute('class') ?? '').trim().split(/\s+/).join('.')}` : String(t));
+		for (const type of ['mousedown', 'mouseup'] as const) {
+			window.addEventListener(type, (e) => list.push({ type, clientX: e.clientX, clientY: e.clientY, meta: e.metaKey, target: describe(e.target), inXterm: e.target instanceof Element && e.target.closest('.xterm') !== null }), true);
+		}
+	});
+}
+async function mouseRecs(): Promise<MouseRec[]> {
+	return browser.execute(() => JSON.parse(JSON.stringify((window as unknown as { __gate99mouse?: MouseRec[] }).__gate99mouse ?? [])) as MouseRec[]);
+}
+
+async function rectOf(selector: string): Promise<Rect | null> {
+	return browser.execute((s) => {
+		const el = document.querySelector(s);
+		if (!el) return null;
+		const r = el.getBoundingClientRect();
+		return { x: r.x, y: r.y, width: r.width, height: r.height };
+	}, selector);
+}
+
+// --- the window's place (optional: VELLIS_GATE_WINDOW_AT; as req76's) -------------------------------
+
+const WINDOW_AT = (process.env.VELLIS_GATE_WINDOW_AT ?? '').trim();
+
+interface Frame {
+	x: number;
+	y: number;
+	w: number;
+	h: number;
+}
+function parseWindowAt(text: string): { x: number; y: number; w: number | null; h: number | null } | null {
+	const parts = text.split(',').map((p) => p.trim());
+	if ((parts.length !== 2 && parts.length !== 4) || !parts.every((p) => /^-?\d+(\.\d+)?$/.test(p))) return null;
+	const n = parts.map(Number);
+	const sized = n.length === 4;
+	if (sized && !(n[2]! > 0 && n[3]! > 0)) return null;
+	return { x: n[0]!, y: n[1]!, w: sized ? n[2]! : null, h: sized ? n[3]! : null };
+}
+function frameOf(row: Record<string, unknown> | undefined): Frame | null {
+	if (!row) return null;
+	const f: Frame = { x: Number(row.x), y: Number(row.y), w: Number(row.w), h: Number(row.h) };
+	return [f.x, f.y, f.w, f.h].every((v) => Number.isFinite(v)) ? f : null;
+}
+function sameFrame(a: Frame | null, b: Frame): boolean {
+	return a !== null && Math.abs(a.x - b.x) <= 1 && Math.abs(a.y - b.y) <= 1 && Math.abs(a.w - b.w) <= 1 && Math.abs(a.h - b.h) <= 1;
+}
+function displayFrames(): Frame[] | null {
+	const script =
+		'ObjC.import("AppKit"); var s = $.NSScreen.screens, out = []; ' +
+		'var top = s.count > 0 ? s.objectAtIndex(0).frame.size.height : 0; ' +
+		'for (var i = 0; i < s.count; i++) { var f = s.objectAtIndex(i).frame; ' +
+		'out.push({ x: f.origin.x, y: top - f.origin.y - f.size.height, w: f.size.width, h: f.size.height }); } ' +
+		'JSON.stringify(out)';
+	try {
+		const out = execFileSync('/usr/bin/osascript', ['-l', 'JavaScript', '-e', script], { encoding: 'utf8', timeout: 15_000 });
+		const list = (JSON.parse(out) as Array<Record<string, unknown>>).map((d) => frameOf(d));
+		return list.length > 0 && list.every((d) => d !== null) ? (list as Frame[]) : null;
+	} catch {
+		return null;
+	}
+}
+function shareOnDisplays(f: Frame, displays: Frame[]): number {
+	const area = f.w * f.h;
+	if (!(area > 0)) return 0;
+	let covered = 0;
+	for (const d of displays) {
+		const w = Math.min(f.x + f.w, d.x + d.w) - Math.max(f.x, d.x);
+		const h = Math.min(f.y + f.h, d.y + d.h) - Math.max(f.y, d.y);
+		if (w > 0 && h > 0) covered += w * h;
+	}
+	return Math.min(1, covered / area);
+}
+function largestOnScreen(pid: number): Record<string, unknown> | undefined {
+	return ax(['cgwins', String(pid)])
+		.filter((w) => w.onscreen === true)
+		.sort((a, b) => (b.w as number) * (b.h as number) - (a.w as number) * (a.h as number))[0];
+}
+/** req76's placeWindow: true = go on to the calibration; never throws; judges nothing. */
+async function placeWindow(pid: number): Promise<boolean> {
+	if (!WINDOW_AT) return true;
+	const stop = (reason: string, extra: Record<string, unknown> = {}): boolean => {
+		realInputBlocked = `the test app’s window was not placed where VELLIS_GATE_WINDOW_AT asked — ${reason}`;
+		environments.push(`window_placed: ${reason}`);
+		report(REPORT, { gate: 'environment', for: 'window_placed', variant: VARIANT, reason, asked_text: WINDOW_AT, pid, ...extra });
+		return false;
+	};
+	try {
+		const asked = parseWindowAt(WINDOW_AT);
+		if (!asked) return stop('VELLIS_GATE_WINDOW_AT is neither `x,y` nor `x,y,w,h`; the window was not moved');
+		const before = frameOf(ax(['axwins', String(pid)])[0]);
+		if (!before) return stop('the test app has no AX window 0 to move');
+		const target: Frame = { x: asked.x, y: asked.y, w: asked.w ?? before.w, h: asked.h ?? before.h };
+		const displays = displayFrames();
+		if (!displays) return stop('the displays could not be read; the window was not moved', { target, before });
+		const share = shareOnDisplays(target, displays);
+		if (share < 0.999) return stop(`the place asked for is not on the displays in whole (${Math.floor(share * 100)} %); the window was not moved`, { target, before, displays });
+		const args = ['setframe', String(pid), '0', String(asked.x), String(asked.y), ...(asked.w !== null && asked.h !== null ? [String(asked.w), String(asked.h)] : [])];
+		let placed: Frame | null = null;
+		for (let i = 0; i < 3 && !sameFrame(placed, target); i++) {
+			ax(args);
+			await pause(500);
+			placed = frameOf(ax(['axwins', String(pid)])[0]);
+		}
+		if (!sameFrame(placed, target)) return stop('AX did not put the window there', { target, before, placed, displays });
+		const listed = await waitFor(async () => largestOnScreen(pid), (w) => sameFrame(frameOf(w), target), 5_000);
+		if (!listed.ok) return stop('the window list does not show the app’s window at the frame AX reads', { target, before, placed, displays });
+		report(REPORT, { gate: 'window_placed', variant: VARIANT, pid, asked_text: WINDOW_AT, target, before, placed, displays });
+		return true;
+	} catch (e) {
+		return stop(`placing the window failed: ${String(e)}`);
+	}
+}
+
+/** req76's calibrate: one real left click on the status bar measures the web view's offset. Never throws. */
+async function calibrate(pid: number): Promise<void> {
+	if (!(await placeWindow(pid))) return;
+	try {
+		await ensureFront('calibration', pid);
+	} catch (e) {
+		realInputBlocked = String(e);
+		return;
+	}
+	const w = largestOnScreen(pid);
+	if (!w) {
+		realInputBlocked = 'the test app has no on-screen window';
+		report(REPORT, { gate: 'environment', for: 'calibration', variant: VARIANT, reason: realInputBlocked });
+		return;
+	}
+	const inner = await browser.execute(() => ({ innerWidth: window.innerWidth, innerHeight: window.innerHeight }));
+	const guess = { dx: Math.round(((w.w as number) - inner.innerWidth) / 2), dy: (w.h as number) - inner.innerHeight };
+	screen = { pid, frame: { x: w.x as number, y: w.y as number, w: w.w as number, h: w.h as number, number: w.number as number }, dx: guess.dx, dy: guess.dy, route: 'hid' };
+	const bar = await rectOf('footer.status-bar');
+	if (!bar) {
+		realInputBlocked = 'no status bar for the calibration click';
+		report(REPORT, { gate: 'environment', for: 'calibration', variant: VARIANT, reason: realInputBlocked });
+		return;
+	}
+	const client = { x: Math.round(bar.x + bar.width / 2), y: Math.round(bar.y + bar.height / 2) };
+	const s = toScreen(client.x, client.y);
+	let md: MouseRec | undefined;
+	const attempts: Array<{ route: string; facts: unknown }> = [];
+	for (const route of ['hid', 'pid'] as const) {
+		const before = (await mouseRecs()).length;
+		try {
+			attempts.push({ route, facts: ri(['click', String(pid), String(s.x), String(s.y), route])[0] });
+		} catch (e) {
+			attempts.push({ route, facts: String(e) });
+			continue;
+		}
+		lastOwnInput = Date.now();
+		await pause(400);
+		md = (await mouseRecs()).slice(before).find((m) => m.type === 'mousedown');
+		if (md) {
+			screen.route = route;
+			break;
+		}
+	}
+	if (!md) {
+		realInputBlocked = 'the calibration click was not seen by the page on either route';
+		report(REPORT, { gate: 'environment', for: 'calibration', variant: VARIANT, reason: realInputBlocked, attempts });
+		return;
+	}
+	const measured = { dx: s.x - screen.frame.x - md.clientX, dy: s.y - screen.frame.y - md.clientY };
+	const drift = { dx: measured.dx - guess.dx, dy: measured.dy - guess.dy };
+	screen.dx = measured.dx;
+	screen.dy = measured.dy;
+	report(REPORT, { gate: 'calibration', variant: VARIANT, pid, window: w, inner, guess, measured, drift, mousedown: md, attempts });
+	if (Math.abs(drift.dx) > 4 || Math.abs(drift.dy) > 4) {
+		realInputBlocked = `the calibration click drifted by ${JSON.stringify(drift)}`;
+		report(REPORT, { gate: 'environment', for: 'calibration', variant: VARIANT, reason: realInputBlocked });
+	}
+}
+
+/** Stop when the user is at the keyboard or the mouse (HID idle short while our own last input is old). */
+function userIdleCheck(gate: string): void {
+	let idle = Number.POSITIVE_INFINITY;
+	try {
+		idle = Number(ri(['idle'])[0]?.idle_seconds ?? Number.POSITIVE_INFINITY);
+	} catch {
+		return;
+	}
+	if (idle < 2 && Date.now() - lastOwnInput > 4_000) {
+		environment(gate, `the user was at the keyboard or the mouse (HID idle ${idle.toFixed(1)} s); no real input was sent`);
+	}
+}
+
+/**
+ * req76's realClick: a real left click at a viewport point of the terminal of tab `tabId`, with `mods` (`cmd` or
+ * none). The pointer first rests on an empty corner of the terminal, then on the point (xterm.js finds the link
+ * under the pointer on mousemove), then the click. The page's mousedown must arrive on the terminal with the Command
+ * flag as asked; otherwise the click is the environment's failure, not the product's.
+ */
+async function realClick(gate: string, pid: number, tabId: string, client: { x: number; y: number }, mods: string[]): Promise<void> {
+	if (realInputBlocked) environment(gate, `no real input in this run: ${realInputBlocked}`);
+	if (screenLocked()) environment(gate, 'the screen is locked (CGSSessionScreenIsLocked)');
+	await ensureFront(gate, pid);
+	refreshFrame(pid);
+	userIdleCheck(gate);
+	const route = screen!.route;
+	const panel = await terminalRect(tabId);
+	if (!panel) environment(gate, `the terminal of tab ${tabId} is not on screen`);
+	const away = toScreen(Math.round(panel.x + panel.width - 14), Math.round(panel.y + panel.height - 14));
+	const s = toScreen(client.x, client.y);
+	let facts: unknown;
+	const before = (await mouseRecs()).length;
+	try {
+		ri(['move', String(pid), String(away.x), String(away.y), route]);
+		await pause(200);
+		ri(['move', String(pid), String(s.x), String(s.y), route]);
+		await pause(700);
+		facts = ri(['click', String(pid), String(s.x), String(s.y), ...mods, route])[0];
+	} catch (e) {
+		environment(gate, `realinput refused the click: ${String(e)}`, { screen: s, client });
+	}
+	lastOwnInput = Date.now();
+	await pause(300);
+	const down = (await mouseRecs()).slice(before).find((m) => m.type === 'mousedown');
+	fact(gate, `real click sent (${mods.length ? mods.join('+') + ' + ' : ''}click)`, { client, screen: s, route, down, facts });
+	if (!down) environment(gate, 'the page saw no mousedown from the real click', { client, screen: s, facts });
+	if (!down.inXterm) environment(gate, `the real click landed on ${down.target}, not on the terminal`, { client, screen: s, down });
+	const wantMeta = mods.includes('cmd');
+	if (down.meta !== wantMeta) environment(gate, `the click arrived with metaKey=${down.meta}, asked ${wantMeta}`, { down });
+}
+
+// --- the page: tabs, terminals --------------------------------------------------------------------
+
+interface TabInfo {
+	id: string;
+	title: string;
+	selected: boolean;
+	group: string;
+	focused: boolean;
+	index: number;
+}
+async function tabs(): Promise<TabInfo[]> {
+	return browser.execute(() =>
+		Array.from(document.querySelectorAll<HTMLElement>('.group[data-group-id] .tab-strip .tab[data-tab-id]')).map((el) => {
+			const g = el.closest<HTMLElement>('.group[data-group-id]');
+			const strip = el.parentElement;
+			return {
+				id: el.dataset.tabId ?? '',
+				title: (el.querySelector('.tab-title')?.textContent ?? '').trim(),
+				selected: el.getAttribute('aria-selected') === 'true',
+				group: g?.dataset.groupId ?? '',
+				focused: g?.dataset.focused === 'true',
+				index: strip ? Array.from(strip.children).indexOf(el) : -1,
+			};
+		}),
+	);
+}
+const frontTab = (list: TabInfo[]) => list.find((t) => t.focused && t.selected) ?? null;
+
+async function waitFor<T>(read: () => Promise<T>, ok: (v: T) => boolean, timeout: number, step = 250): Promise<{ value: T; ok: boolean }> {
+	const deadline = Date.now() + timeout;
+	let value = await read();
+	while (!ok(value) && Date.now() < deadline) {
+		await pause(step);
+		value = await read();
+	}
+	return { value, ok: ok(value) };
+}
+
+async function activateTab(id: string): Promise<boolean> {
+	await browser.execute((tid) => {
+		document.querySelector<HTMLElement>(`.tab-strip .tab[data-tab-id="${tid}"]`)?.click();
+	}, id);
+	const r = await waitFor(tabs, (list) => frontTab(list)?.id === id, 5_000);
+	return r.ok;
+}
+
+async function terminalRect(tabId: string): Promise<Rect | null> {
+	return browser.execute((tid) => {
+		const el = document.querySelector(`.tab-panel[data-tab-id="${tid}"] .xterm-screen`);
+		if (!el) return null;
+		const r = el.getBoundingClientRect();
+		return r.width > 0 && r.height > 0 ? { x: r.x, y: r.y, width: r.width, height: r.height } : null;
+	}, tabId);
+}
+
+/** The terminal's rows as text (the DOM renderer); null when there are no DOM rows. */
+async function rows(tabId: string): Promise<string[] | null> {
+	return browser.execute((tid) => {
+		const el = document.querySelector(`.tab-panel[data-tab-id="${tid}"] .xterm-rows`);
+		if (!el) return null;
+		return Array.from(el.children).map((r) => (r.textContent ?? '').replace(/ /g, ' ').replace(/\s+$/, ''));
+	}, tabId);
+}
+async function renderer(tabId: string): Promise<{ domRows: boolean; canvases: number }> {
+	return browser.execute((tid) => {
+		const panel = document.querySelector(`.tab-panel[data-tab-id="${tid}"]`);
+		return { domRows: !!panel?.querySelector('.xterm-rows'), canvases: panel?.querySelectorAll('canvas').length ?? 0 };
+	}, tabId);
+}
+async function waitRows(tabId: string, ok: (rs: string[]) => boolean, timeout: number): Promise<{ rows: string[] | null; ok: boolean }> {
+	const r = await waitFor(() => rows(tabId), (rs) => rs !== null && ok(rs), timeout);
+	return { rows: r.value, ok: r.ok };
+}
+const hasPrompt = (rs: string[]) => rs.some((r) => r.startsWith(PROMPT));
+
+/** xterm.js sends mouse reports to the application (`.xterm.enable-mouse-events`). */
+async function mouseReporting(tabId: string): Promise<boolean> {
+	return browser.execute((tid) => document.querySelector(`.tab-panel[data-tab-id="${tid}"] .xterm`)?.classList.contains('enable-mouse-events') ?? false, tabId);
+}
+
+/** The panel of tab `tabId` holds a Web tab (WebTabView). */
+async function holdsWebTab(tabId: string): Promise<boolean> {
+	return browser.execute((tid) => document.querySelector(`.tab-panel[data-tab-id="${tid}"] [data-testid="web-tab"]`) !== null, tabId);
+}
+
+/** Type `line` + Return into terminal session `sid` (the bytes go where the keyboard's go: `terminal_write`). */
+async function typeLine(gate: string, sid: number, line: string): Promise<void> {
+	const r = await invokeFromPage('terminal_write', { id: sid, data: Array.from(Buffer.from(`${line}\r`, 'utf8')) });
+	if (!r.ok) throw new Error(`${gate}: terminal_write failed: ${r.error}`);
+}
+const CLEAR = `printf '\\033[H\\033[2J'`;
+
+interface LinkPoint {
+	ok: boolean;
+	why?: string;
+	row?: number;
+	text?: string;
+	x?: number;
+	y?: number;
+	rows?: string[];
+}
+/** Where to click the link `linkText` printed in the row that holds `needle`: the middle of its character `charIndex`. */
+async function linkPoint(tabId: string, needle: string, linkText: string, charIndex = 10): Promise<LinkPoint> {
+	return browser.execute(
+		(tid, nd, lt, ci) => {
+			const rowsEl = document.querySelector(`.tab-panel[data-tab-id="${tid}"] .xterm-rows`);
+			if (!rowsEl) return { ok: false, why: 'no DOM rows (.xterm-rows)' };
+			const rowEls = Array.from(rowsEl.children) as HTMLElement[];
+			const texts = rowEls.map((r) => (r.textContent ?? '').replace(/ /g, ' '));
+			for (let r = 0; r < rowEls.length; r++) {
+				const text = texts[r]!;
+				const at = text.indexOf(nd);
+				if (at < 0) continue;
+				const target = at + nd.indexOf(lt) + Math.min(ci, lt.length - 1);
+				const walker = document.createTreeWalker(rowEls[r]!, NodeFilter.SHOW_TEXT);
+				let seen = 0;
+				let node: Text | null = null;
+				let offset = 0;
+				for (let n = walker.nextNode() as Text | null; n; n = walker.nextNode() as Text | null) {
+					if (target < seen + n.data.length) {
+						node = n;
+						offset = target - seen;
+						break;
+					}
+					seen += n.data.length;
+				}
+				if (!node) return { ok: false, why: 'the character is not in a text node', row: r, text };
+				const range = document.createRange();
+				range.setStart(node, offset);
+				range.setEnd(node, offset + 1);
+				const c = range.getBoundingClientRect();
+				const rr = rowEls[r]!.getBoundingClientRect();
+				if (c.width <= 0) return { ok: false, why: 'the character has no width', row: r, text };
+				return { ok: true, row: r, text, x: c.x + c.width / 2, y: rr.y + rr.height / 2 };
+			}
+			return { ok: false, why: 'the needle is not on screen (wrapped or scrolled away)', rows: texts.map((t) => t.replace(/\s+$/, '')).filter(Boolean) };
+		},
+		tabId,
+		needle,
+		linkText,
+		charIndex,
+	);
+}
+
+async function captured(): Promise<CapturedIpc[]> {
+	return readCapturedIpc();
+}
+function sessionOf(list: CapturedIpc[], cmd: string): { id: number | null; entry: CapturedIpc | null } {
+	const entry = list.find((c) => c.cmd === cmd) ?? null;
+	const body = entry?.body as { id?: unknown } | null | undefined;
+	return { id: typeof body?.id === 'number' ? body.id : null, entry };
+}
+const urlArg = (c: CapturedIpc) => ((c.args as { url?: unknown } | null)?.url ?? null) as string | null;
+
+/** Refuse the page a WebGL context so the terminals use xterm.js's DOM renderer (as req76's). */
+async function forceDomRenderer(): Promise<void> {
+	await browser.execute(() => {
+		const w = window as unknown as { __gate99getContext?: unknown };
+		if (w.__gate99getContext) return;
+		const proto = HTMLCanvasElement.prototype as unknown as { getContext: (this: HTMLCanvasElement, type: string, ...rest: unknown[]) => unknown };
+		const original = proto.getContext;
+		w.__gate99getContext = original;
+		proto.getContext = function (this: HTMLCanvasElement, type: string, ...rest: unknown[]) {
+			if (type === 'webgl2' || type === 'webgl' || type === 'experimental-webgl') return null;
+			return original.call(this, type, ...rest);
+		};
+	});
+}
+async function restoreRenderer(): Promise<void> {
+	await browser.execute(() => {
+		const w = window as unknown as { __gate99getContext?: unknown };
+		if (!w.__gate99getContext) return;
+		(HTMLCanvasElement.prototype as unknown as { getContext: unknown }).getContext = w.__gate99getContext;
+		delete w.__gate99getContext;
+	});
+}
+
+async function holdsTerminal(tabId: string): Promise<boolean> {
+	return browser.execute((tid) => document.querySelector(`.tab-panel[data-tab-id="${tid}"] .xterm`) !== null, tabId);
+}
+
+/** The tab a terminal opened in: a tab not in `before`, or the empty tab in front replaced in place (as req76's). */
+async function openedTerminalTab(before: TabInfo[], timeout: number): Promise<TabInfo | null> {
+	const ids = new Set(before.map((t) => t.id));
+	const front = frontTab(before);
+	const emptyFront = front && front.title === EMPTY_TAB_TITLE ? front.id : null;
+	const read = async (): Promise<TabInfo | null> => {
+		const list = await tabs();
+		const added = list.find((t) => !ids.has(t.id));
+		if (added) return added;
+		if (emptyFront === null) return null;
+		const same = list.find((t) => t.id === emptyFront);
+		if (!same || same.title === EMPTY_TAB_TITLE) return null;
+		return (await holdsTerminal(same.id)) ? same : null;
+	};
+	return (await waitFor(read, (v) => v !== null, timeout)).value;
+}
+
+/** Open a terminal tab by `start` and wait for its prompt; the tab and the new session's id. */
+async function startTerminal(gate: string, start: () => Promise<void>, cmd: 'terminal_spawn' | 'tmux_open'): Promise<{ tab: TabInfo; sid: number }> {
+	const before = await tabs();
+	const mark = (await captured()).length;
+	await start();
+	const opened = await openedTerminalTab(before, 15_000);
+	must(gate, 'a terminal tab opened', opened !== null, { before });
+	const xt = await waitFor(() => holdsTerminal(opened!.id), (v) => v, 15_000);
+	must(gate, 'the tab holds a terminal (xterm.js)', xt.ok, { tab: opened });
+	const s = await waitFor(async () => sessionOf((await captured()).slice(mark), cmd), (v) => v.id !== null, 15_000);
+	must(gate, `${cmd} answered a session`, s.value.id !== null, { entry: s.value.entry });
+	const r = await waitFor(() => renderer(opened!.id), (v) => v.domRows, 15_000);
+	if (!r.ok) environment(gate, 'the terminal is not drawn by the DOM renderer, so its text cannot be read', { renderer: r.value });
+	const p = await waitRows(opened!.id, hasPrompt, 20_000);
+	must(gate, `the shell’s prompt (${PROMPT}) appeared`, p.ok, { rows: p.rows });
+	const now = (await tabs()).find((t) => t.id === opened!.id) ?? opened!;
+	return { tab: now, sid: s.value.id! };
+}
+
+/** Common setup of both variants: the recorder (open_url and the Web tab's loads blocked), the hooks, the pid. */
+async function setup(): Promise<number> {
+	if (screenLocked()) environment('setup', 'the screen is locked (CGSSessionScreenIsLocked): AX and real clicks do not work');
+	await waitForAppMounted();
+	await installGateRecorder();
+	await assertIpcInterceptionWorks();
+	// Nothing may leave the machine: no browser (open_url), no page of github.com (web_tab_create / navigate).
+	await setIpcBlock(BLOCK);
+	await setIpcCapture(CAPTURE);
+	await installMouseHook();
+	await forceDomRenderer();
+	return appPid();
+}
+
+async function teardown(): Promise<void> {
+	try {
+		fact('teardown', 'the blocked calls of the run (open_url, web_tab_create, web_tab_navigate) with their URLs', {
+			calls: (await captured()).filter((c) => BLOCK.includes(c.cmd)).map((c) => ({ seq: c.seq, cmd: c.cmd, url: urlArg(c), ok: c.ok })),
+		});
+	} catch (e) {
+		fact('teardown', 'the IPC log could not be read', { error: String(e) });
+	}
+	await setIpcBlock([]).catch(() => undefined);
+	await restoreRenderer().catch(() => undefined);
+	await restoreGateRecorder().catch(() => undefined);
+}
+
+// --- one click on a link and its judgement ---------------------------------------------------------
+
+interface Before {
+	tabs: TabInfo[];
+	mark: number;
+	ipc: number;
+}
+async function snapshot(): Promise<Before> {
+	return { tabs: await tabs(), mark: (await captured()).length, ipc: (await readGateRecord()).ipc.length };
+}
+
+/**
+ * After a Command + click on a Git host's link from the terminal tab `term`: a new tab right after the terminal tab,
+ * in front, holding a Web tab; `web_tab_create` asked for exactly `url` (blocked); no `open_url`; the terminal tab
+ * still there. Then the terminal tab is brought back to the front for the next click.
+ */
+async function judgeWebTab(gate: string, term: TabInfo, before: Before, url: string): Promise<void> {
+	const ids = new Set(before.tabs.map((t) => t.id));
+	const r = await waitFor(tabs, (list) => list.some((t) => !ids.has(t.id)), 6_000);
+	await pause(1_200);
+	const after = await tabs();
+	const opened = after.find((t) => !ids.has(t.id)) ?? null;
+	const termNow = after.find((t) => t.id === term.id) ?? null;
+	const ipc = (await captured()).slice(before.mark);
+	const creates = ipc.filter((c) => c.cmd === WEB_CREATE);
+	const opens = ipc.filter((c) => c.cmd === OPEN_URL);
+	fact(gate, 'what the click did', { new_tab: opened, tabs_after: after, web_tab_create: creates.map(urlArg), open_url: opens.map(urlArg), waited_ok: r.ok });
+	judge(gate, 'a new tab opened, right after the terminal tab, in front', opened !== null && !!termNow && opened.group === termNow.group && opened.index === termNow.index + 1 && frontTab(after)?.id === opened.id, { opened, terminal: termNow });
+	judge(gate, 'the new tab holds a Web tab', opened !== null && (await holdsWebTab(opened.id)), { opened });
+	judge(gate, `the Web tab asked to load exactly ${url} (web_tab_create, blocked here)`, creates.length >= 1 && creates.every((c) => urlArg(c) === url), { web_tab_create: creates.map(urlArg) });
+	judge(gate, 'the default browser was not asked (no open_url)', opens.length === 0, { open_url: opens.map(urlArg) });
+	judge(gate, 'the terminal tab is still there', termNow !== null, { terminal: termNow });
+	if (opened) fact(gate, 'the Web tab’s title in the tab strip', { title: opened.title });
+	if (!(await activateTab(term.id))) environment(gate, 'the terminal tab could not be brought back to the front for the next click', { terminal: term });
+}
+
+/** After a Command + click on a link that is not a Git host's: `open_url` exactly once with `url`; no new tab; no Web tab load. */
+async function judgeBrowser(gate: string, before: Before, url: string): Promise<void> {
+	await waitFor(async () => (await captured()).slice(before.mark).some((c) => c.cmd === OPEN_URL), (v) => v, 6_000);
+	await pause(1_200);
+	const after = await tabs();
+	const ipc = (await captured()).slice(before.mark);
+	const opens = ipc.filter((c) => c.cmd === OPEN_URL);
+	const creates = ipc.filter((c) => c.cmd === WEB_CREATE);
+	fact(gate, 'what the click did', { tabs_after: after, open_url: opens.map(urlArg), web_tab_create: creates.map(urlArg) });
+	judge(gate, `open_url exactly once with ${url} (blocked here, so no browser opened)`, opens.length === 1 && urlArg(opens[0]!) === url, { open_url: opens.map(urlArg) });
+	judge(gate, 'no new tab', after.length === before.tabs.length, { before: before.tabs, after });
+	judge(gate, 'no Web tab load (no web_tab_create)', creates.length === 0, { web_tab_create: creates.map(urlArg) });
+}
+
+// =======================================================================================
+describe('Requirement #99 AC-99-7 — a Git host’s URL in a plain shell opens a Web tab (real Command + click)', function () {
+	this.timeout(900_000);
+	let pid = 0;
+	let term: { tab: TabInfo; sid: number } | null = null;
+	const root = localRoot;
+
+	/** Bring the terminal tab to the front and print the three links again, each on its own row. */
+	async function printLinks(gate: string): Promise<void> {
+		must(gate, 'precondition: the terminal tab of W0 exists', term !== null);
+		must(gate, 'precondition: the terminal tab comes to the front', await activateTab(term!.tab.id));
+		await typeLine(
+			gate,
+			term!.sid,
+			`${CLEAR}; printf '%s\\n' ${sq(ROW.gh)}; printf 'Q2 \\033]8;;%s\\033\\\\%s\\033]8;;\\033\\\\\\n' ${sq(URL_GH_OSC8)} ${OSC8_LABEL}; printf '%s\\n' ${sq(ROW.other)}`,
+		);
+		const r = await waitRows(term!.tab.id, (rs) => rs.includes(ROW.gh) && rs.includes(ROW.osc8) && rs.includes(ROW.other) && hasPrompt(rs), 15_000);
+		if (!r.ok) environment(gate, 'the printed links did not all appear on their own rows (a row too narrow?)', { rows: r.rows });
+	}
+
+	async function clickRow(gate: string, row: string, linkText: string): Promise<Before> {
+		await printLinks(gate);
+		const pt = await linkPoint(term!.tab.id, row, linkText);
+		if (!pt.ok) environment(gate, `the link ${linkText} is not on screen: ${pt.why}`, { point: pt });
+		const before = await snapshot();
+		await realClick(gate, pid, term!.tab.id, { x: pt.x!, y: pt.y! }, ['cmd']);
+		return before;
+	}
+
+	before(async function () {
+		if (!DEVICE || VARIANT !== 'local') this.skip();
+		for (const [name, value] of Object.entries({ VELLIS_GATE_BIN: bin, VELLIS_GATE_AXTOOL: axtool, VELLIS_GATE_REALINPUT: realinput, VELLIS_GATE_REQ99_BASE: base, VELLIS_E2E_APP_HOME: appHome })) {
+			if (!value) throw new Error(`${name} is not set (run through scripts/gate-device/req99-gate.sh)`);
+		}
+		pid = await setup();
+		report(REPORT, { gate: 'setup', variant: VARIANT, pid, root, base, blocked: BLOCK, shell: os.userInfo().shell });
+		await waitForExplorerRow(fileUri(`${root}/docs`), { timeout: 30_000 });
+		await calibrate(pid);
+	});
+
+	after(async function () {
+		if (!DEVICE || VARIANT !== 'local') return;
+		await teardown();
+	});
+
+	it('W0: File ▸ New Terminal Tab opens a terminal tab with the shell’s prompt', async () => {
+		const t = await startTerminal('W0', () => emitMenu(NEW_TERMINAL_TAB_EVENT), 'terminal_spawn');
+		term = { tab: t.tab, sid: t.sid };
+		judge('W0', 'the terminal tab is in front', frontTab(await tabs())?.id === t.tab.id, { tab: t.tab });
+	});
+
+	it('W1: Command + click on a GitHub URL opens a Web tab right of the terminal; no browser', async () => {
+		const before = await clickRow('W1', ROW.gh, URL_GH);
+		await judgeWebTab('W1', term!.tab, before, URL_GH);
+	});
+
+	it('W2: Command + click on an OSC 8 hyperlink to GitHub opens a Web tab; no browser', async () => {
+		const before = await clickRow('W2', ROW.osc8, OSC8_LABEL);
+		await judgeWebTab('W2', term!.tab, before, URL_GH_OSC8);
+	});
+
+	it('W3: Command + click on https://example.com/… asks for the browser (open_url) as before; no Web tab', async () => {
+		const before = await clickRow('W3', ROW.other, URL_OTHER);
+		await judgeBrowser('W3', before, URL_OTHER);
+	});
+
+	it('local verdict: every gate judged, none failed, none stopped by the environment', () => {
+		verdict(['W0', 'W1', 'W2', 'W3']);
+	});
+});
+
+// =======================================================================================
+describe('Requirement #99 AC-99-7 — inside a TUI with mouse reporting (a fake Claude Code), in a terminal tab and a tmux tab', function () {
+	this.timeout(900_000);
+	let pid = 0;
+	const root = localRoot;
+	const tuiScript = base ? path.join(base, 'faketui99.py') : '';
+	const tmuxSock = tmuxTmp ? path.join(tmuxTmp, `tmux-${process.getuid?.() ?? 0}`, 'default') : '';
+	const tmuxBin = ['/opt/homebrew/bin/tmux', '/usr/local/bin/tmux'].find((p) => fs.existsSync(p)) ?? '';
+
+	/** The gate's tmux: always `-S <throwaway socket>`, never TMUX from this process (as req76's). */
+	function tmux(args: string[]): string {
+		if (!tmuxSock || !base || !tmuxSock.startsWith(base)) throw new Error(`refusing tmux: the socket ${tmuxSock} is not under the gate's base ${base}`);
+		return execFileSync(tmuxBin, ['-S', tmuxSock, ...args], {
+			encoding: 'utf8',
+			timeout: 15_000,
+			env: {
+				HOME: appHome,
+				PATH: '/usr/bin:/bin:/usr/sbin:/sbin',
+				LANG: 'en_US.UTF-8',
+				TERM: 'xterm-256color',
+				SHELL: os.userInfo().shell ?? '/bin/zsh',
+				TMUX_TMPDIR: tmuxTmp,
+			},
+		});
+	}
+
+	interface Tui {
+		name: 'plain' | 'tmux';
+		tab: TabInfo;
+		sid: number;
+		/** Every byte the TUI received (its stdin), as it came. */
+		log: string;
+	}
+	let plain: Tui | null = null;
+	let viaTmux: Tui | null = null;
+	const controlPassed: Record<Tui['name'], boolean> = { plain: false, tmux: false };
+
+	const logSize = (t: Tui) => (fs.existsSync(t.log) ? fs.statSync(t.log).size : 0);
+	/** The button presses / releases (neither motion=32 nor wheel=64) the TUI received after byte `from`. */
+	function buttonsSince(t: Tui, from: number): string[] {
+		if (!fs.existsSync(t.log)) return [];
+		const bytes = fs.readFileSync(t.log).subarray(from).toString('latin1');
+		return Array.from(bytes.matchAll(/\x1b\[<(\d+);(\d+);(\d+)([Mm])/g))
+			.filter((m) => (Number(m[1]) & 96) === 0)
+			.map((m) => `${m[1]};${m[2]};${m[3]}${m[4]}`);
+	}
+
+	async function startTui(gate: string, name: Tui['name'], tab: TabInfo, sid: number): Promise<Tui> {
+		if (!fs.existsSync(TUI_PYTHON)) environment(gate, `${TUI_PYTHON} is missing: the fake TUI cannot run`);
+		const log = path.join(probeDir, `tui99-${name}.in`);
+		fs.rmSync(log, { force: true });
+		fs.rmSync(`${log}.ready`, { force: true });
+		await typeLine(gate, sid, `${CLEAR}; ${TUI_PYTHON} ${sq(tuiScript)} ${sq(log)}`);
+		const drawn = await waitRows(tab.id, (rs) => rs.includes(ROW.gh) && rs.includes(ROW.osc8) && rs.includes(ROW.other) && rs.includes('CLICKS 0') && fs.existsSync(`${log}.ready`), 20_000);
+		if (!drawn.ok) environment(gate, 'the fake TUI did not draw its screen in the terminal', { rows: drawn.rows, ready: fs.existsSync(`${log}.ready`) });
+		const mouse = await waitFor(() => mouseReporting(tab.id), (v) => v, 5_000);
+		if (!mouse.ok) environment(gate, 'the terminal did not turn mouse reporting on after the TUI asked for it (`?1003h` `?1006h`)', { rows: drawn.rows });
+		fact(gate, `the fake TUI runs in the ${name} tab: its rows are on screen and xterm.js reports the mouse`, { tab, rows: drawn.rows, log });
+		return { name, tab, sid, log };
+	}
+
+	/** A real click on `linkText` in the TUI's row `row`, the TUI's tab in front first. */
+	async function clickTui(gate: string, t: Tui, row: string, linkText: string, mods: string[]): Promise<{ before: Before; logFrom: number }> {
+		if (!(await activateTab(t.tab.id))) environment(gate, `the ${t.name} tab could not be brought to the front`);
+		const pt = await linkPoint(t.tab.id, row, linkText);
+		if (!pt.ok) environment(gate, `the link ${linkText} is not on screen: ${pt.why}`, { point: pt });
+		const before = await snapshot();
+		const logFrom = logSize(t);
+		await realClick(gate, pid, t.tab.id, { x: pt.x!, y: pt.y! }, mods);
+		return { before, logFrom };
+	}
+
+	/** The control: a click WITHOUT Command on Q1 reaches the TUI (press and release) and opens nothing. */
+	async function control(gate: string, t: Tui): Promise<void> {
+		const { before, logFrom } = await clickTui(gate, t, ROW.gh, URL_GH, []);
+		await pause(1_500);
+		const buttons = buttonsSince(t, logFrom);
+		const ipc = (await captured()).slice(before.mark).filter((c) => c.cmd === OPEN_URL || c.cmd === WEB_CREATE);
+		const after = await tabs();
+		controlPassed[t.name] = judge(gate, 'control: a click without Command on the GitHub URL reaches the TUI as one press and one release', buttons.length === 2 && buttons[0]!.endsWith('M') && buttons[1]!.endsWith('m'), { buttons });
+		judge(gate, 'control: it opens nothing (no tab, no open_url, no web_tab_create)', after.length === before.tabs.length && ipc.length === 0, { after, ipc: ipc.map((c) => ({ cmd: c.cmd, url: urlArg(c) })) });
+	}
+
+	/** No press / release of the Command + click reached the TUI (judged only when the control passed in that tab). */
+	function judgeNotSent(gate: string, t: Tui, logFrom: number): void {
+		const buttons = buttonsSince(t, logFrom);
+		if (!controlPassed[t.name]) {
+			judge(gate, 'the Command + click was not sent to the TUI — not readable: the control of this tab did not pass', false, { buttons });
+			return;
+		}
+		judge(gate, 'the Command + click was not sent to the TUI (no button press / release in its input)', buttons.length === 0, { buttons });
+	}
+
+	async function gitHost(gate: string, t: Tui | null, row: string, linkText: string, url: string): Promise<void> {
+		must(gate, 'precondition: the TUI runs in this tab', t !== null);
+		const { before, logFrom } = await clickTui(gate, t!, row, linkText, ['cmd']);
+		await judgeWebTab(gate, t!.tab, before, url);
+		judgeNotSent(gate, t!, logFrom);
+	}
+
+	async function otherSite(gate: string, t: Tui | null): Promise<void> {
+		must(gate, 'precondition: the TUI runs in this tab', t !== null);
+		const { before, logFrom } = await clickTui(gate, t!, ROW.other, URL_OTHER, ['cmd']);
+		await judgeBrowser(gate, before, URL_OTHER);
+		judgeNotSent(gate, t!, logFrom);
+	}
+
+	before(async function () {
+		if (!DEVICE || VARIANT !== 'tui') this.skip();
+		for (const [name, value] of Object.entries({ VELLIS_GATE_BIN: bin, VELLIS_GATE_AXTOOL: axtool, VELLIS_GATE_REALINPUT: realinput, VELLIS_GATE_REQ99_BASE: base, VELLIS_E2E_APP_HOME: appHome })) {
+			if (!value) throw new Error(`${name} is not set (run through scripts/gate-device/req99-gate.sh tui)`);
+		}
+		if (!fs.existsSync(tuiScript)) throw new Error(`the fake TUI ${tuiScript} is missing (run-gate-spec.sh req99 copies scripts/gate-device/req99-fake-tui.py)`);
+		pid = await setup();
+		report(REPORT, { gate: 'setup', variant: VARIANT, pid, root, base, tmuxTmp, tmuxSock, tmuxBin, tuiScript, blocked: BLOCK, shell: os.userInfo().shell });
+		await waitForExplorerRow(fileUri(`${root}/docs`), { timeout: 30_000 });
+		await calibrate(pid);
+	});
+
+	after(async function () {
+		if (!DEVICE || VARIANT !== 'tui') return;
+		for (const t of [plain, viaTmux]) {
+			if (t) await invokeFromPage('terminal_write', { id: t.sid, data: [0x71] }).catch(() => undefined);
+		}
+		try {
+			if (tmuxBin && tmuxSock && fs.existsSync(tmuxSock)) tmux(['kill-server']);
+		} catch (e) {
+			fact('teardown', 'tmux kill-server failed', { error: String(e) });
+		}
+		await teardown();
+	});
+
+	it('T0: in a terminal tab, the fake TUI turns mouse reporting on; a click without Command reaches it and opens nothing', async () => {
+		const t = await startTerminal('T0', () => emitMenu(NEW_TERMINAL_TAB_EVENT), 'terminal_spawn');
+		plain = await startTui('T0', 'plain', t.tab, t.sid);
+		await control('T0', plain);
+	});
+
+	it('T1: Command + click on the GitHub URL opens a Web tab, no browser, nothing sent to the TUI', async () => {
+		await gitHost('T1', plain, ROW.gh, URL_GH, URL_GH);
+	});
+
+	it('T2: Command + click on the OSC 8 hyperlink to GitHub opens a Web tab, no browser, nothing sent to the TUI', async () => {
+		await gitHost('T2', plain, ROW.osc8, OSC8_LABEL, URL_GH_OSC8);
+	});
+
+	it('T3: Command + click on https://example.com/… asks for the browser (open_url) as before, nothing sent to the TUI', async () => {
+		await otherSite('T3', plain);
+	});
+
+	it('T0t: in a tmux tab, the fake TUI turns mouse reporting on through tmux; a click without Command reaches it', async () => {
+		if (!tmuxBin) environment('T0t', 'tmux is not installed (/opt/homebrew/bin/tmux, /usr/local/bin/tmux)');
+		if (!tmuxTmp || !tmuxTmp.startsWith(base)) environment('T0t', `TMUX_TMPDIR (${tmuxTmp}) is not the gate's throwaway folder; refusing to touch tmux`);
+		tmux(['-f', path.join(base, 'tmux.conf'), 'new-session', '-d', '-s', TUI_TMUX_SESSION, '-x', '120', '-y', '32', '-c', root]);
+		// The TMUX panel lists again only while its window is in front (req-95.md 契約4 の 5): bring the app to the front
+		// first, and wait for the row only as long as the app stays in front.
+		if (!frontOk(pid)) await takeFront(pid, 5_000);
+		await ensureFront('T0t', pid);
+		await emitMenu(NEW_TMUX_SESSION_EVENT);
+		await pause(500);
+		await browser.execute(() => {
+			document.querySelector('[data-testid="tmux-name-input"]')?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+		});
+		const began = Date.now();
+		let listed = false;
+		let lostFront = 0;
+		while (Date.now() - began < 20_000) {
+			if (!frontOk(pid)) {
+				lostFront++;
+				if (!(await takeFront(pid, 5_000))) break;
+			}
+			listed = await browser.execute((name) => Array.from(document.querySelectorAll<HTMLElement>('[data-testid^="tmux-row-"]')).some((r) => (r.textContent ?? '').includes(name)), TUI_TMUX_SESSION);
+			if (listed) break;
+			await pause(500);
+		}
+		if (!listed && lostFront > 0) environment('T0t', 'the app lost the front while the TMUX panel’s row was waited for (the panel lists only while its window is in front)', { lost_front: lostFront, front: frontApp(pid) });
+		must('T0t', 'the TMUX panel lists the session', listed, { lost_front: lostFront });
+		const t = await startTerminal(
+			'T0t',
+			async () => {
+				await browser.execute((name) => {
+					Array.from(document.querySelectorAll<HTMLElement>('[data-testid^="tmux-row-"]'))
+						.find((r) => (r.textContent ?? '').includes(name))
+						?.click();
+				}, TUI_TMUX_SESSION);
+			},
+			'tmux_open',
+		);
+		viaTmux = await startTui('T0t', 'tmux', t.tab, t.sid);
+		fact('T0t', 'the pane as tmux sees it and the client’s terminal features (OSC 8 needs `hyperlinks`)', {
+			pane: tmux(['list-panes', '-t', TUI_TMUX_SESSION, '-F', '#{mouse_any_flag} #{mouse_sgr_flag} #{alternate_on} #{pane_current_command}']).trim(),
+			clients: tmux(['list-clients', '-F', '#{session_name}\t#{client_termname}\t#{client_termfeatures}']),
+		});
+		await control('T0t', viaTmux);
+	});
+
+	it('T1t: in the tmux tab, Command + click on the GitHub URL opens a Web tab, no browser, nothing relayed to the TUI', async () => {
+		await gitHost('T1t', viaTmux, ROW.gh, URL_GH, URL_GH);
+	});
+
+	it('T2t: in the tmux tab, Command + click on the OSC 8 hyperlink to GitHub opens a Web tab', async () => {
+		await gitHost('T2t', viaTmux, ROW.osc8, OSC8_LABEL, URL_GH_OSC8);
+	});
+
+	it('T3t: in the tmux tab, Command + click on https://example.com/… asks for the browser (open_url) as before', async () => {
+		await otherSite('T3t', viaTmux);
+	});
+
+	it('tui verdict: every gate judged, none failed, none stopped by the environment', () => {
+		verdict(['T0', 'T1', 'T2', 'T3', 'T0t', 'T1t', 'T2t', 'T3t']);
+	});
+});

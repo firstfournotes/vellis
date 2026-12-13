@@ -100,11 +100,9 @@ import {
 // 要件#66(2026-10-08)。壊れた式の文言の定数と、3 トグルの覚え方(`SearchScopeFields` の 3 キー)。
 // 名前空間 import なので、未実装でもこのファイルの読み込みは失敗しない(該当ケースだけが赤)。
 import * as findInFolderModule from './find-in-folder';
+import { CJK } from '$lib/cjk.testkit';
 
 const REPO_ROOT = resolve(__dirname, '../..');
-
-/** CJK を含まない=英語の判定(要件#51 の走査と同じ考え方)。 */
-const CJK = /[　-ヿ㐀-鿿豈-﫿＀-￯]/;
 
 // ---------------------------------------------------------------------------
 // AC-55-12 — 結果のグループ化(契約⑥)

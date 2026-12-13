@@ -33,8 +33,7 @@ import {
 	visibleBranches,
 	type BranchRow,
 } from './model';
-
-const CJK = /[　-ヿ㐀-鿿豈-﫿＀-￯]/;
+import { CJK } from '$lib/cjk.testkit';
 
 function row(name: string, merged: boolean): BranchRow {
 	return {

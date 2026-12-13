@@ -86,7 +86,8 @@ pub async fn set_root(
     // The window is now named after the new root folder (requirements.md
     // #17). Best-effort like the history write: a title that fails to apply
     // must not fail the root switch.
-    let title = crate::window::title::derive_window_title(Some(&new_root.raw));
+    // An ssh root also names its host (requirements.md #107 契約3 の追補 4).
+    let title = crate::terminal::ssh_host::window_title_for_root(Some(&new_root.raw), None);
     if let Err(e) = window.set_title(&title) {
         tracing::warn!("set_root: failed to set window title to '{}': {}", title, e);
     }

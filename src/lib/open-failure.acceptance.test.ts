@@ -85,11 +85,9 @@ import * as openDocumentModule from './open-document';
 import * as rootPickerModule from './root-picker';
 import { recentFileOpenFailedMessage } from './recent-files';
 import { openInNewWindowFailedMessage } from './open-in-new-window';
+import { CJK } from '$lib/cjk.testkit';
 
 const invokeMock = vi.mocked(invoke);
-
-/** CJK を含まない=英語の判定(要件#51 の走査と同じ考え方)。 */
-const CJK = /[　-ヿ㐀-鿿豈-﫿＀-￯]/;
 
 // 未実装なら実行時に undefined(該当ケースが「関数でない」で赤になる。`pnpm check` も
 // 実装までは赤=FindInFolder.wiring の `findInFolderModule.resetSearchScope` と同じ家風)。

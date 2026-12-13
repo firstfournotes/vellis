@@ -29,6 +29,7 @@ use std::time::Instant;
 
 use portable_pty::{native_pty_system, CommandBuilder, MasterPty, PtySize};
 
+use super::ssh_host::{ssh_host_from_process, SshHost};
 use super::{
     FlowAction, FlowControl, BATCH_INTERVAL, BATCH_MAX_BYTES, KILL_GRACE, MAX_WRITE_BYTES,
     READ_CHUNK_BYTES,
@@ -128,6 +129,24 @@ fn alive(pid: i32) -> bool {
 fn alive_in_session(pid: i32, sid: i32) -> bool {
     // SAFETY: getsid(2) only reads.
     alive(pid) && unsafe { libc::getsid(pid) } == sid
+}
+
+/// The ssh host of the foreground process group `leader` of the terminal
+/// session `sid` (requirements.md #107 契約1 の 1): the group's leader (pid ==
+/// pgid) must still be a process of that session, and this user's own
+/// (its effective and real uid are getuid — 契約4 の 1) before its name and
+/// arguments are read.
+fn foreground_ssh_host(leader: i32, sid: i32) -> Option<SshHost> {
+    if leader <= 0 || !alive_in_session(leader, sid) {
+        return None;
+    }
+    // SAFETY: getuid(2) only reads.
+    let me = unsafe { libc::getuid() };
+    let (name, uid, ruid) = crate::agents::process::name_and_uids_of(leader)?;
+    if uid != me || ruid != me {
+        return None;
+    }
+    ssh_host_from_process(&name, &crate::agents::process::args_of(leader))
 }
 
 fn signal_group(pgid: i32, sig: libc::c_int) {
@@ -476,6 +495,24 @@ impl TerminalManager {
     /// it; `None` when there is no such session (requirements.md #94 契約3).
     pub fn busy_of(&self, id: u32) -> Option<bool> {
         self.sessions.lock().unwrap().get(&id).map(Session::is_busy)
+    }
+
+    /// The ssh hosts of the window `owner`'s terminals: session id → the host
+    /// of the `ssh` that holds the terminal's foreground (requirements.md #107
+    /// 契約1 の 1). Sessions whose foreground is anything else are left out.
+    pub fn ssh_hosts_of(&self, owner: &str) -> HashMap<u32, SshHost> {
+        let leaders: Vec<(u32, i32, i32)> = self
+            .sessions
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(_, s)| s.owner == owner && !s.reaped.load(Ordering::SeqCst))
+            .filter_map(|(id, s)| s.foreground_pgid().map(|fg| (*id, fg, s.shell_pid)))
+            .collect();
+        leaders
+            .into_iter()
+            .filter_map(|(id, leader, sid)| foreground_ssh_host(leader, sid).map(|host| (id, host)))
+            .collect()
     }
 
     /// The shell's pid (for tests and diagnostics).

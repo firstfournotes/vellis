@@ -126,8 +126,10 @@ pub async fn init_window(
     // the builder could only use the root it was given, which is absent when
     // the window was opened on a file (root derived above) and meaningless
     // while the history picker is up.
-    let title = crate::window::title::derive_window_title(
+    // An ssh root also names its host (requirements.md #107 契約3 の追補 4).
+    let title = crate::terminal::ssh_host::window_title_for_root(
         (!needs_root_selection).then_some(root_uri.raw.as_str()),
+        None,
     );
     if let Err(e) = window.set_title(&title) {
         tracing::warn!(

@@ -416,6 +416,8 @@ pub async fn open_print_window(
 
     let window = WebviewWindowBuilder::new(app, &label, WebviewUrl::CustomProtocol(url))
         .title(PRINT_WINDOW_TITLE)
+        // The Web inspector only where devtools_menu is on (Issue #810).
+        .devtools(crate::features::is_enabled(crate::features::DEVTOOLS_MENU))
         .inner_size(PRINT_WINDOW_SIZE.0, PRINT_WINDOW_SIZE.1)
         .center()
         .on_page_load(move |_window, payload| {

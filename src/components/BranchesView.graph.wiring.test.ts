@@ -129,6 +129,7 @@ const invoke = vi.fn(async (cmd: string, args?: Record<string, unknown>) => {
 vi.mock('$lib/ipc', () => ({ invoke: (cmd: string, args?: Record<string, unknown>) => invoke(cmd, args) }));
 
 import BranchesView from './BranchesView.svelte';
+import { CJK } from '$lib/cjk.testkit';
 
 const row = (name: string) => screen.getByTestId(`branches-row-${name}`);
 const point = (sha: string) => screen.getByTestId(`branches-point-${sha}`);
@@ -339,7 +340,6 @@ describe('AC-96-16: 札の種類と文字(契約12 の 1)', () => {
 
 	it('札の文字はどれも英語(開発版の名前の括弧の中を除く)', async () => {
 		await mounted(true);
-		const CJK = /[　-ヿ㐀-鿿豈-﫿＀-￯]/;
 		for (const b of document.querySelectorAll<HTMLElement>('[data-badge]')) {
 			expect(CJK.test((b.textContent ?? '').replace(/（.*?）/g, '')), `${b.getAttribute('data-badge')}: ${b.textContent}`).toBe(false);
 		}

@@ -89,7 +89,6 @@ type Listing = {
 
 const REPO = 'https://github.com/firstfournotes/product-vellis';
 const ROOT = 'file:///Users/t/ffn/works/product-vellis';
-const CJK = /[　-ヿ㐀-鿿豈-﫿＀-￯]/;
 
 const build = (n: number, over: Partial<BuildMark> = {}): BuildMark => ({
 	tag: `dev/req-96-stage1/${n}`,
@@ -148,6 +147,7 @@ vi.mock('$lib/ipc', () => ({ invoke: (cmd: string, args?: Record<string, unknown
 import BranchesView from './BranchesView.svelte';
 import { SHOW_MERGED_STORAGE_KEY } from '$lib/branches/model';
 import { BRANCHES_INSTALL_PROGRESS_EVENT } from '$lib/branches/install';
+import { CJK } from '$lib/cjk.testkit';
 
 const cmds = () => calls.map((c) => c.cmd);
 const listCalls = () => calls.filter((c) => c.cmd === 'branches_list');

@@ -80,8 +80,8 @@
 //!     窓があれば `Focus { label, session_key: Some(key) }`、無ければ `Open { root: "file://<path>", session_key: Some(key) }`(path は行のまま)。
 //!     場所(tmux・Background・iTerm・Claude app・Other …)では分けない(出し方は行き先の窓が要件102 のパネルの行と同じ関数で決める)
 //!   - リモートのマシンの行(`MachineGroup::remote` が `Some`。ホスト= `MachineGroup::name`): root が `/` で始まらなければ `None`。
-//!     始まれば `ssh://<host><path>` を探して `Focus { label, session_key: None }` か `Open { root: "ssh://<host><path>", session_key: None }`
-//!     (セッションは出さない=契約1 の 3)
+//!     始まれば `ssh://<host><path>` を探して `Focus { label, session_key: Some(key) }` か `Open { root: "ssh://<host><path>", session_key: Some(key) }`
+//!     (要件108 ステージ2 契約12b で改め=承認済みの書き換え R5。もとは契約1 の 3 で `session_key: None`=セッションは出さない)
 //! - `pub fn keys_with_root_window(snapshot: &AgentsSnapshot, windows: &[WindowRoot]) -> Vec<String>`
 //!   = `root_open_plan` が `Focus` になる行の key(Vellis の組の行・root の無い行・窓の無い行は入らない)。重ねて入れない。並びは問わない(Web は集合として使う)
 //! - `#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)] #[serde(tag = "action", rename_all = "snake_case")]
@@ -729,6 +729,8 @@ fn ac103_4_the_key_reaches_an_open_window_by_an_event_and_a_new_window_once_at_s
 // AC-103-5 リモートの行(契約1 の 3)
 // ---------------------------------------------------------------------------
 
+// 要件108 ステージ2 契約12b で改め(承認済みの書き換え R5・2026-12-12 由谷): リモートの行も行き先の ssh の root の窓にセッションの key を渡す
+// (もとは `session_key: None`)。テストの名前は req-108.md の R5 が名指すので当時のまま。
 #[test]
 fn ac103_5_a_remote_row_looks_for_or_opens_the_ssh_root_and_shows_no_session() {
     let far = row("remote:mini:pid:4101", Origin::Tmux { tty: None, session: None }, Some("/srv/u/proj"));
@@ -740,8 +742,8 @@ fn ac103_5_a_remote_row_looks_for_or_opens_the_ssh_root_and_shows_no_session() {
     for key in ["remote:mini:pid:4101", "remote:mini:bg:d14cba8b"] {
         assert_eq!(
             root_open_plan(&snapshot, key, &[], &[]),
-            open("ssh://mini/srv/u/proj", None),
-            "{key}: ssh://<host><root> in a new window, and no session is shown (契約1 の 3)"
+            open("ssh://mini/srv/u/proj", Some(key)),
+            "{key}: ssh://<host><root> in a new window, handed the row's key (要件108 契約12b)"
         );
     }
     let not_it = vec![
@@ -753,24 +755,24 @@ fn ac103_5_a_remote_row_looks_for_or_opens_the_ssh_root_and_shows_no_session() {
     ];
     assert_eq!(
         root_open_plan(&snapshot, "remote:mini:pid:4101", &not_it, &s(&["main", "vellis-1", "vellis-2", "vellis-3", "vellis-4"])),
-        open("ssh://mini/srv/u/proj", None),
+        open("ssh://mini/srv/u/proj", Some("remote:mini:pid:4101")),
         "a local window with the same path, another host, a parent, a child and another account are not this root"
     );
     let mut with_it = not_it.clone();
     with_it.push(w("vellis-5", Some("ssh://mini/srv/u/proj/")));
     assert_eq!(
         root_open_plan(&snapshot, "remote:mini:pid:4101", &with_it, &s(&["main"])),
-        focus("vellis-5", None),
-        "the window of the same ssh root comes to the front; still no session"
+        focus("vellis-5", Some("remote:mini:pid:4101")),
+        "the window of the same ssh root comes to the front, handed the row's key (要件108 契約12b)"
     );
     with_it.push(w("vellis-6", Some("ssh://mini//srv/u/proj")));
-    assert_eq!(root_open_plan(&snapshot, "remote:mini:bg:d14cba8b", &with_it, &s(&["vellis-5", "vellis-6"])), focus("vellis-5", None), "several: the one used last");
-    assert_eq!(root_open_plan(&snapshot, "remote:mini:bg:d14cba8b", &with_it, &[]), focus("vellis-6", None), "… or the newest");
+    assert_eq!(root_open_plan(&snapshot, "remote:mini:bg:d14cba8b", &with_it, &s(&["vellis-5", "vellis-6"])), focus("vellis-5", Some("remote:mini:bg:d14cba8b")), "several: the one used last");
+    assert_eq!(root_open_plan(&snapshot, "remote:mini:bg:d14cba8b", &with_it, &[]), focus("vellis-6", Some("remote:mini:bg:d14cba8b")), "… or the newest");
 
-    assert_eq!(root_open_plan(&snapshot, "remote:alice@build:2222:pid:7", &[], &[]), open("ssh://alice@build:2222/srv/app", None), "the host as the machine is named (user and port included)");
+    assert_eq!(root_open_plan(&snapshot, "remote:alice@build:2222:pid:7", &[], &[]), open("ssh://alice@build:2222/srv/app", Some("remote:alice@build:2222:pid:7")), "the host as the machine is named (user and port included)");
     assert_eq!(
         root_open_plan(&snapshot, "remote:alice@build:2222:pid:7", &[w("vellis-9", Some("ssh://alice@build:2222/srv/app"))], &[]),
-        focus("vellis-9", None)
+        focus("vellis-9", Some("remote:alice@build:2222:pid:7"))
     );
 
     // 同じパスの This Mac の行は、ssh の窓ではなく手元の root を探す。
@@ -1167,17 +1169,19 @@ fn ac103_1_a_window_that_could_not_open_its_root_is_the_window_of_no_root() {
     assert_eq!(key_set(&snapshot, &wm.window_roots()), set(&[]));
 
     // ssh の root(つながらなかった)も同じ。
+    // 要件108 ステージ2 契約12b で改め・R6・由谷の指示 2026-12-13: リモートの行も行き先の窓にセッションの key を渡す
+    // (もとは `focus(&far, None)`・`open("ssh://mini/srv/u/proj", None)`)。
     let far_snapshot = snapshot_of(Vec::new(), &[remote("mini", vec![row("remote:mini:pid:9", Origin::Other { tty: None }, Some("/srv/u/proj"))])]);
     let far = wm.register_new_window(None, Some("ssh://mini/srv/u/proj".to_string()));
     assert_eq!(
         root_open_plan(&far_snapshot, "remote:mini:pid:9", &wm.window_roots(), &wm.focus_order()),
-        focus(&far, None),
+        focus(&far, Some("remote:mini:pid:9")),
         "test setup: while the window starts it is the window of the ssh root"
     );
     init_window_fails(&mut wm, &far);
     assert_eq!(
         root_open_plan(&far_snapshot, "remote:mini:pid:9", &wm.window_roots(), &wm.focus_order()),
-        open("ssh://mini/srv/u/proj", None),
+        open("ssh://mini/srv/u/proj", Some("remote:mini:pid:9")),
         "a host that could not be reached: the window with the note is not the window of that root"
     );
     assert_eq!(key_set(&far_snapshot, &wm.window_roots()), set(&[]));

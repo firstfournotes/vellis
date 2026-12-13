@@ -27,7 +27,31 @@ export type WebContent = { kind: 'web'; url: string; title?: string };
 /**
  * 要件95 の tmux のタブ(契約7 の 1)。session=セッション名(ID はサーバーが動き直すと変わるので、attach の前に名前から引き直す)。
  */
-export type TmuxContent = { kind: 'tmux'; session: string };
+export type TmuxContent = {
+	kind: 'tmux';
+	session: string;
+	/** 要件98 契約14: the SSH machine (one of `agents.remoteHosts`) whose session it is; none = this Mac. */
+	host?: string;
+};
+
+/**
+ * 要件98 契約14: a tmux tab's machine as kept — `[user@]host[:port]` as the list of machines has it: not empty,
+ * no white space, control characters or `/`, and not starting with `-` (never an ssh option). Rust checks it
+ * against the list again before anything runs.
+ */
+export function isTmuxHost(value: unknown): value is string {
+	return (
+		typeof value === 'string' &&
+		value.length > 0 &&
+		!value.startsWith('-') &&
+		!/[\s/\u0000-\u001f\u007f-\u009f]/.test(value)
+	);
+}
+
+/** A tmux tab's content: the `host` key only for a session of an SSH machine (this Mac's keeps 要件95's shape). */
+export function tmuxContent(session: string, host?: string): TmuxContent {
+	return host === undefined ? { kind: 'tmux', session } : { kind: 'tmux', session, host };
+}
 /** 要件77 は union に自分の種類を足す。 */
 /** 要件96 契約1 の 3: ブランチのツリーのタブ。窓のルートのリポジトリを映す(中身は持たない)。 */
 export type BranchesContent = { kind: 'branches' };
@@ -292,7 +316,10 @@ export function isTabContent(value: unknown): value is TabContent {
 		const url = (value as { url?: unknown }).url;
 		return typeof url === 'string' && url.startsWith('https://');
 	}
-	if (kind === 'tmux') return isTmuxSessionName((value as { session?: unknown }).session);
+	if (kind === 'tmux') {
+		const { session, host } = value as { session?: unknown; host?: unknown };
+		return isTmuxSessionName(session) && (!Object.hasOwn(value, 'host') || isTmuxHost(host));
+	}
 	if (kind === 'claude-attach') {
 		const { sessionId, name } = value as { sessionId?: unknown; name?: unknown };
 		return isClaudeAttachId(sessionId) && isTmuxSessionName(name);
@@ -331,13 +358,13 @@ export function documentUriOf(content: TabContent): string | null {
 }
 
 /**
- * 同じ種類で、document なら同じ uri・tmux なら同じセッション名・claude-attach なら同じ sessionId。terminal どうしは別のセッションなので
- * false。
+ * 同じ種類で、document なら同じ uri・tmux なら同じマシンの同じセッション名・claude-attach なら同じ sessionId。terminal どうしは別の
+ * セッションなので false。
  */
 export function sameContent(a: TabContent, b: TabContent): boolean {
 	if (a.kind !== b.kind) return false;
 	if (a.kind === 'document' && b.kind === 'document') return a.uri === b.uri;
-	if (a.kind === 'tmux' && b.kind === 'tmux') return a.session === b.session;
+	if (a.kind === 'tmux' && b.kind === 'tmux') return a.session === b.session && a.host === b.host;
 	if (a.kind === 'claude-attach' && b.kind === 'claude-attach') return a.sessionId === b.sessionId;
 	if (a.kind === 'terminal' || a.kind === 'web') return false;
 	return true;

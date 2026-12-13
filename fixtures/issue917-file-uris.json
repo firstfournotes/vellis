@@ -1,0 +1,17 @@
+{
+  "note": "Issue #917: the app URI form shared by Rust and the page. path = a local path; appUri = file:// + the path's characters as they are (Rust's file_uri / Uri::with_path; nothing escaped); url = src/lib/uri.ts appUriToUrl(appUri) (only % # ? of the path escaped, just before new URL). Read by src-tauri/tests/acceptance_issue917.rs and src/lib/web-tab/menu.issue917-file-uri.acceptance.test.ts.",
+  "rows": [
+    { "path": "/Users/x/repo", "appUri": "file:///Users/x/repo", "url": "file:///Users/x/repo" },
+    { "path": "/Users/x/repo/docs/a.md", "appUri": "file:///Users/x/repo/docs/a.md", "url": "file:///Users/x/repo/docs/a.md" },
+    { "path": "/Users/x/b#c/doc.md", "appUri": "file:///Users/x/b#c/doc.md", "url": "file:///Users/x/b%23c/doc.md" },
+    { "path": "/Users/x/q?r/doc.md", "appUri": "file:///Users/x/q?r/doc.md", "url": "file:///Users/x/q%3Fr/doc.md" },
+    { "path": "/Users/x/50% off/x.md", "appUri": "file:///Users/x/50% off/x.md", "url": "file:///Users/x/50%25 off/x.md" },
+    { "path": "/Users/x/My Docs/plan.md", "appUri": "file:///Users/x/My Docs/plan.md", "url": "file:///Users/x/My Docs/plan.md" },
+    { "path": "/Users/x/設計 書/メモ 1.md", "appUri": "file:///Users/x/設計 書/メモ 1.md", "url": "file:///Users/x/設計 書/メモ 1.md" },
+    { "path": "/Users/x/a+b/c+d.md", "appUri": "file:///Users/x/a+b/c+d.md", "url": "file:///Users/x/a+b/c+d.md" },
+    { "path": "/Users/x/a#b?c%d/e.md", "appUri": "file:///Users/x/a#b?c%d/e.md", "url": "file:///Users/x/a%23b%3Fc%25d/e.md" },
+    { "path": "/Users/x/proj #1", "appUri": "file:///Users/x/proj #1", "url": "file:///Users/x/proj %231" },
+    { "path": "/Users/x/%E3%81%82/x.md", "appUri": "file:///Users/x/%E3%81%82/x.md", "url": "file:///Users/x/%25E3%2581%2582/x.md" },
+    { "path": "/Users/x/100%/ok?.md", "appUri": "file:///Users/x/100%/ok?.md", "url": "file:///Users/x/100%25/ok%3F.md" }
+  ]
+}

@@ -314,8 +314,9 @@ fn issue989_command_is_registered_once_in_both_handler_lists_after_tmux_pane_pat
     }
     assert_eq!(lists[0].last().map(String::as_str), Some("__test_list_windows"), "the webdriver helper stays last");
     // 要件102・103 の main への取り込み(2026-12-12): Agents のパネルの 5 command と root の窓の 3 command が後に入って 96 / 95。
-    assert_eq!(lists[0].len(), 96, "webdriver list: 87 + {COMMAND} + 5 agent panel commands (要件102) + 3 agent root commands (要件103): {:?}", lists[0]);
-    assert_eq!(lists[1].len(), 95, "default list: 86 + {COMMAND} + 5 agent panel commands (要件102) + 3 agent root commands (要件103): {:?}", lists[1]);
+    // 要件107 で改めた(2026-12-12 由谷承認 R1): ssh の接続先を見る command `terminal_ssh_status` を両方の一覧の retain_documents の直後に 1 つ足して 97 / 96(並び・名前のほかの assert は変えない)。
+    assert_eq!(lists[0].len(), 97, "webdriver list: 87 + {COMMAND} + 5 agent panel commands (要件102) + 3 agent root commands (要件103): {:?}", lists[0]);
+    assert_eq!(lists[1].len(), 96, "default list: 86 + {COMMAND} + 5 agent panel commands (要件102) + 3 agent root commands (要件103): {:?}", lists[1]);
 }
 
 /// 5. 守り: Agents の窓からは呼べない(gate の `AGENTS_WINDOW_COMMANDS` に足さない)。文書の窓からは呼べる。

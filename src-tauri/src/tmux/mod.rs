@@ -19,6 +19,9 @@ use std::process::{Command, Output, Stdio};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
+use crate::fs::uri::Uri;
+
+pub mod remote;
 use crate::terminal::{
     apple_locale, available_locales, default_lang, ensure_lang, shell_quote, STRIPPED_ENV, STRIPPED_ENV_PREFIXES,
 };
@@ -452,19 +455,187 @@ pub fn build_rows(
             let front = own.iter().find(|p| p.active).or_else(|| own.first());
             let title = front.and_then(|p| clean_pane_title(&p.title));
             let folder_path = front.map(|p| p.current_path.as_path()).unwrap_or(&s.path);
-            Some(TmuxSessionRow {
-                id: s.id.clone(),
-                name: s.name.clone(),
-                title,
-                folder: folder_label(root, folder_path, home),
-                opened: opened_where(s.attached, vellis_clients.get(&s.id).copied().unwrap_or(0)),
-                activity: s.activity,
-                age: format_age(now, s.activity),
-            })
+            Some(session_row(s, title, folder_label(root, folder_path, home), now, vellis_clients))
         })
         .collect();
-    rows.sort_by(|a, b| b.activity.cmp(&a.activity).then_with(|| a.name.cmp(&b.name)));
+    rows.sort_by(newest_first);
     rows
+}
+
+/// A session's row (the panel's and the Dashboard's): the parts that differ
+/// (the title and the folder label) are the caller's.
+pub(crate) fn session_row(
+    s: &TmuxSessionInfo,
+    title: Option<String>,
+    folder: String,
+    now: i64,
+    vellis_clients: &HashMap<String, u32>,
+) -> TmuxSessionRow {
+    TmuxSessionRow {
+        id: s.id.clone(),
+        name: s.name.clone(),
+        title,
+        folder,
+        opened: opened_where(s.attached, vellis_clients.get(&s.id).copied().unwrap_or(0)),
+        activity: s.activity,
+        age: format_age(now, s.activity),
+    }
+}
+
+/// The rows' order: newest activity first, then by name.
+pub(crate) fn newest_first(a: &TmuxSessionRow, b: &TmuxSessionRow) -> std::cmp::Ordering {
+    b.activity.cmp(&a.activity).then_with(|| a.name.cmp(&b.name))
+}
+
+// ---------------------------------------------------------------------------
+// The Dashboard's tmux section (要件98 ステージ1)
+// ---------------------------------------------------------------------------
+
+/// 要件98 契約3: the index of the known root a session's working folder
+/// belongs to — the folder itself or its ancestor, the deepest on the real
+/// path (both sides resolved as [`path_within_root`] does). The same folder
+/// known twice (`/tmp/x` and `/private/tmp/x`) → the first. Any `..` is never
+/// matched (on either side).
+pub fn dashboard_root_index(work: &Path, known: &[PathBuf]) -> Option<usize> {
+    root_index_resolved(work, &resolve_known_roots(known))
+}
+
+/// The known roots resolved once (as [`path_within_root`] resolves them) with
+/// their depth; `None` for a root with `..` (never matched).
+fn resolve_known_roots(known: &[PathBuf]) -> Vec<Option<(PathBuf, usize)>> {
+    known
+        .iter()
+        .map(|root| {
+            if has_parent_dir(root) {
+                return None;
+            }
+            let real = resolve(root);
+            let depth = real.components().count();
+            Some((real, depth))
+        })
+        .collect()
+}
+
+/// [`dashboard_root_index`] on roots already resolved by [`resolve_known_roots`].
+fn root_index_resolved(work: &Path, known: &[Option<(PathBuf, usize)>]) -> Option<usize> {
+    if has_parent_dir(work) {
+        return None;
+    }
+    let real_work = resolve(work);
+    let mut best: Option<(usize, usize)> = None;
+    for (index, (real_root, depth)) in known.iter().enumerate().filter_map(|(i, r)| r.as_ref().map(|r| (i, r))) {
+        if real_work.starts_with(real_root) && best.is_none_or(|(_, deepest)| *depth > deepest) {
+            best = Some((index, *depth));
+        }
+    }
+    best.map(|(index, _)| index)
+}
+
+/// 要件98 契約3: the known roots the page sends (URIs) as (URI as given,
+/// absolute path). Only `file://` URIs with an absolute path are kept, read
+/// as the app writes them ([`Uri::parse`]: `file://` taken off, no percent
+/// decoding; a trailing slash names the same folder); `ssh://` (not matched
+/// in stage 1) and anything else is dropped. The order is kept.
+pub fn dashboard_known_roots(uris: &[String]) -> Vec<(String, PathBuf)> {
+    uris.iter()
+        .filter(|uri| uri.starts_with("file://"))
+        .filter_map(|uri| Uri::parse(uri).ok().map(|parsed| (uri.clone(), parsed.path)))
+        .collect()
+}
+
+/// A known root's path as written (links not followed, like Recent Folders'
+/// rows): `~` / `~/…` when it is under home as written, else absolute.
+pub(crate) fn path_from_home_as_written(path: &Path, home: &Path) -> String {
+    match path.strip_prefix(home) {
+        Ok(rel) if rel.as_os_str().is_empty() => "~".to_string(),
+        Ok(rel) => format!("~/{}", rel.display()),
+        Err(_) => path.display().to_string(),
+    }
+}
+
+/// One group of the Dashboard's tmux section (`TmuxRootGroup` in
+/// `src/lib/dashboard-tmux.ts`): a root and the sessions under it.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct TmuxRootGroup {
+    /// The root's URI: the known root as given, or `file://` + the working
+    /// folder's real path when no known root holds it.
+    pub root: String,
+    /// The root folder's name.
+    pub name: String,
+    /// The root's path from home (`~/…`), absolute outside home.
+    pub path: String,
+    /// Newest activity first (then by name).
+    pub rows: Vec<TmuxSessionRow>,
+}
+
+pub(crate) fn folder_name_of(path: &Path) -> String {
+    path.file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| path.display().to_string())
+}
+
+/// 要件98 契約3・4・5: every session grouped by its root. The working folder
+/// is the active pane's (the active pane of the active window), or the
+/// session's own path when there is none or it is empty. Only `file://` known
+/// roots are matched. Groups are ordered by their newest activity (then by
+/// the root's string).
+pub fn build_dashboard_groups(
+    sessions: &[TmuxSessionInfo],
+    panes: &[TmuxPaneInfo],
+    known: &[(String, PathBuf)],
+    home: &Path,
+    now: i64,
+    vellis_clients: &HashMap<String, u32>,
+) -> Vec<TmuxRootGroup> {
+    let local: Vec<&(String, PathBuf)> = known.iter().filter(|(uri, _)| uri.starts_with("file://")).collect();
+    let local_paths: Vec<PathBuf> = local.iter().map(|(_, path)| path.clone()).collect();
+    // Resolved once per listing, not once per session (the Dashboard reads every few seconds).
+    let resolved = resolve_known_roots(&local_paths);
+    let mut groups: Vec<TmuxRootGroup> = Vec::new();
+    for s in sessions {
+        let own: Vec<&TmuxPaneInfo> = panes.iter().filter(|p| p.session_id == s.id).collect();
+        let active = own.iter().find(|p| p.active);
+        let work: &Path = match active {
+            Some(p) if !p.current_path.as_os_str().is_empty() => &p.current_path,
+            _ => &s.path,
+        };
+        // The heading's path (契約4): a known root as written; the working folder itself as its real path.
+        let (root_uri, root_path, heading_path) = match root_index_resolved(work, &resolved) {
+            Some(index) => {
+                let (uri, path) = local[index];
+                (uri.clone(), path.clone(), path_from_home_as_written(path, home))
+            }
+            None => {
+                let real = resolve(work);
+                let heading = folder_label(None, &real, home);
+                (format!("file://{}", real.display()), real, heading)
+            }
+        };
+        let title = active.or_else(|| own.first()).and_then(|p| clean_pane_title(&p.title));
+        let row = session_row(s, title, folder_label(Some(&root_path), work, home), now, vellis_clients);
+        push_grouped(&mut groups, root_uri, folder_name_of(&root_path), heading_path, row);
+    }
+    sort_groups(&mut groups);
+    groups
+}
+
+/// Put `row` into the group of `root` (made with `name` and `path` when it is
+/// the first row of that root). Shared with the remote machines' groups.
+pub(crate) fn push_grouped(groups: &mut Vec<TmuxRootGroup>, root: String, name: String, path: String, row: TmuxSessionRow) {
+    match groups.iter_mut().find(|g| g.root == root) {
+        Some(group) => group.rows.push(row),
+        None => groups.push(TmuxRootGroup { root, name, path, rows: vec![row] }),
+    }
+}
+
+/// 要件98 契約4: rows newest first; groups by their newest activity (then by
+/// the root's string).
+pub(crate) fn sort_groups(groups: &mut [TmuxRootGroup]) {
+    for group in groups.iter_mut() {
+        group.rows.sort_by(newest_first);
+    }
+    let newest = |g: &TmuxRootGroup| g.rows.first().map(|r| r.activity).unwrap_or(i64::MIN);
+    groups.sort_by(|a, b| newest(b).cmp(&newest(a)).then_with(|| a.root.cmp(&b.root)));
 }
 
 // ---------------------------------------------------------------------------
@@ -1034,6 +1205,16 @@ impl TmuxClient {
 // App state
 // ---------------------------------------------------------------------------
 
+/// A tab attached to a session of a remote machine: the host, the session's
+/// id there (it stays when the session is renamed) and its name as last
+/// listed.
+#[derive(Debug, Clone)]
+struct RemoteAttached {
+    host: String,
+    session_id: String,
+    session_name: String,
+}
+
 /// Which terminal of which window is attached to which session (a tmux
 /// session's id, or a background session's id for `claude-attach`).
 #[derive(Default)]
@@ -1097,6 +1278,10 @@ pub struct TmuxState {
     /// instead of starting their own.
     path: OnceLock<Option<PathBuf>>,
     attached: AttachedTerminals,
+    /// 要件98 契約14: the tabs attached to a session of a remote machine —
+    /// (window, terminal) → that session. Kept apart from `attached`: a
+    /// remote id (`$4`) means nothing to this Mac's tmux server.
+    remote: Mutex<HashMap<(String, u32), RemoteAttached>>,
 }
 
 impl TmuxState {
@@ -1123,16 +1308,78 @@ impl TmuxState {
 
     pub fn forget_terminal(&self, owner: &str, terminal_id: u32) {
         self.attached.forget_terminal(owner, terminal_id);
+        self.remote.lock().unwrap().remove(&(owner.to_string(), terminal_id));
     }
 
     /// The window is gone (or reloaded).
     pub fn forget_owner(&self, owner: &str) {
         self.attached.forget_owner(owner);
+        self.remote.lock().unwrap().retain(|(o, _), _| o != owner);
     }
 
     /// Keep only the terminals for which `alive(owner, id)` holds.
-    pub fn retain_terminals(&self, alive: impl FnMut(&str, u32) -> bool) {
-        self.attached.retain_terminals(alive);
+    pub fn retain_terminals(&self, mut alive: impl FnMut(&str, u32) -> bool) {
+        self.attached.retain_terminals(&mut alive);
+        self.remote.lock().unwrap().retain(|(o, id), _| alive(o, *id));
+    }
+
+    /// 要件98 契約14: the terminal `terminal_id` of window `owner` is attached
+    /// to the session `session_id`, named `session_name`, on `host`.
+    pub fn register_remote(&self, owner: &str, terminal_id: u32, host: &str, session_id: &str, session_name: &str) {
+        self.remote.lock().unwrap().insert(
+            (owner.to_string(), terminal_id),
+            RemoteAttached {
+                host: host.to_string(),
+                session_id: session_id.to_string(),
+                session_name: session_name.to_string(),
+            },
+        );
+    }
+
+    /// 要件98: `sessions` is what `host` lists now. The tabs attached to one
+    /// of them take its name again (found by id: a session renamed on the
+    /// machine keeps its id); the renames, (old, new), once each. A tab whose
+    /// id is not listed (the server started again) is left as it is.
+    pub fn refresh_remote_names(&self, host: &str, sessions: &[TmuxSessionInfo]) -> Vec<(String, String)> {
+        let mut renamed: Vec<(String, String)> = Vec::new();
+        for tab in self.remote.lock().unwrap().values_mut() {
+            if tab.host != host {
+                continue;
+            }
+            let Some(listed) = sessions.iter().find(|s| s.id == tab.session_id) else {
+                continue;
+            };
+            if listed.name != tab.session_name {
+                let change = (std::mem::replace(&mut tab.session_name, listed.name.clone()), listed.name.clone());
+                if !renamed.contains(&change) {
+                    renamed.push(change);
+                }
+            }
+        }
+        renamed
+    }
+
+    /// The (window, terminal) attached to the session `session_name` of
+    /// `host`; the smallest pair when several tabs hold it.
+    pub fn locate_remote(&self, host: &str, session_name: &str) -> Option<(String, u32)> {
+        self.remote
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(_, tab)| tab.host == host && tab.session_name == session_name)
+            .map(|(key, _)| key.clone())
+            .min()
+    }
+
+    /// How many Vellis terminals are attached to each session (by name) of `host`.
+    pub fn remote_clients_by_name(&self, host: &str) -> HashMap<String, u32> {
+        let mut counts = HashMap::new();
+        for tab in self.remote.lock().unwrap().values() {
+            if tab.host == host {
+                *counts.entry(tab.session_name.clone()).or_insert(0) += 1;
+            }
+        }
+        counts
     }
 
     /// The (window, terminal) attached to `session_id` (the smallest pair).

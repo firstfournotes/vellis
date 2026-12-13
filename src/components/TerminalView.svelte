@@ -30,7 +30,9 @@
 	tmux session, built in Rust) instead of `terminal_spawn`, and only once the
 	tab has come to the front (`front`, 契約8 の 1). When the session is gone or
 	tmux is missing, the message is written and the parent is told
-	(`onTmuxFailed`). The wheel goes to tmux's copy-mode (`tmux_scroll`) while
+	(`onTmuxFailed`); a remote machine's tab the parent keeps (it could not
+	connect or read, 要件98) attaches again the next time it comes to the
+	front. The wheel goes to tmux's copy-mode (`tmux_scroll`) while
 	the terminal does not ask for mouse reports (契約6 の 6): xterm.js would
 	turn it into arrow keys inside tmux's alternate screen.
 
@@ -43,18 +45,30 @@
 	Rust: the attach client reports for the background session, which is a row
 	of its own (round 0 no 3).
 
-	Links (契約13・要件76 ステージ2): URLs open in the browser and paths (and
-	the `file://` of OSC 8 hyperlinks) become a plan for the parent
+	Links (契約13・要件76 ステージ2): URLs open in the browser (the Git hosts'
+	pages in a Web tab, 要件99) and paths (and the `file://` of OSC 8
+	hyperlinks) become a plan for the parent
 	(`onOpenLink`), only on Command + click. A relative path starts from the
 	folder the terminal started in (the start answer's `baseDir`), or in a
 	tmux tab from its pane's current folder, asked on each click
 	(`tmux_pane_path`); the root's path when neither is known. Open in
 	Terminal passes its folder (`folder`) to `terminal_spawn`; Rust checks it
 	is under the root.
+
+	Colours (Issue #970): View ▸ Appearance ▸ Terminal ▸ Light / Dark pins the
+	terminal to the theme's light / dark values whatever the app's appearance.
+	The choice comes with the resolved theme (`get_theme`, then
+	`theme_changed`): its values go to xterm.js as they are and onto this
+	component's root as the `--color-terminal-*` tokens, which the ground
+	around xterm.js reads. Same as App puts nothing on the root and gives
+	xterm.js the app's tokens. The colours are put again when the appearance
+	changes, when the window is shown and when the tab comes to the front.
+	The search bar keeps the app's colours.
 -->
 <script lang="ts">
 	import { onMount, tick } from 'svelte';
 	import { openUrl } from '@tauri-apps/plugin-opener';
+	import { openLinkInWebTab } from '$lib/external-link';
 	import { invoke } from '$lib/ipc';
 	import Icon from './Icon.svelte';
 	import { attachProgramStatus, ProgramStatusRecords } from '$lib/agents/program-status';
@@ -80,11 +94,14 @@
 		terminalLinkRange,
 		type TerminalLink,
 		terminalTheme,
+		TERMINAL_TOKEN_NAMES,
 		type XtermModules
 	} from '$lib/terminal';
+	import { fetchTheme, registerThemeChangedListener, type ResolvedTheme } from '$lib/theme';
+	import { terminalColorOverrides, terminalThemeMode } from '$lib/terminal-theme';
 	import { classifyOsc8Link, resolveTerminalLink, type TerminalLinkPlan } from '$lib/terminal-links';
 	import { parseUri, stripTrailingSlashes } from '$lib/go-to-path';
-	import type { Terminal } from '@xterm/xterm';
+	import type { ITheme, Terminal } from '@xterm/xterm';
 	import type { FitAddon } from '@xterm/addon-fit';
 	import type { SearchAddon } from '@xterm/addon-search';
 
@@ -98,7 +115,8 @@
 		/** The session started; its id is what `terminal_busy` takes. */
 		onStarted?: (sessionId: number) => void;
 		/** A tmux tab (要件95): attach to this session (`tmux_open`) instead of starting a shell. */
-		tmux?: { session: string; detachOthers: boolean };
+		/** 要件98 契約14: `host` = a session of that SSH machine (attached through `ssh -t`). */
+		tmux?: { session: string; detachOthers: boolean; host?: string };
 		/** Whether the tab is in front. A tmux tab attaches the first time it is (契約8 の 1). */
 		front?: boolean;
 		/** `tmux_open` failed (the session is gone, tmux is missing): the message, for the parent. */
@@ -152,6 +170,7 @@
 		hostName: ''
 	};
 
+	let root: HTMLDivElement | undefined = $state();
 	let container: HTMLDivElement | undefined = $state();
 	let searchInput: HTMLInputElement | undefined = $state();
 	let term: Terminal | null = null;
@@ -168,6 +187,8 @@
 	let startSession: (() => Promise<void>) | null = null;
 	let ready = $state(false);
 	let startRequested = false;
+	/** 要件98: a remote tab's attach failed (the page kept the tab): try again the next time it comes to the front. */
+	let retryWhenFront = false;
 	let failure = $state<string | null>(null);
 
 	let searchOpen = $state(false);
@@ -178,8 +199,38 @@
 
 	const encoder = new TextEncoder();
 
-	function readVar(name: string): string {
-		return getComputedStyle(document.documentElement).getPropertyValue(name);
+	/** The resolved theme last handed over (`get_theme`, `theme_changed`); none = Same as App. */
+	let resolvedTheme: ResolvedTheme | null = null;
+
+	/**
+	 * xterm.js's colours now (Issue #970): the chosen Light / Dark values themselves, else the app's
+	 * tokens read from `<html>`. Never from this component's root or below: WebKit may keep a stale
+	 * computed style there (inside a hidden tab) after the inline tokens changed.
+	 */
+	function currentXtermTheme(): ITheme {
+		const overrides = terminalColorOverrides(terminalThemeMode(resolvedTheme), resolvedTheme);
+		const app = getComputedStyle(document.documentElement);
+		return terminalTheme((name) => overrides[name] ?? app.getPropertyValue(name));
+	}
+
+	/**
+	 * Put the terminal's own colours on the root (none for Same as App) and the current colours into
+	 * xterm.js. The one place both are set, so a call that runs late still writes what is in effect.
+	 * xterm.js is only told when its colours differ (setting them redraws the whole terminal).
+	 */
+	function applyColours() {
+		if (root) {
+			const overrides = terminalColorOverrides(terminalThemeMode(resolvedTheme), resolvedTheme);
+			for (const name of TERMINAL_TOKEN_NAMES) {
+				const value = overrides[name];
+				if (value === undefined) root.style.removeProperty(name);
+				else root.style.setProperty(name, value);
+			}
+		}
+		if (!term) return;
+		const next = currentXtermTheme();
+		const now = (term.options.theme ?? {}) as Record<string, unknown>;
+		if (Object.entries(next).some(([key, value]) => now[key] !== value)) term.options.theme = next;
 	}
 
 	function send(bytes: Uint8Array) {
@@ -230,7 +281,7 @@
 		if (!event.metaKey) return;
 		if (link.kind === 'path') {
 			void openPathLink({ path: link.path, line: link.line, column: link.column });
-		} else {
+		} else if (!openLinkInWebTab(link.text)) {
 			void openUrl(link.text).catch(() => {});
 		}
 	}
@@ -259,7 +310,7 @@
 		if (!event.metaKey) return;
 		const target = classifyOsc8Link(uri, { localHostName: linkBase.hostName });
 		if (target.kind === 'browser') {
-			void openUrl(target.url).catch(() => {});
+			if (!openLinkInWebTab(target.url)) void openUrl(target.url).catch(() => {});
 		} else if (target.kind === 'path') {
 			void openPathLink({ path: target.path, line: target.line, column: target.column });
 		}
@@ -349,6 +400,15 @@
 		}
 	});
 
+	// Coming to the front, the colours are put again (Issue #970): a change made while the tab was
+	// hidden may not have reached xterm.js.
+	let wasFront = false;
+	$effect(() => {
+		const now = front;
+		if (now && !wasFront) applyColours();
+		wasFront = now;
+	});
+
 	// A tmux or claude-attach tab attaches when it first comes to the front (要件95 契約8 の 1・要件102 契約8 の 5);
 	// a plain terminal starts at once.
 	$effect(() => {
@@ -358,9 +418,43 @@
 		void startSession();
 	});
 
+	// 要件98: once a failed remote tab has gone behind, the next time it comes to the front attaches again (never
+	// again and again while it stays in front).
+	$effect(() => {
+		if (front || !retryWhenFront) return;
+		retryWhenFront = false;
+		startRequested = false;
+	});
+
 	onMount(() => {
 		let disposed = false;
 		const cleanups: Array<() => void> = [];
+
+		// The terminal's colours (Issue #970): each change, then the theme in effect now. get_theme is
+		// asked only once the subscription is in place, so a change sent in between is not lost; a change
+		// that arrives first still wins over the answer of get_theme. Outside Tauri there is no event
+		// route; get_theme is asked all the same.
+		let themeChanged = false;
+		const fetchCurrent = () => {
+			if (disposed) return;
+			void fetchTheme().then((theme) => {
+				if (disposed || themeChanged) return;
+				resolvedTheme = theme;
+				applyColours();
+			});
+		};
+		registerThemeChangedListener((theme) => {
+			themeChanged = true;
+			resolvedTheme = theme;
+			applyColours();
+		}).then(
+			(unlisten) => {
+				if (disposed) unlisten();
+				else cleanups.push(unlisten);
+				fetchCurrent();
+			},
+			fetchCurrent
+		);
 
 		void (async () => {
 			let x: XtermModules;
@@ -384,7 +478,7 @@
 				macOptionClickForcesSelection: true,
 				allowProposedApi: true,
 				minimumContrastRatio: TERMINAL_MINIMUM_CONTRAST_RATIO,
-				theme: terminalTheme(readVar),
+				theme: currentXtermTheme(),
 				// OSC 8 hyperlinks: every scheme reaches the handler, which keeps only
 				// http(s) and this Mac's file:// (classifyOsc8Link).
 				linkHandler: {
@@ -735,14 +829,18 @@
 				cleanups.push(() => observer.disconnect());
 			}
 
-			// Re-read the colours when the appearance changes (契約10).
-			const applyTheme = () => {
-				t.options.theme = terminalTheme(readVar);
-			};
+			// Re-read the colours when the appearance changes (契約10), right away rather than in an
+			// animation frame, which a hidden window may hold back (Issue #970). And again when the
+			// window is shown, for a change made while it was hidden.
 			const media = typeof window.matchMedia === 'function' ? window.matchMedia('(prefers-color-scheme: dark)') : null;
-			media?.addEventListener('change', applyTheme);
-			cleanups.push(() => media?.removeEventListener('change', applyTheme));
-			const themeObserver = new MutationObserver(() => requestAnimationFrame(applyTheme));
+			media?.addEventListener('change', applyColours);
+			cleanups.push(() => media?.removeEventListener('change', applyColours));
+			const onVisibility = () => {
+				if (document.visibilityState === 'visible') applyColours();
+			};
+			document.addEventListener('visibilitychange', onVisibility);
+			cleanups.push(() => document.removeEventListener('visibilitychange', onVisibility));
+			const themeObserver = new MutationObserver(applyColours);
 			themeObserver.observe(document.documentElement, {
 				attributes: true,
 				attributeFilter: ['data-theme']
@@ -752,7 +850,9 @@
 
 			// The wheel of a tmux tab scrolls tmux's copy-mode while nothing asks for mouse reports
 			// (契約6 の 6). Caught before xterm.js sees it, so it never becomes arrow keys.
-			if (tmux) {
+			// 要件98: a remote machine's tab is not this Mac's tmux (`tmux_scroll` cannot reach it), so its
+			// wheel goes to xterm.js as in a plain terminal.
+			if (tmux && tmux.host === undefined) {
 				const onWheel = (event: WheelEvent) => {
 					if (sessionId === null || exited) return;
 					const rowHeight = (t.element ?? host).clientHeight / Math.max(t.rows, 1);
@@ -770,6 +870,7 @@
 
 			startSession = async () => {
 				const attach = tmux;
+				exited = false;
 				const background = claudeAttach;
 				try {
 					const size = { cols: t.cols, rows: t.rows, onOutput, onExit };
@@ -780,7 +881,8 @@
 						started = await invoke<TerminalStarted>('tmux_open', {
 							session: attach.session,
 							detachOthers: attach.detachOthers,
-							...size
+							...size,
+							...(attach.host !== undefined ? { host: attach.host } : {})
 						});
 					} else {
 						started = await invoke<TerminalStarted>('terminal_spawn', {
@@ -820,7 +922,9 @@
 						onClaudeAttachFailed?.(line);
 					} else if (attach) {
 						// 契約8 の 2・3: the session is gone or tmux is missing. One line, and the parent empties the tab.
+						// 要件98: a remote tab the parent keeps (it could not connect or read) attaches again later.
 						t.write(`${reason}\r\n`);
+						if (attach.host !== undefined) retryWhenFront = true;
 						onTmuxFailed?.(reason);
 					} else {
 						t.write(`${TERMINAL_START_FAILURE_PREFIX}${reason}\r\n`);
@@ -845,7 +949,7 @@
 	});
 </script>
 
-<div class="terminal-view">
+<div class="terminal-view" bind:this={root}>
 	{#if searchOpen}
 		<div class="terminal-search" role="search">
 			<input
@@ -855,6 +959,9 @@
 				placeholder="Find"
 				aria-label="Find in terminal"
 				spellcheck="false"
+				autocomplete="off"
+				autocapitalize="off"
+				autocorrect="off"
 				onkeydown={onSearchKey}
 				oninput={onSearchInput}
 			/>

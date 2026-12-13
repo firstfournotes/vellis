@@ -23,8 +23,8 @@
 import { describe, expect, test } from 'vitest';
 import { branchWebUrl, buildBranchMenu, buildReleaseMenu, installLabel, releaseWebUrl, type BranchMenuItem } from './menu';
 import type { BranchRow, BuildMark, ReleaseMark } from './model';
+import { CJK } from '$lib/cjk.testkit';
 
-const CJK = /[　-ヿ㐀-鿿豈-﫿＀-￯]/;
 const REPO = 'https://github.com/firstfournotes/product-vellis';
 
 const build = (n: number, installed = false, stale = false): BuildMark => ({

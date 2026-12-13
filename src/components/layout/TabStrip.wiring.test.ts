@@ -38,9 +38,7 @@ import { resolve } from 'node:path';
 vi.mock('$lib/ipc', () => ({ invoke: vi.fn(async () => null) }));
 
 import TabStrip from './TabStrip.svelte';
-
-/** CJK を含まない=英語の判定(要件#51 の走査と同じ考え方)。 */
-const CJK = /[　-ヿ㐀-鿿豈-﫿＀-￯]/;
+import { CJK } from '$lib/cjk.testkit';
 
 type StripTab = { id: string; title: string; hint: string | null; tooltip: string | null; dirty: boolean };
 

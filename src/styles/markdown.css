@@ -48,14 +48,14 @@
    text file — stops at --doc-measure (72ch, so it follows the zoom of 要件#36).
    The column is centred by widening the left padding; tables, code, diagrams
    and an image alone on its line start at the same left edge and run on to
-   the right. Views that are not running text (a code file, the source editor,
-   the HTML find / edit surfaces) keep the plain padding. View ▸ Toggle Full
-   Width (<html data-doc-measure="full">) lifts the measure, which is the
+   the right. Views that are not running text (a code file and the read-only
+   HTML find surface) keep the plain padding. View ▸ Toggle Full Width
+   (<html data-doc-measure="full">) lifts the measure, which is the
    window-wide text of 要件#20. Screen only: the paper is laid out by
    print.css as before. */
 
 @media screen {
-	.markdown-body:not(:has(> .vellis-plaintext[data-vellis-lang], > .vellis-plaintext:read-write, > .html-find-surface, > .html-edit-surface)) {
+	.markdown-body:not(:has(> .vellis-plaintext[data-vellis-lang], > .html-find-surface)) {
 		padding-left: max(3rem, calc((100% - var(--doc-measure)) / 2));
 	}
 
@@ -73,7 +73,7 @@
 	.markdown-body > hr,
 	.markdown-body > .footnotes,
 	.markdown-body > .vellis-alert-marker,
-	.markdown-body > .vellis-plaintext:not([data-vellis-lang]):read-only {
+	.markdown-body > .vellis-plaintext:not([data-vellis-lang]) {
 		max-width: var(--doc-measure);
 	}
 
@@ -100,7 +100,7 @@
 	:root[data-doc-measure="full"] .markdown-body > hr,
 	:root[data-doc-measure="full"] .markdown-body > .footnotes,
 	:root[data-doc-measure="full"] .markdown-body > .vellis-alert-marker,
-	:root[data-doc-measure="full"] .markdown-body > .vellis-plaintext:not([data-vellis-lang]):read-only {
+	:root[data-doc-measure="full"] .markdown-body > .vellis-plaintext:not([data-vellis-lang]) {
 		max-width: none;
 	}
 }
