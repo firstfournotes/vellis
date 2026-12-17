@@ -21,6 +21,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
+use std::time::Instant;
 
 use serde::Serialize;
 use tauri::ipc::{Channel, InvokeResponseBody};
@@ -41,8 +42,10 @@ use crate::agent_panel::remote::{
 use crate::agent_panel::{
     claude_attach_args, claude_attach_check, create_agent_session, mark_pressed_read, panel_rows, plan_for_key,
     with_real_paths, worktree_folders, AgentLaunchKind, AgentPanelListAnswer, AgentPanelListing, AgentPanelOpen,
-    AgentPanelOpenAnswer, ClaudeAttachState, PanelOpenPlan, AGENT_PANE_NOT_FOUND_MESSAGE,
+    AgentPanelOpenAnswer, BackgroundTmuxAttaches, ClaudeAttachState, PanelOpenPlan, AGENT_PANE_NOT_FOUND_MESSAGE,
 };
+use crate::agents::attached::{read_pane_titles, tmux_pane_attached_to, BackgroundClientsInput};
+use crate::agents::process::{all_pids, cwd_of, facts_of, tty_of};
 use crate::agents::remote::{remote_failure_message, RemoteFailure, REMOTE_COMMAND};
 use crate::agents::table::AgentRow;
 use crate::agents::{now_ms, publish, AgentsState, AGENTS_COMMAND_TIMEOUT, CLAUDE_NOT_FOUND_MESSAGE};
@@ -65,13 +68,13 @@ fn caller(window: &Window) -> Result<String, String> {
     }
 }
 
-fn home_string() -> String {
+pub(super) fn home_string() -> String {
     home_dir().to_string_lossy().into_owned()
 }
 
 /// Where `claude` is and the `PATH` it was looked for in (要件94's way). The
 /// first lookup runs the login shell, so it happens on a blocking thread.
-async fn claude_lookup(app: &AppHandle) -> Result<(Option<PathBuf>, String), String> {
+pub(super) async fn claude_lookup(app: &AppHandle) -> Result<(Option<PathBuf>, String), String> {
     let app = app.clone();
     blocking(move || Ok(app.state::<AgentsState>().claude_lookup())).await
 }
@@ -296,8 +299,12 @@ async fn open_ssh_root_row(
 /// list (a key not there does nothing, 契約11 の 2); a `Done` row is seen in
 /// every window (契約3 の 4). Never starts a terminal: a Vellis tab and an
 /// attached background session are brought to the front, a tmux pane is
-/// selected and its session handed to the page, a background session not yet
-/// attached is handed to the page as an id from the last agents list.
+/// selected and its session handed to the page. requirements.md #109 契約4: a
+/// background session not yet attached is attached inside a new tmux session
+/// of the window's root (`claude attach <id>`, the id from the last agents
+/// list), whose name is handed to the page the way of a tmux row; a pane
+/// already running `claude attach <id>` (read again at the press), or the
+/// session made before for the id, is opened instead (code-review 指摘2).
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub async fn agent_panel_open(
@@ -322,8 +329,8 @@ pub async fn agent_panel_open(
     };
     // The same range as the list (要件106 契約1 の 4), its real paths compared
     // on a blocking thread (契約6 の 2).
-    let (snapshot, home) = (agents.snapshot(&terminals), home_string());
-    let rows = blocking(move || Ok(panel_rows(&snapshot, &root, &home))).await?;
+    let (snapshot, home, range_root) = (agents.snapshot(&terminals), home_string(), root.clone());
+    let rows = blocking(move || Ok(panel_rows(&snapshot, &range_root, &home))).await?;
     let sessions = agents.sessions().unwrap_or_default();
     let Some(plan) = plan_for_key(&rows, &key, &sessions) else {
         return Ok(AgentPanelOpen::Nothing.into());
@@ -346,7 +353,7 @@ pub async fn agent_panel_open(
                 Ok(None) | Err(_) => AgentPanelOpen::Notice { text: AGENT_PANE_NOT_FOUND_MESSAGE.to_string() },
             }
         }
-        PanelOpenPlan::Attach { id, name } => {
+        PanelOpenPlan::Attach { id, .. } => {
             // A tab closed since it attached is not "already attached".
             attached.retain_terminals(|owner, terminal_id| terminals.shell_pid(owner, terminal_id).is_ok());
             match attached.locate(&id) {
@@ -354,7 +361,42 @@ pub async fn agent_panel_open(
                     agents_focus_session(terminal_id, app.clone(), terminals)?;
                     AgentPanelOpen::Shown
                 }
-                None => AgentPanelOpen::Attach { id, name },
+                // requirements.md #109 契約4: attached inside a new tmux
+                // session of the window's root (named by Rust, the way of
+                // 要件95 契約5); its name goes to the page as a tmux row's.
+                None if !root.is_dir() => AgentPanelOpen::Notice { text: format!("Folder not found: {}.", root.display()) },
+                None => match client(&window, &tmux).await {
+                    None => AgentPanelOpen::Notice { text: TMUX_NOT_INSTALLED_MESSAGE.to_string() },
+                    Some(tmux_client) => {
+                        let attach_app = app.clone();
+                        let attach = move || {
+                            let panes = read_pane_titles(Some(&tmux_client));
+                            let (pids, home) = (all_pids(), home_string());
+                            let attached_in = tmux_pane_attached_to(
+                                &id,
+                                &BackgroundClientsInput {
+                                    sessions: &sessions,
+                                    pids: &pids,
+                                    facts_of: &facts_of,
+                                    tty_of: &tty_of,
+                                    cwd_of: &cwd_of,
+                                    panes: panes.as_ref(),
+                                    home: &home,
+                                    now_ms: now_ms(),
+                                },
+                            );
+                            let attaches = attach_app.state::<BackgroundTmuxAttaches>();
+                            attaches.attach(&tmux_client, &root, &id, &sessions, attached_in.as_ref(), Instant::now())
+                        };
+                        match blocking(attach).await {
+                            Ok(session) => {
+                                agents.wake(false);
+                                AgentPanelOpen::Tmux { session }
+                            }
+                            Err(text) => AgentPanelOpen::Notice { text },
+                        }
+                    }
+                },
             }
         }
         PanelOpenPlan::Notice { text } => AgentPanelOpen::Notice { text },

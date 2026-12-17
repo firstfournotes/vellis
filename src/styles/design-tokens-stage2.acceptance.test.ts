@@ -60,7 +60,8 @@ const BUILD_SCRIPT = resolve(REPO_ROOT, 'scripts/build-theme-css.mjs');
 /**
  * 契約 2 の 65 名(第1段の design-tokens.acceptance と同じ集合。`--` 付き)+ 要件76 で改めた(2026-12-01 由谷承認): ターミナルの 21 名(要件76 契約10)= 86 名
  * + 要件96 段階2 で改めた(2026-12-07 由谷承認の要件側更新 2): 線の色の 8 名(要件96 契約13 の 1)= 94 名
- * + Issue #986 で改めた(2026-12-10 由谷承認の既存テストの書き換え 2): 状態の文字の色の 3 名 = 97 名。
+ * + Issue #986 で改めた(2026-12-10 由谷承認の既存テストの書き換え 2): 状態の文字の色の 3 名 = 97 名
+ * + Issue #1052 で改めた(2026-12-15・仕様の変更に合わせる): 使用量の棒の黄の 1 名 = 98 名。
  */
 const TOKEN_NAMES: readonly string[] = [
 	'--color-bg-base', '--color-bg-surface', '--color-bg-raised', '--color-bg-hover', '--color-bg-active',
@@ -89,6 +90,8 @@ const TOKEN_NAMES: readonly string[] = [
 	'--color-graph-5', '--color-graph-6', '--color-graph-7', '--color-graph-8',
 	// Issue #986 で改めた(2026-12-10 由谷承認): Agents の窓の状態の文字の色 3。
 	'--color-warning-text', '--color-success-text', '--color-danger-text',
+	// Issue #1052 で改めた(2026-12-15・仕様の変更に合わせる): 使用量の棒の黄 1。
+	'--color-usage-warning',
 ];
 
 /**
@@ -628,7 +631,8 @@ describe('契約 7 第2段 (e) color-scheme: app.css で標準部品もモード
 
 // 要件76 で改めた(2026-12-01 由谷承認): 86 名(65 + ターミナルの 21)。要件96 段階2 で改めた(2026-12-07 由谷承認): 94 名(+ 線の色の 8)。
 // Issue #986 で改めた(2026-12-10 由谷承認): 97 名(+ 状態の文字の色の 3)。
-describe('AC-56-22 ダークのまま印刷の固定(CSS 側): theme.css の @media print は 1 つ・:root:root:root・97 名= Default のライトの値', () => {
+// Issue #1052 で改めた(2026-12-15・仕様の変更に合わせる): 98 名(+ 使用量の棒の黄の 1)。
+describe('AC-56-22 ダークのまま印刷の固定(CSS 側): theme.css の @media print は 1 つ・:root:root:root・98 名= Default のライトの値', () => {
 	test('@media print のブロックがちょうど 1 つ', () => {
 		expect(printRulesOf(readText(THEME_CSS)).atRules.length).toBe(1);
 	});

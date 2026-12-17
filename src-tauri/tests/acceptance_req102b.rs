@@ -865,14 +865,31 @@ fn ac102_9_claude_attach_state_locates_the_tab_of_an_id_in_any_window() {
     assert_eq!(state.locate("a1b2c3d4"), None);
 }
 
+// 要件109(2026-12-13・区分=仕様の変更に合わせる・根拠=req-109.md 起案時判断 (c)・契約4): 前の名前
+// `ac102_9_the_open_command_reveals_an_attached_tab_and_otherwise_answers_the_attach`。前の期待=「無ければ `AgentPanelOpen::Attach` を
+// 答え、ページが tmux の外の claude-attach のタブを作る」。後の期待=「無ければ窓の root で新しい tmux のセッションを作り、その中で
+// `claude attach <id>` に付く(`attach_background_in_tmux(`)。手元の root では `AgentPanelOpen::Attach` を答えない」。
+// 既に claude-attach のタブでつないでいれば表に出す(`.locate(`)のと、ほかの期待は変えない。ssh の root の行(要件108)は
+// `open_ssh_root_row` の側で今のまま(acceptance_req108b.rs)。
+// 要件109 code-review 指摘2(2026-12-13・区分=仕様の変更に合わせる・根拠=オーケストレーターの直し方「同じ id で tmux のセッションを
+// 2 つ作らない」): 前の期待=本体が `attach_background_in_tmux(` を直に呼ぶ。後の期待=`BackgroundTmuxAttaches`(引数の State か本体で取る)を通して
+// 作る(中で `attach_background_in_tmux` を呼ぶ。振る舞いは acceptance_req109a.rs の `cr2_…`)。
 #[test]
-fn ac102_9_the_open_command_reveals_an_attached_tab_and_otherwise_answers_the_attach() {
+fn ac102_9_the_open_command_reveals_an_attached_tab_and_otherwise_attaches_in_a_new_tmux_session() {
     let code = commands_code();
     let params = command_params(&code, "agent_panel_open");
     assert!(squash(&params).contains("ClaudeAttachState"), "agent_panel_open reads the attached tabs: {params}");
     let body = fn_body(&code, "agent_panel_open");
     assert!(body.contains(".locate("), "an id already attached in some window is revealed (that window to the front)");
-    assert!(body.contains("AgentPanelOpen::Attach"), "otherwise the page makes the claude-attach tab");
+    assert!(
+        (squash(&params).contains("BackgroundTmuxAttaches") || body.contains("BackgroundTmuxAttaches")) && body.contains(".attach("),
+        "otherwise the session is attached inside a new tmux session of the window's root (要件109 契約4), once per id \
+         (BackgroundTmuxAttaches): {params} {body}"
+    );
+    assert!(
+        !body.contains("AgentPanelOpen::Attach"),
+        "a local root's window never answers `attach` any more: no claude-attach tab outside tmux (要件109 起案時判断 (c)): {body}"
+    );
     assert!(body.contains("AgentPanelOpen::Notice"), "other places answer one line");
     assert!(body.contains("AgentPanelOpen::Nothing"), "a key not in the latest list does nothing");
     assert!(body.contains(".sessions()"), "the id comes from the last agents list (AgentsState::sessions)");
@@ -1077,8 +1094,10 @@ fn ac102_14_the_five_commands_follow_tmux_pane_path_in_both_handler_lists() {
     }
     // 要件103 で改めた(2026-12-10 由谷承認 2・docs/requirements/req-103.md の 2026-12-11 の判断=本数 2 つだけ): agents_open_root・agents_root_windows・agent_root_pending の 3 command を claude_attach_open の直後(webdriver 版は __test_list_windows の前)に足して 95 / 94。上の「5 つが tmux_pane_path の直後にこの順」と下の「__test_list_windows が最後」は変えない。
     // 要件107 で改めた(2026-12-12 由谷承認 R1): ssh の接続先を見る command `terminal_ssh_status` を両方の一覧の retain_documents の直後に 1 つ足して 97 / 96(並び・名前のほかの assert は変えない)。
-    assert_eq!(lists[0].len(), 97, "webdriver list: 87 + 5 (要件102) + terminal_set_clipboard (#989) + 3 (要件103)");
-    assert_eq!(lists[1].len(), 96, "default list: 86 + 5 (要件102) + terminal_set_clipboard (#989) + 3 (要件103)");
+    // 要件104 で改めた(2026-12-13・docs/requirements/req-104.md「要件側更新の承認」3): Usage の窓の command 3 つ(agents_open_usage・usage_limits・usage_report)を両方の一覧の agent_root_pending の直後に足して 100 / 99(並び・名前のほかの assert は変えない)。
+    // 要件110 で改めた(2026-12-14・仕様の変更に合わせる。根拠= req-110.md 契約1 (h)・契約3)。main への取り込み(2026-12-15)で要件104 に合わせた: 行を終わらせる command `agents_end_session` を両方の一覧の要件104 の 3 つ(… usage_report)の直後(webdriver 版は __test_list_windows の前)に 1 つ足して 101 / 100(並び・名前のほかの assert は変えない)。
+    assert_eq!(lists[0].len(), 101, "webdriver list: 87 + 5 (要件102) + terminal_set_clipboard (#989) + 3 (要件103) + 3 usage commands (要件104) + agents_end_session (要件110)");
+    assert_eq!(lists[1].len(), 100, "default list: 86 + 5 (要件102) + terminal_set_clipboard (#989) + 3 (要件103) + 3 usage commands (要件104) + agents_end_session (要件110)");
     assert_eq!(lists[0].last().map(String::as_str), Some("__test_list_windows"), "the webdriver helper stays last");
 }
 

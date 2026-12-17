@@ -6,7 +6,7 @@
 //! terminals' OSC 7501 records) and of the process lookups passed in, so the
 //! rules are tested without real sessions.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use serde::Serialize;
 
@@ -27,6 +27,11 @@ pub(crate) const NAME_MAX_CHARS: usize = 120;
 
 /// Where a row's session runs. Only a Vellis row has a window and a tab (契約7
 /// can bring it to the front); the other rows carry the tty as a hint.
+///
+/// Its JSON is tagged by `place`: a [`Origin::TmuxBackground`] row is a
+/// `tmux` row with `background_id` and `pane_pid`, and a
+/// [`Origin::BackgroundOutsideTmux`] row a `background` row with
+/// `outside_tmux: true` (requirements.md #109 契約1・3).
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(tag = "place", rename_all = "snake_case")]
 pub enum Origin {
@@ -39,10 +44,57 @@ pub enum Origin {
         #[serde(skip_serializing_if = "Option::is_none")]
         session: Option<String>,
     },
+    /// requirements.md #109 契約1: a background session that a client in a
+    /// tmux pane (`claude attach <id>` / `claude agents`) is attached to.
+    /// `tty` is the client's (the pane's), `session` the tmux session's name,
+    /// `background_id` the agents list's `id`, `pane_pid` the pane's process,
+    /// `client` what runs in that pane (its JSON has a `client` key only for
+    /// a `claude agents` pane: requirements.md #110 ends it differently).
+    #[serde(rename = "tmux")]
+    TmuxBackground {
+        tty: Option<String>,
+        session: String,
+        background_id: String,
+        pane_pid: i32,
+        #[serde(skip_serializing_if = "PaneClient::is_attach")]
+        client: PaneClient,
+    },
     /// `name` is the bundle's name without `.app` ("Claude", "iTerm", "Terminal"…).
     App { name: String, tty: Option<String> },
     Background { tty: Option<String> },
+    /// requirements.md #109 契約3: a background session of this Mac that no
+    /// tmux pane is attached to.
+    #[serde(rename = "background", serialize_with = "outside_tmux_json")]
+    BackgroundOutsideTmux { tty: Option<String> },
     Other { tty: Option<String> },
+}
+
+/// The client a [`Origin::TmuxBackground`] row is attached from
+/// (requirements.md #109 契約1・2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PaneClient {
+    /// `claude attach <id>`: the pane shows this session only.
+    Attach,
+    /// `claude agents` whose pane title names the session: the pane is the
+    /// agent view, which shows the other background sessions too.
+    AgentView,
+}
+
+impl PaneClient {
+    fn is_attach(&self) -> bool {
+        *self == PaneClient::Attach
+    }
+}
+
+/// The JSON of [`Origin::BackgroundOutsideTmux`] after its `place`.
+fn outside_tmux_json<S: serde::Serializer>(tty: &Option<String>, serializer: S) -> Result<S::Ok, S::Error> {
+    #[derive(Serialize)]
+    struct OutsideTmux<'a> {
+        tty: &'a Option<String>,
+        outside_tmux: bool,
+    }
+    OutsideTmux { tty, outside_tmux: true }.serialize(serializer)
 }
 
 impl Origin {
@@ -50,9 +102,9 @@ impl Origin {
     pub fn place_kind(&self) -> PlaceKind {
         match self {
             Origin::Vellis { .. } => PlaceKind::Vellis,
-            Origin::Tmux { .. } => PlaceKind::Tmux,
+            Origin::Tmux { .. } | Origin::TmuxBackground { .. } => PlaceKind::Tmux,
             Origin::App { name, .. } => PlaceKind::App { name: name.clone() },
-            Origin::Background { .. } => PlaceKind::Background,
+            Origin::Background { .. } | Origin::BackgroundOutsideTmux { .. } => PlaceKind::Background,
             Origin::Other { .. } => PlaceKind::Other,
         }
     }
@@ -62,10 +114,19 @@ impl Origin {
         match self {
             Origin::Vellis { .. } => None,
             Origin::Tmux { tty, .. }
+            | Origin::TmuxBackground { tty, .. }
             | Origin::App { tty, .. }
             | Origin::Background { tty }
+            | Origin::BackgroundOutsideTmux { tty }
             | Origin::Other { tty } => tty.as_deref(),
         }
+    }
+
+    /// Whether this is a background session's row, in any of its three forms
+    /// (requirements.md #109: attached from a tmux pane, outside tmux, or as
+    /// the agents list gave it).
+    pub fn is_background_session(&self) -> bool {
+        matches!(self, Origin::Background { .. } | Origin::BackgroundOutsideTmux { .. } | Origin::TmuxBackground { .. })
     }
 
     /// The origin of a row at `place` that does not take a terminal's records.
@@ -290,6 +351,9 @@ pub enum RowStatus {
     Idle,
     /// The unknown value, as written.
     Unknown(Option<String>),
+    /// No state at all (requirements.md #109 契約2: the `agent view` row of
+    /// a `claude agents` pane): shown with no symbol and no words.
+    NoState,
 }
 
 /// How a state is shown: a symbol and words, never colour alone.
@@ -312,12 +376,14 @@ pub fn display(status: &RowStatus) -> StatusDisplay {
         RowStatus::Error(msg) => ("✕", "Error", msg.clone()),
         RowStatus::Idle => ("○", "Idle", None),
         RowStatus::Unknown(value) => ("?", "Unknown", value.clone()),
+        RowStatus::NoState => ("", "", None),
     };
     StatusDisplay { symbol, label, detail }
 }
 
 /// The group a state sorts in: waiting 0, working 1, finished (Done / Error)
-/// 2, idle 3, unknown 4 (契約5).
+/// 2, idle 3, unknown 4 (契約5); no state at all 5 (requirements.md #109
+/// 契約2: never counted as waiting, never above a row with a state).
 pub fn rank(status: &RowStatus) -> u8 {
     match status {
         RowStatus::NeedsPermission
@@ -328,6 +394,7 @@ pub fn rank(status: &RowStatus) -> u8 {
         RowStatus::Done | RowStatus::Error(_) => 2,
         RowStatus::Idle => 3,
         RowStatus::Unknown(_) => 4,
+        RowStatus::NoState => 5,
     }
 }
 
@@ -448,10 +515,103 @@ fn is_direction_mark(c: char) -> bool {
     )
 }
 
-/// Untrusted text (msg, title, name) without control characters and the
-/// invisible characters that change the direction of the text.
+/// Invisible characters dropped wherever they are: zero width space, zero
+/// width no-break space (BOM), soft hyphen, line and paragraph separators,
+/// word joiner.
+fn is_invisible_mark(c: char) -> bool {
+    matches!(c, '\u{200B}' | '\u{FEFF}' | '\u{00AD}' | '\u{2028}' | '\u{2029}' | '\u{2060}')
+}
+
+/// Zero width non-joiner (U+200C) and zero width joiner (U+200D).
+fn is_joiner(c: char) -> bool {
+    matches!(c, '\u{200C}' | '\u{200D}')
+}
+
+/// Emoji and emoji-like symbols that ZWJ sequences join (U+FE0F included).
+fn is_emoji_for_joiner(c: char) -> bool {
+    matches!(
+        c,
+        '\u{1F000}'..='\u{1FAFF}'
+            | '\u{2600}'..='\u{27BF}'
+            | '\u{2300}'..='\u{23FF}'
+            | '\u{2B00}'..='\u{2BFF}'
+            | '\u{FE0F}'
+            | '\u{00A9}'
+            | '\u{00AE}'
+            | '\u{203C}'
+            | '\u{2049}'
+            | '\u{2122}'
+            | '\u{2139}'
+            | '\u{2194}'..='\u{2199}'
+            | '\u{21A9}'..='\u{21AA}'
+            | '\u{3030}'
+            | '\u{303D}'
+            | '\u{3297}'
+            | '\u{3299}'
+    )
+}
+
+/// Scripts whose shaping uses joiners: Arabic, Syriac, NKo, Mandaic, the
+/// Indic scripts, Tibetan, Myanmar, Khmer and Mongolian.
+fn is_joining_script(c: char) -> bool {
+    matches!(
+        c,
+        '\u{0600}'..='\u{06FF}'
+            | '\u{0750}'..='\u{077F}'
+            | '\u{0870}'..='\u{08FF}'
+            | '\u{FB50}'..='\u{FDFF}'
+            | '\u{FE70}'..='\u{FEFE}'
+            | '\u{0700}'..='\u{074F}'
+            | '\u{07C0}'..='\u{07FF}'
+            | '\u{0840}'..='\u{085F}'
+            | '\u{0900}'..='\u{0DFF}'
+            | '\u{0F00}'..='\u{0FFF}'
+            | '\u{1000}'..='\u{109F}'
+            | '\u{1780}'..='\u{17FF}'
+            | '\u{1800}'..='\u{18AF}'
+    )
+}
+
+/// A character a joiner may stand next to: an emoji ([`is_emoji_for_joiner`])
+/// or a letter of a script that uses joiners ([`is_joining_script`]). Other
+/// characters (CJK, Cyrillic, Hangul, Latin, combining marks, ...) are left
+/// out because a joiner between them only serves to make one name look like
+/// another.
+fn may_be_joined(c: Option<char>) -> bool {
+    c.is_some_and(|c| is_emoji_for_joiner(c) || is_joining_script(c))
+}
+
+/// Untrusted text (msg, title, name) without control characters, the
+/// invisible characters that change the direction of the text, and the
+/// characters of [`is_invisible_mark`]. A joiner (U+200C, U+200D) is kept
+/// only when the characters just before and just after it, looked at after
+/// the other characters are dropped, both satisfy [`may_be_joined`] (so emoji
+/// ZWJ sequences and the joiners of scripts such as Persian or Devanagari
+/// stay); a joiner at either end or next to another joiner is dropped.
+/// Sanitizing twice gives the same text.
+///
+/// The page has a twin, `sanitizeUntrustedText` in `src/lib/untrusted-text.ts`
+/// (Issue #1048), with the same ranges as [`is_direction_mark`],
+/// [`is_invisible_mark`], [`is_joiner`], [`is_emoji_for_joiner`] and
+/// [`is_joining_script`]: when changing one, change the other too (both are
+/// checked against `tests/fixtures/issue1048/`).
 pub fn sanitize_untrusted_text(text: &str) -> String {
-    text.chars().filter(|c| !c.is_control() && !is_direction_mark(*c)).collect()
+    let kept: Vec<char> = text
+        .chars()
+        .filter(|&c| !c.is_control() && !is_direction_mark(c) && !is_invisible_mark(c))
+        .collect();
+    kept.iter()
+        .enumerate()
+        .filter(|&(i, &c)| {
+            if !is_joiner(c) {
+                return true;
+            }
+            let before = i.checked_sub(1).and_then(|j| kept.get(j)).copied();
+            let after = kept.get(i + 1).copied();
+            may_be_joined(before) && may_be_joined(after)
+        })
+        .map(|(_, &c)| c)
+        .collect()
 }
 
 /// One child record (a subagent).
@@ -476,7 +636,10 @@ pub struct AgentRow {
     pub status: RowStatus,
     pub display: StatusDisplay,
     pub name: String,
-    /// Shortened with `~`, for display.
+    /// Shortened with `~`, as it is on the disk (Issue #1047: roots and
+    /// worktrees are matched with it); its JSON is the shown value
+    /// ([`sanitize_untrusted_text`]), and [`copy_paths`] carries the raw one.
+    #[serde(serialize_with = "serialize_shown_option")]
     pub cwd: Option<String>,
     /// Claude Code's `sessionId` (ties the row to its usage).
     pub session_id: Option<String>,
@@ -495,11 +658,35 @@ pub struct AgentRow {
 }
 
 /// A row's root (契約16): the folder, absolute and written with `~` (the
-/// home of the row's machine).
+/// home of the row's machine), as it is on the disk (Issue #1047); its JSON
+/// is the shown value ([`sanitize_untrusted_text`]).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct RowRoot {
+    #[serde(serialize_with = "serialize_shown")]
     pub path: String,
+    #[serde(serialize_with = "serialize_shown")]
     pub display_path: String,
+}
+
+/// Issue #1047: a path as it is shown on the screen.
+pub(crate) fn serialize_shown<S: serde::Serializer>(text: &str, serializer: S) -> Result<S::Ok, S::Error> {
+    serializer.serialize_str(&sanitize_untrusted_text(text))
+}
+
+fn serialize_shown_option<S: serde::Serializer>(text: &Option<String>, serializer: S) -> Result<S::Ok, S::Error> {
+    text.as_deref().map(sanitize_untrusted_text).serialize(serializer)
+}
+
+/// Issue #1047: row key → the row's cwd as it is on the disk (written as the
+/// cwd is), for Copy, only for the rows whose cwd is shown otherwise
+/// ([`sanitize_untrusted_text`] changes it) and has no control character.
+pub fn copy_paths<'a>(rows: impl IntoIterator<Item = &'a AgentRow>) -> BTreeMap<&'a str, &'a str> {
+    rows.into_iter()
+        .filter_map(|row| {
+            let cwd = row.cwd.as_deref()?;
+            (!cwd.chars().any(char::is_control) && sanitize_untrusted_text(cwd) != cwd).then_some((row.key.as_str(), cwd))
+        })
+        .collect()
 }
 
 /// `cwd` as written in a row (`~` for the home) back to an absolute path.
@@ -579,17 +766,24 @@ fn parent_hint_of(root: &RowRoot) -> String {
 /// then the rest; within each, by name ignoring case (the same name: by
 /// path). Other is last. No empty group. The rows of a group are in
 /// [`sort_rows`] order (契約5). A name used by two roots or more gets the
-/// parent folder as a hint.
+/// parent folder as a hint. The cards are shown only, so they are made of
+/// the roots as shown (Issue #1047: [`sanitize_untrusted_text`]); two roots
+/// that look the same are one card.
 pub fn group_by_root(rows: Vec<AgentRow>) -> Vec<RootGroup> {
     let mut named: Vec<(RowRoot, Vec<AgentRow>)> = Vec::new();
     let mut other: Vec<AgentRow> = Vec::new();
     for row in rows {
-        match row.root.clone() {
-            Some(root) => match named.iter_mut().find(|(r, _)| r.path == root.path) {
-                Some((_, group)) => group.push(row),
-                None => named.push((root, vec![row])),
-            },
-            None => other.push(row),
+        let Some(root) = row.root.as_ref() else {
+            other.push(row);
+            continue;
+        };
+        let path = sanitize_untrusted_text(&root.path);
+        match named.iter_mut().find(|(r, _)| r.path == path) {
+            Some((_, group)) => group.push(row),
+            None => {
+                let shown = RowRoot { path, display_path: sanitize_untrusted_text(&root.display_path) };
+                named.push((shown, vec![row]));
+            }
         }
     }
     let mut groups: Vec<RootGroup> = named
@@ -781,7 +975,7 @@ pub fn merge_rows(input: &MergeInput<'_>) -> Vec<AgentRow> {
             None => Place::Background,
         };
         let name = display_name(session.name.as_deref(), session.cwd.as_deref());
-        let cwd = session.cwd.as_deref().map(|c| shorten_home(&sanitize_untrusted_text(c), input.home));
+        let cwd = session.cwd.as_deref().map(|c| shorten_home(c, input.home));
         let session_status = status_from_session(session, (input.completed_unread)(session));
         match place {
             Place::Vellis { session_id, label } if !used_terminals.contains(&session_id) => {
@@ -919,19 +1113,43 @@ fn pane_session_up_the_parents(
     parent_of: &dyn Fn(i32) -> Option<i32>,
     panes: &HashMap<i32, String>,
 ) -> Option<String> {
+    let (_, name) = pane_up_the_parents(pid, parent_of, panes)?;
+    let name = clean_name(name);
+    (!name.is_empty()).then_some(name)
+}
+
+/// The walk of Issue #963: from `pid` itself up its parents (at most
+/// [`MAX_WALK_DEPTH`] steps; a pid ≤ 1, an unknown parent or a cycle ends
+/// it), the first pid that is a pane of `panes`, with what `panes` holds for
+/// it.
+pub(crate) fn pane_up_the_parents<'a, V>(
+    pid: i32,
+    parent_of: &dyn Fn(i32) -> Option<i32>,
+    panes: &'a HashMap<i32, V>,
+) -> Option<(i32, &'a V)> {
     let mut seen: HashSet<i32> = HashSet::new();
     let mut current = pid;
     for _ in 0..MAX_WALK_DEPTH {
         if current <= 1 || !seen.insert(current) {
             return None;
         }
-        if let Some(name) = panes.get(&current) {
-            let name = clean_name(name);
-            return (!name.is_empty()).then_some(name);
+        if let Some(pane) = panes.get(&current) {
+            return Some((current, pane));
         }
         current = parent_of(current)?;
     }
     None
+}
+
+/// The background session a row stands for: by its process, else by its
+/// session id.
+pub(crate) fn background_session_of<'a>(row: &AgentRow, sessions: &'a [ClaudeSession]) -> Option<&'a ClaudeSession> {
+    let background = || sessions.iter().filter(|s| s.is_background());
+    let by_pid = row.pid.and_then(|pid| background().find(|s| s.pid == Some(pid)));
+    by_pid.or_else(|| {
+        let sid = row.session_id.as_deref()?;
+        background().find(|s| s.session_id.as_deref() == Some(sid))
+    })
 }
 
 /// The origin of a Vellis row: the window and tab from the terminal's report
@@ -978,7 +1196,7 @@ fn claude_app_supplements(input: &MergeInput<'_>) -> Vec<AgentRow> {
             display: display(&status),
             status,
             name: "claude".to_string(),
-            cwd: (input.cwd_of)(pid).map(|c| shorten_home(&sanitize_untrusted_text(&c), input.home)),
+            cwd: (input.cwd_of)(pid).map(|c| shorten_home(&c, input.home)),
             session_id: None,
             pid: Some(pid),
             started_at_ms: None,
@@ -997,8 +1215,9 @@ pub(crate) fn clean_name(text: &str) -> String {
     shorten_msg(&sanitize_untrusted_text(text), NAME_MAX_CHARS)
 }
 
-/// What every window is sent.
-#[derive(Clone, Debug, PartialEq, Serialize)]
+/// What every window is sent. Its JSON also carries `paths` ([`copy_paths`]
+/// of every row of every machine) when there is one (Issue #1047).
+#[derive(Clone, Debug, PartialEq)]
 pub struct AgentsSnapshot {
     /// [`machines_of`] of the rows (段階1: This Mac only, even with no rows).
     pub machines: Vec<MachineGroup>,
@@ -1012,6 +1231,36 @@ pub struct AgentsSnapshot {
     /// When the agents list was last read successfully.
     pub updated_at_ms: Option<u64>,
     pub generated_at_ms: u64,
+}
+
+impl Serialize for AgentsSnapshot {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        #[derive(Serialize)]
+        struct Wire<'a> {
+            machines: &'a [MachineGroup],
+            waiting_count: usize,
+            usage: &'a super::usage::UsageState,
+            failure: &'a Option<String>,
+            stale: bool,
+            updated_at_ms: Option<u64>,
+            generated_at_ms: u64,
+            #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+            paths: BTreeMap<&'a str, &'a str>,
+        }
+        // Every field is named here, so one added later fails to compile until it is sent too.
+        let Self { machines, waiting_count, usage, failure, stale, updated_at_ms, generated_at_ms } = self;
+        Wire {
+            machines,
+            waiting_count: *waiting_count,
+            usage,
+            failure,
+            stale: *stale,
+            updated_at_ms: *updated_at_ms,
+            generated_at_ms: *generated_at_ms,
+            paths: copy_paths(machines.iter().flat_map(|m| m.places.iter().flat_map(|p| p.rows.iter()))),
+        }
+        .serialize(serializer)
+    }
 }
 
 /// 契約11: a failure keeps the rows as they were, says what went wrong and

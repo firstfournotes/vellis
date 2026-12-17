@@ -15,6 +15,9 @@
  *   Vellis の組の行の検査は変えていない
  * - 状態は記号 + 文字(+ 詳しさ)。msg はテキストとして描く(`<b>` が要素にならない)。子の数 `+N` を押すと子の行が出る(契約6)
  * - 使用量の帯: つながっていなければ `Usage is not connected.` と `Connect usage…` → 例と Copy。つながっていれば 5 時間 / 7 日の % と `Estimated $`(全部の組の行の合計)(契約8・9)
+ *   → 要件104 で改めた(2026-12-10 由谷承認 1・追補a。区分=仕様の変更に合わせる): 帯は `/cost` と中継の週の棒になり(棒は ./AgentsWindowView.req104.wiring.test.ts)、
+ *   5 時間枠と `Estimated` の合計は帯から無くなった(要件104 契約1 の 6・7・#987)。中継の案内は帯から一覧の下に移り、文言は
+ *   `Per-session cost and context need the status line relay.` と `Connect…`(要件104 契約4 の 2)。例と Copy の中身・行ごとの数字の検査は変えていない
  * - 失敗の文言と「古い」印は一覧を残したまま出る(契約11)。0 件なら `No Claude Code sessions are running.`(This Mac の見出しの下)
  * - ピン(常に手前)は `aria-pressed` を持ち、押すと `onToggleAlwaysOnTop(!alwaysOnTop)`(契約1)
  *
@@ -140,13 +143,19 @@ describe('AC-94-14 / AC-94-11 / AC-94-9: an empty list under This Mac, and usage
 		expect(screen.queryByTestId('agents-failure')).toBeNull();
 		expect(screen.queryByTestId('agents-stale')).toBeNull();
 
+		// 要件104 で改めた(承認 1): 案内は帯でなく一覧の下(`usage-relay-note`)。文言は要件104 契約4 の 2
 		const band = screen.getByTestId('usage-band');
-		expect(band.textContent).toContain('Usage is not connected.');
+		expect(band.textContent).not.toContain('Usage is not connected.');
+		const note = screen.getByTestId('usage-relay-note');
+		expect(note.textContent).toContain('Per-session cost and context need the status line relay.');
+		expect(band.contains(note)).toBe(false);
+		expect(machine.compareDocumentPosition(note) & Node.DOCUMENT_POSITION_FOLLOWING, 'the note comes after the list').toBeTruthy();
 		expect(screen.queryByTestId('usage-five-hour')).toBeNull();
 		expect(screen.queryByTestId('usage-relay-example')).toBeNull();
 		const connect = screen.getByTestId('connect-usage');
+		expect(note.contains(connect)).toBe(true);
 		expect(connect.tagName).toBe('BUTTON');
-		expect(connect.textContent).toContain('Connect usage…');
+		expect(connect.textContent).toContain('Connect…');
 		await fireEvent.click(connect);
 		const example = screen.getByTestId('usage-relay-example');
 		expect(example.textContent).toBe('vellis --statusline-relay -- <your current command>');
@@ -386,15 +395,19 @@ describe('AC-94-14 / AC-94-5 / AC-94-6 / AC-94-7: machine → place groups, thei
 		expect(list.textContent).toContain('Needs permission');
 	});
 
-	it('usage band when connected: five-hour and seven-day percentages with reset, Estimated cost of the running sessions of every group, per-row usage', () => {
+	// 要件104 で改めた(2026-12-10 由谷承認 1・区分=仕様の変更に合わせる): 帯の 5 時間 / 7 日の % と Estimated の合計の検査を、
+	// 「帯に 5 時間枠も Estimated の合計も無い・つながっていれば案内も無い」に置き換えた(要件104 契約1 の 6・7・#987)。週の棒は
+	// ./AgentsWindowView.req104.wiring.test.ts が見る(中継の seven_day は `usage_limits` の答えで部品に来る)。行ごとの数字の検査は変えていない。
+	it('usage band when connected: no five-hour limit, no Estimated total, no relay note; per-row usage', () => {
 		renderView(snapshot());
 		expect(screen.queryByTestId('connect-usage')).toBeNull();
-		const five = screen.getByTestId('usage-five-hour').textContent ?? '';
-		expect(five).toContain('38%');
-		expect(five).toContain('resets in 2 h 5 min');
-		expect(screen.getByTestId('usage-seven-day').textContent).toContain('12%');
-		// sid-a (Vellis) + sid-b (tmux) + sid-i (iTerm); sid-gone is not running
-		expect(screen.getByTestId('usage-cost').textContent).toContain('Estimated $1.54');
+		expect(screen.queryByTestId('usage-relay-note')).toBeNull();
+		expect(screen.queryByTestId('usage-five-hour')).toBeNull();
+		expect(screen.queryByTestId('usage-seven-day')).toBeNull();
+		expect(screen.queryByTestId('usage-cost')).toBeNull();
+		const band = screen.getByTestId('usage-band').textContent ?? '';
+		expect(band).not.toContain('5-hour');
+		expect(band).not.toContain('Estimated');
 		expect(screen.getByTestId('agent-usage-terminal:1').textContent).toContain('Haiku 5.5');
 		expect(screen.getByTestId('agent-usage-terminal:1').textContent).toContain('$0.04');
 		expect(screen.getByTestId('agent-usage-pid:630').textContent).toContain('$0.50');

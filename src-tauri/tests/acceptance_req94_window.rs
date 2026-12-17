@@ -536,8 +536,15 @@ fn ac94_2_app_command_allowed_by_window_label() {
             "get_theme",
             "agents_ssh_hosts",
             "agents_set_remote_hosts",
+            // 要件110 で改めた(2026-12-14・仕様の変更に合わせる。根拠= req-110.md 契約1 (h)・契約3): 行を終わらせる command(Agents の窓の右クリックの End Session…)を agents_set_remote_hosts の直後に足す。
+            "agents_end_session",
             "agents_open_root",
             "agents_root_windows",
+            // 要件104 で改めた(2026-12-13・docs/requirements/req-104.md「要件側更新の承認」3): 帯の棒から Usage の窓を開く command と、棒の元を返す command を末尾に足す。
+            "agents_open_usage",
+            "usage_limits",
+            // 要件116 で改めた(2026-12-16・仕様の変更に合わせる。根拠= req-116.md 起案時判断 (a)(f)・契約1・2): Agents の窓の行の Rename Session… は tmux のパネルと同じ tmux_rename_session を呼ぶので、末尾に 1 つ足す(ほかの tmux の command は足さない)。
+            "tmux_rename_session",
         ]
     );
     for cmd in AGENTS_WINDOW_COMMANDS {
@@ -686,7 +693,12 @@ fn ac94_2_the_agents_window_has_its_own_minimal_capability_and_is_not_in_tauri_c
         .map(|p| p.as_str().map(str::to_string).or_else(|| p["identifier"].as_str().map(str::to_string)).unwrap_or_default())
         .collect();
     assert!(permissions.iter().any(|p| p == "core:default"), "events need core:default: {permissions:?}");
-    for forbidden_prefix in ["opener:", "dialog:", "fs:", "shell:"] {
+    // 要件110 で改めた(2026-12-14・仕様の変更に合わせる。根拠= req-110.md 契約1 (h)・契約2: Agents の窓の End Session… の確かめのシート
+    // = `message`): `dialog:` のうち `dialog:allow-message` だけを許す(前は `dialog:` を 1 つも許さなかった)。ほかの dialog の権限と
+    // opener: / fs: / shell: は今までどおり禁じる。
+    let dialog: Vec<&String> = permissions.iter().filter(|p| p.starts_with("dialog:")).collect();
+    assert!(dialog.iter().all(|p| p.as_str() == "dialog:allow-message"), "only the message sheet of the dialog plugin for the Agents window: {permissions:?}");
+    for forbidden_prefix in ["opener:", "fs:", "shell:"] {
         assert!(!permissions.iter().any(|p| p.starts_with(forbidden_prefix)), "no {forbidden_prefix} for the Agents window: {permissions:?}");
     }
     let default: serde_json::Value = serde_json::from_str(&read_source_or_empty("capabilities/default.json")).unwrap();

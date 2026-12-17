@@ -23,7 +23,12 @@ use crate::terminal::{
     account_shell, apple_locale, available_locales, default_lang, local_host_name, resolve_login_shell,
     terminal_allowed, terminal_env, validate_terminal_cwd, TerminalEnvContext,
 };
+use crate::agents::process::ppid_of;
 use crate::agents::remote::RemoteFailure;
+use crate::agents::read_claude_sessions_now;
+use crate::agents::wake_agents_poller;
+use crate::agents::is_agents_window;
+use crate::tmux::claude_rename::spawn_follow_claude_rename;
 use crate::agents::table::RemotePhase;
 use crate::settings::{default_settings_path, read_remote_hosts};
 use crate::tmux::remote::{
@@ -35,9 +40,9 @@ use crate::tmux::remote::{
 };
 use crate::tmux::{
     attach_args_with_features, build_dashboard_groups, build_rows, dashboard_known_roots, default_tmux_session_name, sanitize_tmux_session_name, session_exists_message,
-    session_gone_message, tmux_takes_client_features, ScrollDirection, TmuxClient, TmuxLaunch, TmuxRevealTab, TmuxRootGroup, TmuxSessionRenamed, TmuxSessionRow,
+    session_gone_message, tmux_takes_client_features, ScrollDirection, TmuxClient, TmuxLaunch, TmuxPanesRetitled, TmuxRevealTab, TmuxRootGroup, TmuxSessionRenamed, TmuxSessionRow,
     TmuxState, TMUX_CLIENT_FEATURES, TMUX_EMPTY_NAME_MESSAGE, TMUX_NOT_INSTALLED_MESSAGE, TMUX_REMOTE_ROOT_MESSAGE, TMUX_REVEAL_TAB_EVENT,
-    TMUX_SESSION_RENAMED_EVENT,
+    TMUX_CLAUDE_RENAME_HELD_EVENT, TMUX_PANES_RETITLED_EVENT, TMUX_SESSION_RENAMED_EVENT,
 };
 
 fn caller(window: &Window) -> Result<String, String> {
@@ -46,6 +51,22 @@ fn caller(window: &Window) -> Result<String, String> {
         Ok(label.to_string())
     } else {
         Err(format!("the window '{label}' cannot use tmux"))
+    }
+}
+
+/// requirements.md #116 契約1: who may call `tmux_rename_session` — the
+/// document windows (as every tmux command) and the Agents window (Rename
+/// Session… of its rows). No other tmux command is open to the Agents window.
+pub fn rename_session_allowed(label: &str) -> bool {
+    terminal_allowed(label) || is_agents_window(label)
+}
+
+fn rename_caller(window: &Window) -> Result<String, String> {
+    let label = window.label();
+    if rename_session_allowed(label) {
+        Ok(label.to_string())
+    } else {
+        Err(format!("the window '{label}' cannot rename a tmux session"))
     }
 }
 
@@ -762,6 +783,10 @@ pub async fn tmux_reveal(
 /// (cleaned like a new session's name); the name it now has. Every window is
 /// told, the calling one too, so that the tabs holding it follow. Renaming
 /// never attaches or ends anything: the tabs' clients stay attached.
+/// requirements.md #113 契約3: the Claude Code in its panes may take the new
+/// name as well ([`spawn_follow_claude_rename`]); the answer does not wait
+/// for that (判断 17). #116 契約1: the Agents window may call it too
+/// ([`rename_session_allowed`]).
 #[tauri::command]
 pub async fn tmux_rename_session(
     session: String,
@@ -770,14 +795,56 @@ pub async fn tmux_rename_session(
     state: State<'_, AppState>,
     tmux: State<'_, TmuxState>,
 ) -> Result<String, String> {
-    let label = caller(&window)?;
+    let label = rename_caller(&window)?;
     if matches!(window_root(&state, &label).await, Root::Remote(_)) {
         return Err(TMUX_REMOTE_ROOT_MESSAGE.to_string());
     }
     let client = client(&window, &tmux).await.ok_or_else(|| TMUX_NOT_INSTALLED_MESSAGE.to_string())?;
     let current = session.clone();
-    let to = blocking(move || client.rename_session_by_name(&current, &name)).await?;
+    let app = window.app_handle().clone();
+    let teller = app.clone();
+    let to = blocking(move || {
+        let to = client.rename_session_by_name(&current, &name)?;
+        if to != current {
+            // requirements.md #113 契約3・判断 17: the Claude Code inside takes
+            // the new name too, once, where it waits idle with an empty input
+            // (whatever its name: #116 契約4). That is decided on a
+            // thread of its own, with the agents list read there and then;
+            // the rename answers without waiting, and its answer stays.
+            // requirements.md #116 契約6: the panes left with the old name
+            // are told to every window once the follow is done; the page
+            // that renamed knows its rename by `from`.
+            // Issue #1073 判断 6・8: once the panes typed into show the new
+            // title (5 s at most), every window is told, so that the TMUX
+            // panels read their lists again even when not in front.
+            let retitle_teller = app.clone();
+            let _follow = spawn_follow_claude_rename(
+                client,
+                current,
+                to.clone(),
+                move || read_claude_sessions_now(&app),
+                ppid_of,
+                move |report| {
+                    if !report.held.is_empty() {
+                        if let Err(e) = teller.emit(TMUX_CLAUDE_RENAME_HELD_EVENT, report) {
+                            tracing::warn!("tmux: could not tell the windows about the Claude Code left unrenamed: {}", e);
+                        }
+                    }
+                },
+                move |panes| {
+                    if let Err(e) = retitle_teller.emit(TMUX_PANES_RETITLED_EVENT, TmuxPanesRetitled { panes: panes.to_vec() }) {
+                        tracing::warn!("tmux: could not tell the windows about the new pane titles: {}", e);
+                    }
+                },
+            );
+        }
+        Ok(to)
+    })
+    .await?;
     if to != session {
+        // requirements.md #116 判断の記録 13: the Agents rows take their names
+        // from the poller's list; read it again now (the follow is not waited for).
+        wake_agents_poller(window.app_handle());
         let renamed = TmuxSessionRenamed { from: session, to: to.clone() };
         if let Err(e) = window.app_handle().emit(TMUX_SESSION_RENAMED_EVENT, renamed) {
             tracing::warn!("tmux: could not tell the windows about the rename: {}", e);

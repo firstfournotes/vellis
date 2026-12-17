@@ -2,6 +2,7 @@
 	import { onMount } from 'svelte';
 	import { windowState } from '../stores/window-state.svelte';
 	import { getBuildInfo, type BuildInfo } from '../lib/buildInfo';
+	import { sanitizeUntrustedText } from '../lib/untrusted-text';
 	import Icon from './Icon.svelte';
 	import WaitingCount from './agents/WaitingCount.svelte';
 
@@ -21,13 +22,12 @@
 			: ''
 	);
 
+	// Issue #1048: 出す文字とツールチップだけを sanitize する(windowState.root は照合・開くパスなので生のまま)。
 	const rootDisplay = $derived(
-		windowState.root
-			? windowState.root
-					.replace(/^file:\/\//, '')
-					.replace(/\/$/, '')
-			: ''
+		sanitizeUntrustedText(windowState.root.replace(/^file:\/\//, '').replace(/\/$/, ''))
 	);
+
+	const rootTooltip = $derived(sanitizeUntrustedText(windowState.root));
 
 	const versionTitle = $derived(
 		buildInfo
@@ -39,7 +39,7 @@
 <footer class="status-bar">
 	<!-- root の前にフォルダのアイコン(モックのステータスバー)。 -->
 	{#if rootDisplay}<span class="status-icon"><Icon name="folder" size={13} /></span>{/if}
-	<span class="status-root" title={windowState.root}>{rootDisplay}</span>
+	<span class="status-root" title={rootTooltip}>{rootDisplay}</span>
 	<span class="status-spacer"></span>
 	<!-- 要件94 契約10: 待っているセッションの数(0 なら何も描かない)。 -->
 	<WaitingCount />

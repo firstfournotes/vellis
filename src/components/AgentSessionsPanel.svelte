@@ -37,7 +37,18 @@
 		type AgentPanelListing
 	} from '$lib/agents/agent-panel';
 	import { openAgentRow } from '$lib/agents/agent-panel-open';
-	import { AGENTS_SNAPSHOT_EVENT, type AgentRow } from '$lib/agents/snapshot';
+	import { endAgentRow } from '$lib/agents/agent-end';
+	import { agentRowMenuItems, placeRowMenu, type AgentRowMenuItem } from '$lib/agents/agent-row-menu';
+	import { agentRowTmuxSession } from '$lib/agents/agent-rename';
+	import { AgentRowRenameInput, selectOnMount } from '$lib/agents/agent-rename-input.svelte';
+	import { ClaudeRenameHeldLines } from '$lib/claude-rename';
+	import {
+		AGENTS_SNAPSHOT_EVENT,
+		OUTSIDE_TMUX_HINT,
+		OUTSIDE_TMUX_MARK,
+		isOutsideTmux,
+		type AgentRow
+	} from '$lib/agents/snapshot';
 
 	type LaunchKind = 'claude' | 'codex';
 
@@ -47,7 +58,8 @@
 		windowFocused = true,
 		onOpenTmux,
 		onOpenAttach,
-		onLaunch
+		onLaunch,
+		onSessionEnded
 	}: {
 		/** The window's root. The list is read again when it changes. */
 		rootUri?: string | null;
@@ -64,6 +76,8 @@
 		onOpenAttach?: (sessionId: string, name: string) => void;
 		/** A kind was chosen in the "+" menu. */
 		onLaunch?: (kind: LaunchKind) => void;
+		/** Req 110 contract 3: Rust answered an End Session… of a row (the page reads the tmux panel again). */
+		onSessionEnded?: () => void;
 	} = $props();
 
 	const LAUNCH_KINDS: readonly LaunchKind[] = ['claude', 'codex'];
@@ -73,12 +87,29 @@
 
 	type Menu = { kind: 'launch' } | { kind: 'row'; row: AgentRow; x: number; y: number };
 	let menu = $state<Menu | null>(null);
+	/** Req 110: the row menu (`position: fixed`, so the side area does not cut it) and where it is once measured. */
+	let rowMenuEl: HTMLDivElement | undefined = $state();
+	let rowMenuPlace = $state<{ left: number; top: number } | null>(null);
+
+	// The row menu is measured once it is drawn and moved so that it stays inside the window (up or left past an edge).
+	$effect(() => {
+		const open = menu;
+		const el = rowMenuEl;
+		if (open?.kind !== 'row' || !el) return;
+		const box = el.getBoundingClientRect();
+		rowMenuPlace = placeRowMenu({ x: open.x, y: open.y }, { width: box.width, height: box.height }, window);
+	});
 
 	let nameOpen = $state(false);
 	let nameInput: HTMLInputElement | undefined = $state();
 	let nameValue = $state('');
 	let nameError = $state<string | null>(null);
 	let launchKind = $state<LaunchKind>('claude');
+
+	/** Req 116 contract 6: the lines of this panel's renames that left a Claude Code with its old name. */
+	const heldLines = new ClaudeRenameHeldLines();
+	/** Req 116 contracts 1・2: the name input of Rename Session… (one row at a time); a rename reads the list again. */
+	const rename = new AgentRowRenameInput(heldLines, () => void refresh());
 
 	/** The one line of a press that opened nothing (contract 7 no 2 の 4・no 4). It goes after AGENTS_PANEL_NOTICE_MS. */
 	let clickNotice = $state<string | null>(null);
@@ -93,6 +124,12 @@
 	/** Req 108 contract 14: the machine of an ssh root could not be read — its line replaces the rows, "+" is greyed. */
 	const remoteFailed = $derived(remote && !!listing?.failure);
 	const rows = $derived(listing === null || remoteFailed ? [] : sortAgentPanelRows(listing.rows));
+	// Req 116 decision 13 ③: the row being renamed left the list — stop renaming (nothing is sent; the input does not
+	// open again, nor take the focus, when the row comes back).
+	$effect(() => {
+		const keys = new Set(rows.map((row) => row.key));
+		untrack(() => rename.closeUnlessShown(keys));
+	});
 
 	function messageOf(err: unknown): string {
 		return err instanceof Error ? err.message : String(err);
@@ -162,6 +199,7 @@
 		listing = null;
 		menu = null;
 		closeNameInput();
+		rename.close();
 	}
 
 	// Contract 3 no 2: tell Rust whether the panel is in front, each time that changes.
@@ -209,10 +247,13 @@
 				else unlisten = stop;
 			})
 			.catch(() => {});
+		// Req 116 contract 6: told to every window; heldLines keeps only this panel's renames.
+		const unlistenHeld = heldLines.subscribe();
 		return () => {
 			disposed = true;
 			generation++;
 			unlisten?.();
+			unlistenHeld();
 			if (clickNoticeTimer !== null) clearTimeout(clickNoticeTimer);
 			// The panel goes while in front (closed window, moved away): Rust no longer counts it.
 			if (shownSent) void invoke('agent_panel_set_shown', { shown: false }).catch(() => {});
@@ -341,21 +382,65 @@
 
 	function openRowMenu(event: MouseEvent, row: AgentRow) {
 		event.preventDefault();
-		const box = panelEl?.getBoundingClientRect();
-		menu = { kind: 'row', row, x: event.clientX - (box?.left ?? 0), y: event.clientY - (box?.top ?? 0) };
+		rowMenuPlace = null;
+		menu = { kind: 'row', row, x: event.clientX, y: event.clientY };
 	}
 
 	function copyFolderPath(row: AgentRow) {
 		menu = null;
-		const path = agentPanelFolderPath(row.cwd, listing?.home ?? '');
+		// Issue #1047: the raw cwd (`paths`) when the shown one was sanitized.
+		const path = agentPanelFolderPath(listing?.paths?.[row.key] ?? row.cwd, listing?.home ?? '');
 		if (path === null) return;
 		void navigator.clipboard?.writeText(path).catch(() => {});
 	}
 
-	// A press outside the menu or Escape closes it.
+	/**
+	 * Req 110: End Session… — the sheet and the key to Rust go through the one function of both windows; after Rust
+	 * answered, this list is read again at once and the page is told (the tmux panel reads its list again).
+	 */
+	function endSession(row: AgentRow) {
+		menu = null;
+		void endAgentRow(
+			row,
+			{
+				onNotice: showClickNotice,
+				onRefresh: () => {
+					void refresh();
+					onSessionEnded?.();
+				}
+			},
+			{ remote: remote || sshRoot }
+		);
+	}
+
+	/** Req 110 contract 1: an item of the row menu. A greyed item does nothing. */
+	function chooseRowItem(item: AgentRowMenuItem, row: AgentRow) {
+		if (!item.enabled) return;
+		switch (item.action) {
+			case 'open':
+				void open(row.key, false);
+				break;
+			case 'open-detach':
+				void open(row.key, true);
+				break;
+			case 'copy-folder':
+				copyFolderPath(row);
+				break;
+			case 'rename':
+				menu = null;
+				rename.start(row);
+				break;
+			case 'end':
+				endSession(row);
+				break;
+		}
+	}
+
+	// A press outside the menu or Escape closes it. A press outside the name input stops renaming (req 116 contract 1).
 	function onWindowPointerDown(event: PointerEvent) {
-		if (!menu) return;
 		const target = event.target as Node | null;
+		rename.closeIfOutside(target);
+		if (!menu) return;
 		if (target && panelEl?.querySelector('[role="menu"]')?.contains(target)) return;
 		if (target instanceof Element && target.closest('[data-agents-menu-trigger]')) return;
 		menu = null;
@@ -443,46 +528,29 @@
 				{#each rows as row (row.key)}
 					{@const view = agentPanelRowView(row, listing.rootDisplay)}
 					{@const folder = agentPanelFolderView(row.cwd, listing.rootDisplay, listing.worktrees?.[row.key])}
-					<button
-						type="button"
-						class="agents-row"
-						data-testid="agents-row-{row.key}"
-						onclick={() => void open(row.key, false)}
-						oncontextmenu={(event) => openRowMenu(event, row)}
-					>
-						<span class="agents-row-line">
-							<span class="agents-row-status" data-testid="agents-status-{row.key}" style:color="var({view.colorToken})"
-								><span aria-hidden="true">{view.symbol}</span> {view.label}{#if view.detail}&nbsp;{view.detail}{/if}</span
-							>
-							<span class="agents-row-name">{view.name}</span>
-							<span class="agents-row-kind">{view.kind}</span>
-						</span>
-						<span class="agents-row-line agents-row-details">
-							{#if folder.text !== ''}
-								{#if folder.worktree}
-									<span
-										class="agents-row-worktree"
-										data-testid="agents-worktree-{row.key}"
-										title="Worktree"
-										role="img"
-										aria-label="Worktree"
-									>
-										<svg viewBox="0 0 12 12" aria-hidden="true">
-											<circle cx="3" cy="2.5" r="1.25" />
-											<circle cx="3" cy="9.5" r="1.25" />
-											<circle cx="9" cy="4" r="1.25" />
-											<path d="M3 3.75v4.5M9 5.25c0 2-3 2-5.2 3.4" />
-										</svg>
-									</span>
-								{/if}
-								<span class="agents-row-folder">{folder.text}</span>
+					{#if rename.renaming?.key === row.key}
+						<!-- Req 116 contract 1: while its name is an input the row does not open (no input inside a button). -->
+						<div class="agents-row agents-row-renaming" data-testid="agents-row-{row.key}">
+							{@render rowBody(row, view, folder, true)}
+							{#if rename.error}
+								<p class="agents-rename-error" data-testid="agents-rename-error-{row.key}" role="alert">{rename.error}</p>
 							{/if}
-							<span class="agents-row-place">{view.place}</span>
-							{#if view.subagents}
-								<span class="agents-row-subagents">{view.subagents}</span>
-							{/if}
-						</span>
-					</button>
+						</div>
+					{:else}
+						<button
+							type="button"
+							class="agents-row"
+							data-testid="agents-row-{row.key}"
+							onclick={() => void open(row.key, false)}
+							oncontextmenu={(event) => openRowMenu(event, row)}
+						>
+							{@render rowBody(row, view, folder, false)}
+						</button>
+					{/if}
+					{@const held = heldLines.lineFor(agentRowTmuxSession(row), row.key)}
+					{#if held}
+						<p class="agents-rename-held" data-testid="agents-rename-held-{row.key}" role="status">{held}</p>
+					{/if}
 				{/each}
 			</div>
 		{/if}
@@ -490,21 +558,91 @@
 
 	{#if menu?.kind === 'row'}
 		{@const row = menu.row}
-		<div class="agents-menu" role="menu" style="left: {menu.x}px; top: {menu.y}px">
-			<button type="button" class="agents-menu-item" role="menuitem" onclick={() => void open(row.key, false)}
-				>Open</button
-			>
-			{#if row.origin.place === 'tmux'}
-				<button type="button" class="agents-menu-item" role="menuitem" onclick={() => void open(row.key, true)}
-					>Open and Detach Others</button
+		<div
+			class="agents-menu agents-menu-row"
+			role="menu"
+			bind:this={rowMenuEl}
+			style:left="{rowMenuPlace?.left ?? menu.x}px"
+			style:top="{rowMenuPlace?.top ?? menu.y}px"
+		>
+			{#each agentRowMenuItems(row, { remote: remote || sshRoot }) as item (item.action)}
+				<!-- Req 110: a greyed item stays hoverable (aria-disabled) so its reason shows on hover. -->
+				<button
+					type="button"
+					class="agents-menu-item"
+					role="menuitem"
+					aria-disabled={item.enabled ? undefined : 'true'}
+					title={item.reason ?? undefined}
+					onclick={() => chooseRowItem(item, row)}>{item.label}</button
 				>
-			{/if}
-			<button type="button" class="agents-menu-item" role="menuitem" onclick={() => copyFolderPath(row)}
-				>Copy Folder Path</button
-			>
+			{/each}
 		</div>
 	{/if}
 </div>
+
+{#snippet rowBody(
+	row: AgentRow,
+	view: ReturnType<typeof agentPanelRowView>,
+	folder: ReturnType<typeof agentPanelFolderView>,
+	editing: boolean
+)}
+	<span class="agents-row-line">
+		<span class="agents-row-status" data-testid="agents-status-{row.key}" style:color="var({view.colorToken})"
+			><span aria-hidden="true">{view.symbol}</span> {view.label}{#if view.detail}&nbsp;{view.detail}{/if}</span
+		>
+		{#if editing}
+			<input
+				bind:this={rename.input}
+				use:selectOnMount
+				class="agents-rename-input"
+				data-testid="agents-rename-input-{row.key}"
+				type="text"
+				aria-label="Session Name"
+				spellcheck="false"
+				autocomplete="off"
+				autocapitalize="off"
+				autocorrect="off"
+				value={rename.value}
+				oninput={rename.onInput}
+				onkeydown={rename.onKey}
+			/>
+		{:else}
+			<span class="agents-row-name">{view.name}</span>
+		{/if}
+		<span class="agents-row-kind">{view.kind}</span>
+	</span>
+	<span class="agents-row-line agents-row-details">
+		{#if folder.text !== ''}
+			{#if folder.worktree}
+				<span
+					class="agents-row-worktree"
+					data-testid="agents-worktree-{row.key}"
+					title="Worktree"
+					role="img"
+					aria-label="Worktree"
+				>
+					<svg viewBox="0 0 12 12" aria-hidden="true">
+						<circle cx="3" cy="2.5" r="1.25" />
+						<circle cx="3" cy="9.5" r="1.25" />
+						<circle cx="9" cy="4" r="1.25" />
+						<path d="M3 3.75v4.5M9 5.25c0 2-3 2-5.2 3.4" />
+					</svg>
+				</span>
+			{/if}
+			<span class="agents-row-folder">{folder.text}</span>
+		{/if}
+		<span class="agents-row-place">{view.place}</span>
+		<!-- 要件109 (g): a background session no tmux pane is attached to. A plain mark (clicking it opens the row). -->
+		{#if isOutsideTmux(row.origin)}
+			<span class="agents-row-outside-tmux" data-testid="agents-outside-tmux-{row.key}" title={OUTSIDE_TMUX_HINT}
+				>{OUTSIDE_TMUX_MARK}</span
+			>
+		{/if}
+		{#if view.subagents}
+			<span class="agents-row-subagents">{view.subagents}</span>
+		{/if}
+	</span>
+{/snippet}
 
 <style>
 	.agents-panel {
@@ -637,6 +775,38 @@
 		font-size: var(--text-sm);
 	}
 
+	/* Req 116: a row whose name is an input does not open on a press. */
+	.agents-row-renaming {
+		cursor: default;
+	}
+
+	/* The same tokens as the new session's name input; the negative margin keeps the row's height. */
+	.agents-rename-input {
+		flex: 1;
+		min-width: 0;
+		margin: -3px 0;
+		padding: 2px var(--space-2);
+		border: 1px solid var(--color-border-strong);
+		border-radius: var(--radius-sm);
+		background: var(--color-bg-surface);
+		color: var(--color-text-primary);
+		font: inherit;
+	}
+
+	.agents-rename-error {
+		margin: 0;
+		font-size: var(--text-sm);
+		color: var(--color-danger);
+	}
+
+	/* Req 116 contract 6: the line under the renamed row (the row's side padding). */
+	.agents-rename-held {
+		margin: 0;
+		padding: 0 8px 4px;
+		font-size: var(--text-sm);
+		color: var(--color-text-muted);
+	}
+
 	.agents-row-name {
 		overflow: hidden;
 		text-overflow: ellipsis;
@@ -689,6 +859,17 @@
 		color: var(--color-text-muted);
 	}
 
+	/* 要件109 (g): the outside-tmux mark, drawn as the Agents window's ssh badge is. */
+	.agents-row-outside-tmux {
+		flex: none;
+		padding: 0 var(--space-1);
+		border: 1px solid var(--color-border-strong);
+		border-radius: var(--radius-sm);
+		font-size: var(--text-xs);
+		white-space: nowrap;
+		color: var(--color-text-muted);
+	}
+
 	.agents-menu {
 		position: absolute;
 		z-index: 100;
@@ -702,6 +883,11 @@
 	.agents-menu-launch {
 		left: var(--space-2);
 		top: 30px;
+	}
+
+	/* Req 110: a row's menu is placed in the window at the pointer, so the side area's overflow does not cut it. */
+	.agents-menu.agents-menu-row {
+		position: fixed;
 	}
 
 	.agents-menu-item {
@@ -721,12 +907,13 @@
 		cursor: pointer;
 	}
 
-	.agents-menu-item:hover:not(:disabled) {
+	.agents-menu-item:hover:not(:disabled):not([aria-disabled='true']) {
 		background-color: var(--color-accent);
 		color: var(--color-on-accent);
 	}
 
-	.agents-menu-item:disabled {
+	.agents-menu-item:disabled,
+	.agents-menu-item[aria-disabled='true'] {
 		color: var(--color-text-muted);
 		cursor: default;
 	}

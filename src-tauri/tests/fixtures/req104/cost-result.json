@@ -1,0 +1,20 @@
+{
+  "type": "result",
+  "subtype": "success",
+  "is_error": false,
+  "duration_ms": 1043,
+  "duration_api_ms": 0,
+  "num_turns": 0,
+  "result": "You are currently using your subscription to power your Claude Code usage\n\nCurrent week (all models): 67% used · resets Dec 11 at 12am (Asia/Tokyo)\nCurrent week (Fable): 18% used · resets Dec 11 at 12am (Asia/Tokyo)\n\nWhat's contributing to your usage?\nApproximate · sessions on this machine only · shares overlap\n\nLast 24h · 9037 requests · 18 sessions\n  43%  Start fresh when you switch tasks · run /clear\n  21%  Large files read in full · read only the lines you need\n  12%  Subagents in parallel · each one has its own context",
+  "session_id": "0f6b1c1e-1f7e-4c55-9d3a-0d5e3c1a2b44",
+  "total_cost_usd": 0,
+  "usage": {
+    "input_tokens": 0,
+    "cache_creation_input_tokens": 0,
+    "cache_read_input_tokens": 0,
+    "output_tokens": 0
+  },
+  "permission_denials": [],
+  "local_command": "cost",
+  "uuid": "6a0c2d5e-8a51-4a4e-9c0a-3f6f2b9d7e10"
+}

@@ -39,6 +39,7 @@
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -67,6 +68,7 @@ import {
 	type FaceState,
 	type ImeSpot,
 } from '../../tests/e2e/issue824-ime-kit';
+import { driverFailure, pickSandboxPorts, type SandboxPorts } from '../../tests/support/gate-sandbox-kit';
 
 const repoRoot = resolve(__dirname, '../..');
 const gateDir = join(repoRoot, 'scripts', 'gate-device');
@@ -173,8 +175,12 @@ interface DriverRun {
 	webdriver: boolean;
 }
 
-/** 一時フォルダに運転手を写し、偽の道具をそろえる。 */
-function makeDriverSandbox(): { dir: string; run: (stage: string, dry: boolean) => DriverRun } {
+/**
+ * 一時フォルダに運転手を写し、偽の道具をそろえる。
+ * `run` の `ports`(運転手に渡す proxy と native のポート)は、渡さなければ空きを確かめたものを部品が選ぶ
+ * (Issue #1036: 前は 47000〜50999 の乱数で、空きを確かめていなかった)。
+ */
+function makeDriverSandbox(): { dir: string; run: (stage: string, dry: boolean, ports?: SandboxPorts) => DriverRun } {
 	const dir = mkdtempSync(join(tmpdir(), 'vellis-issue824-drv-'));
 	const gd = join(dir, 'scripts', 'gate-device');
 	const bin = join(dir, 'bin');
@@ -211,11 +217,10 @@ function makeDriverSandbox(): { dir: string; run: (stage: string, dry: boolean) 
 	exe(join(bin, 'tauri-webdriver'), `echo called >"${join(dir, 'webdriver.called')}"; sleep 2`);
 	exe(join(bin, 'pnpm'), `node -e 'require("fs").appendFileSync(process.argv[1], JSON.stringify({cwd: process.cwd(), args: process.argv.slice(2)}) + "\\n")' "${join(dir, 'pnpm.calls')}" "$@"; exit 0`);
 	let n = 0;
-	const run = (stage: string, dry: boolean): DriverRun => {
+	const run = (stage: string, dry: boolean, ports: SandboxPorts = pickSandboxPorts()): DriverRun => {
 		const out = join(dir, `out-${++n}`);
 		rmSync(join(dir, 'pnpm.calls'), { force: true });
 		rmSync(join(dir, 'webdriver.called'), { force: true });
-		const port = 47_000 + Math.floor(Math.random() * 2_000) * 2;
 		const env: NodeJS.ProcessEnv = {
 			PATH: `${bin}:${process.env.PATH ?? '/usr/bin:/bin:/usr/sbin:/sbin'}`,
 			HOME: home,
@@ -227,8 +232,8 @@ function makeDriverSandbox(): { dir: string; run: (stage: string, dry: boolean) 
 			VELLIS_GATE_SUBMENU: join(tools, 'submenu'),
 			VELLIS_GATE_OUT: out,
 			VELLIS_GATE_REQ74_STAGE: stage,
-			VELLIS_GATE_PROXY_PORT: String(port),
-			TAURI_WEBDRIVER_PORT: String(port + 1),
+			VELLIS_GATE_PROXY_PORT: String(ports.proxy),
+			TAURI_WEBDRIVER_PORT: String(ports.native),
 			VELLIS_GATE_QUIT_WAIT: '1',
 			...(dry ? { VELLIS_GATE_REQ74_DRY: '1' } : {}),
 		};
@@ -287,7 +292,7 @@ describe('Issue #824: req74-gate.sh takes VELLIS_GATE_REQ74_STAGE=ime (alone) an
 		() => {
 			const r = sandbox.run(IME_STAGE, true);
 			const dry = dryRow(r);
-			expect(dry, `the dry run reached its end (status ${r.status}; stderr: ${r.stderr.slice(-600)})`).not.toBeNull();
+			expect(dry, `the dry run reached its end (${driverFailure(r)})`).not.toBeNull();
 			expect(dry!.stage).toBe(IME_STAGE);
 			expect(dry!.stages_2_to_4, 'ime drives the Markdown face with ime-keys (realinput keys): the tools of stages 2〜4 are checked').toBe(true);
 			const needed = neededOf(r);
@@ -302,7 +307,7 @@ describe('Issue #824: req74-gate.sh takes VELLIS_GATE_REQ74_STAGE=ime (alone) an
 		() => {
 			const r = sandbox.run(IME_STAGE, false);
 			const specs = specsRun(r);
-			expect(specs, `wdio was started once (status ${r.status}; stderr: ${r.stderr.slice(-600)})`).toHaveLength(1);
+			expect(specs, `wdio was started once (${driverFailure(r)})`).toHaveLength(1);
 			expect(isSpec(specs[0]!, IME_SPEC), `--spec ${specs[0]}`).toBe(true);
 			expect(specs.some((x) => isSpec(x, REQ74_SPEC))).toBe(false);
 			expect(r.pnpm[0]!.args.slice(0, 3)).toEqual(['--silent', 'exec', 'wdio']);
@@ -316,7 +321,7 @@ describe('Issue #824: req74-gate.sh takes VELLIS_GATE_REQ74_STAGE=ime (alone) an
 			for (const stage of EXISTING_STAGES) {
 				const r = sandbox.run(stage, false);
 				const specs = specsRun(r);
-				expect(specs, `${stage}: wdio was started once (status ${r.status}; stderr: ${r.stderr.slice(-600)})`).toHaveLength(1);
+				expect(specs, `${stage}: wdio was started once (${driverFailure(r)})`).toHaveLength(1);
 				expect(isSpec(specs[0]!, REQ74_SPEC), `${stage}: --spec ${specs[0]}`).toBe(true);
 				expect(isSpec(specs[0]!, IME_SPEC), `${stage}: not the issue824 spec`).toBe(false);
 			}
@@ -335,7 +340,7 @@ describe('Issue #824: req74-gate.sh takes VELLIS_GATE_REQ74_STAGE=ime (alone) an
 				const made = new Set(readdirSync(fxRoot));
 				for (const stage of EXISTING_STAGES) {
 					const r = sandbox.run(stage, true);
-					expect(dryRow(r)?.stage, `${stage}: the dry run reached its end (stderr: ${r.stderr.slice(-400)})`).toBe(stage);
+					expect(dryRow(r)?.stage, `${stage}: the dry run reached its end (${driverFailure(r)})`).toBe(stage);
 					const needed = neededOf(r);
 					expect(needed, `${stage}: need_files read`).not.toBeNull();
 					expect(needed!.length, `${stage}: needs fixtures`).toBeGreaterThan(0);
@@ -347,6 +352,43 @@ describe('Issue #824: req74-gate.sh takes VELLIS_GATE_REQ74_STAGE=ime (alone) an
 			}
 		},
 		RUN_LIMIT_MS * 5,
+	);
+
+	// Issue #1036 AC6 (b): the port handed to the driver has a real listener — the driver refuses before wdio, and the
+	// failure text (the whole stderr) names the port. 塞ぐのは 127.0.0.1 のソケット 1 個で、終わりに必ず閉じる。
+	it(
+		'Issue #1036: a port that is in use (proxy or native) is refused before wdio starts, and the failure text has "port <N> is in use; refusing"',
+		async () => {
+			const server = createServer();
+			await new Promise<void>((done, fail) => {
+				server.once('error', fail);
+				server.listen(0, '127.0.0.1', () => done());
+			});
+			try {
+				const addr = server.address();
+				const busy = addr !== null && typeof addr !== 'string' ? addr.port : 0;
+				expect(busy, 'the listening port').toBeGreaterThan(0);
+				const free = pickSandboxPorts();
+				for (const [which, ports] of [
+					['proxy', { proxy: busy, native: free.native }],
+					['native', { proxy: free.proxy, native: busy }],
+				] as const) {
+					// diag = the stage of the run that failed (dev-release run 49085132030, the first attempt)
+					const r = sandbox.run('diag', false, ports);
+					expect(r.status, `${which}: the driver ends with an error`).not.toBe(0);
+					expect(r.pnpm, `${which}: wdio not started (${driverFailure(r)})`).toEqual([]);
+					expect(r.webdriver, `${which}: tauri-webdriver not started`).toBe(false);
+					expect(driverFailure(r), `${which}: the refusal is in the failure text`).toContain(`port ${busy} is in use; refusing`);
+					expect(
+						r.report.some((x) => x.gate === 'environment' && typeof x.item === 'string' && x.item.startsWith('the run did not reach the spec')),
+						`${which}: the driver reports "the run did not reach the spec" as an environment row`,
+					).toBe(true);
+				}
+			} finally {
+				await new Promise<void>((done) => server.close(() => done()));
+			}
+		},
+		RUN_LIMIT_MS * 2,
 	);
 
 	it(

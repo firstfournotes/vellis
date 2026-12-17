@@ -416,13 +416,21 @@ fn ac103_6_the_names_of_the_commands_and_of_the_event_are_fixed() {
 
 #[test]
 fn ac103_6_the_agents_window_may_call_the_two_and_none_of_the_document_windows_commands() {
-    let tail = &AGENTS_WINDOW_COMMANDS[AGENTS_WINDOW_COMMANDS.len().saturating_sub(2)..];
-    assert_eq!(tail, &AGENTS_SIDE, "the two join the Agents window's own commands at the end, in this order");
+    // 要件104 で改めた(2026-12-13・docs/requirements/req-104.md「要件側更新の承認」3): 末尾に要件104 の 2 つ(agents_open_usage・usage_limits)が続くので、
+    // 「末尾の 2 つ」を「agents_set_remote_hosts の直後の 2 つ(=要件103 が足した時の末尾)」に改め、数を 9 → 11 にした。
+    // 要件110 の main への取り込み(2026-12-15・仕様の変更に合わせる。根拠= req-110.md 契約1 (h)・契約3): agents_set_remote_hosts の直後に
+    // 要件110 の agents_end_session が入ったので、2 つはその直後(要件94 の 7 つ + 要件110 の 1 つのあと)。並びは変えない。
+    let after = AGENTS_WINDOW_COMMANDS.iter().position(|c| *c == "agents_set_remote_hosts").expect("agents_set_remote_hosts") + 1;
+    assert_eq!(AGENTS_WINDOW_COMMANDS.get(after), Some(&"agents_end_session"), "要件110's command follows agents_set_remote_hosts");
+    let tail = &AGENTS_WINDOW_COMMANDS[after + 1..after + 3];
+    assert_eq!(tail, &AGENTS_SIDE, "the two joined the Agents window's own commands at the end of 要件94's, in this order");
     for cmd in AGENTS_SIDE {
         assert_eq!(AGENTS_WINDOW_COMMANDS.iter().filter(|c| **c == cmd).count(), 1, "{cmd} is listed once");
         assert!(app_command_allowed("agents", cmd), "{cmd} is callable from the Agents window (契約4 の 3)");
     }
-    assert_eq!(AGENTS_WINDOW_COMMANDS.len(), 9, "要件94 の 7 つ + 要件103 の 2 つ — nothing else is opened to the Agents window");
+    // 要件110 で改めた(2026-12-14・仕様の変更に合わせる。根拠= req-110.md 契約1 (h)・契約3): Agents の窓の右クリックの End Session…(`agents_end_session`。agents_set_remote_hosts の直後)が入る。main への取り込み(2026-12-15)で要件104 の 2 つと合わせて 11 → 12。末尾の 2 つは変えない。
+    // 要件116 で改めた(2026-12-16・仕様の変更に合わせる。根拠= req-116.md 起案時判断 (a)(f)・契約1・2): Agents の窓の Rename Session… の tmux_rename_session を末尾に足して 12 → 13。
+    assert_eq!(AGENTS_WINDOW_COMMANDS.len(), 13, "要件94 の 7 つ + 要件103 の 2 つ + 要件104 の 2 つ + 要件110 の 1 つ + 要件116 の 1 つ — nothing else is opened to the Agents window");
 
     // 新しい窓への引き渡しは文書の窓の command。Agents の窓には開けない。
     assert!(!AGENTS_WINDOW_COMMANDS.contains(&"agent_root_pending"));
@@ -533,10 +541,18 @@ fn ac103_6_the_three_commands_follow_claude_attach_open_in_both_handler_lists() 
     }
     // main への取り込み(2026-12-12): #989 の terminal_set_clipboard が入って 96 / 95。
     // 要件107 で改めた(2026-12-12 由谷承認 R1): ssh の接続先を見る command `terminal_ssh_status` を両方の一覧の retain_documents の直後に 1 つ足して 97 / 96(並び・名前のほかの assert は変えない)。
-    assert_eq!(lists[0].len(), 97, "webdriver list: 92 + terminal_set_clipboard (#989) + 3 (要件103)");
-    assert_eq!(lists[1].len(), 96, "default list: 91 + terminal_set_clipboard (#989) + 3 (要件103)");
+    // 要件104 で改めた(2026-12-13・docs/requirements/req-104.md「要件側更新の承認」3): Usage の窓の command 3 つ(agents_open_usage・usage_limits・usage_report)を両方の一覧の agent_root_pending の直後に足して 100 / 99(並び・名前のほかの assert は変えない)。
+    assert_eq!(lists[0].len(), 101, "webdriver list: 92 + terminal_set_clipboard (#989) + 3 (要件103) + 3 usage commands (要件104) + agents_end_session (要件110)");
+    assert_eq!(lists[1].len(), 100, "default list: 91 + terminal_set_clipboard (#989) + 3 (要件103) + 3 usage commands (要件104) + agents_end_session (要件110)");
     assert_eq!(lists[0].last().map(String::as_str), Some("__test_list_windows"), "the webdriver helper stays last");
-    assert_eq!(lists[1].last().map(String::as_str), Some("agent_root_pending"), "the default list ends with the three");
+    // 要件104 で改めた(同上): 既定の一覧の最後は要件103 の 3 つでなく、その直後に続く要件104 の 3 つになる。
+    // 要件110 で改めた(2026-12-14・仕様の変更に合わせる。根拠= req-110.md 契約1 (h)・契約3)。main への取り込み(2026-12-15)で要件104 に合わせた: 行を終わらせる command `agents_end_session` を両方の一覧の要件104 の 3 つ(… usage_report)の直後(webdriver 版は __test_list_windows の前)に 1 つ足して 101 / 100(既定の一覧は要件104 の 3 つのあとに agents_end_session で終わる)。
+    let pending = lists[1].iter().position(|n| n == "agent_root_pending").expect("agent_root_pending");
+    assert_eq!(
+        &lists[1][pending + 1..],
+        &["agents_open_usage", "usage_limits", "usage_report", "agents_end_session"].map(String::from),
+        "the default list ends with the three, then 要件104's three, then 要件110's command"
+    );
 
     assert_eq!(
         squash(&lib)
@@ -560,10 +576,14 @@ fn ac103_6_the_commands_take_the_key_only_and_check_the_caller_first() {
     assert_eq!(code.matches("#[tauri::command]").count(), 3, "{COMMANDS_FILE} holds the three commands and no other");
 
     let wanted: [(&str, &[(&str, &str)], &str, &str); 3] = [
-        ("agents_open_root", &[("key", "String")], "agents_caller(&window)?;", "Result<AgentRootOpen,String>"),
+        // 要件110 で改めた(2026-12-14・仕様の変更に合わせる。根拠= req-110.md 契約1 (h): Agents の窓の Open and Detach Others): 省略できる
+        // `detach_others: Option<bool>`(ページの `detachOthers`)を足す。パスや窓を受けない・呼び出し元を先に確かめるのはそのまま
+        ("agents_open_root", &[("key", "String"), ("detach_others", "Option<bool>")], "agents_caller(&window)?;", "Result<AgentRootOpen,String>"),
         // 要件106 の R2 の範囲(2026-12-12 オーケストレーター): 答えは key と名前の組の一覧(契約4 の 3)。key だけを受け・呼び出し元を先に確かめるのはそのまま
         ("agents_root_windows", &[], "agents_caller(&window)?;", "Result<Vec<RootWindowName>,String>"),
-        ("agent_root_pending", &[], "letlabel=caller(&window)?;", "Result<Option<String>,String>"),
+        // 要件110 で改めた(2026-12-14・仕様の変更に合わせる。根拠= req-110.md 契約1 (h)): 新しい窓に渡すのは key だけでなく detach も
+        // (`{ key, detachOthers? }`= AgentsOpenRow)。引数なし・呼び出し元を先に確かめるのはそのまま
+        ("agent_root_pending", &[], "letlabel=caller(&window)?;", "Result<Option<AgentsOpenRow>,String>"),
     ];
     for (cmd, from_page, first_statement, answer) in wanted {
         let params = command_params(&code, cmd);
@@ -626,9 +646,15 @@ fn ac103_6_nothing_but_the_key_reaches_the_new_code_from_the_page() {
         }
     }
     // 3 つの command 全部で、ページから来る引数は `key: String` の 1 つ。
+    // 要件110 で改めた(2026-12-14・仕様の変更に合わせる。根拠= req-110.md 契約1 (h): Agents の窓の Open and Detach Others): agents_open_root の
+    // 省略できる `detach_others: Option<bool>` を足す(行を決めるのは今までどおり key だけ。パス・窓・ホストは受けない)。
     let code = commands_code();
     let all: Vec<(String, String)> = ROOT_COMMANDS.iter().flat_map(|cmd| page_params(&command_params(&code, cmd))).collect();
-    assert_eq!(all, vec![("key".to_string(), "String".to_string())], "one value comes from the page in all: the row's key (契約4 の 1・2)");
+    assert_eq!(
+        all,
+        vec![("key".to_string(), "String".to_string()), ("detach_others".to_string(), "Option<bool>".to_string())],
+        "what comes from the page in all: the row's key (契約4 の 1・2) and, for Open and Detach Others, the detach (要件110 契約1 (h))"
+    );
 
     // 開く root・前に出す窓・渡す key は、決めた結果(RootOpenPlan)から取る。
     let body = fn_body(&code, "agents_open_root");
@@ -739,10 +765,16 @@ fn ac103_4_the_rows_key_goes_to_an_open_window_by_an_event_and_to_a_new_window_b
     assert!(focus.contains("AGENTS_OPEN_ROW_EVENT"), "… by the event of this requirement: {focus}");
     assert!(focus.contains("AgentsOpenRow"), "… whose payload is the row's key: {focus}");
     assert!(!focus.contains(".set("), "nothing is left for a later start of a window that is already open (a reload would open the row again): {focus}");
+    // 要件110(2026-12-14・期待を変えない整理): 同じ理由で `.set_row(` も無い。
+    assert!(!focus.contains(".set_row("), "nothing is left for a later start of a window that is already open: {focus}");
 
     let open = plan_arm(&body, "Open");
     let made = open.find("create_window(").expect("the Open arm makes the window");
-    let handed = open.find(".set(").expect("the Open arm leaves the row's key for the new window (AgentRootPending::set)");
+    // 要件110 で改めた(2026-12-14・仕様の変更に合わせる。根拠= req-110.md 契約1 (h)): 残すのは detach も持った行(`.set_row(`)でもよい。
+    let handed = open
+        .find(".set_row(")
+        .or_else(|| open.find(".set("))
+        .expect("the Open arm leaves the row's key for the new window (AgentRootPending::set / set_row)");
     assert!(made < handed, "the key is left under the label create_window answered: {open}");
     assert!(!open.contains("emit_to("), "the new window's page is not listening yet: the key waits for it instead: {open}");
 
@@ -757,7 +789,11 @@ fn ac103_4_a_new_window_takes_the_key_left_for_its_own_label() {
     let code = commands_code();
     let body = squash(&fn_body(&code, "agent_root_pending"));
     assert!(body.starts_with("letlabel=caller(&window)?;"), "the label is the calling window's own: {body}");
-    assert!(body.contains(".take(&label)"), "it takes what was left for that label, once (AgentRootPending::take): {body}");
+    // 要件110 で改めた(2026-12-14・仕様の変更に合わせる。根拠= req-110.md 契約1 (h)): detach も受け取る `.take_row(&label)` でもよい。
+    assert!(
+        body.contains(".take(&label)") || body.contains(".take_row(&label)"),
+        "it takes what was left for that label, once (AgentRootPending::take / take_row): {body}"
+    );
     for needle in ["window_roots(", "focus_order(", "root_open_plan(", "create_window(", "emit_to(", ".set("] {
         assert!(!body.contains(needle), "agent_root_pending only hands over: no `{needle}`");
     }
@@ -1223,12 +1259,20 @@ fn ac103_3_a_press_takes_its_turn_before_it_reads_the_windows_and_keeps_it_until
     );
     let open = plan_arm(&body, "Open");
     assert!(!open.contains(".opening()"), "the Open arm makes the window under the turn taken at the top: {open}");
-    assert!(open.contains("create_window(") && open.contains(".set("), "… and leaves the row's key before the turn ends (unchanged): {open}");
+    // 要件110 で改めた(2026-12-14・仕様の変更に合わせる。根拠= req-110.md 契約1 (h)): 残すのは `.set_row(` でもよい。
+    assert!(
+        open.contains("create_window(") && (open.contains(".set(") || open.contains(".set_row(")),
+        "… and leaves the row's key before the turn ends (unchanged): {open}"
+    );
 
     // 新しい窓は、今までどおり同じ順番を待ってから受け取る(窓を作った押下が key を残し終えた後)。
     let take = squash(&fn_body(&code, "agent_root_pending"));
     let waited = take.find(".opening().await").expect("agent_root_pending waits for the press that is making its window");
-    let taken = take.find(".take(&label)").expect("agent_root_pending takes the key left for its label");
+    // 要件110 で改めた(2026-12-14・仕様の変更に合わせる。根拠= req-110.md 契約1 (h)): `.take_row(&label)` でもよい。
+    let taken = take
+        .find(".take_row(&label)")
+        .or_else(|| take.find(".take(&label)"))
+        .expect("agent_root_pending takes the key left for its label");
     assert!(waited < taken, "the new window waits for the turn, then takes its key: {take}");
     let from = take[..waited].rfind("let").expect("the turn is bound with `let`");
     let until = waited + ".opening().await".len();

@@ -175,6 +175,9 @@ const AGENTS_WINDOW_COMMANDS = new Set([
 	'agents_set_remote_hosts',
 	'agents_open_root',
 	'agents_root_windows',
+	// 要件104 で改めた(2026-12-10 由谷承認 3・区分=仕様の変更に合わせる): 帯の棒の 2 つ(Rust の AGENTS_WINDOW_COMMANDS に足した)。
+	'agents_open_usage',
+	'usage_limits',
 ]);
 
 const of = (cmd: string) => calls.filter((c) => c.cmd === cmd);

@@ -36,10 +36,15 @@ pub const AGENT_ROOT_PENDING_COMMAND: &str = "agent_root_pending";
 /// Sent to a document window that is already open: show this row.
 pub const AGENTS_OPEN_ROW_EVENT: &str = "agents_open_row";
 
-/// The payload of [`AGENTS_OPEN_ROW_EVENT`]: the row's key only.
+/// The payload of [`AGENTS_OPEN_ROW_EVENT`] (and what a new window takes
+/// once): the row's key, and `detachOthers: true` only for the row menu's
+/// Open and Detach Others (requirements.md #110 契約1 (h)). A plain press
+/// sends `{ key }` as before.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct AgentsOpenRow {
     pub key: String,
+    #[serde(rename = "detachOthers", skip_serializing_if = "std::ops::Not::not")]
+    pub detach_others: bool,
 }
 
 /// What a press on a row does (契約1).
@@ -206,7 +211,7 @@ impl<'a> RowWorktrees<'a> {
             };
             let name = match (worktree, &row.root) {
                 (Some(worktree), _) => sanitize_untrusted_text(&root_name(&worktree.dir)),
-                (None, Some(root)) => root_name(&root.path),
+                (None, Some(root)) => root_name(&sanitize_untrusted_text(&root.path)),
                 (None, None) => continue,
             };
             names.push(RootWindowName { key: row.key.clone(), name });
@@ -223,22 +228,34 @@ impl<'a> RowWorktrees<'a> {
 /// [`opening`]: AgentRootPending::opening
 #[derive(Default)]
 pub struct AgentRootPending {
-    keys: Mutex<HashMap<String, String>>,
+    rows: Mutex<HashMap<String, AgentsOpenRow>>,
     opening: tokio::sync::Mutex<()>,
 }
 
 impl AgentRootPending {
-    fn lock(&self) -> MutexGuard<'_, HashMap<String, String>> {
-        self.keys.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    fn lock(&self) -> MutexGuard<'_, HashMap<String, AgentsOpenRow>> {
+        self.rows.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    /// Leave `key` for the window `label` (a later one replaces it).
+    /// Leave `key` for the window `label` (a later one replaces it); it
+    /// detaches nobody.
     pub fn set(&self, label: &str, key: &str) {
-        self.lock().insert(label.to_string(), key.to_string());
+        self.set_row(label, AgentsOpenRow { key: key.to_string(), detach_others: false });
     }
 
     /// The key left for the window `label`, once.
     pub fn take(&self, label: &str) -> Option<String> {
+        self.take_row(label).map(|row| row.key)
+    }
+
+    /// Leave `row` (its key and detach) for the window `label` (a later one
+    /// replaces it).
+    pub fn set_row(&self, label: &str, row: AgentsOpenRow) {
+        self.lock().insert(label.to_string(), row);
+    }
+
+    /// The row left for the window `label`, once.
+    pub fn take_row(&self, label: &str) -> Option<AgentsOpenRow> {
         self.lock().remove(label)
     }
 

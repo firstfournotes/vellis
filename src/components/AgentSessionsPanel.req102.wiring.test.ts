@@ -462,7 +462,9 @@ describe('AC-102-8・9: 右クリックのメニュー(契約7 の 5)', () => {
 		const { onOpenTmux } = mount();
 		openAnswer = { action: 'tmux', session: 'coo' };
 		await rightClick('pid:4101');
-		expect(menuItems().map((el) => el.textContent?.trim())).toEqual(['Open', 'Open and Detach Others', 'Copy Folder Path']);
+		// 要件110 で改めた(2026-12-14・仕様の変更に合わせる。根拠= req-110.md 契約1・AC-110-1): 右クリックのメニューの末尾(Copy Folder Path の後)に End Session… を足す。
+		// 要件116 で改めた(2026-12-16・仕様の変更に合わせる。根拠= req-116.md 起案時判断 (a)(f)・契約1): Copy Folder Path の後・End Session… の前に Rename Session… が入る。
+		expect(menuItems().map((el) => el.textContent?.trim())).toEqual(['Open', 'Open and Detach Others', 'Copy Folder Path', 'Rename Session…', 'End Session…']);
 		for (const el of menuItems()) expect(CJK.test(el.textContent ?? '')).toBe(false);
 		await fireEvent.click(menuItem('Open and Detach Others'));
 		await waitFor(() => expect(onOpenTmux).toHaveBeenCalledWith('coo', true));
@@ -476,7 +478,9 @@ describe('AC-102-8・9: 右クリックのメニュー(契約7 の 5)', () => {
 	it('tmux でない行: Open・Copy Folder Path だけ', async () => {
 		mount();
 		await rightClick('terminal:7');
-		expect(menuItems().map((el) => el.textContent?.trim())).toEqual(['Open', 'Copy Folder Path']);
+		// 要件110 で改めた(2026-12-14・仕様の変更に合わせる。根拠= req-110.md 契約1・AC-110-1): 右クリックのメニューの末尾(Copy Folder Path の後)に End Session… を足す。
+		// 要件116 で改めた(2026-12-16・仕様の変更に合わせる。根拠= req-116.md 起案時判断 (a)(f)・契約1): Copy Folder Path の後・End Session… の前に Rename Session… が入る。
+		expect(menuItems().map((el) => el.textContent?.trim())).toEqual(['Open', 'Copy Folder Path', 'Rename Session…', 'End Session…']);
 		await fireEvent.click(menuItem('Open'));
 		await waitFor(() => expect(of('agent_panel_open').at(-1)!.args).toEqual({ key: 'terminal:7' }));
 	});

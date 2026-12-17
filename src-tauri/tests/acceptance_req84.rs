@@ -966,7 +966,9 @@ fn ac84_6_generate_handler_lists_are_unchanged() {
     // 要件103 で改めた(2026-12-10 由谷承認 2): Agents の窓の行から root の窓を開く 3 command を claude_attach_open の直後に足す。91 → 94。
     // Issue #989 の terminal_set_clipboard は main の並びのまま tmux_pane_path の直後(main への取り込み 2026-12-12)。91 → 92 → 95。
     // 要件107 で改めた(2026-12-12 由谷承認 R1): ssh の接続先を見る command `terminal_ssh_status` を retain_documents の直後に 1 つ足す。95 → 96(webdriver 版は 97)。
-    const COMMON: [&str; 96] = [
+    // 要件104 で改めた(2026-12-13・docs/requirements/req-104.md「要件側更新の承認」3): Usage の窓の command 3 つを agent_root_pending の直後に足す。96 → 99(webdriver 版は 100)。
+    // 要件110 で改めた(2026-12-14・仕様の変更に合わせる。根拠= req-110.md 契約1 (h)・契約3)。main への取り込み(2026-12-15)で要件104 に合わせた: 行を終わらせる command `agents_end_session` を要件104 の 3 つの直後(末尾)に足す。99 → 100(webdriver 版は 101)。
+    const COMMON: [&str; 100] = [
         "init_window",
         "open_document",
         "open_binary_document",
@@ -1078,13 +1080,19 @@ fn ac84_6_generate_handler_lists_are_unchanged() {
         "agents_open_root",
         "agents_root_windows",
         "agent_root_pending",
+        // 要件104(2026-12-13 要件側更新の承認 3): 帯の棒から Usage の窓を開く・棒の元・Usage の窓の集計(中身の固定は acceptance_req104_window.rs)。
+        "agents_open_usage",
+        "usage_limits",
+        "usage_report",
+        // 要件110 で改めた(2026-12-14・仕様の変更に合わせる。根拠= req-110.md 契約1 (h)・契約3): Agents のパネル・Agents の窓の行を終わらせる(中身の固定は acceptance_req110a.rs)。
+        "agents_end_session",
     ];
     let lists = generate_handler_lists(&lib_rs_code());
     assert_eq!(lists.len(), 2, "lib.rs builds the invoke handler twice (webdriver / not)");
     let mut webdriver: Vec<&str> = COMMON.to_vec();
     webdriver.push("__test_list_windows");
-    assert_eq!(lists[0], webdriver, "webdriver list: 97 commands (51, 要件76 + 要件92; + terminal_dropped_paths, #908; + 13 web_tab commands, 要件93 段階1; + 7 tmux commands, 要件95; + 5 branches commands, 要件96; + 9 agents commands, 要件94; + tmux_pane_path, 要件76 ステージ2; + 5 agent panel commands, 要件102; + 3 agent root commands, 要件103; + terminal_ssh_status, 要件107)");
-    assert_eq!(lists[1], COMMON.to_vec(), "default list: 96 commands (50, 要件76 + 要件92; + terminal_dropped_paths, #908; + 13 web_tab commands, 要件93 段階1; + 7 tmux commands, 要件95; + 5 branches commands, 要件96; + 9 agents commands, 要件94; + tmux_pane_path, 要件76 ステージ2; + 5 agent panel commands, 要件102; + 3 agent root commands, 要件103; + terminal_ssh_status, 要件107)");
+    assert_eq!(lists[0], webdriver, "webdriver list: 101 commands (51, 要件76 + 要件92; + terminal_dropped_paths, #908; + 13 web_tab commands, 要件93 段階1; + 7 tmux commands, 要件95; + 5 branches commands, 要件96; + 9 agents commands, 要件94; + tmux_pane_path, 要件76 ステージ2; + 5 agent panel commands, 要件102; + 3 agent root commands, 要件103; + terminal_ssh_status, 要件107; + 3 usage commands, 要件104; + agents_end_session, 要件110)");
+    assert_eq!(lists[1], COMMON.to_vec(), "default list: 100 commands (50, 要件76 + 要件92; + terminal_dropped_paths, #908; + 13 web_tab commands, 要件93 段階1; + 7 tmux commands, 要件95; + 5 branches commands, 要件96; + 9 agents commands, 要件94; + tmux_pane_path, 要件76 ステージ2; + 5 agent panel commands, 要件102; + 3 agent root commands, 要件103; + terminal_ssh_status, 要件107; + 3 usage commands, 要件104; + agents_end_session, 要件110)");
 }
 
 // ---------------------------------------------------------------------------

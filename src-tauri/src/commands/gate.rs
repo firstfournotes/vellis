@@ -6,14 +6,15 @@
 //! call every one of them. So the handler passed to `invoke_handler` is
 //! wrapped ([`gated`]) and asks [`app_command_allowed`] by the calling
 //! webview's label first. The Agents window gets the commands of its own and
-//! `get_theme` (the page's layout needs it to draw); the document windows get
-//! everything, as before. Print windows are left as they are here
+//! `get_theme` (the page's layout needs it to draw); the Usage window
+//! (requirements.md #104) its usage commands and `get_theme`; the document
+//! windows get everything, as before. Print windows are left as they are here
 //! (requirement 38 追補j adds them to the same function).
 
 use tauri::ipc::Invoke;
 use tauri::Runtime;
 
-use crate::agents::is_agents_window;
+use crate::agents::{is_agents_window, is_usage_window};
 
 /// What the Agents window may call.
 pub const AGENTS_WINDOW_COMMANDS: &[&str] = &[
@@ -24,18 +25,31 @@ pub const AGENTS_WINDOW_COMMANDS: &[&str] = &[
     "get_theme",
     "agents_ssh_hosts",
     "agents_set_remote_hosts",
+    "agents_end_session",
     "agents_open_root",
     "agents_root_windows",
+    "agents_open_usage",
+    "usage_limits",
+    // requirements.md #116 契約1・2: Rename Session… of the Agents window's rows.
+    "tmux_rename_session",
 ];
+
+/// What the Usage window may call (requirements.md #104): its two usage
+/// commands and `get_theme` (the page's layout needs it to draw).
+pub const USAGE_WINDOW_COMMANDS: &[&str] = &["usage_limits", "usage_report", "get_theme"];
 
 /// The start of the refusal (followed by the command's name).
 pub const COMMAND_NOT_ALLOWED_PREFIX: &str = "Command not available in this window: ";
 
 /// Whether the window `label` may call the app's command `command`. The
-/// Agents window: only [`AGENTS_WINDOW_COMMANDS`]. Every other label: all.
+/// Agents window: only [`AGENTS_WINDOW_COMMANDS`]. The Usage window: only
+/// [`USAGE_WINDOW_COMMANDS`]. Every other label: all.
 pub fn app_command_allowed(label: &str, command: &str) -> bool {
     if is_agents_window(label) {
         return AGENTS_WINDOW_COMMANDS.contains(&command);
+    }
+    if is_usage_window(label) {
+        return USAGE_WINDOW_COMMANDS.contains(&command);
     }
     true
 }

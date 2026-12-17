@@ -229,6 +229,8 @@ pub const TOKENS: &[(&str, TokenType)] = &[
     ("color-warning-text", TokenType::Color),
     ("color-success-text", TokenType::Color),
     ("color-danger-text", TokenType::Color),
+    // The yellow of the usage bars only (Issue #1052): a bright yellow
+    ("color-usage-warning", TokenType::Color),
 ];
 
 /// A resolved theme, as sent to the front end (`get_theme`, `theme_changed`).

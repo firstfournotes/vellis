@@ -1,0 +1,147 @@
+{
+  "about": "Issue #1048 AC8: the host of an ssh root (Rust: terminal::ssh_host::root_ssh_host; TS: rootSshHost in src/lib/layout/ssh-title.ts) is passed through sanitize_untrusted_text / sanitizeUntrustedText, not cut at any length, and is null when nothing is left. 'hosts' = root -> host (null = no host; user is always null). 'titles' = root -> the window title with no ssh tab in front (window_title_for_root(root, None); TS: windowTitleWithSsh(windowTitleFor(root), windowSshHost(root, null))). 'group' unchanged = today's answer, sanitized = the answer this Issue changes. Read by src-tauri/tests/acceptance_issue1048.rs and src/lib/layout/ssh-title.issue1048.acceptance.test.ts.",
+  "hosts": [
+    {
+      "group": "unchanged",
+      "root": "ssh://mini/home/alice/notes",
+      "host": "mini"
+    },
+    {
+      "group": "unchanged",
+      "root": "ssh://alice@mini:2222/home/alice/notes",
+      "host": "mini"
+    },
+    {
+      "group": "unchanged",
+      "root": "ssh://mini.example.com/notes",
+      "host": "mini.example.com"
+    },
+    {
+      "group": "unchanged",
+      "root": "ssh://alice@[::1]:2222/home/a/notes",
+      "host": "[::1]"
+    },
+    {
+      "group": "unchanged",
+      "root": "ssh://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/srv/docs",
+      "host": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    {
+      "group": "unchanged",
+      "root": "ssh:///home/a/notes",
+      "host": null
+    },
+    {
+      "group": "unchanged",
+      "root": "file:///Users/a/product-vellis",
+      "host": null
+    },
+    {
+      "group": "unchanged",
+      "root": null,
+      "host": null
+    },
+    {
+      "group": "sanitized",
+      "root": "ssh://ev\u202eil/srv/docs",
+      "host": "evil"
+    },
+    {
+      "group": "sanitized",
+      "root": "ssh://alice@mi\u200bni:2222/home/a/notes",
+      "host": "mini"
+    },
+    {
+      "group": "sanitized",
+      "root": "ssh://mi\u0007ni/x",
+      "host": "mini"
+    },
+    {
+      "group": "sanitized",
+      "root": "ssh://\u2066mini\u2069/x",
+      "host": "mini"
+    },
+    {
+      "group": "sanitized",
+      "root": "ssh://\ufeffmini\u00ad.example\u2060.com/x",
+      "host": "mini.example.com"
+    },
+    {
+      "group": "sanitized",
+      "root": "ssh://al\u202eice@ev\u202eil:22/x",
+      "host": "evil"
+    },
+    {
+      "group": "sanitized",
+      "root": "ssh://[::\u200b1]:2222/x",
+      "host": "[::1]"
+    },
+    {
+      "group": "sanitized",
+      "root": "ssh://mini\u200d/x",
+      "host": "mini"
+    },
+    {
+      "group": "sanitized",
+      "root": "ssh://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\u200b/srv/docs",
+      "host": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    {
+      "group": "sanitized",
+      "root": "ssh://\u200b/srv/docs",
+      "host": null
+    },
+    {
+      "group": "sanitized",
+      "root": "ssh://alice@\u202e\u2066:22/x",
+      "host": null
+    },
+    {
+      "group": "sanitized",
+      "root": "ssh://\u0007\u007f\u0085/x",
+      "host": null
+    }
+  ],
+  "titles": [
+    {
+      "group": "unchanged",
+      "root": "ssh://alice@mini:2222/home/alice/notes",
+      "title": "notes \u2014 ssh: mini"
+    },
+    {
+      "group": "unchanged",
+      "root": "ssh://mini/",
+      "title": "vellis \u2014 ssh: mini"
+    },
+    {
+      "group": "unchanged",
+      "root": "file:///Users/a/product-vellis",
+      "title": "product-vellis"
+    },
+    {
+      "group": "sanitized",
+      "root": "ssh://ev\u202eil/srv/docs",
+      "title": "docs \u2014 ssh: evil"
+    },
+    {
+      "group": "sanitized",
+      "root": "ssh://ev\u202eil/srv/my\u200brepo",
+      "title": "myrepo \u2014 ssh: evil"
+    },
+    {
+      "group": "sanitized",
+      "root": "ssh://alice@mi\u200bni:2222/home/a/",
+      "title": "a \u2014 ssh: mini"
+    },
+    {
+      "group": "sanitized",
+      "root": "ssh://\u200b/srv/docs",
+      "title": "docs"
+    },
+    {
+      "group": "sanitized",
+      "root": "ssh://\u202e\u2066/",
+      "title": "vellis"
+    }
+  ]
+}

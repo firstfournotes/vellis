@@ -7,6 +7,10 @@
  * - AC-94-3a / AC-94-3: TerminalView が xterm.js に 7501 の受け口を付け(`terminal_spawn` より前)、記録の変化を `agents_report_records` で知らせ、
  *   シェルの終了で `onProcessExit` を当てる
  * - AC-94-8 / AC-94-9: 使用量の整形(%・リセットまで・Estimated $)・つなぎ方の例(settings.json は読まない)
+ *   → 要件104 で改めた(2026-12-10 由谷承認 2・区分=仕様の変更に合わせる): 中継の案内は帯から一覧の下に移り、文言が
+ *   `Per-session cost and context need the status line relay.`(USAGE_NOT_CONNECTED_MESSAGE)と `Connect…`(CONNECT_USAGE_LABEL)になった
+ *   (要件104 契約4 の 2)。Rust の同じ名前の定数と一字一句同じことの検査・例とコピーの中身・settings.json を読まないことの検査は変えていない。
+ *   AC-94-2 の command の集合に `agents_open_usage`・`usage_limits` を足した(承認 3。Rust の AGENTS_WINDOW_COMMANDS と同じ)
  * - AC-94-10: 待ちの数の文言(0 は出さない)・子の部品 `components/agents/WaitingCount.svelte` の配線(`status-waiting` → `agents_show_window`)と
  *   StatusBar がそれを描くこと(StatusBar.svelte 自身には `<button` を置かない=要件92 追補a 契約5 の既存テストと両立)
  * - AC-94-2: Agents の窓で描かれるもの(`routes/agents/` と、そこから import される部品の木)が呼ぶ command は許された 4 つ + `get_theme` だけ
@@ -160,8 +164,9 @@ describe('AC-94-7 / AC-94-10: event names and messages match the Rust side lette
 
 	it('the English messages', () => {
 		expect(NO_SESSIONS_MESSAGE).toBe('No Claude Code sessions are running.');
-		expect(USAGE_NOT_CONNECTED_MESSAGE).toBe('Usage is not connected.');
-		expect(CONNECT_USAGE_LABEL).toBe('Connect usage…');
+		// 要件104 で改めた(2026-12-10 由谷承認 2): 案内は一覧の下の小さい 1 行と Connect…(要件104 契約4 の 2)
+		expect(USAGE_NOT_CONNECTED_MESSAGE).toBe('Per-session cost and context need the status line relay.');
+		expect(CONNECT_USAGE_LABEL).toBe('Connect…');
 		expect(THIS_MAC).toBe('This Mac');
 	});
 });
@@ -507,7 +512,12 @@ describe('AC-94-2: the Agents window page calls only the commands allowed for it
 		expect(sources.map(([rel]) => rel).some((rel) => rel.endsWith('WaitingCount.svelte')), 'WaitingCount belongs to the document window (StatusBar), not to the Agents window').toBe(false);
 		// 要件94 段階2 で更新(2026-12-07 由谷承認): リモートのマシンの command 2 つ(agents_ssh_hosts / agents_set_remote_hosts)を許可の集合に足す(契約15 (s1))。
 		// 要件103 で改めた(2026-12-10 由谷承認 3): 行から root の窓を開く command 2 つ(agents_open_root / agents_root_windows)を許可の集合に足す(要件103 契約4 の 3。Rust の一覧= src-tauri/src/commands/gate.rs の AGENTS_WINDOW_COMMANDS と同じ)。
-		const allowed = new Set(['agents_snapshot', 'agents_focus_session', 'agents_set_always_on_top', 'agents_mark_read', 'get_theme', 'agents_ssh_hosts', 'agents_set_remote_hosts', 'agents_open_root', 'agents_root_windows']);
+		// 要件110 で改めた(2026-12-14・仕様の変更に合わせる。根拠= req-110.md 契約1 (h)・契約3): Agents の窓の右クリックの End Session… が呼ぶ
+		// `agents_end_session` を許可の集合に足す(Rust の AGENTS_WINDOW_COMMANDS には周回1 で足してある)。
+		// 要件104 で改めた(2026-12-10 由谷承認 3): 帯の棒の command 2 つ(agents_open_usage / usage_limits)を許可の集合に足す(Rust の AGENTS_WINDOW_COMMANDS と同じ)。
+		// 要件116 で改めた(2026-12-16・仕様の変更に合わせる。根拠= req-116.md 契約1・2): Agents の窓の Rename Session… が呼ぶ `tmux_rename_session` を
+		// 許可の集合に足す(Rust の AGENTS_WINDOW_COMMANDS の末尾と同じ。ほかの tmux の command は足さない)。
+		const allowed = new Set(['agents_snapshot', 'agents_focus_session', 'agents_set_always_on_top', 'agents_mark_read', 'get_theme', 'agents_ssh_hosts', 'agents_set_remote_hosts', 'agents_end_session', 'agents_open_root', 'agents_root_windows', 'agents_open_usage', 'usage_limits', 'tmux_rename_session']);
 		const seen = new Set<string>();
 		for (const [rel, src] of sources) {
 			for (const m of src.matchAll(/invoke(?:<[^>]*>)?\(\s*'([a-z_]+)'/g)) {

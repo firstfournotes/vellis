@@ -187,8 +187,11 @@
 	let startSession: (() => Promise<void>) | null = null;
 	let ready = $state(false);
 	let startRequested = false;
-	/** 要件98: a remote tab's attach failed (the page kept the tab): try again the next time it comes to the front. */
-	let retryWhenFront = false;
+	/**
+	 * 要件98: a remote tab's attach failed (the page kept the tab): try again the next time it comes to the front.
+	 * Issue #1001: reactive, so a failure that comes back while the tab is behind still arms the retry.
+	 */
+	let retryWhenFront = $state(false);
 	let failure = $state<string | null>(null);
 
 	let searchOpen = $state(false);

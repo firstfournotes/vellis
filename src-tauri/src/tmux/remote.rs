@@ -21,9 +21,9 @@ use std::collections::HashMap;
 use std::path::{Component, Path};
 
 use super::{
-    clean_pane_title, folder_name_of, is_tmux_session_id, newest_first, path_from_home_as_written, push_grouped,
-    sanitize_tmux_session_name, session_row, shell_quote, sort_groups, TmuxLaunch, TmuxPaneInfo, TmuxRootGroup,
-    TmuxSessionInfo, TmuxSessionRow, TMUX_EMPTY_NAME_MESSAGE,
+    clean_pane_title, escape_tmux_format, folder_name_of, is_tmux_session_id, newest_first, path_from_home_as_written,
+    push_grouped, sanitize_tmux_session_name, session_row, shell_quote, sort_groups, TmuxLaunch, TmuxPaneInfo,
+    TmuxRootGroup, TmuxSessionInfo, TmuxSessionRow, TMUX_EMPTY_NAME_MESSAGE,
 };
 use crate::agents::remote::{clean, login_path_prelude, mark_value, tmux_watchdog, phase_with_reason, remote_failure_message, RemoteFailure};
 use crate::agents::table::RemotePhase;
@@ -637,7 +637,8 @@ pub const REMOTE_TMUX_MARK_SESSION: &str = "__VELLIS_TMUX_SESSION__";
 pub const REMOTE_TMUX_MARK_DONE: &str = "__VELLIS_TMUX_DONE__";
 
 /// The fixed part of [`remote_new_session_command`], after the lines that set
-/// `vl_name`, `vl_cwd` and `vl_launch` (single-quoted by Rust). It finds tmux
+/// `vl_name`, `vl_cwd` and `vl_launch` (single-quoted by Rust; `vl_cwd` is the
+/// folder with each `#` as `##`, see [`remote_new_session_command`]). It finds tmux
 /// as [`REMOTE_TMUX_COMMAND`] does, runs `new-session -d -P -F
 /// '#{session_id}' -s "$vl_name" -c "$vl_cwd"` under the tmux watchdog and
 /// prints the id. With a launch word it waits, a few seconds at most, for the
@@ -721,7 +722,9 @@ echo __VELLIS_TMUX_DONE__
 /// 要件108 契約5・16: the command that makes a session on the window's
 /// machine (no host: the host is where the connection goes, never in the
 /// command). The name is cleaned as a new session's (`sanitize_tmux_session_name`;
-/// nothing left → Err) and, like the path, single-quoted; the only things
+/// nothing left → Err) and, like the path, single-quoted. The path's `#` go as
+/// `##` first ([`escape_tmux_format`]; Issue #1045: tmux expands `-c` as a
+/// format); the only things
 /// started are [`TmuxLaunch`]'s words (`claude`, `codex`; nothing for the
 /// shell). Its output: [`parse_remote_tmux_run`].
 pub fn remote_new_session_command(name: &str, path: &str, launch: TmuxLaunch) -> Result<String, String> {
@@ -733,7 +736,7 @@ pub fn remote_new_session_command(name: &str, path: &str, launch: TmuxLaunch) ->
     Ok(format!(
         "vl_name={}\nvl_cwd={}\nvl_launch={}\n{REMOTE_TMUX_NEW_SESSION_BODY}",
         shell_quote(&name),
-        shell_quote(path),
+        shell_quote(&escape_tmux_format(path)),
         shell_quote(word)
     ))
 }

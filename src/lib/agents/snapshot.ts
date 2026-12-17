@@ -16,8 +16,9 @@ export const AGENTS_SHOW_TERMINAL_EVENT = 'agents_show_terminal';
 export const AGENTS_WINDOW_STATE_EVENT = 'agents_window_state';
 
 export const NO_SESSIONS_MESSAGE = 'No Claude Code sessions are running.';
-export const USAGE_NOT_CONNECTED_MESSAGE = 'Usage is not connected.';
-export const CONNECT_USAGE_LABEL = 'Connect usage…';
+/** Req 104 contract 4.2: the small note under the list while nothing has come from the relay. */
+export const USAGE_NOT_CONNECTED_MESSAGE = 'Per-session cost and context need the status line relay.';
+export const CONNECT_USAGE_LABEL = 'Connect…';
 /** The setting to add (contract 9). The current command is a placeholder: the user's settings are never read. */
 export const USAGE_RELAY_EXAMPLE = 'vellis --statusline-relay -- <your current command>';
 /** The heading of this machine (the same spelling as Rust's THIS_MAC). */
@@ -28,11 +29,33 @@ export type RowStatus = { kind: string; detail?: unknown };
 /** Where a row runs. Only a Vellis row has a window and a tab; the others carry the tty. */
 export type Origin =
 	| { place: 'vellis'; session_id: number; label: string; root_name: string; tab_title: string }
-	/** `session`: the tmux session's name (Issue #963); Rust leaves the key out when it is not known (None). */
-	| { place: 'tmux'; tty: string | null; session?: string | null }
+	/**
+	 * `session`: the tmux session's name (Issue #963); Rust leaves the key out when it is not known (None).
+	 * `background_id` / `pane_pid` (req 109): a background session attached in this tmux pane (its id and the pane's pid).
+	 * `client` (req 110): `'agent_view'` when that pane runs `claude agents` (its title names the session); Rust leaves the
+	 * key out for a `claude attach <id>` pane.
+	 */
+	| { place: 'tmux'; tty: string | null; session?: string | null; background_id?: string; pane_pid?: number; client?: 'agent_view' }
 	| { place: 'app'; name: string; tty: string | null }
-	| { place: 'background'; tty: string | null }
+	/** `outside_tmux` (req 109): a background session of this Mac that no tmux pane is attached to. */
+	| { place: 'background'; tty: string | null; outside_tmux?: boolean }
 	| { place: 'other'; tty: string | null };
+
+/** Req 109 (g): the mark of a background session that no tmux pane is attached to. */
+export const OUTSIDE_TMUX_MARK = 'Outside tmux';
+/** Req 109 (g): what the mark says when the mouse is on it. */
+export const OUTSIDE_TMUX_HINT =
+	'Not attached in tmux. Claude Code stops this session after a while with nothing attached. Click to attach it in a new tmux session.';
+
+/** Req 109 (g): a background row that no tmux pane is attached to (`outside_tmux` exactly true). */
+export function isOutsideTmux(origin: Origin): boolean {
+	return origin.place === 'background' && origin.outside_tmux === true;
+}
+
+/** Req 109 (e): a tmux row whose pane is attached to a background session. */
+export function isAttachedBackground(origin: Origin): boolean {
+	return origin.place === 'tmux' && !!origin.background_id;
+}
 
 /** The key of a place group. */
 export type PlaceKind =
@@ -170,6 +193,11 @@ export interface AgentsSnapshot {
 	stale: boolean;
 	updated_at_ms: number | null;
 	generated_at_ms: number;
+	/**
+	 * Issue #1047: row key → the row's cwd as it is on the disk (written as its cwd is), only for the rows whose
+	 * shown cwd was sanitized and whose raw cwd has no control character; for Copy only. Absent when there is none.
+	 */
+	paths?: Record<string, string>;
 }
 
 export interface AgentsWindowState {
@@ -194,11 +222,59 @@ export function rootHeading(group: RootGroup): string {
 	return group.waiting > 0 ? `${group.name} (${count} · ${group.waiting} waiting)` : `${group.name} (${count})`;
 }
 
+/**
+ * Req 114 contract 2: the tiers of a folded root's summary, first to last (Rust's `rank()`, with error before done
+ * inside rank 2). A kind in none of them (unknown, or one the window does not know) is not counted.
+ */
+const ROOT_SUMMARY_TIERS: readonly (readonly string[])[] = [
+	['needs_permission', 'needs_answer', 'sign_in_required', 'needs_you'],
+	['working'],
+	['error'],
+	['done'],
+	['idle']
+];
+
+/**
+ * Req 114 contract 2: the state a folded root heading shows — the first row of the group's order in the first tier
+ * any row is in (waiting, then working, error, done, idle); null when every row is unknown or there is none. Only the
+ * group's own rows are looked at (not their children). The row's own `status` and `display` are given back as sent.
+ */
+export function rootSummary(group: RootGroup): { status: RowStatus; display: StatusDisplay } | null {
+	for (const kinds of ROOT_SUMMARY_TIERS) {
+		const row = group.rows.find((r) => kinds.includes(r.status.kind));
+		if (row) return { status: row.status, display: row.display };
+	}
+	return null;
+}
+
 /** The heading of the group of the rows without a root (the same spelling as Rust's OTHER_ROOT_NAME). */
 export const OTHER_ROOT_NAME = 'Other';
 
 /** The app name of the Claude desktop app, written "Claude app" (Rust's CLAUDE_APP_NAME). */
 const CLAUDE_APP_NAME = 'Claude';
+
+/** The name of the Background place (Rust's PlaceKind::title), also put after a tmux session attached to one (req 109). */
+const BACKGROUND_TITLE = 'Background';
+
+/**
+ * req 113 contract 7: whether a tmux row's session has exactly the agent's name (the name Vellis gave the Claude Code
+ * it started there). The name then shows once, in the name column, and the place leaves it out.
+ */
+export function tmuxSessionIsAgentName(origin: Origin, agentName?: string | null): boolean {
+	return origin.place === 'tmux' && !!agentName && origin.session === agentName;
+}
+
+/**
+ * The tmux session part of a tmux row's place: the session's name, with " · Background" after it when the pane is
+ * attached to a background session (req 109); null for another place or an unknown (or empty) name. req 113
+ * contract 7: a session named exactly as the row's agent (`agentName`) is left out (" · Background" alone stays).
+ */
+export function tmuxSessionText(origin: Origin, agentName?: string | null): string | null {
+	if (origin.place !== 'tmux' || !origin.session) return null;
+	const background = isAttachedBackground(origin);
+	if (tmuxSessionIsAgentName(origin, agentName)) return background ? BACKGROUND_TITLE : null;
+	return background ? `${origin.session} · ${BACKGROUND_TITLE}` : origin.session;
+}
 
 /** Contract 16 (t3): the name of a row's place (the rule of Rust's `PlaceKind::title`). */
 export function placeTitle(origin: Origin): string {
@@ -210,7 +286,7 @@ export function placeTitle(origin: Origin): string {
 		case 'app':
 			return origin.name === CLAUDE_APP_NAME ? 'Claude app' : origin.name;
 		case 'background':
-			return 'Background';
+			return BACKGROUND_TITLE;
 		case 'other':
 			return 'Other';
 	}
@@ -219,14 +295,17 @@ export function placeTitle(origin: Origin): string {
 /**
  * Contract 16 (t3): the place column of a row, the place name first: "Vellis · <root> › <tab>",
  * "tmux · <session> · <tty>" (each part only when known, Issue #963), "<place> · <tty>"; the place name
- * alone when nothing else is known. An empty string counts as none.
+ * alone when nothing else is known. An empty string counts as none. A tmux pane attached to a background
+ * session (req 109) has " · Background" after the session's name. req 113 contract 7: a session named exactly as the
+ * row's agent (`agentName`) is left out (" · Background" stays).
  */
-export function rowPlaceText(origin: Origin): string {
+export function rowPlaceText(origin: Origin, agentName?: string | null): string {
 	const parts = [placeTitle(origin)];
 	if (origin.place === 'vellis') {
 		parts.push(`${origin.root_name} › ${origin.tab_title}`);
 	} else {
-		if (origin.place === 'tmux' && origin.session) parts.push(origin.session);
+		const session = tmuxSessionText(origin, agentName);
+		if (session) parts.push(session);
 		if (origin.tty) parts.push(origin.tty);
 	}
 	return parts.join(' · ');
@@ -432,14 +511,23 @@ export function filterEntries(entries: readonly SheetEntry[], filter: string): S
 /** The longest host (characters), as in Rust's MAX_REMOTE_HOST_LEN. */
 const MAX_REMOTE_HOST_LEN = 255;
 
+/** Issue #1038: a character that is not ASCII (U+0080 or above). */
+// eslint-disable-next-line no-control-regex
+const NON_ASCII = /[^\u0000-\u007f]/;
+
+/** Issue #1038: why the Other host text cannot be added, when it has a character that is not ASCII. */
+export const ADDED_HOST_PROBLEM_NON_ASCII = 'Use only ASCII characters (no Japanese or other non-ASCII text).';
+/** Issue #1038: why the Other host text cannot be added, for any other bad shape. */
+export const ADDED_HOST_PROBLEM_SHAPE = 'Write the host as [user@]host[:port], without spaces or wildcards.';
+
 /**
  * Contract 15 (s1): a host typed under "Other host", trimmed, when it is one Rust will take
- * (`is_valid_host_target`): `[user@]host[:port]`, no white space, control characters, `/`, `*`, `?` or `!`,
- * at most 255 characters, a port 1-65535. null otherwise.
+ * (`is_valid_host_target`): `[user@]host[:port]`, ASCII only (#1038), no white space, control characters, `/`,
+ * `*`, `?` or `!`, at most 255 characters, a port 1-65535. null otherwise.
  */
 export function parseAddedHost(text: string): string | null {
 	const target = text.trim();
-	if (target === '' || [...target].length > MAX_REMOTE_HOST_LEN) return null;
+	if (target === '' || NON_ASCII.test(target) || target.length > MAX_REMOTE_HOST_LEN) return null;
 	// eslint-disable-next-line no-control-regex
 	if (/[\s\u0000-\u001f\u007f-\u009f\/*?!]/.test(target)) return null;
 	const at = target.indexOf('@');
@@ -459,6 +547,16 @@ export function parseAddedHost(text: string): string | null {
 		if (n < 1 || n > 65535) return null;
 	}
 	return target;
+}
+
+/**
+ * Issue #1038: why the Other host text cannot be added (shown under the field), or null when it is blank or can be
+ * added. A character that is not ASCII wins over any other bad shape.
+ */
+export function addedHostProblem(text: string): string | null {
+	const target = text.trim();
+	if (target === '' || parseAddedHost(target) !== null) return null;
+	return NON_ASCII.test(target) ? ADDED_HOST_PROBLEM_NON_ASCII : ADDED_HOST_PROBLEM_SHAPE;
 }
 
 /** A check changed: on appends the host once, off removes it; the others keep their order. */

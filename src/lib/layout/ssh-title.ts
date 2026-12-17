@@ -8,6 +8,7 @@
  * ここは純関数と見る間隔の仕組みだけ(Tauri を import しない。名前は保存しない=契約5 の 2)。
  */
 import type { TabId } from './tabs';
+import { sanitizeUntrustedText } from '../untrusted-text';
 
 /** Rust の `SshHost` の JSON と同じ形。user は接続先に `user@` と打ったときだけ。 */
 export type SshHost = { host: string; user: string | null };
@@ -39,6 +40,7 @@ export function windowTitleWithSsh(base: string, h: SshHost | null): string {
 /**
  * ssh の root(`ssh://[user@]host[:port]/path`)のホスト(契約3 の追補 4)。利用者とポートは捨てる(user は null)。
  * IPv6 は角括弧ごと。ssh の root でない・null(履歴の選択の画面)・ホストが空なら null。Rust の root_ssh_host と同じ。
+ * Issue #1048 AC8: 角括弧・ポートは生の文字で見てから、ホストを sanitizeUntrustedText に通す(長さでは切らない)。空なら null。
  */
 export function rootSshHost(root: string | null): SshHost | null {
 	if (root === null || !root.startsWith('ssh://')) return null;
@@ -52,7 +54,8 @@ export function rootSshHost(root: string | null): SshHost | null {
 	} else {
 		host = hostPort.split(':')[0];
 	}
-	return host === '' ? null : { host, user: null };
+	const shown = sanitizeUntrustedText(host);
+	return shown === '' ? null : { host: shown, user: null };
 }
 
 /** 帯に足すホスト(契約3 の追補 5): フォーカスのタブの ssh のホストがあればそれ、無ければ root のホスト。Rust の window_ssh_host と同じ。 */

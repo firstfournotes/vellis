@@ -1632,7 +1632,9 @@ fn ac102_15_capabilities_csp_and_entitlements_are_unchanged() {
     );
     let agents: serde_json::Value = serde_json::from_str(&read_source_or_empty("capabilities/agents.json")).expect("capabilities/agents.json");
     assert_eq!(agents["windows"], serde_json::json!(["agents"]));
-    assert_eq!(agents["permissions"], serde_json::json!(["core:default"]));
+    // 要件110 で改めた(2026-12-14・仕様の変更に合わせる。根拠= req-110.md 契約1 (h)・契約2: Agents の窓の End Session… の確かめのシート
+    // = `@tauri-apps/plugin-dialog` の `message`): `dialog:allow-message` を 1 つ足す(前は core:default だけ)。ほかは足さない。
+    assert_eq!(agents["permissions"], serde_json::json!(["core:default", "dialog:allow-message"]));
     let caps: BTreeSet<String> = std::fs::read_dir(manifest_dir().join("capabilities"))
         .expect("capabilities/")
         .flatten()
@@ -1666,6 +1668,55 @@ fn ac102_15_the_tmux_panel_of_req95_keeps_its_launch_menu_and_its_row() {
     assert!(squash(&registry).contains(&squash("{ id: 'tmux', title: 'TMUX', defaultSide: 'right', defaultVisible: true }")), "the tmux row is unchanged");
     let tmux_cmds = code_of("src/commands/tmux.rs");
     assert!(!tmux_cmds.contains("agent_panel") && !tmux_cmds.contains("AgentsState"), "the tmux panel's commands know nothing of the Agents panel");
+    // 要件113 で改めた期待(2026-12-14・仕様の変更に合わせる。根拠= req-113.md 契約3・判断の記録: Rename Session…〔tmux_rename_session〕は
+    // 改名のあとに `claude agents --json` の一覧を読み、Claude Code の名前を追従させる)。
+    //   前: commands/tmux.rs に `agent_panel` と `AgentsState` の文字が無いことだけを見ていた(agents:: のほかの名前は見ていなかった)。
+    //   後: `agent_panel`・`AgentsState` の禁止はそのまま。そのうえで commands/tmux.rs が使う `crate::agents::…` の名前を、次の集合に
+    //       名指しで固定する=今まで使っていたリモートの道具(要件98・108: remote::RemoteFailure・remote::shared_exec_pool・
+    //       remote::run_fixed_command・table::RemotePhase)と、要件113 で足した 2 つ(Agents の側の一覧を読む口
+    //       `listed_claude_sessions` と、プロセスの親を読む `process::ppid_of`)。Agents の側の状態に触れるのは
+    //       `listed_claude_sessions(` を tmux_rename_session の中で呼ぶ 1 か所だけ(`agents::state`・まとめた use・`agents` の別名は不可)。
+    // 要件113 の仕上げ 1 回目の判断 17 で改めた期待(2026-12-15・仕様の変更に合わせる。根拠= req-113.md「ステージ1 の周回の記録」17:
+    // 追従は前に読んだ一覧でなく、その場で `claude agents --json` を読み直してから判定する)。
+    //   前: Agents の側の一覧を読む口= `listed_claude_sessions`(前に読んだ一覧。無ければ最初の読みを待つ)
+    //   後: その口を `read_claude_sessions_now`(その場で読み直す)に替える。集合のほかの名前・1 か所だけ・tmux_rename_session の中、は同じ。
+    let mut agents_paths = BTreeSet::new();
+    for (at, _) in tmux_cmds.match_indices("agents::") {
+        let before = tmux_cmds[..at].chars().next_back();
+        if before.is_some_and(|c| c.is_alphanumeric() || c == '_') {
+            continue;
+        }
+        let rest = &tmux_cmds[at + "agents::".len()..];
+        let end = rest.find(|c: char| !(c.is_alphanumeric() || c == '_' || c == ':')).unwrap_or(rest.len());
+        let path = rest[..end].trim_end_matches(':');
+        agents_paths.insert(if path.is_empty() { rest.chars().next().map(String::from).unwrap_or_default() } else { path.to_string() });
+    }
+    assert_eq!(
+        agents_paths,
+        // 要件116 で改めた(2026-12-16・仕様の変更に合わせる。根拠= req-116.md 契約1・2): tmux_rename_session を Agents の窓にも開くため、
+        // `rename_session_allowed` が Agents の窓のラベルの見方 `is_agents_window` を使う。前=下の 6 つ・後= `is_agents_window` を足した 7 つ。
+        // 要件116 判断の記録 13 で改めた(2026-12-16・仕様の変更に合わせる): 改名のあと Agents のポーリングを起こす `wake_agents_poller` を足した。前=7 つ・後=8 つ。
+        set(&[
+            "is_agents_window",
+            "process::ppid_of",
+            "read_claude_sessions_now",
+            "remote::RemoteFailure",
+            "remote::run_fixed_command",
+            "remote::shared_exec_pool",
+            "table::RemotePhase",
+            "wake_agents_poller",
+        ]),
+        "the tmux panel's commands touch the agents module only through these names (要件113 契約3・判断 17: read_claude_sessions_now is the one way in)"
+    );
+    assert!(
+        tmux_cmds.match_indices("crate::agents").all(|(at, _)| tmux_cmds[at + "crate::agents".len()..].starts_with("::")),
+        "no `use crate::agents;` / alias that would hide other names"
+    );
+    assert_eq!(tmux_cmds.matches("read_claude_sessions_now(").count(), 1, "the agents list is read in one place");
+    assert!(
+        fn_body(&tmux_cmds, "tmux_rename_session").contains("read_claude_sessions_now("),
+        "that one place is Rename Session… (要件113 契約3)"
+    );
     assert!(!tmux_cmds.contains("pipe_relay_if_free"), "the tmux panel never attaches the relay");
 }
 

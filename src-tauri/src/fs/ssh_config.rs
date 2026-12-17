@@ -19,10 +19,14 @@ pub const SSH_CONFIG_FILENAME: &str = "config";
 /// itself).
 const MAX_INCLUDE_DEPTH: usize = 8;
 
-/// A `Host` name that can be offered: not empty, no `*` / `?` / `!`, at most
-/// [`MAX_REMOTE_HOST_LEN`] characters.
+/// A `Host` name that can be offered: not empty, ASCII only, no `*` / `?` /
+/// `!`, at most [`MAX_REMOTE_HOST_LEN`] characters. A name with a character
+/// that is not ASCII (Japanese, full-width forms, an IDN, an invisible
+/// U+200B…) is left out (Issue #1038): OpenSSH refuses such a name under a
+/// UTF-8 locale and takes it without one, so it is not offered or saved.
 pub fn is_selectable_host_name(name: &str) -> bool {
     !name.is_empty()
+        && name.is_ascii()
         && !name.contains(['*', '?', '!'])
         && name.chars().count() <= MAX_REMOTE_HOST_LEN
 }

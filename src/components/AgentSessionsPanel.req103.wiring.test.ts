@@ -183,7 +183,9 @@ describe('AC-103-4: a press in the Agents panel goes through openAgentRow, the f
 	it('the menu: Open → (key, false); Open and Detach Others → (key, true)', async () => {
 		mount();
 		await rightClick('pid:4101');
-		expect(menuItems().map((el) => el.textContent?.trim())).toEqual(['Open', 'Open and Detach Others', 'Copy Folder Path']);
+		// 要件110 で改めた(2026-12-14・仕様の変更に合わせる。根拠= req-110.md 契約1・AC-110-1): 右クリックのメニューの末尾(Copy Folder Path の後)に End Session… を足す。
+		// 要件116 で改めた(2026-12-16・仕様の変更に合わせる。根拠= req-116.md 起案時判断 (a)(f)・契約1): Copy Folder Path の後・End Session… の前に Rename Session… が入る。
+		expect(menuItems().map((el) => el.textContent?.trim())).toEqual(['Open', 'Open and Detach Others', 'Copy Folder Path', 'Rename Session…', 'End Session…']);
 		await fireEvent.click(menuItem('Open and Detach Others'));
 		await waitFor(() => expect(openAgentRow).toHaveBeenCalledTimes(1));
 		expect(openAgentRow.mock.calls[0]!.slice(0, 2)).toEqual(['pid:4101', true]);

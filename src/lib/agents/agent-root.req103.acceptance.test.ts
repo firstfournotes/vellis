@@ -344,7 +344,11 @@ describe('AC-103-4 / AC-103-6: the names match the Rust side letter for letter',
 	it('the event that hands a row to a document window, and its payload { key }', () => {
 		expect(AGENTS_OPEN_ROW_EVENT).toBe('agents_open_row');
 		expect(rustConst('AGENTS_OPEN_ROW_EVENT')).toBe(AGENTS_OPEN_ROW_EVENT);
-		expect(rustAgentRoot(), 'the payload carries the key and nothing else').toMatch(/pub struct AgentsOpenRow\s*\{\s*pub key: String,?\s*\}/);
+		// 要件110 で改めた(2026-12-14・仕様の変更に合わせる。根拠= req-110.md 契約1 (h): Agents の窓の右クリックの Open and Detach Others): 運ぶのは key と、
+		// Open and Detach Others のときだけの detach(`detach_others`。false のときの JSON は key だけ= acceptance_req110b.rs)。ほかは運ばない。
+		const body = /pub struct AgentsOpenRow\s*\{([^}]*)\}/.exec(rustAgentRoot().replace(/\/\/[^\n]*/g, ''))?.[1] ?? '';
+		const fields = [...body.matchAll(/pub\s+(\w+)\s*:/g)].map((m) => m[1]);
+		expect(fields, 'the payload carries the key (and the detach of Open and Detach Others) and nothing else').toEqual(['key', 'detach_others']);
 	});
 
 	it('the three commands: the literals the pages invoke are the Rust constants', () => {
@@ -354,7 +358,8 @@ describe('AC-103-4 / AC-103-6: the names match the Rust side letter for letter',
 		expect([openRoot, rootWindows, pending]).toEqual(['agents_open_root', 'agents_root_windows', 'agent_root_pending']);
 
 		const agentsPage = code(AGENTS_PAGE);
-		expect(agentsPage, `the Agents window invokes '${openRoot}' with { key }`).toMatch(invokeOf(openRoot, '\\s*,\\s*\\{\\s*key\\s*\\}\\s*\\)'));
+		// 要件110 で改めた(2026-12-14・仕様の変更に合わせる。根拠= req-110.md 契約1 (h): Agents の窓の右クリックの Open and Detach Others): 引数の形は下の 'agents_open_root takes { key } only…' で見る({ key } か、Open and Detach Others の { key, detachOthers: true })。
+		expect(agentsPage, `the Agents window invokes '${openRoot}' with its arguments`).toMatch(invokeOf(openRoot, '\\s*,'));
 		expect(agentsPage, `the Agents window invokes '${rootWindows}' without arguments`).toMatch(invokeOf(rootWindows, '\\s*\\)'));
 		const documentPage = code(DOCUMENT_PAGE);
 		expect(documentPage, `a document window invokes '${pending}' without arguments`).toMatch(invokeOf(pending, '\\s*\\)'));
@@ -428,7 +433,13 @@ describe('AC-103-6 / AC-103-5: the Agents window hands Rust the row key and noth
 			[...page.matchAll(new RegExp(`invoke(?:<[^(]*>)?\\(\\s*'${cmd}'\\s*([^)]*)\\)`, 'g'))].map((m) => m[1]!.replace(/\s+/g, ''));
 		const opens = argsOf('agents_open_root');
 		expect(opens.length, 'the page invokes agents_open_root').toBeGreaterThanOrEqual(1);
-		for (const args of opens) expect(args, 'the key and nothing else (no path, root or host)').toBe(',{key}');
+		// 要件110 で改めた(2026-12-14・仕様の変更に合わせる。根拠= req-110.md 契約1 (h): Agents の窓の右クリックの Open and Detach Others): { key } のほかに、Open and Detach Others のときだけ
+		// detachOthers: true を足してよい(パス・root・ホストは今までどおり渡さない)。
+		for (const args of opens) {
+			expect(args, 'the key (and detachOthers: true for Open and Detach Others) and nothing else (no path, root or host)').toMatch(
+				/^,(?:\{key\}|\{key,detachOthers:true\}|detachOthers\?\{key,detachOthers:true\}:\{key\})$/
+			);
+		}
 		const asks = argsOf('agents_root_windows');
 		expect(asks.length, 'the page invokes agents_root_windows').toBeGreaterThanOrEqual(1);
 		for (const args of asks) expect(args, 'no argument').toBe('');
@@ -444,11 +455,16 @@ describe('AC-103-6 / AC-103-5: the Agents window hands Rust the row key and noth
 
 	it('the view: the two props are optional and the press hands over the key only', () => {
 		const view = code(VIEW);
-		expect(view, 'onOpenRoot?: (key: string) => void').toMatch(/onOpenRoot\?\s*:\s*\(\s*key\s*:\s*string\s*\)\s*=>\s*void/);
+		// 要件110 で改めた(2026-12-14・仕様の変更に合わせる。根拠= req-110.md 契約1 (h): Agents の窓の右クリックの Open and Detach Others): 省略できる 2 つめの引数 detachOthers を足す。
+		expect(view, 'onOpenRoot?: (key: string, detachOthers?: boolean) => void').toMatch(
+			/onOpenRoot\?\s*:\s*\(\s*key\s*:\s*string\s*,\s*detachOthers\?\s*:\s*boolean\s*\)\s*=>\s*void/
+		);
 		expect(view, 'openRootKeys is optional').toMatch(/openRootKeys\?\s*:/);
 		const calls = [...view.matchAll(/\bonOpenRoot\s*(?:\?\.)?\(\s*([^)]*)\)/g)].map((m) => m[1]!.trim());
 		expect(calls.length, 'the view calls onOpenRoot').toBeGreaterThanOrEqual(1);
-		for (const arg of calls) expect(arg, 'one argument: the row key').toMatch(/^(?:\w+\.)?key$/);
+		// 要件110 で改めた(2026-12-14・仕様の変更に合わせる。根拠= req-110.md 契約1 (h): Agents の窓の右クリックの Open and Detach Others): 押下と Open は key 1 つ、Open and Detach Others だけ (key, true)。
+		for (const arg of calls) expect(arg, 'the row key (and the detach of Open and Detach Others)').toMatch(/^(?:\w+\.)?key(?:\s*,\s*(?:true|detachOthers))?$/);
+		expect(calls.some((arg) => /,\s*(?:true|detachOthers)$/.test(arg)), 'Open and Detach Others hands over (key, true)').toBe(true);
 		expect(view, 'the hover words come from the one function').toMatch(/import\s*\{[^}]*\brootRowHint\b[^}]*\}\s*from\s*'\$lib\/agents\/agent-root'/);
 		expect(view).toContain('rootRowHint(');
 	});
@@ -539,7 +555,9 @@ describe('AC-103-4: the document window shows the row through the one function o
 		const at = body!.indexOf('openAgentRow(');
 		expect(at, 'openRowFromAgentsWindow calls openAgentRow').toBeGreaterThan(-1);
 		const args = balanced(body!, at);
-		expect(args, 'the key as it came; a press from the Agents window detaches nobody').toMatch(/^\(\s*key\s*,\s*false\s*,/);
+		// 要件110 で改めた(2026-12-14・仕様の変更に合わせる。根拠= req-110.md 契約1 (h)): Agents の窓の右クリックの Open and Detach Others が
+		// detach を行き先の窓まで運ぶので、2 つめの引数は渡ってきた detachOthers(押下・Open では false のまま)。
+		expect(args, 'the key and the detach as they came (a press and Open detach nobody; Open and Detach Others does)').toMatch(/^\(\s*key\s*,\s*detachOthers\s*,/);
 		// 周回4: 「何も無かった」の口 onNothing も渡す(前は 3 つ。中身は下の describe で見る)。
 		for (const name of ['onOpenTmux', 'onOpenAttach', 'onNotice', 'onNothing']) expect(args, `the handlers carry ${name}`).toMatch(new RegExp(`\\b${name}\\s*:`));
 		expect(args, 'a tmux row opens the way of the panel (openTmuxTab)').toMatch(/\bopenTmuxTab\b/);
@@ -700,7 +718,9 @@ describe('AC-103-4 (周回4): a row the window of its root cannot show (a worktr
 		const at = body!.indexOf('openAgentRow(');
 		expect(at, 'openRowFromAgentsWindow calls openAgentRow').toBeGreaterThan(-1);
 		const args = balanced(body!, at);
-		expect(args, 'the key as it came; a press from the Agents window detaches nobody').toMatch(/^\(\s*key\s*,\s*false\s*,/);
+		// 要件110 で改めた(2026-12-14・仕様の変更に合わせる。根拠= req-110.md 契約1 (h)): Agents の窓の右クリックの Open and Detach Others が
+		// detach を行き先の窓まで運ぶので、2 つめの引数は渡ってきた detachOthers(押下・Open では false のまま)。
+		expect(args, 'the key and the detach as they came (a press and Open detach nobody; Open and Detach Others does)').toMatch(/^\(\s*key\s*,\s*detachOthers\s*,/);
 
 		const nothing = handlerValue(args, 'onNothing');
 		expect(nothing, 'the handlers carry `onNothing: () => …`').not.toBeNull();

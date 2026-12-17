@@ -9,6 +9,11 @@
 	root already has a window (`agents_root_windows`).
 	Req 106: that answer names, per key, the window a press brings forward (the window of the row's
 	worktree when one is open); the page hands the names to the view as they are.
+	Req 104: the band's bars come from `usage_limits` — asked when the window is shown (`agents_shown`; Rust decides
+	whether five minutes have passed), on the band's Refresh (`refresh`), and without a trigger when the relay's week
+	changes (nothing runs then). A press of the bars asks Rust for the Usage window (`agents_open_usage`).
+	Req 110: the view's row menu may ask Open and Detach Others (`detachOthers: true` goes along), and
+	after an End Session… the list is read again at once.
 -->
 <script lang="ts">
 	import { onMount, untrack } from 'svelte';
@@ -25,6 +30,7 @@
 	} from '$lib/agents/snapshot';
 	import { MENU_SSH_MACHINES_EVENT } from '$lib/dashboard-tmux';
 	import type { RootWindowName } from '$lib/agents/agent-root';
+	import { isUsageLimits, type CostTrigger, type UsageLimits } from '$lib/agents/usage-bars';
 	import { applyTheme, registerThemeChangedListener } from '$lib/theme';
 	import { registerUiChromeListeners, restoreUiChrome } from '$lib/ui-chrome';
 	import type { PageData } from './$types';
@@ -46,6 +52,10 @@
 	let openRootKeys = $state.raw<string[]>([]);
 	/** Req 106 contract 4: per key of openRootKeys, the name of the window a press brings forward (Rust's answer). */
 	let rootWindowNames = $state.raw<RootWindowName[]>([]);
+	/** Req 104: Rust's `usage_limits` answer (the bars). */
+	let limits = $state.raw<UsageLimits | null>(null);
+	/** Req 104: answers being waited for (Refresh is grey meanwhile). */
+	let limitsWaiting = $state(0);
 	/** Contract 16 (t7): the window's Web Storage, where the view keeps the folded roots (none outside a browser). */
 	const storage = typeof localStorage === 'undefined' ? null : localStorage;
 
@@ -84,11 +94,45 @@
 			.catch(() => {});
 	}
 
-	/** Req 103 contract 1: open (or bring forward) the root's window of the row; only the key is sent. */
-	function openRoot(key: string) {
-		void invoke('agents_open_root', { key })
+	/**
+	 * Req 103 contract 1: open (or bring forward) the root's window of the row; only the key is sent.
+	 * Req 110 (h): Open and Detach Others adds `detachOthers: true` (the window detaches the others there).
+	 */
+	function openRoot(key: string, detachOthers?: boolean) {
+		void invoke('agents_open_root', detachOthers ? { key, detachOthers: true } : { key })
 			.catch(() => {})
 			.finally(askRootWindows);
+	}
+
+	/**
+	 * Req 104: the bars' sources; with a trigger Rust may run `/cost` first. The answer that comes last wins: Rust
+	 * answers from its state when the question is done, so a later answer is never older (a `/cost` run answers last).
+	 */
+	function askLimits(trigger: CostTrigger | null) {
+		limitsWaiting += 1;
+		void invoke<UsageLimits>('usage_limits', { trigger })
+			.then((answer) => {
+				if (isUsageLimits(answer)) limits = answer;
+			})
+			.catch(() => {})
+			.finally(() => {
+				limitsWaiting -= 1;
+			});
+	}
+
+	/** Req 104: the relay's week drew the all-models bar; read the kept answer again when it changes (no `/cost`). */
+	let relayWeekSeen = '';
+	function followRelayWeek(s: AgentsSnapshot) {
+		const week = s.usage?.seven_day ?? null;
+		const key = week ? `${week.used_percentage}|${week.resets_at}` : '';
+		if (key === relayWeekSeen) return;
+		relayWeekSeen = key;
+		if (key) askLimits(null);
+	}
+
+	/** Req 104 (A3): the Usage window, one for the app; Rust brings it forward when it is there. */
+	function openUsage() {
+		void invoke('agents_open_usage').catch(() => {});
 	}
 
 	function loadSshHosts() {
@@ -99,10 +143,9 @@
 			.catch(() => {});
 	}
 
-	function setRemoteHosts(hosts: string[]) {
-		void invoke('agents_set_remote_hosts', { hosts })
-			.catch(() => {})
-			.finally(loadSshHosts);
+	/** #1040: the Promise of the save goes back to the sheet (it rejects with the command's error); the list is read again either way. */
+	function setRemoteHosts(hosts: string[]): Promise<unknown> {
+		return invoke('agents_set_remote_hosts', { hosts }).finally(loadSshHosts);
 	}
 
 	onMount(() => {
@@ -115,9 +158,11 @@
 
 		refresh();
 		askRootWindows();
+		askLimits('agents_shown');
 		subscribeAgentsSnapshot((s) => {
 			snapshot = s;
 			askRootWindows();
+			followRelayWeek(s);
 		})
 			.then(keep)
 			.catch(() => {});
@@ -145,6 +190,7 @@
 				if (!e.payload) return;
 				refresh();
 				askRootWindows();
+				askLimits('agents_shown');
 			})
 				.then(keep)
 				.catch(() => {});
@@ -178,6 +224,11 @@
 		onOpenRoot={openRoot}
 		{openRootKeys}
 		{rootWindowNames}
+		onSessionEnded={refresh}
+		{limits}
+		limitsFetching={limitsWaiting > 0}
+		onOpenUsage={openUsage}
+		onRefreshLimits={() => askLimits('refresh')}
 	/>
 </main>
 

@@ -93,8 +93,8 @@ fn split_destination(destination: &str) -> Option<SshHost> {
     })
 }
 
-/// Control characters and the invisible characters that change the direction
-/// of the text dropped (like the Agents window), cut at
+/// Control characters and invisible characters dropped by
+/// [`sanitize_untrusted_text`] (like the Agents window), cut at
 /// [`SSH_HOST_MAX_CHARS`] characters with `…` (契約1 の 4).
 pub fn clean_host_label(text: &str) -> String {
     shorten_msg(&sanitize_untrusted_text(text), SSH_HOST_MAX_CHARS)
@@ -136,9 +136,16 @@ pub fn window_title_with_ssh(base: &str, host: Option<&SshHost>) -> String {
 /// title when no terminal is ssh in front (契約3 の追補 4): the host only — the
 /// user and the port are dropped, an IPv6 address keeps its brackets. `None`
 /// for a root that is not ssh, no root (the history picker) or an empty host.
+///
+/// Issue #1048 AC8: the host is found on the raw root (brackets and port are
+/// read from the raw characters) and then passed through
+/// [`sanitize_untrusted_text`] for showing; it is not cut at any length (not
+/// [`clean_host_label`]). `None` when nothing is left. The page's
+/// `rootSshHost` (src/lib/layout/ssh-title.ts) gives the same answer.
 pub fn root_ssh_host(root: Option<&str>) -> Option<SshHost> {
     let root = root.filter(|r| r.starts_with("ssh://"))?;
-    split_destination(root).map(|h| SshHost { user: None, ..h })
+    let host = sanitize_untrusted_text(&split_destination(root)?.host);
+    (!host.is_empty()).then_some(SshHost { host, user: None })
 }
 
 /// The host the window's title names (契約3 の追補 5): the focused tab's ssh

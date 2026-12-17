@@ -194,8 +194,15 @@ fn ac94_20_the_two_commands_pass_the_gate_from_the_agents_window() {
             "get_theme",
             "agents_ssh_hosts",
             "agents_set_remote_hosts",
+            // 要件110 で改めた(2026-12-14・仕様の変更に合わせる。根拠= req-110.md 契約1 (h)・契約3): 行を終わらせる command(Agents の窓の右クリックの End Session…)を agents_set_remote_hosts の直後に足す。
+            "agents_end_session",
             "agents_open_root",
             "agents_root_windows",
+            // 要件104 で改めた(2026-12-13・docs/requirements/req-104.md「要件側更新の承認」3): 帯の棒から Usage の窓を開く command と、棒の元を返す command を末尾に足す。
+            "agents_open_usage",
+            "usage_limits",
+            // 要件116 で改めた(2026-12-16・仕様の変更に合わせる。根拠= req-116.md 起案時判断 (a)(f)・契約1・2): Agents の窓の行の Rename Session… は tmux のパネルと同じ tmux_rename_session を呼ぶので、末尾に 1 つ足す(ほかの tmux の command は足さない)。
+            "tmux_rename_session",
         ],
         "段階2 で更新(2026-12-07 由谷承認): the two remote-host commands join the Agents window's own"
     );
@@ -280,8 +287,10 @@ fn ac94_20_the_two_commands_are_registered_after_agents_terminal_shown_in_both_l
     // 要件102 ステージ1 周回2 で改めた(2026-12-10 由谷承認 3): agent_panel_list・agent_panel_set_shown・agent_panel_open・agent_panel_new_session・claude_attach_open の 5 command を tmux_pane_path の直後(webdriver 版は __test_list_windows の前)に足して 92 / 91。
     // 要件103 で改めた(2026-12-10 由谷承認 2): agents_open_root・agents_root_windows・agent_root_pending の 3 command を claude_attach_open の直後(webdriver 版は __test_list_windows の前)に足して 95 / 94。
     // 要件107 で改めた(2026-12-12 由谷承認 R1): ssh の接続先を見る command `terminal_ssh_status` を両方の一覧の retain_documents の直後に 1 つ足して 97 / 96(並び・名前のほかの assert は変えない)。
-    assert_eq!(lists[0].len(), 97, "webdriver list: 77 (main: 要件92・76・93・95・96・#908) + 7 (要件94 段階1) + 2 remote-host commands + tmux_pane_path (要件76 ステージ2) + 5 agent panel commands (要件102) + 3 agent root commands (要件103)");
-    assert_eq!(lists[1].len(), 96, "default list: 76 (main: 要件92・76・93・95・96・#908) + 7 (要件94 段階1) + 2 remote-host commands + tmux_pane_path (要件76 ステージ2) + 5 agent panel commands (要件102) + 3 agent root commands (要件103)");
+    // 要件104 で改めた(2026-12-13・docs/requirements/req-104.md「要件側更新の承認」3): Usage の窓の command 3 つ(agents_open_usage・usage_limits・usage_report)を両方の一覧の agent_root_pending の直後に足して 100 / 99(並び・名前のほかの assert は変えない)。
+    // 要件110 で改めた(2026-12-14・仕様の変更に合わせる。根拠= req-110.md 契約1 (h)・契約3)。main への取り込み(2026-12-15)で要件104 に合わせた: 行を終わらせる command `agents_end_session` を両方の一覧の要件104 の 3 つ(… usage_report)の直後(webdriver 版は __test_list_windows の前)に 1 つ足して 101 / 100(並び・名前のほかの assert は変えない)。
+    assert_eq!(lists[0].len(), 101, "webdriver list: 77 (main: 要件92・76・93・95・96・#908) + 7 (要件94 段階1) + 2 remote-host commands + tmux_pane_path (要件76 ステージ2) + 5 agent panel commands (要件102) + 3 agent root commands (要件103) + 3 usage commands (要件104) + agents_end_session (要件110)");
+    assert_eq!(lists[1].len(), 100, "default list: 76 (main: 要件92・76・93・95・96・#908) + 7 (要件94 段階1) + 2 remote-host commands + tmux_pane_path (要件76 ステージ2) + 5 agent panel commands (要件102) + 3 agent root commands (要件103) + 3 usage commands (要件104) + agents_end_session (要件110)");
 }
 
 /// 4. command の形(走査): `agents_ssh_hosts` は `SshHostList` を返し、ssh の config の名前と設定の一覧を読む。`agents_set_remote_hosts(hosts: Vec<String>, …)` は検査 → 保存 → 調べ始める。
@@ -344,7 +353,11 @@ fn ac94_20_capabilities_and_tauri_conf_are_unchanged() {
         .iter()
         .map(|p| p.as_str().map(str::to_string).or_else(|| p["identifier"].as_str().map(str::to_string)).unwrap_or_default())
         .collect();
-    for forbidden_prefix in ["opener:", "dialog:", "fs:", "shell:"] {
+    // 要件110 で改めた(2026-12-14・仕様の変更に合わせる。根拠= req-110.md 契約1 (h)・契約2: Agents の窓の End Session… の確かめのシート
+    // = `message`): `dialog:` のうち `dialog:allow-message` だけを許す(前は `dialog:` を 1 つも許さなかった)。opener: / fs: / shell: は今までどおり禁じる。
+    let dialog: Vec<&String> = permissions.iter().filter(|p| p.starts_with("dialog:")).collect();
+    assert!(dialog.iter().all(|p| p.as_str() == "dialog:allow-message"), "only the message sheet of the dialog plugin for the Agents window: {permissions:?}");
+    for forbidden_prefix in ["opener:", "fs:", "shell:"] {
         assert!(!permissions.iter().any(|p| p.starts_with(forbidden_prefix)), "no {forbidden_prefix} for the Agents window: {permissions:?}");
     }
     let default: serde_json::Value = serde_json::from_str(&read_source_or_empty("capabilities/default.json")).unwrap();

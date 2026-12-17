@@ -1011,12 +1011,10 @@ pub fn remote_rows_with_facts(input: &RemoteRowsInput<'_>, facts: &HashMap<i32, 
             Place::Vellis { .. } | Place::Other => Origin::Other { tty: None },
         };
         let status = status_from_session(session, (input.completed_unread)(session));
-        let cwd = session.cwd.as_deref().map(|cwd| {
-            let cwd = sanitize_untrusted_text(cwd);
-            match input.home {
-                Some(home) => shorten_home(&cwd, home),
-                None => cwd,
-            }
+        // Issue #1047: as it is on the disk (the JSON shows it sanitized).
+        let cwd = session.cwd.as_deref().map(|cwd| match input.home {
+            Some(home) => shorten_home(cwd, home),
+            None => cwd.to_string(),
         });
         rows.push(AgentRow {
             key: remote_row_key(input.host, session, index),
@@ -1136,8 +1134,9 @@ impl RemotePollers {
     }
 }
 
-/// The hosts of `agents.remoteHosts` (read by `settings.rs`).
-fn configured_hosts() -> Vec<String> {
+/// The hosts of `agents.remoteHosts` (read by `settings.rs`). Also the
+/// hosts of the Usage window (requirements.md #104 追補a の A7).
+pub(crate) fn configured_hosts() -> Vec<String> {
     let setting = match crate::settings::default_settings_path() {
         Some(path) => crate::settings::read_remote_hosts(&path),
         None => crate::settings::RemoteHostsSetting::default(),
@@ -1284,12 +1283,24 @@ pub async fn run_fixed_command(
     host: &str,
     command: &str,
 ) -> Result<String, RemoteFailure> {
+    run_fixed_command_within(pool, host, command, REMOTE_RUN_TIMEOUT).await
+}
+
+/// [`run_fixed_command`] cut off after `limit` instead (the Usage window's
+/// command of requirements.md #104 追補a の A7 takes longer).
+#[cfg(feature = "provider-ssh")]
+pub async fn run_fixed_command_within(
+    pool: &crate::fs::ssh::ExecPool,
+    host: &str,
+    command: &str,
+    limit: std::time::Duration,
+) -> Result<String, RemoteFailure> {
     let Some(authority) = authority_of_target(host) else {
         return Err(RemoteFailure::Unreachable(format!("\"{host}\" is not a host to connect to.")));
     };
     // The pool's own limit ends the run; this one only backs it up.
-    let backstop = REMOTE_RUN_TIMEOUT + std::time::Duration::from_secs(1);
-    let ran = tokio::time::timeout(backstop, pool.exec(&authority, command, REMOTE_RUN_TIMEOUT)).await;
+    let backstop = limit + std::time::Duration::from_secs(1);
+    let ran = tokio::time::timeout(backstop, pool.exec(&authority, command, limit)).await;
     let output = match ran {
         Err(_) => return Err(RemoteFailure::TimedOut),
         Ok(Err(e)) if crate::fs::ssh::is_exec_timeout(&e) => return Err(RemoteFailure::TimedOut),

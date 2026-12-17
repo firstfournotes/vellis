@@ -197,7 +197,8 @@ export function tmuxTabTitle(session: string): string {
 const TMUX_KIND: ContentKindDefinition<TmuxContent> = {
 	kind: 'tmux',
 	title: (content) => tmuxTabTitle(content.session),
-	tooltip: () => null,
+	// Issue #1001(要件98 試用 8): リモートのタブはホストを添えて、この Mac の同じ名前のタブと見分ける。この Mac は null のまま。
+	tooltip: (content) => (content.host === undefined ? null : `${tmuxTabTitle(content.session)} on ${content.host}`),
 	replaceable: () => false,
 	onSplit: 'empty',
 	closeConfirm: () => 'none',

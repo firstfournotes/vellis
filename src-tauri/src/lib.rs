@@ -190,11 +190,16 @@ pub(crate) fn run_app(
         // The Agents window's table: the terminals' OSC 7501 records, the last
         // `claude agents --json` and the relayed usage, in memory only (要件94).
         .manage(agents::AgentsState::default())
+        // requirements.md #104: `/cost` and the records' numbers, in memory.
+        .manage(commands::usage::UsageCommandState::default())
         .manage(web_tab::WebTabs::default())
         // tmux's path and the terminals attached to tmux sessions (要件95).
         .manage(tmux::TmuxState::default())
         // The terminals attached to background sessions of Claude Code (要件102 契約8).
         .manage(agent_panel::ClaudeAttachState::default())
+        .manage(agent_panel::BackgroundTmuxAttaches::default())
+        // The sessions being ended now, one at a time per target across the windows (要件110 契約4・7).
+        .manage(agent_panel::end::EndingTargets::default())
         // What the Agents panels of ssh root windows last read of each machine (要件108 契約15).
         .manage(agent_panel::remote::RemotePanelReads::default())
         // The branch tree's startup hand-off per window and the install's quit gate (要件96).
@@ -514,6 +519,10 @@ pub(crate) fn run_app(
         commands::agent_root::agents_open_root,
         commands::agent_root::agents_root_windows,
         commands::agent_root::agent_root_pending,
+        commands::usage::agents_open_usage,
+        commands::usage::usage_limits,
+        commands::usage::usage_report,
+        commands::agent_end::agents_end_session,
         commands::test_helpers::__test_list_windows,
     ]));
     // 要件93 契約11 の 1: Web のタブ(web-*)からの呼び出しは、どの command にも届く前に断る。
@@ -620,6 +629,10 @@ pub(crate) fn run_app(
         commands::agent_root::agents_open_root,
         commands::agent_root::agents_root_windows,
         commands::agent_root::agent_root_pending,
+        commands::usage::agents_open_usage,
+        commands::usage::usage_limits,
+        commands::usage::usage_report,
+        commands::agent_end::agents_end_session,
     ]));
     // 要件93 契約11 の 1: Web のタブ(web-*)からの呼び出しは、どの command にも届く前に断る。
     #[cfg(not(feature = "webdriver"))]
@@ -915,14 +928,18 @@ pub(crate) fn run_app(
                     // The setting lives in the window (localStorage): the focused window toggles it and answers with
                     // spectrum_state, which sets the check again (no revert of muda's flip; requirement #91 contract 11).
                     menu::handle_menu_open_click(app_handle, menu::MENU_SHOW_SPECTRUM_EVENT);
+                    // 要件104 見直し 6 回目: 送る窓が無い(Usage の窓が前など)ときだけ、muda の反転を戻す。
+                    menu::revert_unsent_check(app_handle, id);
                 }
                 id if id == menu::SHOW_LEFT_SIDEBAR_ITEM_ID => {
                     // サイド領域の配置は窓の側(localStorage)にあるので前面の窓へ。muda が反転したチェックは、窓が
                     // side_layout_state で知らせる値で合わせ直す(revert_check_toggle は呼ばない=要件92 契約21)。
                     menu::handle_menu_open_click(app_handle, menu::MENU_SHOW_LEFT_SIDEBAR_EVENT);
+                    menu::revert_unsent_check(app_handle, id);
                 }
                 id if id == menu::SHOW_RIGHT_SIDEBAR_ITEM_ID => {
                     menu::handle_menu_open_click(app_handle, menu::MENU_SHOW_RIGHT_SIDEBAR_EVENT);
+                    menu::revert_unsent_check(app_handle, id);
                 }
                 id if id == menu::RESET_PANEL_LAYOUT_ITEM_ID => {
                     menu::handle_menu_open_click(app_handle, menu::MENU_RESET_PANEL_LAYOUT_EVENT);
@@ -930,11 +947,13 @@ pub(crate) fn run_app(
                 id if let Some(panel) = menu::panel_of_item_id(id) => {
                     // View ▸ Panels の各項目はパネルの識別子を payload に前面の窓へ(要件92 契約4 の 2)。
                     menu::emit_to_focused(app_handle, menu::MENU_TOGGLE_PANEL_EVENT, panel.to_string());
+                    menu::revert_unsent_check(app_handle, id);
                 }
                 id if let Some(kind) = menu::alert_kind_of_item_id(id) => {
                     // 種類のチェックは muda の自動反転のまま。窓が alerts_state で set_checked し直す
                     // (revert_check_toggle は呼ばない=要件#90 判断 5)。
                     menu::emit_to_focused(app_handle, menu::MENU_ALERTS_TOGGLE_KIND_EVENT, kind.to_string());
+                    menu::revert_unsent_check(app_handle, id);
                 }
                 id if id.starts_with(menu::FORMAT_ITEM_ID_PREFIX) => {
                     // Format ▸ の項目はすべて ID を payload に前面の窓へ(要件#74 契約8)。

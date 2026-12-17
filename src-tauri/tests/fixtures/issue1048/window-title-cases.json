@@ -1,0 +1,43 @@
+{
+  "about": "Issue #1048: the window title of a root (null = no root). Rust: window::title::derive_window_title; TS: windowTitleFor (src/lib/layout/title-bar.ts). Both must give these. The first group is the answers that do not change (requirements.md #17, 要件92 追補a, 要件107); the second group is the root's last name passed through sanitize_untrusted_text ('vellis' when nothing is left). Read by src-tauri/tests/acceptance_issue1048.rs and src/lib/layout/title-bar.issue1048.acceptance.test.ts.",
+  "unchanged": [
+    { "root": null, "title": "vellis" },
+    { "root": "", "title": "vellis" },
+    { "root": "/", "title": "vellis" },
+    { "root": "docs/notes", "title": "notes" },
+    { "root": "/Users/x/notes", "title": "notes" },
+    { "root": "file:///Users/x/notes", "title": "notes" },
+    { "root": "file:///Users/x/notes/", "title": "notes" },
+    { "root": "file:///Users/x/my.notes", "title": "my.notes" },
+    { "root": "file:///Users/x/.claude", "title": ".claude" },
+    { "root": "ssh://user@host:2222/srv/docs", "title": "docs" },
+    { "root": "ssh://host/srv/docs/", "title": "docs" },
+    { "root": "ssh://alice@mini:2222/home/alice/notes", "title": "notes" },
+    { "root": "ssh://mini/", "title": "vellis" },
+    { "root": "/Users/x/ノート", "title": "ノート" },
+    { "root": "/Users/x/my notes", "title": "my notes" },
+    { "root": "/Users/x/my\u00a0notes", "title": "my\u00a0notes" },
+    { "root": "/Users/x/\ud83d\udc68\u200d\ud83d\udc69", "title": "\ud83d\udc68\u200d\ud83d\udc69" },
+    { "root": "/Users/x/می\u200cخواهم", "title": "می\u200cخواهم" }
+  ],
+  "sanitized": [
+    { "root": "/Users/x/my\u200brepo", "title": "myrepo" },
+    { "root": "file:///Users/x/my\u200brepo", "title": "myrepo" },
+    { "root": "file:///Users/x/ev\u202eil/", "title": "evil" },
+    { "root": "/Users/x/\u2066notes\u2069", "title": "notes" },
+    { "root": "/Users/x/a\u0007b\u001b[0m", "title": "ab[0m" },
+    { "root": "/Users/x/a\u007fb\u0085c", "title": "abc" },
+    { "root": "/Users/x/\ufeffsoft\u00adhy\u2060phen", "title": "softhyphen" },
+    { "root": "ssh://mini/srv/a\u0007b", "title": "ab" },
+    { "root": "ssh://alice@mini:2222/home/alice/my\u200brepo/", "title": "myrepo" },
+    { "root": "ssh://ev\u202eil@mini/srv/docs", "title": "docs" },
+    { "root": "/Users/x/漢\u200d字", "title": "漢字" },
+    { "root": "/Users/x/a\u200db", "title": "ab" },
+    { "root": "/Users/x/\u200dnotes\u200d", "title": "notes" },
+    { "root": "/Users/x/\u200b", "title": "vellis" },
+    { "root": "/Users/x/\u202e\u2066/", "title": "vellis" },
+    { "root": "/Users/x/abc/\u200b", "title": "vellis" },
+    { "root": "file:///Users/x/\u0007", "title": "vellis" },
+    { "root": "ssh://mini/srv/\u200b\u200c", "title": "vellis" }
+  ]
+}

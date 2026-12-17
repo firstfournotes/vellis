@@ -22,6 +22,14 @@ export interface TmuxSessionRenamed {
 	from: string;
 	to: string;
 }
+/**
+ * #1073: 全窓へ「Rename Session… で `/rename` を打ったペインのタイトルが変わった(長くても 5 秒で)」の知らせ
+ * (Rust の TMUX_PANES_RETITLED_EVENT と同じ綴り)。payload `TmuxPanesRetitled`(見張ったペインの id)。
+ */
+export const TMUX_PANES_RETITLED_EVENT = 'tmux_panes_retitled';
+export interface TmuxPanesRetitled {
+	panes: string[];
+}
 /** 要件98: 全窓へ「SSH のマシンのセッションの名前が変わった」の知らせ(Rust の TMUX_REMOTE_SESSION_RENAMED_EVENT と同じ綴り)。 */
 export const TMUX_REMOTE_SESSION_RENAMED_EVENT = 'tmux_remote_session_renamed';
 export interface TmuxRemoteSessionRenamed {

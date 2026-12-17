@@ -427,6 +427,10 @@
 		returnable: boolean;
 		error: string | null;
 	}>({ open: false, returnable: false, error: null });
+	// Issue #1001: tmux・claude-attach のタブを「表」とみなす条件。Dashboard の間はタブが隠れているので表にしない
+	// (後ろで attach しない・閉じて表に出たときに付く/付け直す)。kept の snippet は rootPicker を直接見ない約束
+	// (terminal-tabs.page-wiring: Dashboard の間に TerminalView を外さない)なので、名前を分けてここで読む。
+	const tabsCovered = $derived(rootPicker.open);
 	// 要件#14: 新版の告知バナー。null = 出ていない。ウインドウごとの state
 	// なので、閉じるのはこの窓のバナーだけ(他の窓は出たまま)。保存しない
 	// ので、次回起動時のチェックでまた出る。
@@ -1543,6 +1547,24 @@
 	}
 
 	/**
+	 * Issue #1001: 起動の復元で、表のタブの文書を開かずにタブの集合を戻した(root を戻せず履歴の選択画面を出した窓)。
+	 * 表の文書のタブは誰も開かない(TabContent が自分で開くのはフォーカス中でない pane だけ)ので、root を開いて
+	 * Dashboard が閉じたときに `settleRestoredFrontTab` が 1 回だけ開く。
+	 */
+	let frontTabPending = false;
+
+	/**
+	 * root を開いて Dashboard が閉じたあとに呼ぶ(applyRoot に至る 4 つの道)。印が立っていれば下ろし、文書を渡されて
+	 * 表のタブに入れたのでなければ、戻したタブの集合の表のタブの文書を開く。文書を渡されたときは開かない
+	 * (呼ぶと前の文書の読み込みが後から届き、置き換えた表のタブに前の文書が入りうる)。
+	 */
+	function settleRestoredFrontTab(documentOpened: boolean) {
+		if (!frontTabPending) return;
+		frontTabPending = false;
+		if (!documentOpened) void workspace.showActive();
+	}
+
+	/**
 	 * 履歴選択画面の「Select Folder…」。手順(編集の始末 → ダイアログ → `set_root`)は
 	 * `$lib/root-picker` の持ち場。開けなかったフォルダは履歴から開けなかったときと
 	 * 同じ画面の中の注記にして、選択画面のまま選び直せるようにする(要件#71 契約3)。
@@ -1560,8 +1582,10 @@
 			},
 			setRoot: (uri) => invoke<RootPayload>('set_root', { uri })
 		});
-		if (outcome.kind === 'applied') applyRoot(outcome.root);
-		else if (outcome.kind === 'failed') rootPicker = { ...rootPicker, error: outcome.message };
+		if (outcome.kind === 'applied') {
+			applyRoot(outcome.root);
+			settleRestoredFrontTab(false);
+		} else if (outcome.kind === 'failed') rootPicker = { ...rootPicker, error: outcome.message };
 	}
 
 	// --- Dashboard(要件#83) ----------------------------------------------------
@@ -1581,6 +1605,7 @@
 			workspace.openDocument(doc, 'replace');
 			void handleRecentFileOpened(doc.uri);
 		}
+		if (root || doc) settleRestoredFrontTab(doc !== null);
 	}
 
 	/**
@@ -1636,6 +1661,7 @@
 			onOpened: (opened) => {
 				applyRoot(opened.root);
 				if (opened.document) workspace.openDocument(opened.document, 'replace');
+				settleRestoredFrontTab(opened.document !== null);
 			},
 			onError: (err) => alert(openFailedMessage(err))
 		});
@@ -1670,6 +1696,7 @@
 				// なかったときは null で届き、root だけを画面に移す(要件#71 追補b(2)。
 				// 続けて onError が呼ばれる)。
 				if (opened.document) workspace.openDocument(opened.document, 'replace');
+				settleRestoredFrontTab(opened.document !== null);
 			},
 			onError: (err) => {
 				alert(openFailedMessage(err));
@@ -1964,7 +1991,8 @@
 			.then(keep)
 			.catch(() => {});
 		// 要件103 契約4: Agents の窓で押された行を、この窓で出す(Rust がこの窓宛てに送る)。
-		listen<AgentsOpenRow>(AGENTS_OPEN_ROW_EVENT, (e) => openRowFromAgentsWindow(e.payload.key))
+		// 要件110 (h): Agents の窓の右クリックの Open and Detach Others は detachOthers: true を運ぶ。
+		listen<AgentsOpenRow>(AGENTS_OPEN_ROW_EVENT, (e) => openRowFromAgentsWindow(e.payload.key, e.payload.detachOthers === true))
 			.then(keep)
 			.catch(() => {});
 		// 前面になったときの知らせ(契約5)は、窓の onFocusChanged の受け手(要件93 / 95 の onMount)が一緒に出す。
@@ -2251,10 +2279,16 @@
 		loadSshHosts();
 	}
 
-	/** シートで変えた一覧を settings.json に書き(Agents の窓と同じ command)、読み直す。 */
-	function setRemoteHosts(hosts: string[]) {
-		void invoke('agents_set_remote_hosts', { hosts })
-			.catch((err) => console.warn('agents_set_remote_hosts failed:', err))
+	/**
+	 * シートで変えた一覧を settings.json に書き(Agents の窓と同じ command)、読み直す。#1040: 保存の Promise を返し、失敗なら
+	 * command のエラーで reject する(シートが欄の文字列を残して失敗の 1 行を出す)。読み直しは成功・失敗どちらでも 1 回。
+	 */
+	function setRemoteHosts(hosts: string[]): Promise<unknown> {
+		return invoke('agents_set_remote_hosts', { hosts })
+			.catch((err) => {
+				console.warn('agents_set_remote_hosts failed:', err);
+				throw err;
+			})
 			.finally(loadSshHosts);
 	}
 
@@ -2321,10 +2355,11 @@
 	 * 引き渡しもここを通る)。パネルの行を押したときと同じ関数(openAgentRow)で開く。戻れる Dashboard は閉じてから進み
 	 * (要件94 契約7 の agents_show_terminal の受け手と同じ)、root の無い窓・履歴の選択画面では何もしない。
 	 */
-	function openRowFromAgentsWindow(key: string) {
+	function openRowFromAgentsWindow(key: string, detachOthers: boolean) {
 		if (rootPicker.open && rootPicker.returnable) closeDashboard();
 		if (rootPicker.open || !windowState.root) return;
-		void openAgentRow(key, false, {
+		// 要件110 (h): 押下・Open は detach しない(false)。Agents の窓の Open and Detach Others だけ true。
+		void openAgentRow(key, detachOthers, {
 			// 要件108 契約12b: ssh の root の窓では Rust が答えたマシンのリモートの tmux のタブで開く。
 			onOpenTmux: (session, detachOthers, host) =>
 				host ? void openRemoteTmuxTab(host, session, detachOthers) : void openTmuxTab(session, detachOthers),
@@ -2342,10 +2377,13 @@
 		agentsPanel?.showNotice(text);
 	}
 
-	/** 要件103 契約4 の 2: Agents の窓の行のために開かれた新しい窓は、起動のときに Rust が預かった行の key を受け取る。 */
+	/**
+	 * 要件103 契約4 の 2: Agents の窓の行のために開かれた新しい窓は、起動のときに Rust が預かった行の key を受け取る。
+	 * 要件110 (h): 預かった行は `{ key, detachOthers? }`(Open and Detach Others のときだけ detachOthers: true)。
+	 */
 	async function openPendingAgentRow() {
-		const key = await invoke<string | null>('agent_root_pending').catch(() => null);
-		if (key) openRowFromAgentsWindow(key);
+		const row = await invoke<AgentsOpenRow | null>('agent_root_pending').catch(() => null);
+		if (row?.key) openRowFromAgentsWindow(row.key, row.detachOthers === true);
 	}
 
 	/** 契約8 の 5: つなげなかった(background のセッションが無くなっていた)claude-attach のタブを空のタブに戻し、1 行で知らせる。 */
@@ -3004,6 +3042,11 @@
 			// 要件#71 追補c(1)(backlog 290): init_window の version が無いので、選び直したあとの
 			// 空の状態の画面の版番号は get_build_info から入れる(失敗しても '' =従来どおり)。
 			windowState.version = await versionAfterFailedInit(getBuildInfo);
+			// Issue #1001(要件98 試用 7): 起動時引数の root を開けなくても(オフラインの ssh の root など)、reload の前の
+			// タブの集合(要件92 契約19)は戻す。この窓は履歴の選択画面を出す。スナップショット(要件10)は今までどおり触らない。
+			// 表のタブの文書はここでは開かない(showActive を呼ばない=root の無い窓で開けない文書の知らせを出さない。要件10 追補a)。
+			// root を開いて Dashboard が閉じたときに開く(frontTabPending → settleRestoredFrontTab)。
+			if (loadSnapshot()) frontTabPending = restoreWorkspace();
 		} else {
 			// 起動時の初期値なので root 切替(windowState.applyRoot)ではない —
 			// 展開状態はまだ空で、捨てるものが無い。
@@ -3068,9 +3111,20 @@
 				windowState.setExpandedDirs(snapshot.expandedDirs);
 			} else {
 				// スナップショットが無い・復元できなかった → 従来どおり起動時引数に従う。
-				// 復元に失敗したスナップショットは捨てる。復元先が消えている以上、
-				// 持ち回っても次の reload でまた同じ失敗をするだけ。
-				if (snapshot) clearSnapshot();
+				// Issue #1001(要件98 試用 7): root を戻せなくても(オフラインの ssh の root など)、履歴の選択画面(Dashboard)を
+				// 出す窓では、タブの集合(要件92 契約19)を戻す。root と文書は上のとおり起動時引数へ(要件10)。
+				// 出さない窓(起動時引数の root や文書がある窓)では戻さない — 戻すと、下の起動時の文書が戻したタブを置き換え、
+				// 表の文書のタブが空になる。表のタブの文書はここでは開かない(showActive を呼ばない=開けない文書の知らせを
+				// 重ねない。要件10 追補a)。root を開いて Dashboard が閉じたときに開く(frontTabPending → settleRestoredFrontTab)。
+				const tabsRestored =
+					snapshot && shouldShowRootPicker(init.needs_root_selection, snapshot, false) ? restoreWorkspace() : false;
+				frontTabPending = tabsRestored;
+				// 復元に失敗したスナップショットは、タブの集合を戻さなかったときだけ捨てる(持ち回っても次の reload でまた同じ
+				// 失敗をするだけ)。戻したとき(Issue #1001 の 2 回目のレビュー A)は残す: Dashboard の間は保存しないので、消すと
+				// オフラインのまま 2 回目の reload で loadSnapshot() が null になり、タブの集合を戻せず空のタブ 1 つで始まる
+				// (root を選び直すと保存の effect がその空の集合で vellis.workspace を上書きする)。残せば次の reload で
+				// root の復元をもう一度試す(マシンが戻っていれば元の root で開く)。
+				if (snapshot && !tabsRestored) clearSnapshot();
 
 				// If there is an initial document, open it (Main starts watch implicitly).
 				// ラスタ画像(要件#16 ⑦)だけは読まずに開く — CLI の `vellis photo.png` と
@@ -3093,8 +3147,8 @@
 				if (init.expanded_dirs.length > 0) windowState.setExpandedDirs(init.expanded_dirs);
 
 				// 要件93 契約9 の 3: Move Tab to New Window で運ばれた URL の Web のタブを開く(空のタブを置き換える)。
-				// reload の復元のときはタブの集合から戻るので、ここ(スナップショットが無い経路)だけで開く。
-				if (init.web_url) workspace.newWebTab(init.web_url);
+				// reload の復元のときはタブの集合から戻るので、タブの集合を戻さなかったときだけ開く。
+				if (init.web_url && !tabsRestored) workspace.newWebTab(init.web_url);
 			}
 
 			// No CLI path or root was provided — show the history picker (要件#4).
@@ -3358,10 +3412,10 @@
 		videoViewer?.seekToSegmentStart(segment);
 	}
 
-	/** reload の前のタブの集合を戻す(契約19)。倍率は保存しないので、どのタブも今の窓の倍率で始める。 */
-	function restoreWorkspace() {
+	/** reload の前のタブの集合を戻す(契約19)。倍率は保存しないので、どのタブも今の窓の倍率で始める。戻したら true。 */
+	function restoreWorkspace(): boolean {
 		const saved = loadWorkspaceSnapshot();
-		if (!saved) return;
+		if (!saved) return false;
 		const zoom = loadZoom();
 		const views = viewsFromScrollPositions(saved.scroll);
 		for (const id of Object.keys(views)) views[id] = { ...views[id], zoom };
@@ -3369,6 +3423,7 @@
 		// 今のタブのスクロール位置は、中身が描けたら当て直す(切り替えの当て直しと同じ口)。
 		previousActiveTab = workspace.activeTabId;
 		pendingTabRestore = { id: workspace.activeTabId, shown: false };
+		return true;
 	}
 
 	// 要件92 契約19: タブの集合・表のタブ・スクロール位置を sessionStorage(vellis.workspace)へ。要件10 のスナップショットと
@@ -3528,6 +3583,7 @@
 			windowFocused={windowFocused}
 			onOpenTmux={openTmuxTabOn}
 			onOpenAttach={openClaudeAttachTab}
+			onSessionEnded={() => tmuxPanel?.refreshSessions()}
 		/>
 	{:else if id === 'tmux'}
 		<!-- 要件95: root の下の tmux のセッション。一覧を取り直すのは表に出ていて窓が前面のときだけ(契約4 の 5)。要件108: ssh の root の窓では onOpen の host でそのマシンの tmux のタブを開く。 -->
@@ -3736,6 +3792,8 @@
 			>
 				<!-- 要件76: ターミナルのタブの中身(表でなくても描いたまま隠す)。部品は動的 import(AC-76-23)。 -->
 				{#snippet kept(tab, isFront)}
+					<!-- Issue #1001: Dashboard が開いている間(tabsCovered)はタブが隠れているので、tmux・claude-attach のタブを表にしない。 -->
+					{@const isFrontUncovered = isFront && !tabsCovered}
 					{#if tab.content.kind === 'web'}
 						<WebTabView
 							bind:this={webViews[tab.id]}
@@ -3768,13 +3826,14 @@
 							/>
 						{/await}
 					{:else if tab.content.kind === 'tmux'}
-						<!-- 要件95 契約7: tmux のタブ。同じ部品で tmux_open の attach。付け直しは表になったとき(契約8 の 1)。 -->
+						<!-- 要件95 契約7: tmux のタブ。同じ部品で tmux_open の attach。付け直しは表になったとき(契約8 の 1)。
+							Issue #1001: Dashboard が開いている間はタブが隠れているので表にしない(後ろで attach せず、閉じて表に出たときに付く・付け直す)。 -->
 						{#await import('../components/TerminalView.svelte') then { default: TerminalView }}
 							<TerminalView
 								bind:this={terminalViews[tab.id]}
 								zoom={zoomLevel}
 								tmux={{ session: tab.content.session, detachOthers: tmuxDetach[tab.id] ?? false, host: tab.content.host }}
-								front={isFront}
+								front={isFrontUncovered}
 								rootUri={windowState.root ?? undefined}
 								onOpenLink={openLinkFromTerminal}
 								onClose={() => void workspace.close([tab.id])}
@@ -3791,13 +3850,14 @@
 						{/await}
 					{:else if tab.content.kind === 'claude-attach'}
 						<!-- 要件102 契約8: Claude Code の background のセッションにつなぐタブ。つなぐのは表になったとき(契約8 の 5)。
+							Issue #1001: tmux のタブと同じく、Dashboard が開いている間は表にしない。
 							中身は TerminalView を 1 つ描く薄い部品(focus・insertDroppedPaths を中継する)。 -->
 						{#await import('../components/ClaudeAttachView.svelte') then { default: ClaudeAttachView }}
 							<ClaudeAttachView
 								bind:this={terminalViews[tab.id]}
 								zoom={zoomLevel}
 								claudeAttach={{ sessionId: tab.content.sessionId, name: tab.content.name }}
-								front={isFront}
+								front={isFrontUncovered}
 								rootUri={windowState.root ?? undefined}
 								onOpenLink={openLinkFromTerminal}
 								onClose={() => void workspace.close([tab.id])}
@@ -4126,5 +4186,10 @@
 		border-radius: var(--radius-sm);
 		background: var(--color-bg-raised);
 		box-shadow: var(--shadow-2);
+	}
+
+	/* Issue #1001(要件98 試用 6): 枠は 1 重に。シートの枠(border)を frame の縁(影)にぴったり重ねる(Agents の窓の margin はこの中では付けない)。 */
+	.machines-sheet-frame :global(.machines-sheet) {
+		margin: 0;
 	}
 </style>

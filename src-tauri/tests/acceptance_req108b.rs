@@ -1231,6 +1231,11 @@ fn ac108_16_no_command_is_added() {
         "agent_root_pending",
         // 要件107(確認済み・先に main に入った)の command。要件108 が足したものではない
         "terminal_ssh_status",
+        // 要件110 で改めた(2026-12-14・仕様の変更に合わせる。根拠= req-110.md 契約1 (h)・契約3): 要件110 の command(行を終わらせる)。要件108 が足したものではない
+        "agents_end_session",
+        // 要件104 で改めた(2026-12-13・docs/requirements/req-104.md「要件側更新の承認」3): 帯の棒から Usage の窓を開く command。要件108 が足したものではない
+        // (同じ要件104 の usage_limits・usage_report は名前に agent・claude・remote・ssh を含まないので、この集合の外)
+        "agents_open_usage",
     ]
     .into_iter()
     .collect();

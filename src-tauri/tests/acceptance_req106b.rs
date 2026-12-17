@@ -1477,7 +1477,10 @@ fn ac106_5_the_command_answers_the_keys_and_the_names_decided_like_the_press() {
 fn ac106_7_the_commands_take_the_key_only_and_the_worktree_is_rusts_own() {
     let code = code_of(COMMANDS_FILE);
     assert_eq!(code.matches("#[tauri::command]").count(), 3, "{COMMANDS_FILE} still has its 3 commands (契約6 の 4)");
-    let wanted: [(&str, &[(&str, &str)]); 3] = [("agents_open_root", &[("key", "String")]), ("agents_root_windows", &[]), ("agent_root_pending", &[])];
+    // 要件110 で改めた(2026-12-14・仕様の変更に合わせる。根拠= req-110.md 契約1 (h): Agents の窓の Open and Detach Others): agents_open_root に
+    // 省略できる `detach_others: Option<bool>` を足す。パス・worktree・窓を受けないのはそのまま。
+    let wanted: [(&str, &[(&str, &str)]); 3] =
+        [("agents_open_root", &[("key", "String"), ("detach_others", "Option<bool>")]), ("agents_root_windows", &[]), ("agent_root_pending", &[])];
     for (cmd, from_page) in wanted {
         let params = command_params(&code, cmd);
         let page = page_params(&params);
@@ -1556,7 +1559,11 @@ fn ac106_7_the_rows_the_cards_and_the_commands_keep_their_shape() {
 
     // command の名前と、Web から来る引数(契約6 の 1・4)。
     let code = code_of(COMMANDS_FILE);
-    assert_eq!(page_params(&command_params(&code, "agents_open_root")), vec![("key".to_string(), "String".to_string())]);
+    // 要件110 で改めた(2026-12-14・仕様の変更に合わせる。根拠= req-110.md 契約1 (h)): 省略できる `detach_others: Option<bool>` を足す。
+    assert_eq!(
+        page_params(&command_params(&code, "agents_open_root")),
+        vec![("key".to_string(), "String".to_string()), ("detach_others".to_string(), "Option<bool>".to_string())]
+    );
     assert_eq!(page_params(&command_params(&code, "agents_root_windows")), Vec::<(String, String)>::new());
     assert_eq!(fn_return(&code, "agents_open_root"), "Result<AgentRootOpen,String>", "the answer of a press keeps its shape");
     assert_eq!(code.matches("#[tauri::command]").count(), 3);

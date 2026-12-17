@@ -18,31 +18,37 @@
 //! - [`claude_attach_args`] / [`claude_attach_check`] / [`ClaudeAttachState`]:
 //!   the `claude-attach` tabs (契約8)
 //! - [`create_agent_session`]: a new tmux session running an agent (契約9)
+//! - [`end`]: ending a row's session from its context menu (requirements.md
+//!   #110)
 //! - [`remote`]: the panel of an ssh root's window (requirements.md #108
 //!   ステージ2)
 
 pub mod codex;
+pub mod end;
 pub mod relay;
 pub mod remote;
 
 use std::collections::{BTreeMap, HashMap};
 use std::ops::Deref;
 use std::path::{Path, PathBuf};
-use std::time::UNIX_EPOCH;
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
-use crate::agents::claude_cli::{ClaudeSession, SessionKind};
+use crate::agents::attached::AttachedPane;
+use crate::agents::claude_cli::ClaudeSession;
 use crate::agents::process::{ProcessFacts, MAX_WALK_DEPTH};
 use crate::agents::program_status::ProgramStatusRecord;
 use crate::agents::table::{
-    expand_home, sanitize_untrusted_text, shorten_home, AgentRow, AgentsSnapshot, Origin, RowStatus,
+    background_session_of, copy_paths, expand_home, sanitize_untrusted_text, serialize_shown, shorten_home, AgentRow,
+    AgentsSnapshot, Origin, RowStatus,
 };
 use crate::agents::AgentsState;
 use crate::git_root::{worktree_of_cwd_skipping_claude_home, GitEntry};
 use crate::terminal::shell_quote;
 use crate::tmux::{
-    pane_for_tty, path_within_root, sanitize_tmux_session_name, session_exists_message, AttachedTerminals, TmuxClient,
+    default_tmux_session_name, pane_for_tty, path_within_root, sanitize_tmux_session_name, session_exists_message, AttachedTerminals, TmuxClient,
     TmuxLaunch, TMUX_EMPTY_NAME_MESSAGE,
 };
 
@@ -148,7 +154,7 @@ pub fn with_real_paths(mut rows: Vec<AgentRow>, root: &Path, home: &str) -> (Vec
             short
         }
     };
-    let real = |path: &Path| path.canonicalize().ok().map(|p| sanitize_untrusted_text(&p.to_string_lossy()));
+    let real = |path: &Path| path.canonicalize().ok().map(|p| p.to_string_lossy().into_owned());
     for row in rows.iter_mut() {
         let Some(cwd) = row.cwd.as_deref() else { continue };
         if let Some(resolved) = absolute_cwd(cwd, home).and_then(|p| real(&p)) {
@@ -301,25 +307,14 @@ pub enum PanelOpenPlan {
     Notice { text: String },
 }
 
-/// The background session a row stands for: by its process, else by its
-/// session id.
-fn background_session_of<'a>(row: &AgentRow, sessions: &'a [ClaudeSession]) -> Option<&'a ClaudeSession> {
-    let is_background = |s: &&ClaudeSession| matches!(s.kind, Some(SessionKind::Background));
-    let by_pid = row
-        .pid
-        .and_then(|pid| sessions.iter().filter(is_background).find(|s| s.pid == Some(pid)));
-    by_pid.or_else(|| {
-        let sid = row.session_id.as_deref()?;
-        sessions.iter().filter(is_background).find(|s| s.session_id.as_deref() == Some(sid))
-    })
-}
-
 /// code-review 5: the key of the Background row of `rows` whose background
 /// session (found the way of [`open_plan`]: by the row's pid, else its
-/// session id) has the id `id`; `None` when there is none.
+/// session id) has the id `id`; `None` when there is none. A background
+/// session's row in any of its forms counts (requirements.md #109: attached
+/// from a tmux pane or outside tmux).
 pub fn background_row_key(rows: &[AgentRow], sessions: &[ClaudeSession], id: &str) -> Option<String> {
     rows.iter()
-        .filter(|row| matches!(row.origin, Origin::Background { .. }))
+        .filter(|row| row.origin.is_background_session())
         .find(|row| background_session_of(row, sessions).and_then(|s| s.id.as_deref()) == Some(id))
         .map(|row| row.key.clone())
 }
@@ -348,15 +343,17 @@ pub fn seen_background_keys(
 /// 契約7: Vellis → its terminal; tmux → its pane (by tty; none → the fixed
 /// line); Background → the attach of the id `claude agents --json` gave
 /// (周回0 の 3), `None` when the list has no such session or the id has
-/// another shape; any other place → one line.
+/// another shape; any other place → one line. requirements.md #109 契約1・4:
+/// a background session attached from a tmux pane is a tmux row (its
+/// client's pane); one attached from no pane is a Background row.
 pub fn open_plan(row: &AgentRow, sessions: &[ClaudeSession]) -> Option<PanelOpenPlan> {
     match &row.origin {
         Origin::Vellis { session_id, .. } => Some(PanelOpenPlan::Terminal { session_id: *session_id }),
-        Origin::Tmux { tty, .. } => Some(match tty.as_deref().filter(|t| !t.is_empty()) {
+        Origin::Tmux { tty, .. } | Origin::TmuxBackground { tty, .. } => Some(match tty.as_deref().filter(|t| !t.is_empty()) {
             Some(tty) => PanelOpenPlan::TmuxPane { tty: tty.to_string() },
             None => PanelOpenPlan::Notice { text: AGENT_PANE_NOT_FOUND_MESSAGE.to_string() },
         }),
-        Origin::Background { .. } => {
+        Origin::Background { .. } | Origin::BackgroundOutsideTmux { .. } => {
             let id = background_session_of(row, sessions)?.id.clone()?;
             is_claude_attach_id(&id).then(|| PanelOpenPlan::Attach { id, name: row.name.clone() })
         }
@@ -422,7 +419,9 @@ impl From<AgentPanelOpen> for AgentPanelOpenAnswer {
 pub struct AgentPanelListing {
     /// The rows under the window's root (契約4).
     pub rows: Vec<AgentRow>,
-    /// The root written as the rows' cwd are (with `~`).
+    /// The root written as the rows' cwd are (with `~`); its JSON is the
+    /// shown value, as the rows' cwd are (Issue #1047).
+    #[serde(serialize_with = "serialize_shown")]
     pub root_display: String,
     pub home: String,
     /// An ssh root (要件108 契約11: the rows are that machine's).
@@ -439,13 +438,31 @@ pub struct AgentPanelListing {
 /// What `agent_panel_list` answers (要件106 契約6 の 3): the listing as
 /// before, and row key → the folder of the worktree that row runs in
 /// ([`worktree_folders`]; `{}` when none). The listing's keys stay at the top
-/// level.
-#[derive(Clone, Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
+/// level. Issue #1047: the folders are shown sanitized, and `paths`
+/// ([`copy_paths`] of the rows) is there when there is one.
+#[derive(Clone, Debug)]
 pub struct AgentPanelListAnswer {
-    #[serde(flatten)]
     pub listing: AgentPanelListing,
     pub worktrees: BTreeMap<String, String>,
+}
+
+impl Serialize for AgentPanelListAnswer {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        #[derive(Serialize)]
+        struct Wire<'a> {
+            #[serde(flatten)]
+            listing: &'a AgentPanelListing,
+            worktrees: BTreeMap<&'a str, String>,
+            #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+            paths: BTreeMap<&'a str, &'a str>,
+        }
+        Wire {
+            listing: &self.listing,
+            worktrees: self.worktrees.iter().map(|(key, folder)| (key.as_str(), sanitize_untrusted_text(folder))).collect(),
+            paths: copy_paths(&self.listing.rows),
+        }
+        .serialize(serializer)
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -494,7 +511,7 @@ pub fn claude_attach_check(id: &str, sessions: Option<&[ClaudeSession]>) -> Resu
     let Some(sessions) = sessions else { return Ok(()) };
     let listed = sessions
         .iter()
-        .any(|s| s.id.as_deref() == Some(id) && matches!(s.kind, Some(SessionKind::Background)));
+        .any(|s| s.is_background() && s.id.as_deref() == Some(id));
     if listed {
         Ok(())
     } else {
@@ -536,6 +553,136 @@ impl AgentLaunchKind {
             AgentLaunchKind::Claude => TmuxLaunch::Claude,
             AgentLaunchKind::Codex => TmuxLaunch::Codex,
         }
+    }
+}
+
+/// requirements.md #109 契約4: attach the background session `id` inside a
+/// new tmux session of `root`. The id must pass [`claude_attach_check`]
+/// against `sessions` (its shape, and a background session of the list);
+/// else nothing starts. The session is named after the background session
+/// (requirements.md #113 契約2: its `name` in `claude agents --json`, cleaned
+/// and numbered the way of 要件95 契約5 の 1); when it has no name, or none
+/// that survives the cleaning, after the root's folder name as before. It is
+/// made in `root`, and `claude attach <id>` is typed into its shell (要件95 契約5 の 4: the
+/// fixed `claude`; the id has the checked shape, letters, digits, `-` and `_`
+/// only). The answer is (the session's id, its name), as
+/// [`create_agent_session`]'s.
+pub fn attach_background_in_tmux(client: &TmuxClient, root: &Path, id: &str, sessions: &[ClaudeSession]) -> Result<(String, String), String> {
+    claude_attach_check(id, Some(sessions))?;
+    let base = sessions
+        .iter()
+        .find(|s| s.is_background() && s.id.as_deref() == Some(id))
+        .and_then(|s| s.name.as_deref())
+        // requirements.md #113 判断 18: tmux reads `;` and `\` in an
+        // argument and `#` as a format; only for a name taken from a
+        // background session, they become `-` first.
+        .map(|name| name.replace([';', '\\', '#'], "-"))
+        .and_then(|name| sanitize_tmux_session_name(&name))
+        .unwrap_or_else(|| root.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default());
+    let names = client.list_sessions()?;
+    let taken: Vec<&str> = names.iter().map(|s| s.name.as_str()).collect();
+    let name = default_tmux_session_name(&base, &taken);
+    let session = client.create_session(&name, root, TmuxLaunch::Shell)?;
+    if let Err(error) = client.send_line(&session, &format!("claude attach {id}")) {
+        // 仕上げの 3 回目 指摘8: no empty shell session is left behind. Only
+        // the session made here is ended, by its id (not by its name).
+        return Err(match client.kill_session(&session) {
+            Ok(()) => error,
+            Err(kill_error) => format!("{error} (the session made for it could not be ended: {kill_error})"),
+        });
+    }
+    Ok((session, name))
+}
+
+/// 仕上げの 2 回目 指摘5: how long after a press made a tmux session for a
+/// background id a press with no pane attached to the id still opens that
+/// session instead of making another — a double click, and the moment before
+/// the new shell's `claude attach <id>` shows under the pane. After it, the
+/// session made is taken as left (its `claude attach` ended): a new one is
+/// made, and nothing is typed into the old shell.
+pub const BACKGROUND_ATTACH_GRACE: Duration = Duration::from_secs(10);
+
+/// A tmux session made by [`BackgroundTmuxAttaches::attach`] for one id.
+struct MadeSession {
+    /// tmux's id of the session (its name may change).
+    session_id: String,
+    /// The press that made it.
+    at: Instant,
+}
+
+/// code-review 指摘2: the tmux sessions this Vellis made to attach background
+/// sessions in ([`attach_background_in_tmux`]), so that pressing the same row
+/// again — twice before the list is read again, or at the same time — opens
+/// the session already made instead of making another. Kept by the app
+/// (Tauri's `manage`).
+#[derive(Default)]
+pub struct BackgroundTmuxAttaches {
+    /// Background id → the tmux session made for it. One lock per id: an
+    /// id's press waits for the one before it.
+    made: Mutex<HashMap<String, Arc<Mutex<Option<MadeSession>>>>>,
+    /// 仕上げの 2 回目 指摘6: held from choosing a name to making the session,
+    /// across ids, so two ids of one root never choose the same name. Taken
+    /// only while an id's lock is held (never the other way round).
+    making: Mutex<()>,
+}
+
+/// A lock whose holder panicked still guards a usable value.
+fn lock_ignoring_poison<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+impl BackgroundTmuxAttaches {
+    /// The tmux session to open for the background session `id`, pressed at
+    /// `now`. The id must pass [`claude_attach_check`] against `sessions`
+    /// first (else nothing is selected, opened or made).
+    ///
+    /// - `attached_in` (the pane a `claude attach <id>` runs under, read
+    ///   again at the press): that pane is selected (its window, then the
+    ///   pane, as a tmux row's press) and its session is the answer. Nothing
+    ///   is made. A pane gone before it is selected is taken as no pane.
+    /// - Else the session made before for `id` when it is still there and
+    ///   was made less than [`BACKGROUND_ATTACH_GRACE`] before `now`.
+    /// - Else a new one is made by [`attach_background_in_tmux`] (one name
+    ///   chosen and made at a time, across ids), made at `now`.
+    pub fn attach(
+        &self,
+        client: &TmuxClient,
+        root: &Path,
+        id: &str,
+        sessions: &[ClaudeSession],
+        attached_in: Option<&AttachedPane>,
+        now: Instant,
+    ) -> Result<String, String> {
+        claude_attach_check(id, Some(sessions))?;
+        if let Some(pane) = attached_in {
+            if let Some(name) = select_attached_pane(client, pane)? {
+                return Ok(name);
+            }
+        }
+        let slot = Arc::clone(lock_ignoring_poison(&self.made).entry(id.to_string()).or_default());
+        let mut made = lock_ignoring_poison(&slot);
+        if let Some(before) = made.as_ref().filter(|m| now.saturating_duration_since(m.at) < BACKGROUND_ATTACH_GRACE) {
+            if let Some(live) = client.list_sessions()?.into_iter().find(|s| s.id == before.session_id) {
+                return Ok(live.name);
+            }
+        }
+        let (session_id, name) = {
+            let _making = lock_ignoring_poison(&self.making);
+            attach_background_in_tmux(client, root, id, sessions)?
+        };
+        *made = Some(MadeSession { session_id, at: now });
+        Ok(name)
+    }
+}
+
+/// 仕上げの 2 回目 指摘7: select the pane a `claude attach <id>` runs under
+/// (by its terminal, as [`TmuxClient::select_agent_pane`]); its session's
+/// name now. `None` when the pane is gone. Without its terminal the pane
+/// cannot be told apart: its session is opened as it is, when still there.
+fn select_attached_pane(client: &TmuxClient, pane: &AttachedPane) -> Result<Option<String>, String> {
+    match pane.tty.as_deref() {
+        Some(tty) => Ok(client.select_agent_pane(tty)?.map(|selected| selected.session_name)),
+        None => Ok(client.session_id_by_name(&pane.session)?.map(|_| pane.session.clone())),
     }
 }
 

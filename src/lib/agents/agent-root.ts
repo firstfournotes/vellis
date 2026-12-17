@@ -3,12 +3,17 @@
  * The Rust side is `src-tauri/src/agent_root.rs`; the names here are the same letter for letter.
  */
 
-/** Sent by Rust to the document window that is to show a row pressed in the Agents window. Payload: `{ key }`. */
+/**
+ * Sent by Rust to the document window that is to show a row pressed in the Agents window. Payload: `{ key }`, with
+ * `detachOthers: true` for the row menu's Open and Detach Others (req 110 (h)).
+ */
 export const AGENTS_OPEN_ROW_EVENT = 'agents_open_row';
 
-/** The payload of AGENTS_OPEN_ROW_EVENT. */
+/** The payload of AGENTS_OPEN_ROW_EVENT, and what `agent_root_pending` answers to a window opened for a row. */
 export interface AgentsOpenRow {
 	key: string;
+	/** Req 110 (h): Open and Detach Others (left out for a press and Open). */
+	detachOthers?: boolean;
 }
 
 /**

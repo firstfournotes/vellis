@@ -19,8 +19,10 @@ use std::process::{Command, Output, Stdio};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
+use crate::agents::table::sanitize_untrusted_text;
 use crate::fs::uri::Uri;
 
+pub mod claude_rename;
 pub mod remote;
 use crate::terminal::{
     apple_locale, available_locales, default_lang, ensure_lang, shell_quote, STRIPPED_ENV, STRIPPED_ENV_PREFIXES,
@@ -58,11 +60,31 @@ pub struct TmuxRevealTab {
 /// tabs follow (`TMUX_SESSION_RENAMED_EVENT` in TS). Payload [`TmuxSessionRenamed`].
 pub const TMUX_SESSION_RENAMED_EVENT: &str = "tmux_session_renamed";
 
+/// requirements.md #116 契約6: tells every window that Rename Session… left
+/// the Claude Code of some pane with its old name, and why
+/// (`TMUX_CLAUDE_RENAME_HELD_EVENT` in TS). Payload
+/// [`claude_rename::ClaudeRenameReport`]; sent only when a pane was held.
+/// The page that renamed tells its own rename by `from`.
+pub const TMUX_CLAUDE_RENAME_HELD_EVENT: &str = "tmux_claude_rename_held";
+
 /// The payload of [`TMUX_SESSION_RENAMED_EVENT`]: the old and the new name.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct TmuxSessionRenamed {
     pub from: String,
     pub to: String,
+}
+
+/// Issue #1073 判断 6: tells every window that the panes Rename Session…
+/// typed `/rename` into have new titles (or that the watch gave up after
+/// [`claude_rename::CLAUDE_RETITLE_WAIT_LIMIT`]), so that the TMUX panels
+/// read their lists again (`TMUX_PANES_RETITLED_EVENT` in TS). Payload
+/// [`TmuxPanesRetitled`].
+pub const TMUX_PANES_RETITLED_EVENT: &str = "tmux_panes_retitled";
+
+/// The payload of [`TMUX_PANES_RETITLED_EVENT`]: the panes watched.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct TmuxPanesRetitled {
+    pub panes: Vec<String>,
 }
 /// How long a new session's shell may take to draw its prompt before the
 /// launch is typed anyway.
@@ -80,9 +102,16 @@ pub const LIST_PANES_FORMAT: &str =
 /// `list-panes -a -F` for the Agents window (Issue #963): the pane's process
 /// and the name of its session. The name comes last: it may hold spaces.
 pub const PANE_SESSIONS_FORMAT: &str = "#{pane_pid} #{session_name}";
+/// `list-panes -a -F` for the Agents window (requirements.md #109 契約2): the
+/// pane's process, the name of its session and its title, by tabs. The title
+/// comes last: it may hold tabs.
+pub const PANE_TITLES_FORMAT: &str = "#{pane_pid}\t#{session_name}\t#{pane_title}";
 /// `list-panes -a -F` for the Agents panel (requirements.md #102 契約7 の 2):
 /// a pane's terminal and the ids of its session, window and pane.
 pub const PANE_TTYS_FORMAT: &str = "#{pane_tty} #{session_id} #{window_id} #{pane_id}";
+/// The format of `list-panes -a` that gives each pane's process and id
+/// (requirements.md #110 契約5: the pane of a `claude attach` client).
+pub const PANE_PIDS_FORMAT: &str = "#{pane_pid} #{pane_id}";
 
 /// `A session named <name> already exists.` (契約5 の 2).
 pub fn session_exists_message(name: &str) -> String {
@@ -98,13 +127,15 @@ pub fn session_gone_message(name: &str) -> String {
 // Names and ids
 // ---------------------------------------------------------------------------
 
-/// 契約5 の 2: `:` `.`, white space and control characters become `-`; the
-/// `-` at both ends go. `None` when nothing is left.
+/// 契約5 の 2: `:` `.`, white space and control characters become `-`; so
+/// does `#` (Issue #1045: it starts a tmux format, and tmux expands the name
+/// given to `new-session -s` and `rename-session`). The `-` at both ends go.
+/// `None` when nothing is left.
 pub fn sanitize_tmux_session_name(raw: &str) -> Option<String> {
     let replaced: String = raw
         .chars()
         .map(|c| {
-            if c == ':' || c == '.' || c.is_whitespace() || c.is_control() {
+            if matches!(c, ':' | '.' | '#') || c.is_whitespace() || c.is_control() {
                 '-'
             } else {
                 c
@@ -121,8 +152,18 @@ pub fn sanitize_tmux_session_name(raw: &str) -> Option<String> {
 
 /// 契約5 の 1: the folder's name (sanitized; `tmux` when that is empty), or
 /// the first free `-2`, `-3`, ….
+///
+/// Issue #1048: the name is shown (the panel's default name), so the
+/// characters [`sanitize_untrusted_text`] drops (direction and invisible
+/// characters, joiners outside emoji and joining scripts) are dropped too.
+/// [`sanitize_tmux_session_name`] runs first so control characters and
+/// whitespace still become `-` (`tab\there` → `tab-here`); its `-` at the ends
+/// are trimmed again after dropping, and the `-2` check uses the dropped name.
 pub fn default_tmux_session_name(folder_name: &str, existing: &[&str]) -> String {
-    let base = sanitize_tmux_session_name(folder_name).unwrap_or_else(|| "tmux".to_string());
+    let base = sanitize_tmux_session_name(folder_name)
+        .map(|name| sanitize_untrusted_text(&name).trim_matches('-').to_string())
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| "tmux".to_string());
     if !existing.contains(&base.as_str()) {
         return base;
     }
@@ -293,6 +334,29 @@ pub fn parse_pane_sessions(out: &str) -> HashMap<i32, String> {
         .collect()
 }
 
+/// A pane's tmux session and title (requirements.md #109 契約2).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TmuxPaneTitle {
+    pub session_name: String,
+    pub title: String,
+}
+
+/// The output of `list-panes -a -F PANE_TITLES_FORMAT`: pane pid → its
+/// session's name and its title, whole. A line whose pid is not a number, or
+/// with no name, is skipped.
+pub fn parse_pane_titles(out: &str) -> HashMap<i32, TmuxPaneTitle> {
+    out.lines()
+        .filter_map(|line| {
+            let mut fields = line.trim_end_matches('\r').splitn(3, '\t');
+            let pid = fields.next()?.parse::<i32>().ok()?;
+            let session_name = fields.next()?;
+            let title = fields.next().unwrap_or_default();
+            (!session_name.trim().is_empty())
+                .then(|| (pid, TmuxPaneTitle { session_name: session_name.to_string(), title: title.to_string() }))
+        })
+        .collect()
+}
+
 /// The pane of an agent, selected in its window (requirements.md #102 契約7
 /// の 2): the session to open, and where in it the agent runs.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -334,6 +398,22 @@ pub fn parse_pane_ttys(out: &str) -> Vec<TmuxPaneTty> {
                 window_id: window_id.to_string(),
                 pane_id: pane_id.to_string(),
             })
+        })
+        .collect()
+}
+
+/// The output of `list-panes -a -F PANE_PIDS_FORMAT`: the pane id of each
+/// pane process, from the lines of two words whose pid is a number and whose
+/// pane id has its shape; any other line is skipped.
+pub fn parse_pane_pids(out: &str) -> HashMap<i32, String> {
+    out.lines()
+        .filter_map(|line| {
+            let mut fields = line.split_whitespace();
+            let (Some(pid), Some(pane_id), None) = (fields.next(), fields.next(), fields.next()) else {
+                return None;
+            };
+            let pid = pid.parse::<i32>().ok()?;
+            is_tmux_pane_id(pane_id).then(|| (pid, pane_id.to_string()))
         })
         .collect()
 }
@@ -661,7 +741,28 @@ impl TmuxLaunch {
             TmuxLaunch::Codex => Some("codex"),
         }
     }
+
+    /// requirements.md #113 契約1・4 (判断 15): the fixed line typed into the
+    /// shell of a new local session (none for the shell). Claude Code takes
+    /// the session's name from [`CLAUDE_NAME_ENV`], which `new-session -e`
+    /// put in the session's environment ([`new_session_args_for`]): the name
+    /// itself never goes through the shell's parsing. Codex has no way to be
+    /// named at start and stays `codex`.
+    pub fn launch_line(self) -> Option<&'static str> {
+        match self {
+            TmuxLaunch::Claude => Some(CLAUDE_LAUNCH_LINE),
+            other => other.command_line(),
+        }
+    }
 }
+
+/// requirements.md #113 判断 15: the variable that carries the tmux session's
+/// name to Claude Code's `--name` (set by `new-session -e`).
+pub const CLAUDE_NAME_ENV: &str = "VELLIS_CLAUDE_NAME";
+
+/// `claude --name "$VELLIS_CLAUDE_NAME"`: one word in sh, bash, zsh and fish,
+/// and its value is not parsed again.
+const CLAUDE_LAUNCH_LINE: &str = "claude --name \"$VELLIS_CLAUDE_NAME\"";
 
 /// The wheel's direction (契約6 の 6).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -675,10 +776,50 @@ fn strings(items: &[&str]) -> Vec<String> {
     items.iter().map(|s| s.to_string()).collect()
 }
 
-/// `new-session -d -P -F '#{session_id}' -s <name> -c <cwd>`.
+/// `s` with each `#` as `##`, so tmux reads it as the text it is (Issue
+/// #1045: tmux expands the start folder given to `new-session -c` as a
+/// format — `#{pid}` becomes a value, `#(…)` runs and goes). `%` is left as
+/// it is; tmux does not expand it there.
+pub fn escape_tmux_format(s: &str) -> String {
+    s.replace('#', "##")
+}
+
+/// `new-session -d -P -F '#{session_id}' -s <name> -c <cwd>`; the start
+/// folder goes through [`escape_tmux_format`] (the `-F` value is a format
+/// meant to be expanded and stays as it is).
 pub fn new_session_args(name: &str, cwd: &Path) -> Vec<String> {
-    let cwd = cwd.to_string_lossy();
+    let cwd = escape_tmux_format(&cwd.to_string_lossy());
     strings(&["new-session", "-d", "-P", "-F", "#{session_id}", "-s", name, "-c", &cwd])
+}
+
+/// requirements.md #113 判断 15: [`new_session_args`] for a session that
+/// starts `launch`. Claude Code's gets its name in the session's environment
+/// (`-e VELLIS_CLAUDE_NAME=<name>`, one argument, before `-s`); the shell's
+/// and Codex's are [`new_session_args`] as they are.
+pub fn new_session_args_for(name: &str, cwd: &Path, launch: TmuxLaunch) -> Vec<String> {
+    let mut args = new_session_args(name, cwd);
+    if launch == TmuxLaunch::Claude {
+        let at = args.iter().position(|a| a == "-s").unwrap_or(args.len());
+        args.splice(at..at, ["-e".to_string(), format!("{CLAUDE_NAME_ENV}={name}")]);
+    }
+    args
+}
+
+/// requirements.md #113 判断 29: the `new-session` arguments and the line
+/// typed after it for a session that starts `launch`, on the tmux whose
+/// `tmux -V` answered `version_output`. `new-session -e` is from tmux 3.2
+/// (the same reading as [`tmux_takes_client_features`]): there Claude Code
+/// gets its name ([`new_session_args_for`] and [`TmuxLaunch::launch_line`]);
+/// before 3.2, or when the version cannot be read, the session is made as
+/// before 要件113 ([`new_session_args`] and [`TmuxLaunch::command_line`]: the
+/// bare `claude`, no name). The two go together, so `-e` never comes without
+/// the named line or the other way round.
+pub fn new_session_launch(name: &str, cwd: &Path, launch: TmuxLaunch, version_output: &str) -> (Vec<String>, Option<&'static str>) {
+    if launch == TmuxLaunch::Claude && tmux_takes_client_features(version_output) {
+        (new_session_args_for(name, cwd, launch), launch.launch_line())
+    } else {
+        (new_session_args(name, cwd), launch.command_line())
+    }
 }
 
 /// Type `text` literally, then Enter.
@@ -686,9 +827,10 @@ pub fn send_line_args(id: &str, text: &str) -> Vec<Vec<String>> {
     vec![strings(&["send-keys", "-t", id, "-l", text]), strings(&["send-keys", "-t", id, "Enter"])]
 }
 
-/// What follows `new-session` for `launch`.
+/// What follows `new-session` for `launch` (requirements.md #113 契約1:
+/// Claude Code takes its name from the session's environment).
 pub fn launch_argv_after_create(id: &str, launch: TmuxLaunch) -> Vec<Vec<String>> {
-    match launch.command_line() {
+    match launch.launch_line() {
         Some(line) => send_line_args(id, line),
         None => Vec::new(),
     }
@@ -697,6 +839,12 @@ pub fn launch_argv_after_create(id: &str, launch: TmuxLaunch) -> Vec<Vec<String>
 /// `kill-session -t <id>`.
 pub fn kill_session_args(id: &str) -> Vec<String> {
     strings(&["kill-session", "-t", id])
+}
+
+/// requirements.md #110 契約3: `kill-pane -t %N` — one pane only (tmux ends
+/// its session when it was the last pane). A target of another shape → None.
+pub fn kill_pane_args(pane_id: &str) -> Option<Vec<String>> {
+    is_tmux_pane_id(pane_id).then(|| strings(&["kill-pane", "-t", pane_id]))
 }
 
 /// 契約14 の 4: `rename-session -t <id> <name>` (the name stays one argument).
@@ -1011,6 +1159,12 @@ impl TmuxClient {
         }
     }
 
+    /// Every pane's process → its session's name and its title
+    /// (requirements.md #109 契約2). No server → empty.
+    pub fn list_pane_titles(&self) -> Result<HashMap<i32, TmuxPaneTitle>, String> {
+        self.list_or_empty(&["list-panes", "-a", "-F", PANE_TITLES_FORMAT], parse_pane_titles)
+    }
+
     /// Every pane's terminal and ids (requirements.md #102 契約7 の 2). No
     /// server → empty.
     pub fn list_pane_ttys(&self) -> Result<Vec<TmuxPaneTty>, String> {
@@ -1058,6 +1212,42 @@ impl TmuxClient {
         }))
     }
 
+    /// requirements.md #110 契約3: close the pane whose terminal is `tty`
+    /// (`ttys031` or `/dev/ttys031`), found in tmux's own listing. `Ok(false)`
+    /// when no pane has that terminal or there is no server: nothing is
+    /// closed then.
+    pub fn kill_pane_of_tty(&self, tty: &str) -> Result<bool, String> {
+        let panes = self.list_pane_ttys()?;
+        let Some(args) = pane_for_tty(&panes, tty).and_then(|pane| kill_pane_args(&pane.pane_id)) else {
+            return Ok(false);
+        };
+        self.close_pane(&args)
+    }
+
+    /// requirements.md #110 契約5: close the pane whose process is
+    /// `pane_pid`, found in tmux's own listing. `Ok(false)` when no pane has
+    /// that process or there is no server.
+    pub fn kill_pane_of_pid(&self, pane_pid: i32) -> Result<bool, String> {
+        let panes = self.list_or_empty(&["list-panes", "-a", "-F", PANE_PIDS_FORMAT], parse_pane_pids)?;
+        let Some(args) = panes.get(&pane_pid).and_then(|pane_id| kill_pane_args(pane_id)) else {
+            return Ok(false);
+        };
+        self.close_pane(&args)
+    }
+
+    /// Run [`kill_pane_args`]: `Ok(true)` when the pane was closed,
+    /// `Ok(false)` when it (or the server) was gone by then.
+    fn close_pane(&self, args: &[String]) -> Result<bool, String> {
+        let out = self.output(args)?;
+        if out.status.success() {
+            Ok(true)
+        } else if is_no_server(&out) || String::from_utf8_lossy(&out.stderr).contains("can't find pane") {
+            Ok(false)
+        } else {
+            Err(stderr_text(&out))
+        }
+    }
+
     /// The id of the session whose name is exactly `name` (契約6 の 5).
     pub fn session_id_by_name(&self, name: &str) -> Result<Option<String>, String> {
         if name.is_empty() {
@@ -1068,7 +1258,12 @@ impl TmuxClient {
 
     /// A detached session in `cwd`; its id.
     pub fn new_session(&self, name: &str, cwd: &Path) -> Result<String, String> {
-        let out = self.run(&new_session_args(name, cwd))?;
+        self.new_session_with(&new_session_args(name, cwd))
+    }
+
+    /// Run a `new-session -P -F '#{session_id}'`; its id.
+    fn new_session_with(&self, args: &[String]) -> Result<String, String> {
+        let out = self.run(args)?;
         let id = out.trim().to_string();
         if is_tmux_session_id(&id) {
             Ok(id)
@@ -1081,10 +1276,19 @@ impl TmuxClient {
     /// once the shell has drawn its prompt and gone quiet, at most
     /// [`SHELL_READY_TIMEOUT`] later, so that what is typed next reaches a
     /// running shell rather than the terminal's echo before it starts.
+    ///
+    /// Claude Code is named only on a tmux that takes `new-session -e`
+    /// ([`new_session_launch`], 判断 29); the version is read from this
+    /// client each time, since tmuxes of other versions may be used in the
+    /// same process.
     pub fn create_session(&self, name: &str, cwd: &Path, launch: TmuxLaunch) -> Result<String, String> {
-        let id = self.new_session(name, cwd)?;
+        let version = if launch == TmuxLaunch::Claude { self.version() } else { String::new() };
+        let (args, line) = new_session_launch(name, cwd, launch, &version);
+        let id = self.new_session_with(&args)?;
         self.wait_for_output(&id, SHELL_READY_TIMEOUT);
-        self.run_all(&launch_argv_after_create(&id, launch))?;
+        if let Some(line) = line {
+            self.run_all(&send_line_args(&id, line))?;
+        }
         Ok(id)
     }
 

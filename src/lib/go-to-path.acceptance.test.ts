@@ -1008,6 +1008,13 @@ describe('AC-60-20: 依存追加ゼロ・Tauri command 追加ゼロ・不変フ�
 			'agents_open_root',
 			'agents_root_windows',
 			'agent_root_pending',
+			// 要件104 ステージ1 で改めた(2026-12-10 由谷承認 3・docs/requirements/req-104.md「要件側更新の承認」3): 使用量の窓を開く・
+			// /cost の棒(枠)・/cost の全文を取る 3 command(agent_root_pending の直後・両方の一覧に 1 回ずつ)。
+			'agents_open_usage',
+			'usage_limits',
+			'usage_report',
+			// 要件110 で改めた(2026-12-14・仕様の変更に合わせる。根拠= req-110.md 契約1 (h)・契約3): Agents のパネル・Agents の窓の行を終わらせる command(main への取り込み〔2026-12-15〕で要件104 の 3 つの直後に。中身の固定は src-tauri/tests/acceptance_req110a.rs)。
+			'agents_end_session',
 		];
 		// webdriver ブランチはテストヘルパ1つだけ多い(lib.rs のコメントどおり)。
 		expect(blocks).toHaveLength(2);

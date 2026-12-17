@@ -135,6 +135,17 @@ fn ac94_12_no_forbidden_strings_in_the_agents_code() {
     assert!(!sources.is_empty());
     for (rel, code) in &sources {
         for needle in FORBIDDEN {
+            // 要件104 で改めた(2026-12-13・docs/requirements/req-104.md 追補a の A8=要件94 契約12 の改め): 記録の数字を読む agents/usage_log.rs だけは
+            // `~/.claude/projects/**/*.jsonl` と `~/.codex/sessions/**/*.jsonl` を名指してよい(読むのは数字だけ・書かない。中身の固定は acceptance_req104_window.rs)。
+            // ほかの禁止の文字列(資格情報・OAuth・API・キーチェーン)は usage_log.rs でも今までどおり。
+            // 要件104 ステージ2 で改めた(2026-12-14・追補a の A7): リモートのマシンで同じ記録の数字を集計する決まった形のコマンドを持つ
+            // agents/usage_remote.rs も名指してよい(リモートの `$HOME/.claude/projects`・`$HOME/.codex/sessions` だけ。中身の固定は
+            // acceptance_req104_remote_command.rs・acceptance_req104_remote_wiring.rs)。
+            let usage_log_may_name =
+                (rel == "agents/usage_log.rs" || rel == "agents/usage_remote.rs") && (*needle == ".claude" || *needle == ".codex");
+            if usage_log_may_name {
+                continue;
+            }
             assert!(!code.contains(needle), "{rel}: must not contain {needle:?} (契約12)");
         }
     }
@@ -152,9 +163,10 @@ fn ac94_12_no_network_and_no_reading_of_claude_code_files() {
         if !may_spawn {
             assert!(!code.contains("Command::new("), "{rel}: only claude_cli.rs (claude agents --json / login shell PATH) and relay.rs (the wrapped command) start processes");
         }
-        let may_read_files = rel == "agents/window_state.rs";
+        // 要件104 で改めた(2026-12-13・追補a の A8): 記録の数字を読む agents/usage_log.rs も読む(読むのは projects / sessions の *.jsonl の数字だけ)。
+        let may_read_files = rel == "agents/window_state.rs" || rel == "agents/usage_log.rs";
         if !may_read_files {
-            assert!(!code.contains("read_to_string(") && !code.contains("fs::read("), "{rel}: only window_state.rs reads a file (agents-window.json)");
+            assert!(!code.contains("read_to_string(") && !code.contains("fs::read("), "{rel}: only window_state.rs (agents-window.json) and usage_log.rs (the numbers of the session records, 要件104 A8) read a file");
         }
     }
     let cli = sources.iter().find(|(rel, _)| rel == "agents/claude_cli.rs").map(|(_, c)| c.as_str()).unwrap_or_default();

@@ -315,8 +315,10 @@ fn issue989_command_is_registered_once_in_both_handler_lists_after_tmux_pane_pat
     assert_eq!(lists[0].last().map(String::as_str), Some("__test_list_windows"), "the webdriver helper stays last");
     // 要件102・103 の main への取り込み(2026-12-12): Agents のパネルの 5 command と root の窓の 3 command が後に入って 96 / 95。
     // 要件107 で改めた(2026-12-12 由谷承認 R1): ssh の接続先を見る command `terminal_ssh_status` を両方の一覧の retain_documents の直後に 1 つ足して 97 / 96(並び・名前のほかの assert は変えない)。
-    assert_eq!(lists[0].len(), 97, "webdriver list: 87 + {COMMAND} + 5 agent panel commands (要件102) + 3 agent root commands (要件103): {:?}", lists[0]);
-    assert_eq!(lists[1].len(), 96, "default list: 86 + {COMMAND} + 5 agent panel commands (要件102) + 3 agent root commands (要件103): {:?}", lists[1]);
+    // 要件104 で改めた(2026-12-13・docs/requirements/req-104.md「要件側更新の承認」3): Usage の窓の command 3 つ(agents_open_usage・usage_limits・usage_report)を両方の一覧の agent_root_pending の直後に足して 100 / 99(並び・名前のほかの assert は変えない)。
+    // 要件110 で改めた(2026-12-14・仕様の変更に合わせる。根拠= req-110.md 契約1 (h)・契約3)。main への取り込み(2026-12-15)で要件104 に合わせた: 行を終わらせる command `agents_end_session` を両方の一覧の要件104 の 3 つ(… usage_report)の直後(webdriver 版は __test_list_windows の前)に 1 つ足して 101 / 100(並び・名前のほかの assert は変えない)。
+    assert_eq!(lists[0].len(), 101, "webdriver list: 87 + {COMMAND} + 5 agent panel commands (要件102) + 3 agent root commands (要件103) + 3 usage commands (要件104) + agents_end_session (要件110): {:?}", lists[0]);
+    assert_eq!(lists[1].len(), 100, "default list: 86 + {COMMAND} + 5 agent panel commands (要件102) + 3 agent root commands (要件103) + 3 usage commands (要件104) + agents_end_session (要件110): {:?}", lists[1]);
 }
 
 /// 5. 守り: Agents の窓からは呼べない(gate の `AGENTS_WINDOW_COMMANDS` に足さない)。文書の窓からは呼べる。

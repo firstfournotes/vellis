@@ -9,13 +9,14 @@
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use tauri::{AppHandle, Emitter, Manager, Runtime};
 
+use super::attached::{attach_background_clients, read_pane_titles, BackgroundClientsInput};
 use super::claude_cli::{
     find_in_path, is_executable_file, login_shell_path, parse_agents_json,
     run_agents_json_with_path, with_install_dirs, AgentsFailure, BackgroundState, ClaudeSession,
@@ -41,7 +42,7 @@ use crate::agent_panel::{
 use crate::git_root::{read_git_entry, root_of_cwd_skipping_claude_home, RootCache};
 use crate::terminal::session::TerminalManager;
 use crate::terminal::{account_shell, resolve_login_shell};
-use crate::tmux::{TmuxClient, TmuxState};
+use crate::tmux::{TmuxClient, TmuxPaneTitle, TmuxState};
 
 /// The most records one terminal may report (the protocol's own limit).
 const MAX_RECORDS: usize = 256;
@@ -104,6 +105,10 @@ struct Inner {
     /// Issue #963: this Mac's tmux panes (pane pid → session name) of the
     /// last read of the default server; empty without tmux or a server.
     tmux_panes: HashMap<i32, String>,
+    /// requirements.md #109 契約2: the same panes' session names and titles
+    /// (pane pid → both), of the same read; `None` while unknown (before the
+    /// first read, without tmux, after a failed read: code-review 指摘1).
+    tmux_pane_titles: Option<HashMap<i32, TmuxPaneTitle>>,
     /// A read of the tmux panes is running (never two at once).
     tmux_in_flight: bool,
     /// 契約16: this Mac's roots by cwd (the same cwd is not walked again
@@ -422,6 +427,12 @@ impl AgentsState {
         self.lock().usage.receive(sanitize(report), now_ms());
     }
 
+    /// `f` over what the relay has told so far, under the lock (requirements.md
+    /// #104: the source of the all-models bar; nothing is copied).
+    pub fn with_usage<R>(&self, f: impl FnOnce(&UsageState) -> R) -> R {
+        f(&self.lock().usage)
+    }
+
     /// requirements.md #102 契約7 の 3・契約8 の 5: the sessions of the last
     /// agents list read; `None` when no list has been read yet.
     pub fn sessions(&self) -> Option<Vec<ClaudeSession>> {
@@ -657,6 +668,23 @@ impl AgentsState {
         // its parents), from the last read of this Mac's tmux.
         let parent_of = |pid: i32| cached_facts(pid).map(|f| f.parent);
         attach_tmux_sessions(&mut rows, &parent_of, &inner.tmux_panes);
+        // requirements.md #109 契約1〜3: a background session attached from a
+        // tmux pane is that pane's row; a `claude agents` pane whose session
+        // cannot be told is an `agent view` row; the rest are outside tmux.
+        // This Mac's rows only, before the roots (an `agent view` gets one).
+        let mut rows = attach_background_clients(
+            rows,
+            &BackgroundClientsInput {
+                sessions: &inner.sessions,
+                pids: &pids,
+                facts_of: &cached_facts,
+                tty_of: &tty_of,
+                cwd_of: &cwd_of,
+                panes: inner.tmux_pane_titles.as_ref(),
+                home: &home,
+                now_ms: now,
+            },
+        );
         // 契約16: each row's root, from the .git files up its cwd (only
         // `<dir>/.git` is looked at), remembered by cwd. A cwd in the home's
         // Claude Code folder is its own root: nothing there is read (契約12).
@@ -716,12 +744,14 @@ fn login_shell() -> String {
 }
 
 /// This Mac's tmux panes (Issue #963): the default server's, through the
-/// tmux the tmux panel found (要件95). No tmux, no server or a failure → no
-/// names.
-fn read_tmux_panes<R: Runtime>(app: &AppHandle<R>) -> HashMap<i32, String> {
-    local_tmux_client(app)
-        .map(|client| client.list_pane_sessions().unwrap_or_default())
-        .unwrap_or_default()
+/// tmux the tmux panel found (要件95): pane pid → session name, and
+/// (requirements.md #109 契約2) pane pid → session name and title. No tmux,
+/// no server or a failure → no names; the titles are unknown (`None`)
+/// without tmux or on a failure, and none without a server.
+fn read_tmux_panes<R: Runtime>(app: &AppHandle<R>) -> (HashMap<i32, String>, Option<HashMap<i32, TmuxPaneTitle>>) {
+    let client = local_tmux_client(app);
+    let sessions = client.as_ref().and_then(|client| client.list_pane_sessions().ok()).unwrap_or_default();
+    (sessions, read_pane_titles(client.as_ref()))
 }
 
 /// The default server of this Mac, through the tmux the tmux panel found
@@ -765,9 +795,11 @@ fn start_tmux_read(app: &AppHandle, state: &AgentsState) -> Option<mpsc::Receive
         let state = thread_app.try_state::<AgentsState>();
         // The names go in first: the list waits for this thread only so long
         // (TMUX_READ_WAIT), and the relays may take longer.
-        let panes = read_tmux_panes(&thread_app);
+        let (panes, titles) = read_tmux_panes(&thread_app);
         if let Some(state) = &state {
-            state.lock().tmux_panes = panes;
+            let mut inner = state.lock();
+            inner.tmux_panes = panes;
+            inner.tmux_pane_titles = titles;
         }
         let relay_files = attach_relays(&thread_app, &targets);
         if let Some(state) = &state {
@@ -828,6 +860,41 @@ pub fn publish<R: Runtime>(app: &AppHandle<R>) {
     }
 }
 
+/// requirements.md #116 判断の記録 13: Rename Session… changed a tmux
+/// session's name — read the agents list again now (the rows' names come from
+/// it), not at the next interval. Without the Agents state (tests, early
+/// start) it does nothing.
+pub fn wake_agents_poller(app: &AppHandle) {
+    if let Some(state) = app.try_state::<AgentsState>() {
+        state.wake(false);
+    }
+}
+
+/// requirements.md #113 契約3・判断 17: `claude agents --json` run and read
+/// now, for Rename Session…'s follow (not the list read before: its idle may
+/// be stale, and its names may lag a rename just made). `claude` is found the
+/// way the poller finds it. `None` when it is not found, does not run or
+/// cannot be read. Blocks: call it off the async runtime's threads.
+pub fn read_claude_sessions_now(app: &AppHandle) -> Option<Vec<ClaudeSession>> {
+    let state = app.try_state::<AgentsState>()?;
+    state.ensure_claude(false);
+    let (program, path_env) = match &state.lock().lookup {
+        ClaudeLookup::Found { program, path_env } => (program.clone(), path_env.clone()),
+        _ => return None,
+    };
+    run_agents_json_list(&program, &path_env)
+        .map_err(|e| tracing::warn!("agents: could not read the list for a rename: {:?}", e))
+        .ok()
+}
+
+/// `claude agents --json` run once (`program` with `path_env` as its `PATH`)
+/// and read: the one place it is run (the poller and
+/// [`read_claude_sessions_now`]).
+fn run_agents_json_list(program: &Path, path_env: &str) -> Result<Vec<ClaudeSession>, AgentsFailure> {
+    run_agents_json_with_path(program, AGENTS_COMMAND_TIMEOUT, Some(path_env))
+        .and_then(|out| parse_agents_json(&out).map_err(AgentsFailure::Unreadable))
+}
+
 /// Start the one thread that runs `claude agents --json` (契約3・10・11):
 /// every 2 s while the Agents window is shown, every 5 s while it is hidden,
 /// never two at once, not at all without a document window or a `claude`.
@@ -880,8 +947,7 @@ fn poll_loop(app: AppHandle) {
                 };
                 state.lock().in_flight = true;
                 let tmux_read = start_tmux_read(&app, &state);
-                let result = run_agents_json_with_path(&program, AGENTS_COMMAND_TIMEOUT, Some(&path_env))
-                    .and_then(|out| parse_agents_json(&out).map_err(AgentsFailure::Unreadable));
+                let result = run_agents_json_list(&program, &path_env);
                 state.lock().in_flight = false;
                 if let Some(heard) = tmux_read {
                     let _ = heard.recv_timeout(TMUX_READ_WAIT);

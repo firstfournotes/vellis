@@ -385,14 +385,18 @@ describe('AC-106-3(契約2 の 4): Copy Folder Path は cwd のパス', () => {
 		await drawn();
 
 		await rightClick('pid:202');
-		expect(menuItems().map((el) => el.textContent?.trim())).toEqual(['Open', 'Copy Folder Path']);
+		// 要件110 で改めた(2026-12-14・仕様の変更に合わせる。根拠= req-110.md 契約1・AC-110-1): 右クリックのメニューの末尾(Copy Folder Path の後)に End Session… を足す。
+		// 要件116 で改めた(2026-12-16・仕様の変更に合わせる。根拠= req-116.md 起案時判断 (a)(f)・契約1): Copy Folder Path の後・End Session… の前に Rename Session… が入る。
+		expect(menuItems().map((el) => el.textContent?.trim())).toEqual(['Open', 'Copy Folder Path', 'Rename Session…', 'End Session…']);
 		await fireEvent.click(menuItem('Copy Folder Path'));
 		await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
 		expect(writeText).toHaveBeenLastCalledWith('/Users/someone/work/proj-feature/src');
 		expect(agentPanelFolderPath(WT_BG.cwd, HOME)).toBe('/Users/someone/work/proj-feature/src');
 
 		await rightClick('pid:201');
-		expect(menuItems().map((el) => el.textContent?.trim())).toEqual(['Open', 'Open and Detach Others', 'Copy Folder Path']);
+		// 要件110 で改めた(2026-12-14・仕様の変更に合わせる。根拠= req-110.md 契約1・AC-110-1): 右クリックのメニューの末尾(Copy Folder Path の後)に End Session… を足す。
+		// 要件116 で改めた(2026-12-16・仕様の変更に合わせる。根拠= req-116.md 起案時判断 (a)(f)・契約1): Copy Folder Path の後・End Session… の前に Rename Session… が入る。
+		expect(menuItems().map((el) => el.textContent?.trim())).toEqual(['Open', 'Open and Detach Others', 'Copy Folder Path', 'Rename Session…', 'End Session…']);
 		await fireEvent.click(menuItem('Copy Folder Path'));
 		await waitFor(() => expect(writeText).toHaveBeenCalledTimes(2));
 		expect(writeText).toHaveBeenLastCalledWith('/Users/someone/work/proj-feature');

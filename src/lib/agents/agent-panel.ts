@@ -9,7 +9,7 @@
 import { TMUX_NOT_INSTALLED_MESSAGE } from '$lib/tmux-panel';
 import { CONTENT_KINDS, type ContentKind } from '$lib/layout/tab-content';
 import { statusColorToken } from './status-color';
-import { placeTitle, type AgentRow, type Origin, type RowStatus } from './snapshot';
+import { placeTitle, tmuxSessionIsAgentName, tmuxSessionText, type AgentRow, type Origin, type RowStatus } from './snapshot';
 
 /** No row under the root (contract 6 no 3). */
 export const AGENTS_PANEL_EMPTY_MESSAGE = 'No agents in this folder.';
@@ -97,9 +97,15 @@ export function agentPanelFolderView(cwd: string | null, rootDisplay: string, wo
 	return { text: rest === '.' ? name : `${name}/${rest}`, worktree: true };
 }
 
-/** The place as shown: the place's name (placeTitle), with the session's name for tmux (`tmux: <session>`). */
-export function agentPanelPlace(origin: Origin): string {
-	return origin.place === 'tmux' && origin.session ? `tmux: ${origin.session}` : placeTitle(origin);
+/**
+ * The place as shown: the place's name (placeTitle), with the session's name for tmux (`tmux: <session>`), and
+ * ` · Background` after it when the pane is attached to a background session (req 109: `tmux: <session> · Background`).
+ * req 113 contract 7: a session named exactly as the row's agent (`agentName`) is left out: `tmux` (`tmux · Background`).
+ */
+export function agentPanelPlace(origin: Origin, agentName?: string | null): string {
+	const session = tmuxSessionText(origin, agentName);
+	if (!session) return placeTitle(origin);
+	return tmuxSessionIsAgentName(origin, agentName) ? `${placeTitle(origin)} · ${session}` : `tmux: ${session}`;
 }
 
 /** The number of subagents: none for 0. */
@@ -118,9 +124,13 @@ const RANK_OF_KIND: ReadonlyMap<string, number> = new Map([
 	['error', 2],
 	['idle', 3],
 	['unknown', 4],
+	['no_state', 5],
 ]);
 
-/** Rust's rank(): waiting 0, working 1, finished (done / error) 2, idle 3, unknown (and any other kind) 4. */
+/**
+ * Rust's rank(): waiting 0, working 1, finished (done / error) 2, idle 3, unknown (and any other kind) 4, no state
+ * (an `agent view` pane not known to be attached, req 109) 5.
+ */
 export function agentPanelRank(status: RowStatus): number {
 	return RANK_OF_KIND.get(status.kind) ?? 4;
 }
@@ -170,7 +180,7 @@ export function agentPanelRowView(row: AgentRow, rootDisplay: string): AgentPane
 		name: agentPanelName(row),
 		kind: agentKindLabel(row.kind),
 		folder: agentPanelFolder(row.cwd, rootDisplay),
-		place: agentPanelPlace(row.origin),
+		place: agentPanelPlace(row.origin, row.name),
 		subagents: subagentLabel(row.children.length),
 	};
 }
@@ -248,6 +258,11 @@ export interface AgentPanelListing extends AgentPanelLaunchInput {
 	defaultName: string;
 	/** Row key → the folder of the worktree the row runs in, written as its cwd is (req 106; Rust always sends it). */
 	worktrees?: Record<string, string>;
+	/**
+	 * Issue 1047: row key → the row's cwd as it is on the disk (written as its cwd is), only for the rows whose
+	 * shown cwd was sanitized and whose raw cwd has no control character; for Copy Folder Path only. Absent when there is none.
+	 */
+	paths?: Record<string, string>;
 }
 
 /** What `agent_panel_open` answers: what the page does after Rust has looked the row up again. */

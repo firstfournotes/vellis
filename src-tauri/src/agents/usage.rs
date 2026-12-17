@@ -117,6 +117,11 @@ pub struct UsageState {
     pub connected: bool,
     pub five_hour: Option<RateWindow>,
     pub seven_day: Option<RateWindow>,
+    /// When `seven_day` last came (Unix ms; requirements.md #104 契約1 の
+    /// 1a: the newer of it and `/cost` draws the all-models bar). Not sent
+    /// with the agents list (`usage_limits` returns it).
+    #[serde(skip_serializing)]
+    pub seven_day_received_at_ms: Option<u64>,
     /// Keyed by `session_id`.
     pub by_session: HashMap<String, SessionUsage>,
 }
@@ -131,6 +136,7 @@ impl UsageState {
         }
         if let Some(window) = report.seven_day {
             self.seven_day = Some(window);
+            self.seven_day_received_at_ms = Some(now_ms);
         }
         if let Some(session_id) = report.session_id {
             self.by_session.insert(

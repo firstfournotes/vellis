@@ -696,8 +696,10 @@ fn ac103_4_every_place_hands_its_session_to_the_window_by_the_rows_key() {
 #[test]
 fn ac103_4_the_key_reaches_an_open_window_by_an_event_and_a_new_window_once_at_startup() {
     assert_eq!(AGENTS_OPEN_ROW_EVENT, "agents_open_row");
+    // 要件110 で改めた(2026-12-14・仕様の変更に合わせる。根拠= req-110.md 契約1 (h): Agents の窓の Open and Detach Others): AgentsOpenRow に
+    // `detach_others` を足したので値の作り方だけ足す。detach しないときの JSON は今までどおり key だけ(期待は変えない。true のときは acceptance_req110b.rs)。
     assert_eq!(
-        serde_json::to_value(AgentsOpenRow { key: "pid:4101".to_string() }).unwrap(),
+        serde_json::to_value(AgentsOpenRow { key: "pid:4101".to_string(), detach_others: false }).unwrap(),
         serde_json::json!({ "key": "pid:4101" }),
         "the event's payload is the row's key only"
     );

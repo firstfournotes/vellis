@@ -1,3 +1,4 @@
+pub mod agent_end;
 pub mod agent_panel;
 pub mod agent_root;
 pub mod agents;
@@ -25,6 +26,7 @@ pub mod terminal_ssh;
 pub mod test_helpers;
 pub mod theme;
 pub mod tmux;
+pub mod usage;
 pub mod video;
 pub mod wav_waveform;
 pub mod waveform;

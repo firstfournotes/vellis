@@ -4,6 +4,11 @@
 	 *
 	 * - 一覧は Rust の `tmux_list`(root の下のセッション。「全部を出す」なら全部)。読むのは mount のとき・`active` の間
 	 *   TMUX_REFRESH_INTERVAL_MS ごと・作る / 終わらせる / 全部を出すの直後。失敗したら前の一覧を残して 1 行で知らせる
+	 * - #1073: ほかの窓(Agents の窓など)での改名の知らせ `TMUX_SESSION_RENAMED_EVENT`(全窓へ出る)を mount の間聞き、
+	 *   知らせ 1 回につき一覧を 1 回読む(`active` を問わない。定期の読みは始めない)。知らせを受けたときの root が ssh なら
+	 *   読まない(手元の改名はそのマシンの一覧に関わらない)。読みの途中の知らせも捨てない(遅い前の答えは generation で捨てる)
+	 * - #1073(残り): 行の下の段(Claude Code の名前=ペインのタイトル)は `/rename` のあと少し遅れて変わるので、Rust がタイトルの
+	 *   変わるのを見張って出す知らせ `TMUX_PANES_RETITLED_EVENT`(全窓へ出る)も聞き、改名の知らせと同じ決まりで一覧を 1 回読む
 	 * - 帯: 「+」(シェル)・「▾」(Claude Code / Codex)・「全部を出す」。tmux が無い・ssh の root のときは灰色
 	 * - 行のクリック=開く(`onOpen(名前, false)`)。右クリック=Open / Open and Detach Others / Rename Session… / End Session…
 	 * - Rename Session…(契約14): その行の名前のところが入力欄になる。Enter で `tmux_rename_session`(今の名前と入力の値)・
@@ -20,6 +25,7 @@
 	import { onMount, tick, untrack } from 'svelte';
 	import { message } from '@tauri-apps/plugin-dialog';
 	import { invoke } from '$lib/ipc';
+	import { listen } from '$lib/events';
 	import {
 		END_SESSION_BUTTON,
 		END_SESSION_CANCEL,
@@ -32,6 +38,8 @@
 		TMUX_PANEL_STORAGE_KEY,
 		TMUX_REFRESH_INTERVAL_MS,
 		TMUX_REMOTE_REFRESH_INTERVAL_MS,
+		TMUX_PANES_RETITLED_EVENT,
+		TMUX_SESSION_RENAMED_EVENT,
 		endSessionMessage,
 		openedBadge,
 		parseTmuxPanelState,
@@ -42,6 +50,7 @@
 	} from '$lib/tmux-panel';
 	import { REMOTE_TMUX_NOT_INSTALLED_MESSAGE } from '$lib/dashboard-tmux';
 	import { phaseReason } from '$lib/agents/snapshot';
+	import { ClaudeRenameHeldLines } from '$lib/claude-rename';
 
 	let {
 		rootUri,
@@ -84,6 +93,8 @@
 	let renameValue = $state('');
 	let renameError = $state<string | null>(null);
 	let renameInput: HTMLInputElement | undefined = $state();
+	/** 要件116 契約6: このパネルの改名で Claude Code に `/rename` を送らなかったときの 1 行(行の名前ごと)。 */
+	const heldLines = new ClaudeRenameHeldLines();
 	let panelEl: HTMLDivElement | undefined = $state();
 
 	/** 要件108 契約7: ssh の root の窓か(取り直しの間隔・重ねないの判定)。Rust の答えを待たずに窓の root で決める。 */
@@ -178,6 +189,13 @@
 	 */
 	export function tabAttached(): void {
 		if (active && sshRoot) void refresh();
+	}
+
+	/**
+	 * 要件110 契約3: Agents のパネルで行を終わらせた後に、一覧をすぐ読み直す(読むだけ。ssh の root では今の読み方=重ねない)。
+	 */
+	export function refreshSessions(): void {
+		void refresh();
 	}
 
 	/**
@@ -316,11 +334,15 @@
 		if (!renaming || renamingBusy) return;
 		renamingBusy = true;
 		const target = renaming;
+		// 要件116 契約6: 知らせ(全部の窓に届く)のうち、このパネルの改名のものだけを出すため、送る前に覚える。
+		heldLines.remember(target.from);
 		try {
 			await invoke<string>('tmux_rename_session', { session: target.from, name: renameValue });
 			if (renaming === target) closeRename();
 			void refresh();
 		} catch (err) {
+			// 要件116 判断の記録 13 ②: 改名しなかったので、この名前の知らせはこのパネルのものでない。
+			heldLines.forget(target.from);
 			if (renaming === target) renameError = messageOf(err);
 		} finally {
 			renamingBusy = false;
@@ -380,8 +402,37 @@
 		if (menu && event.key === 'Escape') menu = null;
 	}
 
-	onMount(() => () => {
-		generation++;
+	/**
+	 * #1073: 改名の知らせ・ペインのタイトルが変わった知らせ(`event`)で一覧を 1 回読む(`active` を問わない)。ssh の root かは
+	 * 受けたときの root で決める。返す関数で聞くのをやめる(`listen` の答えの前でも、答えが来たらすぐやめる)。`listen` が失敗しても投げない。
+	 */
+	function listenToReread(event: string): () => void {
+		let stopped = false;
+		let unlisten: (() => void) | null = null;
+		listen(event, () => {
+			if (!stopped && !sshRoot) void refresh();
+		})
+			.then((stop) => {
+				if (stopped) stop();
+				else unlisten = stop;
+			})
+			.catch(() => {});
+		return () => {
+			stopped = true;
+			unlisten?.();
+		};
+	}
+
+	onMount(() => {
+		const unlistenHeld = heldLines.subscribe();
+		const unlistenRenamed = listenToReread(TMUX_SESSION_RENAMED_EVENT);
+		const unlistenRetitled = listenToReread(TMUX_PANES_RETITLED_EVENT);
+		return () => {
+			generation++;
+			unlistenHeld();
+			unlistenRenamed();
+			unlistenRetitled();
+		};
 	});
 </script>
 
@@ -507,6 +558,10 @@
 						{@render rowLine(row, false)}
 						{@render rowDetails(row)}
 					</button>
+				{/if}
+				{@const held = heldLines.lineFor(row.name)}
+				{#if held}
+					<p class="tmux-rename-held" data-testid="tmux-rename-held-{row.id}" role="status">{held}</p>
 				{/if}
 			{/each}
 		</div>
@@ -660,6 +715,14 @@
 	/* 行の中の 1 行は行の余白に揃える(帯の下の 1 行のような左右の余白を足さない)。 */
 	.tmux-rename-error {
 		padding: 0;
+	}
+
+	/* 要件116 契約6: 改名した行の下の 1 行(行の左右の余白に揃える)。 */
+	.tmux-rename-held {
+		margin: 0;
+		padding: 0 8px 4px;
+		font-size: var(--text-sm);
+		color: var(--color-text-muted);
 	}
 
 	.tmux-notice,

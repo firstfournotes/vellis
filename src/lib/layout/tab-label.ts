@@ -78,6 +78,8 @@ export function tabLabels(
 			continue;
 		}
 		const title = contentTitle(tab.content);
+		// Issue #1025(#1001 の試用): tmux のタブはリモートでも hint を添えない(この Mac のタブと同じ)。
+		// ホストはポインタを載せたときの説明(`tmux: <名前> on <ホスト>`)にだけ出す。
 		labels[tab.id] = { title, hint: null, tooltip: contentTooltip(tab.content) };
 		if (tab.content.kind !== 'document') continue;
 		const group = byTitle.get(title) ?? [];

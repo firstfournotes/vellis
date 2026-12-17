@@ -1113,9 +1113,17 @@ fn ac107_6_the_command_is_registered_once_in_both_lists_and_not_for_the_agents_w
         let anchor = list.iter().position(|n| n == REGISTERED_AFTER).expect(REGISTERED_AFTER);
         assert_eq!(list.get(anchor + 1).map(String::as_str), Some(COMMAND), "{which}: {COMMAND} follows {REGISTERED_AFTER}");
     }
-    assert_eq!((lists[0].len(), lists[1].len()), (97, 96), "one command is added (要件107)");
+    // 要件104 で改めた(2026-12-13・docs/requirements/req-104.md「要件側更新の承認」3): Usage の窓の command 3 つ(agents_open_usage・usage_limits・usage_report)を
+    // 両方の一覧の agent_root_pending の直後に足して 100 / 99。既定の一覧の最後は agent_root_pending でなく、その直後に続く要件104 の 3 つになる(要件103 の 3 つの並びは変えない)。
+    assert_eq!((lists[0].len(), lists[1].len()), (101, 100), "one command is added (要件107), then three (要件104), then one (要件110)");
     assert_eq!(lists[0].last().map(String::as_str), Some("__test_list_windows"), "the webdriver helper stays last");
-    assert_eq!(lists[1].last().map(String::as_str), Some("agent_root_pending"), "the default list still ends with 要件103's three");
+    // 要件110 で改めた(2026-12-14・仕様の変更に合わせる。根拠= req-110.md 契約1 (h)・契約3)。main への取り込み(2026-12-15)で要件104 に合わせた: 行を終わらせる command `agents_end_session` を両方の一覧の要件104 の 3 つ(… usage_report)の直後(webdriver 版は __test_list_windows の前)に 1 つ足して 101 / 100(既定の一覧は要件104 の 3 つのあとに agents_end_session で終わる)。
+    let pending = lists[1].iter().position(|n| n == "agent_root_pending").expect("agent_root_pending");
+    assert_eq!(
+        &lists[1][pending + 1..],
+        &["agents_open_usage", "usage_limits", "usage_report", "agents_end_session"].map(String::from),
+        "the default list ends with 要件103's three, then 要件104's three, then 要件110's command"
+    );
     assert!(
         squash(&code_of("src/lib.rs")).matches("commands::terminal_ssh::terminal_ssh_status,").count() == 2,
         "both lists register commands::terminal_ssh::terminal_ssh_status"

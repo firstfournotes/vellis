@@ -388,9 +388,12 @@ pub struct RemoteHostsSetting {
 /// is read (only the broken part falls back): no key → no hosts, no warning;
 /// not an array → no hosts and one warning; an element that is not a string,
 /// not a host to connect to (`fs::ssh_config::is_valid_host_target`: empty,
-/// over 255 characters, white space, a wildcard, a bad shape) or a repeat of
+/// over 255 characters, not ASCII (#1038), white space, a wildcard, a bad shape) or a repeat of
 /// an earlier one is dropped with one warning each. The rest keep the array's
-/// order.
+/// order. The settings file is not trusted: a dropped element or host is
+/// quoted in its warning without control characters and the characters that
+/// change the direction of the text, cut after 80 characters (#1042, the same
+/// as the errors of `agents::remote::normalize_remote_hosts`).
 pub fn remote_hosts_of(object: &serde_json::Map<String, Value>) -> RemoteHostsSetting {
     let mut setting = RemoteHostsSetting::default();
     let items = match object.get(REMOTE_HOSTS_KEY) {
@@ -406,13 +409,14 @@ pub fn remote_hosts_of(object: &serde_json::Map<String, Value>) -> RemoteHostsSe
     for item in items {
         let Some(host) = item.as_str() else {
             setting.warnings.push(format!(
-                "Settings file has errors; ignoring {item} in {REMOTE_HOSTS_KEY} (each host must be a string)"
+                "Settings file has errors; ignoring {} in {REMOTE_HOSTS_KEY} (each host must be a string)",
+                clip_for_warning(&item.to_string())
             ));
             continue;
         };
         if !crate::fs::ssh_config::is_valid_host_target(host) {
             setting.warnings.push(format!(
-                "Settings file has errors; ignoring \"{}\" in {REMOTE_HOSTS_KEY} (a host is written [user@]host[:port], at most {MAX_REMOTE_HOST_LEN} characters, without spaces or wildcards)",
+                "Settings file has errors; ignoring \"{}\" in {REMOTE_HOSTS_KEY} (a host is written [user@]host[:port] using only ASCII characters, at most {MAX_REMOTE_HOST_LEN} characters, without spaces or wildcards)",
                 clip_for_warning(host)
             ));
             continue;
@@ -428,10 +432,13 @@ pub fn remote_hosts_of(object: &serde_json::Map<String, Value>) -> RemoteHostsSe
     setting
 }
 
-/// A host quoted in a warning: control characters dropped, cut after 80
-/// characters with `...` (the warnings stay plain ASCII when the host is).
+/// Untrusted text (a host) quoted in a warning: control characters and the
+/// characters that change the direction of the text dropped
+/// (`agents::table::sanitize_untrusted_text`), cut after 80 characters
+/// (counted after dropping) with `...` (the warnings stay plain ASCII when the
+/// host is).
 pub(crate) fn clip_for_warning(host: &str) -> String {
-    let clean: String = host.chars().filter(|c| !c.is_control()).collect();
+    let clean = crate::agents::table::sanitize_untrusted_text(host);
     if clean.chars().count() <= 80 {
         return clean;
     }

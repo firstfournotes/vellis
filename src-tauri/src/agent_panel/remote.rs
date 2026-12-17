@@ -28,19 +28,20 @@
 //! Everything here decides from values; the commands that run it are in
 //! `commands/agent_panel.rs`.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use super::{background_session_of, cannot_show_message, is_claude_attach_id, AGENT_PANE_NOT_FOUND_MESSAGE};
+use super::{cannot_show_message, is_claude_attach_id, AGENT_PANE_NOT_FOUND_MESSAGE};
 use crate::agents::claude_cli::ClaudeSession;
-use crate::agents::process::MAX_WALK_DEPTH;
 use crate::agents::remote::{
     facts_from_ps, login_path_prelude, mark_value, parse_remote_output, remote_rows_with_facts, tmux_watchdog,
     RemoteFailure, RemoteRowsInput,
 };
-use crate::agents::table::{attach_roots, attach_tmux_sessions, expand_home, shorten_home, AgentRow, Origin};
+use crate::agents::table::{
+    attach_roots, attach_tmux_sessions, background_session_of, expand_home, pane_up_the_parents, shorten_home, AgentRow, Origin,
+};
 use crate::git_root::resolve_worktree;
 use crate::terminal::shell_quote;
 use crate::tmux::is_tmux_pane_id;
@@ -300,18 +301,7 @@ pub fn remote_root_display(root_path: &str, home: Option<&str>) -> String {
 /// parent or a cycle ends the walk) that is a pane of `panes` (pane pid →
 /// session name). The same walk as 要件94's `attach_tmux_sessions`.
 pub fn remote_agent_pane_pid(pid: i32, parent_of: &dyn Fn(i32) -> Option<i32>, panes: &HashMap<i32, String>) -> Option<i32> {
-    let mut seen: HashSet<i32> = HashSet::new();
-    let mut current = pid;
-    for _ in 0..MAX_WALK_DEPTH {
-        if current <= 1 || !seen.insert(current) {
-            return None;
-        }
-        if panes.contains_key(&current) {
-            return Some(current);
-        }
-        current = parent_of(current)?;
-    }
-    None
+    pane_up_the_parents(pid, parent_of, panes).map(|(pane_pid, _)| pane_pid)
 }
 
 /// What a press on a row of an ssh root's panel opens (契約12).
@@ -332,17 +322,26 @@ pub enum RemotePanelOpenPlan {
 /// other place → the line of the place.
 pub fn remote_open_plan(row: &AgentRow, sessions: &[ClaudeSession], pane_pid: Option<i32>) -> Option<RemotePanelOpenPlan> {
     match &row.origin {
-        Origin::Tmux { session, .. } => Some(match (session.as_deref().filter(|s| !s.is_empty()), pane_pid) {
-            (Some(session), Some(pane_pid)) => RemotePanelOpenPlan::TmuxPane { session: session.to_string(), pane_pid },
-            _ => RemotePanelOpenPlan::Notice { text: AGENT_PANE_NOT_FOUND_MESSAGE.to_string() },
-        }),
-        Origin::Background { .. } => {
+        // requirements.md #109: a remote machine's rows take the two forms of
+        // ステージ1 only in ステージ2; they would open as their places do.
+        Origin::Tmux { session, .. } => Some(remote_pane_plan(session.as_deref(), pane_pid)),
+        Origin::TmuxBackground { session, .. } => Some(remote_pane_plan(Some(session), pane_pid)),
+        Origin::Background { .. } | Origin::BackgroundOutsideTmux { .. } => {
             let id = background_session_of(row, sessions)?.id.clone()?;
             is_claude_attach_id(&id).then(|| RemotePanelOpenPlan::Attach { id, name: row.name.clone() })
         }
         Origin::Vellis { .. } | Origin::App { .. } | Origin::Other { .. } => {
             Some(RemotePanelOpenPlan::Notice { text: cannot_show_message(&row.origin.place_kind().title()) })
         }
+    }
+}
+
+/// The tmux session `session` at the pane `pane_pid`; either unknown (or an
+/// empty name) → the fixed line.
+fn remote_pane_plan(session: Option<&str>, pane_pid: Option<i32>) -> RemotePanelOpenPlan {
+    match (session.filter(|s| !s.is_empty()), pane_pid) {
+        (Some(session), Some(pane_pid)) => RemotePanelOpenPlan::TmuxPane { session: session.to_string(), pane_pid },
+        _ => RemotePanelOpenPlan::Notice { text: AGENT_PANE_NOT_FOUND_MESSAGE.to_string() },
     }
 }
 

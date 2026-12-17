@@ -334,7 +334,7 @@ pub fn codex_rows(input: &CodexRowsInput<'_>) -> Vec<AgentRow> {
         if !is_codex_session_process(&facts, parent.as_ref(), tty.is_some()) {
             continue;
         }
-        let cwd = (input.cwd_of)(pid).map(|c| shorten_home(&sanitize_untrusted_text(&c), input.home));
+        let cwd = (input.cwd_of)(pid).map(|c| shorten_home(&c, input.home));
         let key = format!("pid:{pid}");
         let name = name_of(None);
         match place_of(pid, input.shells, input.facts_of) {

@@ -718,10 +718,17 @@ fn ac95_7_launch_sends_the_fixed_command_literally_then_enter_and_shell_sends_no
     assert_eq!(TmuxLaunch::Shell.command_line(), None);
     assert_eq!(TmuxLaunch::Claude.command_line(), Some("claude"));
     assert_eq!(TmuxLaunch::Codex.command_line(), Some("codex"));
+    // 要件113 で改めた(2026-12-14・区分=仕様の変更に合わせる。根拠= req-113.md 起案時判断 (a)・契約1・AC-113-1): 新しいセッションの
+    // シェルに打つ Claude Code の語は `claude --name '<tmux のセッション名>'`。`launch_argv_after_create` はセッションの名前を受ける。
+    // 前の期待= `launch_argv_after_create("$4", Claude)` が `claude` を打つ。Shell・Codex の期待は変えない(契約4)。
+    // 要件113 の仕上げ 1 回目の判断 15 で改めた(2026-12-15・区分=仕様の変更に合わせる。根拠= req-113.md「ステージ1 の周回の記録」15):
+    // 名前をシェルの解釈に通さない。名前は new-session の `-e VELLIS_CLAUDE_NAME=<名前>` でセッションの環境に入り、打つ行は固定の
+    // `claude --name "$VELLIS_CLAUDE_NAME"`。`launch_argv_after_create` は名前を受けない(2 引数に戻す)。
+    // 前の期待= `launch_argv_after_create("$4", Claude, "vellis")` が `claude --name 'vellis'` を打つ。Shell・Codex の期待は変えない。
     assert_eq!(launch_argv_after_create("$4", TmuxLaunch::Shell), Vec::<Vec<String>>::new());
     assert_eq!(
         launch_argv_after_create("$4", TmuxLaunch::Claude),
-        sv(&[&["send-keys", "-t", "$4", "-l", "claude"], &["send-keys", "-t", "$4", "Enter"]])
+        sv(&[&["send-keys", "-t", "$4", "-l", "claude --name \"$VELLIS_CLAUDE_NAME\""], &["send-keys", "-t", "$4", "Enter"]])
     );
     assert_eq!(
         launch_argv_after_create("$4", TmuxLaunch::Codex),
@@ -993,8 +1000,10 @@ fn ac95_11_the_six_commands_follow_web_tab_local_file_in_both_handler_lists() {
     // 要件102 ステージ1 周回2 で改めた(2026-12-10 由谷承認 3): agent_panel_list・agent_panel_set_shown・agent_panel_open・agent_panel_new_session・claude_attach_open の 5 command を tmux_pane_path の直後(webdriver 版は __test_list_windows の前)に足して 92 / 91。
     // 要件103 で改めた(2026-12-10 由谷承認 2): agents_open_root・agents_root_windows・agent_root_pending の 3 command を claude_attach_open の直後(webdriver 版は __test_list_windows の前)に足して 95 / 94。
     // 要件107 で改めた(2026-12-12 由谷承認 R1): ssh の接続先を見る command `terminal_ssh_status` を両方の一覧の retain_documents の直後に 1 つ足して 97 / 96(並び・名前のほかの assert は変えない)。
-    assert_eq!(lists[0].len(), 97, "webdriver list: 65 + 7 tmux commands + 9 agents commands (要件94) + tmux_pane_path (要件76 ステージ2) + 5 agent panel commands (要件102) + 3 agent root commands (要件103) + terminal_set_clipboard (#989): {:?}", lists[0]);
-    assert_eq!(lists[1].len(), 96, "default list: 64 + 7 tmux commands + 9 agents commands (要件94) + tmux_pane_path (要件76 ステージ2) + 5 agent panel commands (要件102) + 3 agent root commands (要件103) + terminal_set_clipboard (#989): {:?}", lists[1]);
+    // 要件104 で改めた(2026-12-13・docs/requirements/req-104.md「要件側更新の承認」3): Usage の窓の command 3 つ(agents_open_usage・usage_limits・usage_report)を両方の一覧の agent_root_pending の直後に足して 100 / 99(並び・名前のほかの assert は変えない)。
+    // 要件110 で改めた(2026-12-14・仕様の変更に合わせる。根拠= req-110.md 契約1 (h)・契約3)。main への取り込み(2026-12-15)で要件104 に合わせた: 行を終わらせる command `agents_end_session` を両方の一覧の要件104 の 3 つ(… usage_report)の直後(webdriver 版は __test_list_windows の前)に 1 つ足して 101 / 100(並び・名前のほかの assert は変えない)。
+    assert_eq!(lists[0].len(), 101, "webdriver list: 65 + 7 tmux commands + 9 agents commands (要件94) + tmux_pane_path (要件76 ステージ2) + 5 agent panel commands (要件102) + 3 agent root commands (要件103) + terminal_set_clipboard (#989) + 3 usage commands (要件104) + agents_end_session (要件110): {:?}", lists[0]);
+    assert_eq!(lists[1].len(), 100, "default list: 64 + 7 tmux commands + 9 agents commands (要件94) + tmux_pane_path (要件76 ステージ2) + 5 agent panel commands (要件102) + 3 agent root commands (要件103) + terminal_set_clipboard (#989) + 3 usage commands (要件104) + agents_end_session (要件110): {:?}", lists[1]);
     assert_eq!(lists[0].last().map(String::as_str), Some("__test_list_windows"), "the webdriver helper stays last");
 }
 
@@ -1026,7 +1035,13 @@ fn ac95_11_commands_check_the_caller_and_take_no_command_strings_from_the_page()
         }
         let body = fn_body(&code, cmd);
         let first = body.trim_start();
-        assert!(first.starts_with("let label = caller(&window)?") || first.starts_with("caller(&window)?"), "{cmd} checks the caller first: {first:.80}");
+        // 要件116 で改めた(2026-12-16・仕様の変更に合わせる。根拠= req-116.md 契約1・2): Agents の窓からも呼ぶ tmux_rename_session だけは、呼び出し元の
+        // 確かめが `rename_caller(&window)`(文書の窓と Agents の窓)。ほかの command は今のまま `caller(&window)`。最初に確かめることは変えない。
+        if cmd == "tmux_rename_session" {
+            assert!(first.starts_with("let label = rename_caller(&window)?"), "{cmd} checks the caller first: {first:.80}");
+        } else {
+            assert!(first.starts_with("let label = caller(&window)?") || first.starts_with("caller(&window)?"), "{cmd} checks the caller first: {first:.80}");
+        }
     }
     assert!(command_params(&code, "tmux_new_session").contains("launch: TmuxLaunch"), "the launch is the 3-value enum");
     assert!(command_params(&code, "tmux_new_session").contains("name: String"));

@@ -990,6 +990,13 @@ fn ac94_29_stage2b_code_keeps_the_rules_of_ac94_12() {
     assert!(sources.iter().any(|(rel, _)| rel == "git_root.rs"), "src-tauri/src/git_root.rs exists");
     for (rel, code) in &sources {
         for needle in FORBIDDEN {
+            // 要件104 で改めた(2026-12-13・docs/requirements/req-104.md 追補a の A8=要件94 契約12 の改め): agents/usage_log.rs だけは記録の数字を読むために
+            // `.claude`(projects)と `.codex`(sessions)を名指してよい(中身の固定は acceptance_req104_window.rs)。ほかの文字列は今までどおり。
+            // 要件104 ステージ2 で改めた(2026-12-14・追補a の A7): リモートで同じ数字を集計するコマンドを持つ agents/usage_remote.rs も同じ
+            // (リモートの projects / sessions だけ。中身の固定は acceptance_req104_remote_command.rs・acceptance_req104_remote_wiring.rs)。
+            if (rel == "agents/usage_log.rs" || rel == "agents/usage_remote.rs") && (*needle == ".claude" || *needle == ".codex") {
+                continue;
+            }
             assert!(!code.contains(needle), "{rel}: must not contain {needle:?} (契約12)");
         }
     }

@@ -12,6 +12,10 @@
 //! - [`usage`]: what the status line relay sends, checked and kept in memory
 //! - [`relay`]: `vellis --statusline-relay -- <command…>`
 //! - [`window_state`] / [`window`]: the window itself and what is remembered
+//! - requirements.md #104: [`cost`] (`/cost`'s limits), [`usage_log`] (the
+//!   numbers of the session records), [`pricing`], [`usage_report`] and
+//!   [`usage_window`] (the Usage window), [`usage_remote`] (the same numbers
+//!   on the remote machines, 追補a の A7)
 //!
 //! Only the two official outlets of Claude Code are used — OSC 7501 in
 //! Vellis' own terminals and the output of `claude agents --json` — plus the
@@ -19,8 +23,11 @@
 //! written to disk; `agents-window.json` holds only `shown` and
 //! `always_on_top`.
 
+pub mod attached;
 pub mod claude_cli;
+pub mod cost;
 pub mod poll;
+pub mod pricing;
 pub mod process;
 pub mod program_status;
 pub mod relay;
@@ -28,10 +35,14 @@ pub mod remote;
 mod state;
 pub mod table;
 pub mod usage;
+pub mod usage_log;
+pub mod usage_remote;
+pub mod usage_report;
+pub mod usage_window;
 pub mod window;
 pub mod window_state;
 
-pub use state::{start_poller, AgentsState};
+pub use state::{read_claude_sessions_now, start_poller, wake_agents_poller, AgentsState};
 pub(crate) use state::{home_string, publish};
 
 use std::time::Duration;
@@ -64,10 +75,11 @@ pub const NO_SESSIONS_MESSAGE: &str = "No Claude Code sessions are running.";
 pub const CLAUDE_NOT_FOUND_MESSAGE: &str = "Claude Code was not found.";
 /// `claude agents --json` failed or printed something unreadable (契約11).
 pub const SESSIONS_UNREADABLE_MESSAGE: &str = "Could not read Claude Code sessions.";
-/// Nothing has come from the status line relay yet (契約9).
-pub const USAGE_NOT_CONNECTED_MESSAGE: &str = "Usage is not connected.";
-/// The button that shows how to connect the relay (契約9).
-pub const CONNECT_USAGE_LABEL: &str = "Connect usage…";
+/// Nothing has come from the status line relay yet (契約9). Shown under the
+/// list since requirements.md #104 契約4 の 2.
+pub const USAGE_NOT_CONNECTED_MESSAGE: &str = "Per-session cost and context need the status line relay.";
+/// The button that shows how to connect the relay (契約9・#104 契約4 の 2).
+pub const CONNECT_USAGE_LABEL: &str = "Connect…";
 /// Costs are Claude Code's own estimate, and say so (契約8).
 pub const ESTIMATED_LABEL: &str = "Estimated";
 
@@ -110,6 +122,20 @@ pub const MACHINES_LABEL: &str = "Machines…";
 /// Whether `label` is the Agents window (exact match).
 pub fn is_agents_window(label: &str) -> bool {
     label == AGENTS_WINDOW_LABEL
+}
+
+/// The label of the Usage window (one for the whole app; requirements.md
+/// #104 追補a の A3).
+pub const USAGE_WINDOW_LABEL: &str = "usage";
+/// `WebviewUrl::App("usage".into())`: the SvelteKit route
+/// `src/routes/usage/+page.svelte`.
+pub const USAGE_WINDOW_ROUTE: &str = "usage";
+/// Its title.
+pub const USAGE_WINDOW_TITLE: &str = "Usage";
+
+/// Whether `label` is the Usage window (exact match).
+pub fn is_usage_window(label: &str) -> bool {
+    label == USAGE_WINDOW_LABEL
 }
 
 /// Milliseconds since the Unix epoch (0 if the clock is before it).

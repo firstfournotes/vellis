@@ -2,6 +2,7 @@
  * 要件92 追補a: タイトルバーの帯(窓の Overlay の上にアプリが描く帯)の定数と純関数。
  * 帯の高さ・信号機ボタンの分の左の余白・帯に出す文字は、部品(TitleBar.svelte)やページの中で決めずここで決める。
  */
+import { sanitizeUntrustedText } from '../untrusted-text';
 
 /** 帯の高さ(px)。今の標準のタイトルバーと同じ(契約2=本文の広さを変えない)。 */
 export const TITLE_BAR_HEIGHT = 28;
@@ -22,7 +23,8 @@ const APP_NAME = 'vellis';
 /**
  * 窓のタイトルと同じ文字(契約3)。Rust の `window::title::derive_window_title`(要件17)と同じ規則:
  * `file://` は後ろ全部がパス、他のスキーム(`ssh://`)は最初の `/` からがパス(authority は出さない)、スキームが無ければ
- * 素のパス。末尾の `/` は無視し、最後の区切りの後ろの名前。名前が空ならアプリ名。
+ * 素のパス。末尾の `/` は無視し、最後の区切りの後ろの名前。その名前を sanitizeUntrustedText に通し(Issue #1048。
+ * 制御文字・向きを変える文字・見えない文字を出さない)、空ならアプリ名。root そのものは生のまま(照合・開くパス)。
  */
 export function windowTitleFor(root: string | null): string {
 	if (root === null) return APP_NAME;
@@ -40,6 +42,6 @@ export function windowTitleFor(root: string | null): string {
 			path = slash < 0 ? '' : rest.slice(slash);
 		}
 	}
-	const name = path.replace(/\/+$/, '').split('/').pop() ?? '';
+	const name = sanitizeUntrustedText(path.replace(/\/+$/, '').split('/').pop() ?? '');
 	return name === '' ? APP_NAME : name;
 }

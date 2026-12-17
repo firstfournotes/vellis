@@ -53,7 +53,7 @@ impl ProcessFacts {
     /// argv as words. A process may rewrite its title into argv[0]: Claude
     /// Code's resident host shows `claude bg-pty-host` as one argv[0], with
     /// `--bg-pty-host …` after it, so argv[0] is split at whitespace.
-    fn arg_words(&self) -> impl Iterator<Item = &str> {
+    pub(crate) fn arg_words(&self) -> impl Iterator<Item = &str> {
         let first = self.args.first().map(|a| a.split_whitespace()).into_iter().flatten();
         first.chain(self.args.iter().skip(1).map(String::as_str))
     }
@@ -127,8 +127,11 @@ pub fn app_name_of_path(path: &str) -> Option<String> {
 /// The place of `pid`: from `pid` itself up through its parents, the first
 /// of — in each step — one of `shells`' shells (Vellis), a tmux server, Claude
 /// Code's resident host (Background), a process inside an `.app` or one of
-/// [`DETACHED_APP_HOSTS`] (App). The
-/// walk ends in `Other` at pid 0 / 1 (launchd is not looked at), at a pid
+/// [`DETACHED_APP_HOSTS`] (App). A step that is Claude Code itself
+/// ([`ProcessFacts::is_claude`]) is never an App, even when its executable is
+/// inside an `.app` (the native installer's `claude.app` bundle, #1072): the
+/// CLI is not a terminal app of its own, so the walk goes on to its parent.
+/// The walk ends in `Other` at pid 0 / 1 (launchd is not looked at), at a pid
 /// with no facts, or after [`MAX_WALK_DEPTH`] steps.
 pub fn place_of(
     pid: i32,
@@ -152,8 +155,10 @@ pub fn place_of(
         if facts.is_background_host() {
             return Place::Background;
         }
-        if let Some(name) = facts.app_name() {
-            return Place::App { name };
+        if !facts.is_claude() {
+            if let Some(name) = facts.app_name() {
+                return Place::App { name };
+            }
         }
         current = facts.parent;
     }
@@ -453,4 +458,14 @@ pub fn tty_of(pid: i32) -> Option<String> {
     // SAFETY: a non-NULL result of devname is a NUL-terminated string.
     let name = unsafe { CStr::from_ptr(name) }.to_string_lossy().into_owned();
     (!name.is_empty() && name != "??").then_some(name)
+}
+
+/// requirements.md #113 判断 19: whether `pid`'s process group is the
+/// foreground process group of its controlling terminal, and that terminal
+/// is `tty` (tmux's `#{pane_tty}`, such as `/dev/ttys003`). `false` when it
+/// cannot be told (no such process, no terminal, another user's process).
+pub fn holds_foreground_of(pid: i32, tty: &str) -> bool {
+    let Some(info) = bsd_info(pid) else { return false };
+    let tty = tty.strip_prefix("/dev/").unwrap_or(tty);
+    info.pbi_pgid != 0 && info.pbi_pgid == info.e_tpgid && !tty.is_empty() && tty_of(pid).as_deref() == Some(tty)
 }

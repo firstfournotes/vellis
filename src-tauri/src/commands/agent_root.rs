@@ -68,10 +68,14 @@ async fn off_the_workers<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'stat
         .map_err(|e| format!("the windows of the root could not be looked up: {e}"))
 }
 
-/// A press on the row `key` of the Agents window (契約1).
+/// A press on the row `key` of the Agents window (契約1). `detach_others`
+/// is the row menu's Open and Detach Others (requirements.md #110 契約1 (h)):
+/// it goes along to the window that shows the row.
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn agents_open_root(
     key: String,
+    detach_others: Option<bool>,
     window: Window,
     app: AppHandle,
     state: State<'_, AppState>,
@@ -85,6 +89,7 @@ pub async fn agents_open_root(
     // both open one (AC-103-3). The new page waits on this before it takes
     // its key.
     let _turn = pending.opening().await;
+    let detach_others = detach_others.unwrap_or(false);
     // Read and let go of the manager before a window is made: create_window
     // takes the same lock.
     let (windows, order) = {
@@ -105,14 +110,14 @@ pub async fn agents_open_root(
                 return Ok(AgentRootOpen::Nothing);
             }
             if let Some(key) = session_key {
-                app.emit_to(label.as_str(), AGENTS_OPEN_ROW_EVENT, AgentsOpenRow { key }).map_err(|e| e.to_string())?;
+                app.emit_to(label.as_str(), AGENTS_OPEN_ROW_EVENT, AgentsOpenRow { key, detach_others }).map_err(|e| e.to_string())?;
             }
             Ok(AgentRootOpen::Focused)
         }
         RootOpenPlan::Open { root, session_key } => {
             let label = create_window(&app, None, Some(root), Vec::new(), None).await?;
             if let Some(key) = session_key {
-                pending.set(&label, &key);
+                pending.set_row(&label, AgentsOpenRow { key, detach_others });
             }
             Ok(AgentRootOpen::Opened)
         }
@@ -140,11 +145,11 @@ pub async fn agents_root_windows(
     off_the_workers(move || RowWorktrees::new(&home, &read_git_entry).root_window_names(&snapshot, &windows)).await
 }
 
-/// The row the calling window was opened for, once (`None` for every other
+/// The row the calling window was opened for (`{ key, detachOthers? }`), once (`None` for every other
 /// window, and on a second ask).
 #[tauri::command]
-pub async fn agent_root_pending(window: Window, pending: State<'_, AgentRootPending>) -> Result<Option<String>, String> {
+pub async fn agent_root_pending(window: Window, pending: State<'_, AgentRootPending>) -> Result<Option<AgentsOpenRow>, String> {
     let label = caller(&window)?;
     let _opened = pending.opening().await;
-    Ok(pending.take(&label))
+    Ok(pending.take_row(&label))
 }

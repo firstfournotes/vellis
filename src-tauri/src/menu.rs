@@ -1881,20 +1881,94 @@ pub fn attach_windows_menu_to_nsapp<R: Runtime>(menu: &Menu<R>) {
 /// static document instead of the app — a menu event delivered to one is a
 /// click that silently does nothing.
 ///
-/// Returns `None` only when the app has no document windows at all.
+/// The Usage window (requirements.md #104 追補a A3) is in no capability, so it
+/// cannot listen to the menu's events. With it in front this returns `None`
+/// and the click does nothing, rather than reaching a hidden window behind it
+/// (Format ▸ Bold or Save would change a document the user cannot see). The
+/// choices the Usage window follows (Appearance and Toggle Full Width) go out
+/// through [`view_choice_window`] instead ([`handle_menu_open_click`]).
+///
+/// The choice itself is [`menu_event_target`].
 // 要件93 契約13 の 4: 子の Web ビューを足した窓は Tauri の WebviewWindow でなくなる(is_webview_window=全 webview のラベルが窓と同じ)。
 // webview_windows() から消えるので、窓(Window)で探す。
 fn focused_or_first_window<R: Runtime>(app: &AppHandle<R>) -> Option<tauri::Window<R>> {
     let windows = app.windows();
-    let document_windows = || {
-        windows
-            .values()
-            .filter(|w| !crate::print::is_print_window(w.label()))
-    };
-    document_windows()
-        .find(|w| w.is_focused().unwrap_or(false))
-        .or_else(|| document_windows().next())
-        .cloned()
+    let focus: Vec<(&str, bool)> = windows
+        .values()
+        .map(|w| (w.label(), w.is_focused().unwrap_or(false)))
+        .collect();
+    let label = menu_event_target(&focus)?;
+    windows.get(label).cloned()
+}
+
+/// The window View ▸ Appearance ▸ Light / Dark / System and View ▸ Toggle
+/// Full Width go to (requirements.md #104 見直し 5 回目): like
+/// [`focused_or_first_window`], but with the Usage window in front they still
+/// reach a window behind it, which stores the choice in `localStorage`; the
+/// Usage window follows it by the `storage` event. The choice itself is
+/// [`view_choice_target`].
+fn view_choice_window<R: Runtime>(app: &AppHandle<R>) -> Option<tauri::Window<R>> {
+    let windows = app.windows();
+    let focus: Vec<(&str, bool)> = windows
+        .values()
+        .map(|w| (w.label(), w.is_focused().unwrap_or(false)))
+        .collect();
+    let label = view_choice_target(&focus)?;
+    windows.get(label).cloned()
+}
+
+/// The window a menu event goes to (requirements.md #104 見直し 5 回目).
+///
+/// `windows` is `(label, focused)` for every window, in `app.windows()` order.
+/// - If any focused window is the Usage window, `None`: the click does nothing
+///   (the shape of [`print_click_target`]).
+/// - Otherwise the first focused window that is neither a print window nor the
+///   Usage window.
+/// - Otherwise the first window that is neither (with a print window in front
+///   that is a document window behind it, as before: requirements.md #38
+///   追補i 契約3).
+/// - Otherwise `None`.
+pub fn menu_event_target<'a>(windows: &[(&'a str, bool)]) -> Option<&'a str> {
+    if windows
+        .iter()
+        .any(|&(label, focused)| focused && crate::agents::is_usage_window(label))
+    {
+        return None;
+    }
+    focused_or_first_of(windows, |label| {
+        !crate::print::is_print_window(label) && !crate::agents::is_usage_window(label)
+    })
+}
+
+/// The window the three Appearance modes and Toggle Full Width go to
+/// (requirements.md #104 見直し 5 回目): the Usage window and print windows are
+/// left out, then the first focused window, or else the first window, or else
+/// `None`. Unlike [`menu_event_target`], a Usage window in front does not stop
+/// the event.
+pub fn view_choice_target<'a>(windows: &[(&'a str, bool)]) -> Option<&'a str> {
+    focused_or_first_of(windows, |label| {
+        !crate::print::is_print_window(label) && !crate::agents::is_usage_window(label)
+    })
+}
+
+/// Among the windows `keep` accepts, the first focused one, or else the first.
+fn focused_or_first_of<'a>(windows: &[(&'a str, bool)], keep: impl Fn(&str) -> bool) -> Option<&'a str> {
+    let mut kept = windows.iter().filter(|&&(label, _)| keep(label));
+    let first = kept.clone().next().map(|&(label, _)| label);
+    kept.find(|&&(_, focused)| focused).map(|&(label, _)| label).or(first)
+}
+
+/// Whether `event` picks its window with [`view_choice_target`]: the three
+/// Appearance modes and Toggle Full Width, the choices the Usage window
+/// follows (requirements.md #104 見直し 5 回目).
+pub fn is_view_choice_event(event: &str) -> bool {
+    matches!(
+        event,
+        MENU_APPEARANCE_LIGHT_EVENT
+            | MENU_APPEARANCE_DARK_EVENT
+            | MENU_APPEARANCE_SYSTEM_EVENT
+            | MENU_TOGGLE_FULL_WIDTH_EVENT
+    )
 }
 
 /// Handle the "Print…" menu click (requirements.md #38) — notify the focused
@@ -2311,6 +2385,41 @@ pub fn revert_check_toggle(app: &AppHandle<Wry>, id: &str) {
     }
 }
 
+/// Whether muda's flip of the check of `item_id` is undone because the click
+/// went to no window (requirements.md #104 見直し 6 回目). `windows` is
+/// `(label, focused)` for every window, in `app.windows()` order, as for
+/// [`menu_event_target`].
+///
+/// True only for the check items whose check a window sets again from its
+/// report (View ▸ Show Left / Right Sidebar and Show Audio Spectrum, each
+/// item of View ▸ Panels and of View ▸ Alerts), and only when
+/// [`menu_event_target`] is `None` (the Usage window in front, or no document
+/// window): then no window answers, and the flipped check would stay wrong.
+/// Raw Source, Show Formatting Toolbar and Window ▸ Agents are undone by their
+/// arms already.
+pub fn should_revert_unsent_check(item_id: &str, windows: &[(&str, bool)]) -> bool {
+    let report_checked = item_id == SHOW_LEFT_SIDEBAR_ITEM_ID
+        || item_id == SHOW_RIGHT_SIDEBAR_ITEM_ID
+        || item_id == SHOW_SPECTRUM_ITEM_ID
+        || panel_of_item_id(item_id).is_some()
+        || alert_kind_of_item_id(item_id).is_some();
+    report_checked && menu_event_target(windows).is_none()
+}
+
+/// Undo muda's flip of the check of `id` when the click went to no window
+/// ([`should_revert_unsent_check`]); otherwise leave the check to the window's
+/// report.
+pub fn revert_unsent_check(app: &AppHandle<Wry>, id: &str) {
+    let windows = app.windows();
+    let focus: Vec<(&str, bool)> = windows
+        .values()
+        .map(|w| (w.label(), w.is_focused().unwrap_or(false)))
+        .collect();
+    if should_revert_unsent_check(id, &focus) {
+        revert_check_toggle(app, id);
+    }
+}
+
 /// Put the check of Window ▸ Agents on whether the Agents window is shown
 /// (requirements.md #94 契約1). muda's flip on a click is undone first
 /// (`revert_check_toggle`), so only this function moves the check.
@@ -2329,16 +2438,21 @@ pub fn raw_check_applies(front: Option<&str>, label: &str) -> bool {
     front == Some(label)
 }
 
-/// The check menu item `id`, at the top level of `menu` or one level down in a
-/// submenu (see [`find_menu_item`]).
+/// The check menu item `id`, anywhere in `menu`: at the top level or in a
+/// submenu at any depth. View ▸ Panels ▸ and View ▸ Alerts ▸ sit three levels
+/// down, and Tauri's `Menu::get` / `Submenu::get` look one level only
+/// (要件104 見直し 7 回目).
 fn find_check_menu_item<R: Runtime>(menu: &Menu<R>, id: &str) -> Option<CheckMenuItem<R>> {
-    if let Some(item) = menu.get(id).and_then(|kind| kind.as_check_menuitem().cloned()) {
-        return Some(item);
-    }
-    menu.items().unwrap_or_default().into_iter().find_map(|kind| {
-        kind.as_submenu()
-            .and_then(|submenu| submenu.get(id))
-            .and_then(|found| found.as_check_menuitem().cloned())
+    find_check_in_items(menu.items().unwrap_or_default(), id)
+}
+
+/// Depth-first search of `items` and their submenus for the check menu item `id`.
+fn find_check_in_items<R: Runtime>(items: Vec<tauri::menu::MenuItemKind<R>>, id: &str) -> Option<CheckMenuItem<R>> {
+    items.into_iter().find_map(|kind| {
+        if let Some(item) = kind.as_check_menuitem().filter(|item| *item.id() == id) {
+            return Some(item.clone());
+        }
+        kind.as_submenu().and_then(|submenu| find_check_in_items(submenu.items().unwrap_or_default(), id))
     })
 }
 
@@ -2381,7 +2495,14 @@ fn find_menu_item<R: Runtime>(menu: &Menu<R>, id: &str) -> Option<MenuItem<R>> {
 /// `ipc::handler` targets a single window for the same reason). The payload
 /// is empty — the event itself is the whole message.
 pub fn handle_menu_open_click(app: &AppHandle<Wry>, event: &str) {
-    let Some(window) = focused_or_first_window(app) else {
+    // 要件104 見直し 5 回目: Appearance と Toggle Full Width は Usage の窓が前でも後ろの窓へ(Usage の窓は storage で追う)。
+    // ほかは Usage の窓が前なら何もしない(focused_or_first_window が None)。
+    let window = if is_view_choice_event(event) {
+        view_choice_window(app)
+    } else {
+        focused_or_first_window(app)
+    };
+    let Some(window) = window else {
         return;
     };
     if let Err(e) = app.emit_to(window.label(), event, ()) {
@@ -2539,13 +2660,16 @@ pub enum CloseTarget {
 /// - a focused print window → `Window` of it with either key (it has no tabs);
 /// - the focused Agents window → `Window` of it with either key: its close is
 ///   a hide (requirements.md #94 契約1);
+/// - the focused Usage window → `Window` of it with either key: it has no
+///   tabs (requirements.md #104);
 /// - nothing focused, or no window at all → `KeyWindowPerformClose`.
 pub fn close_target(windows: &[(&str, bool)], close_window: bool) -> CloseTarget {
     match windows.iter().find(|(_, focused)| *focused) {
         Some((label, _))
             if close_window
                 || crate::print::is_print_window(label)
-                || crate::agents::is_agents_window(label) =>
+                || crate::agents::is_agents_window(label)
+                || crate::agents::is_usage_window(label) =>
         {
             CloseTarget::Window(label.to_string())
         }

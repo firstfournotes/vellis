@@ -126,6 +126,9 @@ export type UiChromeHandlers = {
 /**
  * View メニューの 4 つのイベントを購読する。あわせて、System のときの OS の外観の切替と、
  * 他の窓での選択(`storage` イベント)にも追従する。戻り値は全部を解除する関数。
+ *
+ * メニューのイベントの `listen` が断られる窓(capability の無い Usage の窓。要件104 追補a A3)でも、
+ * OS の外観と `storage` は購読する(断られた `listen` は数えず、残りの購読の解除の関数を返す)。
  */
 export async function registerUiChromeListeners(handlers: UiChromeHandlers = {}): Promise<() => void> {
 	const notifyMode = () => handlers.onEffectiveModeChange?.(effectiveMode());
@@ -138,13 +141,6 @@ export async function registerUiChromeListeners(handlers: UiChromeHandlers = {})
 		applyDocMeasure(next);
 		handlers.onDocMeasureChange?.(next);
 	};
-
-	const unlisteners = await Promise.all([
-		listen(MENU_APPEARANCE_LIGHT_EVENT, () => chooseMode('light')),
-		listen(MENU_APPEARANCE_DARK_EVENT, () => chooseMode('dark')),
-		listen(MENU_APPEARANCE_SYSTEM_EVENT, () => chooseMode('system')),
-		listen(MENU_TOGGLE_FULL_WIDTH_EVENT, toggleFullWidth),
-	]);
 
 	// System のまま OS の外観が変わったとき(属性があるときは効くブロックが変わらない)。
 	const query = darkQuery();
@@ -165,6 +161,15 @@ export async function registerUiChromeListeners(handlers: UiChromeHandlers = {})
 		}
 	};
 	window.addEventListener('storage', onStorage);
+
+	const unlisteners = (
+		await Promise.allSettled([
+			listen(MENU_APPEARANCE_LIGHT_EVENT, () => chooseMode('light')),
+			listen(MENU_APPEARANCE_DARK_EVENT, () => chooseMode('dark')),
+			listen(MENU_APPEARANCE_SYSTEM_EVENT, () => chooseMode('system')),
+			listen(MENU_TOGGLE_FULL_WIDTH_EVENT, toggleFullWidth),
+		])
+	).flatMap((r) => (r.status === 'fulfilled' ? [r.value] : []));
 
 	return () => {
 		for (const off of unlisteners) off();
