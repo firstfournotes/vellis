@@ -10,7 +10,10 @@
 	- グループを越えて DOM を保つ種類(`floatsAcrossGroups`=要件76 のターミナル)の枠は、グループの中に入れ子にせず、この部品の直下の
 	  平らな `{#each}` で持ち、位置だけそのグループの中身の場所に合わせる。タブを別のグループへ移しても DOM を作り直さない
 	  ((x)=シェルを止めない)。文書の枠はグループの中に入れ子のまま(グループ間で移せば作り直す=状態は store と共有の文書が持つ)
-	- フォーカス中のグループのタブのリストに下線(契約15 の 2。グループが 1 つのときは出さない)
+	- フォーカスの印(契約15 の 2・要件119 契約4・5。グループが 1 つのときは出さない): フォーカス中のグループのタブのリストに `focused`、
+	  ほかのグループのリストに `dimmed`(表のタブの上端の線と文字の色・帯の青みは TabStrip)。フォーカスしていないグループは、グループの
+	  中の中身の枠を --opacity-pane-dimmed の濃さに(グループの外に重ねるターミナルの枠は薄くしない。Web のページは kept の 3 つ目の引数)
+	- 上に別のグループがある帯は上端に線(要件119 契約2。`groupAbove`=木の形で決める。最大化の間は引かない)
 	- 中央領域の大きさは ResizeObserver で測って外へ返す(`onArea`。分割の可否=契約11 の 3 の判定に使う)
 	- タブの右クリック(契約10 の 3・契約7 の 5・契約11・契約17 の 3)のメニューの中身は `$lib/layout/tab-menu` の `buildTabMenu`。
 	  押された項目はページへ返す
@@ -74,8 +77,11 @@
 		 * shown=そのタブがそのグループの表か。グループの外に平らに置く種類(ターミナル)には使わない。
 		 */
 		content?: Snippet<[Tab, boolean, boolean]>;
-		/** 持ち続ける種類(keepsMounted)のタブの中身。表でなくても描く(引数=タブ・表か)。要件76 が渡す。 */
-		kept?: Snippet<[Tab, boolean]>;
+		/**
+		 * 持ち続ける種類(keepsMounted)のタブの中身。表でなくても描く(引数=タブ・表か・そのグループが薄くされているか
+		 * =グループが 2 つ以上でフォーカスしていない。Issue #1091 の 6)。要件76 が渡す。
+		 */
+		kept?: Snippet<[Tab, boolean, boolean]>;
 		/** 要件76 契約10: ベルの印のあるタブ(表でないターミナルが BEL を受けた)。 */
 		bells?: ReadonlySet<TabId>;
 		/** 契約11 の 6: フォーカス中でないグループの中が押された。 */
@@ -100,7 +106,7 @@
 	} = $props();
 
 	const groupIds = $derived(leafOrder(ws.tree));
-	/** グループが 2 つ以上のときだけフォーカスの下線を出す(契約15 の 2)。 */
+	/** グループが 2 つ以上のときだけフォーカスの印を出す(契約15 の 2・要件119 契約4・5)。 */
 	const showFocus = $derived(groupIds.length > 1);
 
 	const labels = $derived(tabLabels(Object.values(ws.tabs), sshHosts));
@@ -484,7 +490,7 @@
 	data-testid="main-area"
 	bind:this={rootEl}
 >
-	{@render node(ws.tree, [])}
+	{@render node(ws.tree, [], false)}
 	<!--
 		持ち続ける種類(ターミナル)の枠: グループの外に平らに置き、位置だけそのグループの中身の場所に合わせる((x))。位置を測る前は
 		見せない(中央領域いっぱいに重なってタブのリストにかぶらないように。部品は描いたまま=シェルは動く)。
@@ -493,6 +499,7 @@
 		{@const groupId = groupOf(tab.id)}
 		{@const active = groupId !== undefined && ws.groups[groupId].active === tab.id}
 		{@const rect = groupId !== undefined ? bodyRects[groupId] : undefined}
+		{@const dimmed = showFocus && groupId !== ws.focused}
 		<!-- svelte-ignore a11y_no_static_element_interactions -->
 		<div
 			class="tab-panel kept-panel"
@@ -500,13 +507,15 @@
 			data-testid="tab-panel-{tab.id}"
 			data-tab-id={tab.id}
 			data-group-id={groupId}
+			data-kind={tab.content.kind}
 			data-focused={groupId === ws.focused ? 'true' : 'false'}
+			class:dimmed
 			hidden={!active || hiddenByMaximize(groupId)}
 			style={rect ? `left: ${rect.left}px; top: ${rect.top}px; width: ${rect.width}px; height: ${rect.height}px` : 'visibility: hidden'}
 			onpointerdowncapture={() => groupId !== undefined && focusFrom(groupId)}
 		>
 			{#if keepsMounted(tab.content)}
-				{@render kept?.(tab, active)}
+				{@render kept?.(tab, active, dimmed)}
 			{/if}
 		</div>
 	{/each}
@@ -551,14 +560,20 @@
 	{/if}
 </div>
 
-{#snippet node(tree: GroupTree, path: TreePath)}
+<!--
+	要件119 契約2: `above`=このノードの上に別のグループがあるか(上下の split の 2 つ目以降の子の中なら真。再帰で受け継ぐ)。
+	最大化の間は見えているグループが中央領域のいちばん上に接するので線を引かない。
+-->
+{#snippet node(tree: GroupTree, path: TreePath, above: boolean)}
 	{#if tree.type === 'group'}
 		{@const groupId = tree.group}
 		{@const group = ws.groups[groupId]}
 		{@const isFocused = groupId === ws.focused}
+		{@const dimmed = showFocus && !isFocused}
 		<!-- svelte-ignore a11y_no_static_element_interactions -->
 		<div
 			class="group"
+			class:dimmed
 			data-testid="group-{groupId}"
 			data-group-id={groupId}
 			data-focused={isFocused ? 'true' : 'false'}
@@ -569,6 +584,8 @@
 				tabs={stripTabsOf(groupId)}
 				activeId={group.active}
 				focused={showFocus && isFocused}
+				{dimmed}
+				groupAbove={above && maximized === null}
 				onActivate={activateFromStrip}
 				{onClose}
 				onContextMenu={openMenu}
@@ -612,7 +629,7 @@
 					></div>
 				{/if}
 				<div class="split-child" hidden={childHidden(child)} style="flex-grow: {tree.sizes[i]}">
-					{@render node(child, [...path, i])}
+					{@render node(child, [...path, i], above || (!row && i > 0))}
 				</div>
 			{/each}
 		</div>
@@ -694,7 +711,7 @@
 		overflow: hidden;
 	}
 
-	/* 境目: 見た目は 1 px の線。掴みやすいように前後へ 2 px ずつ広げる(SideDivider と同じ形)。 */
+	/* 境目: 見た目は 1 px の線(要件119 契約3・Issue #1091 の 2 で --color-pane-border)。掴みやすいように前後へ 2 px ずつ広げる(SideDivider と同じ形)。 */
 	.group-divider {
 		flex: 0 0 auto;
 		position: relative;
@@ -704,7 +721,7 @@
 		cursor: row-resize;
 		touch-action: none;
 		background-color: transparent;
-		background-image: linear-gradient(var(--color-border), var(--color-border));
+		background-image: linear-gradient(var(--color-pane-border), var(--color-pane-border));
 		background-size: 100% 1px;
 		background-position: center;
 		background-repeat: no-repeat;
@@ -719,7 +736,7 @@
 	}
 
 	.group-divider:hover {
-		background-color: var(--color-border);
+		background-color: var(--color-pane-border);
 	}
 
 	.group {
@@ -728,6 +745,26 @@
 		min-width: 0;
 		display: flex;
 		flex-direction: column;
+	}
+
+	/*
+	 * 要件119 契約5: グループが 2 つ以上のとき、フォーカスしていないグループの中身を薄くする(濃さ= --opacity-pane-dimmed。
+	 * Issue #1091 の 4: 明るいテーマ 62%・暗いテーマ 75%)。押す・選ぶ・スクロールは今のまま。
+	 * グループの外に重ねる枠は下の規則で種類ごとに決める。印刷ではフォーカスしていないグループを描かない。
+	 */
+	.group.dimmed > .group-body > .tab-panel {
+		opacity: var(--opacity-pane-dimmed);
+	}
+
+	/*
+	 * グループの外に重ねる枠のうち、ターミナルの画面でない種類(ブランチのツリー・Web の枠の DOM)も同じ濃さに。ターミナル
+	 * (terminal・tmux・claude-attach)は下のペインの出力を見ながら作業できるように薄くしない(起案時判断 (b))。Web のページの
+	 * 本体は子の Web ビュー(HTML の上に描く別の窓)なので CSS の濃さは効かない。kept の snippet の 3 つ目の引数で薄くされているかを
+	 * 渡し、WebTabView が同じ濃さをネイティブのビューに当てる(Issue #1091 の 6)。
+	 */
+	.kept-panel.dimmed[data-kind='branches'],
+	.kept-panel.dimmed[data-kind='web'] {
+		opacity: var(--opacity-pane-dimmed);
 	}
 
 	/* グループの中身の場所(表のタブの枠。持ち続ける枠はここに重ねる)。 */

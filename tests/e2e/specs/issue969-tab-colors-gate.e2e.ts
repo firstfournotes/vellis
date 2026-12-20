@@ -23,12 +23,25 @@ import { colorKey, colorsIn, luminance, report, shot, waitForAppMounted, waitFor
  *   - T2  the selected tab's background-color = --color-bg-surface
  *   - T3  each unselected tab's visible ground (its own background when it paints one, else the nearest painted
  *         ancestor = the list's) ≠ the selected tab's
- *   - T4  each unselected tab's visible ground = --color-bg-base
- *   - T5  each unselected tab's visible ground is darker (WCAG relative luminance) than the selected tab's ("一段濃い")
- *   - G1  (guard) the list's bottom line: 1px solid --color-border
- *   - G2  (guard) each tab's right line (the separator): 1px solid --color-border
- *   - G3  (guard) with two groups, the focused group's list has a box-shadow carrying --color-accent (the underline) and
- *         the other list has none
+ *   - T4  each unselected tab's visible ground = --color-tab-strip (要件119 契約1; it was --color-bg-base)
+ *   - T5  each unselected tab's visible ground is darker (WCAG relative luminance) than the selected tab's ("一段濃い") in
+ *         light, and lighter in dark (Issue #1091 の 1)
+ *   - G1  (guard) the list's bottom line: 1px solid --color-pane-border (Issue #1091 の 2; 要件119 契約2 made it
+ *         --color-border-strong; before that --color-border)
+ *   - G2  (guard) each tab's right line (the separator): 1px solid --color-pane-border (Issue #1091 の 2; 要件119 契約2 made
+ *         it --color-border-strong; before that --color-border)
+ *   - G3  (guard) with two groups, no list's box-shadow carries --color-accent (要件119 契約4: the underline at the list's
+ *         bottom is gone); the focused group's selected tab has a box-shadow carrying --color-accent (the top line) and
+ *         the other group's selected tab one carrying --color-text-muted, not the accent (it was: the focused list's
+ *         box-shadow carries the accent and the other list's does not). The focused group is `.group[data-focused="true"]`
+ *
+ * 2026-12-20 Issue #1091(由谷が案A を選んだ)で改めた(仕様の変更に合わせる変更。根拠= Issue #1091 の 1・2): T5 — before, the
+ * unselected tabs were darker than the selected tab in every theme; now darker in light and lighter in dark (the dark
+ * strip #26282e is lighter than the body #1b1c20). G1・G2 — before, 1px solid --color-border-strong; now 1px solid
+ * --color-pane-border (the same value as --color-border-strong in light, #666b77 in dark).
+ * 要件119 で改めた(2026-12-20・仕様の変更に合わせる変更。根拠= docs/requirements/req-119.md 契約1・2・4): T4・G1・G2・G3 の期待。
+ * T1〜T3・T5 は変えない. The new judgements of 要件119 (the top line of a strip under another group, the dim, a split up
+ * and down) are in tests/e2e/specs/req119-pane-borders-gate.e2e.ts.
  *   - S   the state: two tabs in one group; then two groups side by side (`[data-testid="split"][data-direction="row"]`,
  *         the second group's left edge right of the first's), each with two tabs
  *   - a tab under the real pointer (`:hover`) is noted as a fact; an unselected tab under it is read from its parent
@@ -142,6 +155,10 @@ interface GroupReading {
 	id: string;
 	left: number;
 	focusedStrip: boolean;
+	/** `.group[data-focused="true"]`. */
+	focusedGroup: boolean;
+	/** The selected tab's computed box-shadow (the top line of 要件119 契約4). */
+	activeBoxShadow: string;
 	stripBg: string;
 	stripBorderBottom: { w: string; s: string; c: string };
 	stripBoxShadow: string;
@@ -150,7 +167,9 @@ interface GroupReading {
 }
 interface Reading {
 	theme: string | null;
-	tok: { base: string; surface: string; border: string; accent: string };
+	/** The effective mode is dark (data-theme="dark", or no data-theme and the OS dark). Issue #1091. */
+	dark: boolean;
+	tok: { base: string; surface: string; border: string; accent: string; strip: string; strong: string; muted: string; pane: string };
 	groups: GroupReading[];
 }
 
@@ -179,6 +198,10 @@ async function readColours(theme: 'light' | 'dark' | null): Promise<Reading> {
 				surface: read('background-color', 'var(--color-bg-surface)'),
 				border: read('color', 'var(--color-border)'),
 				accent: read('color', 'var(--color-accent)'),
+				strip: read('background-color', 'var(--color-tab-strip)'),
+				strong: read('color', 'var(--color-border-strong)'),
+				muted: read('color', 'var(--color-text-muted)'),
+				pane: read('color', 'var(--color-pane-border)'),
 			};
 			probe.remove();
 			const painted = (bg: string) => {
@@ -225,10 +248,20 @@ async function readColours(theme: 'light' | 'dark' | null): Promise<Reading> {
 						borderRight: edge(cs, 'right'),
 					};
 				});
+				const activeTab = strip.querySelector<HTMLElement>('.tab.active');
 				return {
 					id: g.dataset.groupId ?? '',
 					left: g.getBoundingClientRect().left,
 					focusedStrip: strip.classList.contains('focused'),
+					focusedGroup: g.dataset.focused === 'true',
+					// The top line: an inset box-shadow, or a border-top of 2px or more (either draws it; the colours are what is judged).
+					activeBoxShadow: activeTab
+						? (() => {
+								const acs = getComputedStyle(activeTab);
+								const top = parseFloat(acs.borderTopWidth) >= 2 && acs.borderTopStyle !== 'none' ? ` | border-top ${acs.borderTopColor}` : '';
+								return `${acs.boxShadow}${top}`;
+							})()
+						: '',
 					stripBg: scs.backgroundColor,
 					stripBorderBottom: edge(scs, 'bottom'),
 					stripBoxShadow: scs.boxShadow,
@@ -236,7 +269,9 @@ async function readColours(theme: 'light' | 'dark' | null): Promise<Reading> {
 					tabs,
 				};
 			});
-			return { theme: html.getAttribute('data-theme'), tok, groups: gs };
+			const mode = html.getAttribute('data-theme');
+			const dark = mode === 'dark' || (mode !== 'light' && typeof matchMedia === 'function' && matchMedia('(prefers-color-scheme: dark)').matches);
+			return { theme: mode, dark, tok, groups: gs };
 		} finally {
 			if (t) {
 				if (before === null) html.removeAttribute('data-theme');
@@ -295,35 +330,44 @@ function judgeReading(gate: string, s: Reading, twoGroups: boolean): void {
 				from: t.groundFrom,
 				selected: active!.bg,
 			});
-			judge(gate, `${where}: T4 "${t.title}" (unselected) = --color-bg-base`, same(t.ground, s.tok.base), { unselected: t.ground, from: t.groundFrom, base: s.tok.base });
+			judge(gate, `${where}: T4 "${t.title}" (unselected) = --color-tab-strip`, same(t.ground, s.tok.strip), { unselected: t.ground, from: t.groundFrom, strip: s.tok.strip });
 			const lu = lum(t.ground);
 			const la = lum(active!.bg);
-			judge(gate, `${where}: T5 "${t.title}" (unselected) is darker than the selected tab`, lu !== null && la !== null && lu < la, {
+			// Issue #1091 の 1 で改めた: darker in every theme → darker in light, lighter in dark
+			judge(gate, `${where}: T5 "${t.title}" (unselected) is ${s.dark ? 'lighter' : 'darker'} than the selected tab (${s.dark ? 'dark' : 'light'})`, lu !== null && la !== null && (s.dark ? lu > la : lu < la), {
 				unselected: t.ground,
 				selected: active!.bg,
 				luminance: { unselected: lu, selected: la },
 			});
 		}
 		const bb = g.stripBorderBottom;
-		judge(gate, `${where}: G1 the list's bottom line is 1px solid --color-border`, bb.w === '1px' && bb.s === 'solid' && same(bb.c, s.tok.border), { bottom: bb, border: s.tok.border });
+		// Issue #1091 の 2 で改めた: --color-border-strong → --color-pane-border (G1・G2)
+		judge(gate, `${where}: G1 the list's bottom line is 1px solid --color-pane-border`, bb.w === '1px' && bb.s === 'solid' && same(bb.c, s.tok.pane), { bottom: bb, pane: s.tok.pane });
 		for (const t of g.tabs) {
 			const br = t.borderRight;
-			judge(gate, `${where}: G2 "${t.title}"${t.active ? ' (selected)' : ''} keeps its right separator, 1px solid --color-border`, br.w === '1px' && br.s === 'solid' && same(br.c, s.tok.border), {
+			judge(gate, `${where}: G2 "${t.title}"${t.active ? ' (selected)' : ''} keeps its right separator, 1px solid --color-pane-border`, br.w === '1px' && br.s === 'solid' && same(br.c, s.tok.pane), {
 				right: br,
-				border: s.tok.border,
+				pane: s.tok.pane,
 			});
 		}
 		if (twoGroups) {
 			const accent = colorKey(s.tok.accent);
-			const carries = accent !== null && colorsIn(g.stripBoxShadow).includes(accent);
-			if (g.focusedStrip) {
-				judge(gate, `${where}: G3 the focused list keeps its accent underline (box-shadow)`, carries, { boxShadow: g.stripBoxShadow, accent: s.tok.accent });
+			const muted = colorKey(s.tok.muted);
+			const stripCarries = accent !== null && colorsIn(g.stripBoxShadow).includes(accent);
+			judge(gate, `${where}: G3 the list has no accent underline (box-shadow; 要件119 契約4)`, !stripCarries, { boxShadow: g.stripBoxShadow, accent: s.tok.accent });
+			const tabColours = colorsIn(g.activeBoxShadow);
+			if (g.focusedGroup) {
+				judge(gate, `${where}: G3 the focused group's selected tab carries the accent top line (box-shadow)`, accent !== null && tabColours.includes(accent), { boxShadow: g.activeBoxShadow, accent: s.tok.accent });
 			} else {
-				judge(gate, `${where}: G3 the list not focused has no accent underline`, !carries, { boxShadow: g.stripBoxShadow, accent: s.tok.accent });
+				judge(gate, `${where}: G3 the selected tab of the group not focused carries the muted top line, not the accent`, muted !== null && tabColours.includes(muted) && (accent === null || !tabColours.includes(accent)), {
+					boxShadow: g.activeBoxShadow,
+					muted: s.tok.muted,
+					accent: s.tok.accent,
+				});
 			}
 		}
 	}
-	if (twoGroups) judge(gate, 'G3 exactly one list is marked focused', s.groups.filter((g) => g.focusedStrip).length === 1);
+	if (twoGroups) judge(gate, 'G3 exactly one group is marked focused (data-focused="true")', s.groups.filter((g) => g.focusedGroup).length === 1);
 }
 
 async function judgeAllThemes(gate: string, twoGroups: boolean, shotName: string): Promise<void> {

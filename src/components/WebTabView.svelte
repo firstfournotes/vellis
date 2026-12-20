@@ -2,7 +2,8 @@
 	要件93: Web のタブの中身。上端に操作の帯(戻る・進む・再読み込み / 中止・URL の欄・Open Local File・Open in Browser=契約5)、
 	その下に知らせの 1 行と検索の欄(契約3 の 5・契約4 の 7・契約7 の 2)、その下に子の Web ビューの下敷き(.web-surface)。
 	下敷きの矩形を測って Rust(web_tab_set_bounds)へ渡し、子の Web ビューをそこに重ねる(契約1 の 2〜4)。見せる・隠すは
-	ページが `$lib/web-tab/visibility` で決めて `visible` で渡す(契約8)。
+	ページが `$lib/web-tab/visibility` で決めて `visible` で渡す(契約8)。フォーカスしていないグループにあるとき(`dimmed`)は、
+	ページも本文と同じ濃さ(トークン --opacity-pane-dimmed)で薄くする(Issue #1091 の 6。ツールバーは MainArea の枠の濃さで薄くなる)。
 	子の Web ビューを作る・動かす・壊すのは Rust の web_tab モジュールだけ(契約13 の 3)。
 -->
 <script lang="ts">
@@ -10,6 +11,7 @@
 	import { openUrl } from '@tauri-apps/plugin-opener';
 	import { invoke } from '$lib/ipc';
 	import { listen } from '$lib/events';
+	import { observeAppearance } from '$lib/theme';
 	import { resetWebTabsOnce } from '$lib/web-tab/overlay.svelte';
 	import type { WebLocalFile as LocalTarget } from '$lib/web-tab/menu';
 	import Icon from './Icon.svelte';
@@ -37,10 +39,24 @@
 		onOpenLocal?: (target: LocalTarget) => void;
 		/** このタブのページの中(子の Web ビュー)でマウスが押された(Issue #926: そのグループへフォーカスを移す)。 */
 		onPagePointerDown?: () => void;
+		/** このタブのグループが薄くされている(グループが 2 つ以上でフォーカスしていない。Issue #1091 の 6)。 */
+		dimmed?: boolean;
 	}
 
-	let { url, active, visible, zoom, root, notice = null, onDismissNotice, onState, onOpenNew, onOpenLocal, onPagePointerDown }: Props =
-		$props();
+	let {
+		url,
+		active,
+		visible,
+		zoom,
+		root,
+		notice = null,
+		onDismissNotice,
+		onState,
+		onOpenNew,
+		onOpenLocal,
+		onPagePointerDown,
+		dimmed = false
+	}: Props = $props();
 
 	let surface: HTMLDivElement | undefined = $state();
 	let urlInput: HTMLInputElement | undefined = $state();
@@ -64,6 +80,8 @@
 	/** 最後に見た url の prop(タブの中身が外から差し替わったら移る)。null=まだ見ていない。 */
 	let seenUrl: string | null = null;
 	let shownState: boolean | null = null;
+	/** 子の Web ビューに最後に当てた濃さ(作ったときは 1)。 */
+	let appliedOpacity = 1;
 	let disposed = false;
 	let messageTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -135,8 +153,9 @@
 			urlField = created.url;
 			lastRect = '';
 			shownState = null;
+			appliedOpacity = 1;
 			sendBounds();
-			applyVisibility();
+			applyView();
 			appliedZoom = null;
 			queueZoom();
 			message = null;
@@ -234,22 +253,41 @@
 		}
 	}
 
-	function applyVisibility() {
+	/** ページの濃さ: 薄くされているときは本文と同じトークンの値(0〜1。範囲は Rust が収める)。読めなければ薄くしない。 */
+	function pageOpacity(): number {
+		if (!dimmed) return 1;
+		const value = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--opacity-pane-dimmed'));
+		return Number.isFinite(value) ? value : 1;
+	}
+
+	/**
+	 * 見せる・隠すとページの濃さを、変わったときだけ 1 回の invoke で Rust へ渡す。濃さはネイティブのビューに当てる
+	 * (ページへスクリプトは入れない)ので、変わったときだけ `opacity` を付ける。
+	 */
+	function applyView() {
 		if (!label) return;
 		const show = visible;
-		if (show === shownState) return;
-		shownState = show;
-		if (show) {
+		const opacity = pageOpacity();
+		const opacityChanged = opacity !== appliedOpacity;
+		if (show === shownState && !opacityChanged) return;
+		if (show && show !== shownState) {
 			lastRect = '';
 			sendBounds();
 		}
-		void invoke('web_tab_set_visible', { label, visible: show }).catch(() => {});
+		shownState = show;
+		appliedOpacity = opacity;
+		void invoke('web_tab_set_visible', { label, visible: show, ...(opacityChanged && { opacity }) }).catch(() => {});
 	}
+
+	$effect(() => {
+		void dimmed;
+		applyView();
+	});
 
 	$effect(() => {
 		void visible;
 		void label;
-		applyVisibility();
+		applyView();
 		if (active) queueMeasure();
 	});
 
@@ -319,6 +357,11 @@
 		const panel = surface?.closest<HTMLElement>('[data-tab-id]') ?? null;
 		const moved = typeof MutationObserver === 'undefined' ? null : new MutationObserver(() => queueMeasure());
 		if (panel && moved) moved.observe(panel, { attributes: true, attributeFilter: ['style', 'hidden'] });
+		// Issue #1091 の 6: 見え方が変わったら濃さのトークンを読み直す(新しい値が当たってから=次のフレーム)。
+		let stopAppearance: (() => void) | null = null;
+		void observeAppearance(() => requestAnimationFrame(() => !disposed && applyView())).then((off) =>
+			alive ? (stopAppearance = off) : off()
+		);
 
 		if (url.length > 0) void create(url);
 		else void tick().then(() => focusUrl());
@@ -329,6 +372,7 @@
 			for (const off of offs) off();
 			observer.disconnect();
 			moved?.disconnect();
+			stopAppearance?.();
 			window.removeEventListener('resize', queueMeasure);
 			if (messageTimer) clearTimeout(messageTimer);
 			if (label) void invoke('web_tab_close', { label }).catch(() => {});

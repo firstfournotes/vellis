@@ -69,6 +69,7 @@ tests/e2e/fixtures/
 
 ### Claude Code worktrees ###
 .claude/worktrees/
+.claude/loop-state/
 
 ### CI artifacts ###
 # Where the release job downloads the built DMG before attaching it to the

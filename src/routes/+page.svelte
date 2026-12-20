@@ -3791,7 +3791,7 @@
 				sshHosts={sshHostsOfTabs}
 			>
 				<!-- 要件76: ターミナルのタブの中身(表でなくても描いたまま隠す)。部品は動的 import(AC-76-23)。 -->
-				{#snippet kept(tab, isFront)}
+				{#snippet kept(tab, isFront, groupDimmed)}
 					<!-- Issue #1001: Dashboard が開いている間(tabsCovered)はタブが隠れているので、tmux・claude-attach のタブを表にしない。 -->
 					{@const isFrontUncovered = isFront && !tabsCovered}
 					{#if tab.content.kind === 'web'}
@@ -3808,6 +3808,7 @@
 							onOpenNew={(url) => openNewWebTab(url)}
 							onOpenLocal={(target) => void openLocalFromWeb(target)}
 							onPagePointerDown={() => focusFromWebPage(tab.id)}
+							dimmed={groupDimmed}
 						/>
 					{:else if tab.content.kind === 'terminal'}
 						{#await import('../components/TerminalView.svelte') then { default: TerminalView }}

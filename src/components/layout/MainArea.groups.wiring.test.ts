@@ -24,7 +24,8 @@
  *   (`tab-panel-{tabId}`。表でないものは hidden)。ただし **keepsMounted の種類の枠はグループの中に入れ子にせず**、MainArea の直下の
  *   平らな `{#each}` で持って位置だけグループに合わせる(タブを別のグループへ移しても DOM を作り直さない=(x) シェルを止めない)。
  *   枠には `data-group-id={groupId}`
- * - TabStrip の props に `focused?: boolean`。真なら `.tab-strip` に `focused` クラス(下線=アクセント色)。MainArea はグループが 2 つ以上のときだけ
+ * - TabStrip の props に `focused?: boolean`。真なら `.tab-strip` に `focused` クラス(下線=アクセント色。要件119 契約4 で印は表のタブの上端の
+ *   2px の線に替わった=MainArea.req119-pane-borders.wiring.test.ts)。MainArea はグループが 2 つ以上のときだけ
  *   フォーカス中のグループの TabStrip に `focused` を渡す(契約15 の 2「グループが 1 つのときは示さない」)
  * - TabStrip のタブは `draggable="true"`。`onReorder?: (id, toIndex) => void`。dragstart で掴んだ id を自分で控え(dataTransfer に頼らない)、
  *   別のタブへの drop でその並びの番号を返す(同じ位置なら呼ばない)。dragover は preventDefault(drop を受ける)
@@ -152,12 +153,17 @@ describe('契約11 の 1: グループごとにタブのリストと中身を描
 		expect(groupEl(right).querySelector('.tab-strip')?.classList.contains('focused')).toBe(false);
 	});
 
-	it('TabStrip の focused の下線はアクセント色(ソース: .tab-strip.focused の規則に var(--color-accent))', () => {
-		const src = readFileSync(resolve(__dirname, 'TabStrip.svelte'), 'utf-8');
-		const at = src.indexOf('.tab-strip.focused');
-		expect(at).toBeGreaterThanOrEqual(0);
-		const rule = src.slice(at, src.indexOf('}', at));
-		expect(rule).toContain('var(--color-accent)');
+	// 要件119 で改めた(2026-12-20・仕様の変更に合わせる変更。根拠= req-119.md 契約4「帯の下端の青い線はやめる」): もとは
+	// 「.tab-strip.focused の規則に var(--color-accent)(下線)」。フォーカスの印は表のタブの上端の 2px に移った(色・形・グループが 1 つの
+	// ときの扱いは MainArea.req119-pane-borders.wiring.test.ts の AC-119-4 が描いた DOM で見る)。ここではソースで、下線の形が残っていないことと、
+	// アクセント色の印がどちらかの部品の <style> にあることを見る。
+	it('TabStrip の focused の印はアクセント色(ソース: 帯の下端の inset の線は無く、TabStrip か MainArea の <style> に var(--color-accent) の印がある)', () => {
+		const tabStrip = readFileSync(resolve(__dirname, 'TabStrip.svelte'), 'utf-8');
+		const mainArea = readFileSync(resolve(__dirname, 'MainArea.svelte'), 'utf-8');
+		const styleOf = (src: string) => src.match(/^<style[^>]*>([\s\S]*?)^<\/style>/m)?.[1].replace(/\/\*[\s\S]*?\*\//g, '') ?? '';
+		const css = styleOf(tabStrip) + styleOf(mainArea);
+		expect(css.replace(/\s+/g, ' '), 'no inset underline at the strip bottom').not.toMatch(/inset\s+0\s+-2px\s+0\s+var\(--color-accent\)/);
+		expect(css, 'the accent mark (the top line of the selected tab)').toMatch(/(box-shadow|border-top)[^;{}]*var\(--color-accent\)/);
 	});
 
 	it('TabStrip 単体: focused=true で .tab-strip に focused クラス、省略なら無し', () => {

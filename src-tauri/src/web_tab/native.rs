@@ -66,6 +66,14 @@ pub unsafe fn go(wk: *mut AnyObject, action: &str) {
     }
 }
 
+/// How opaque the page is drawn (Issue #1091): the view's alpha, 0〜1.
+///
+/// # Safety
+/// `wk` is a live WKWebView and we are on the main thread.
+pub unsafe fn set_alpha(wk: *mut AnyObject, alpha: f64) {
+    let _: () = msg_send![wk, setAlphaValue: alpha];
+}
+
 /// G: when the window's first responder is `wk` (or a view inside it), make
 /// the app's own webview first responder again. The app's webview is the first
 /// subview of the content view; wry adds child webviews after it. `true` when

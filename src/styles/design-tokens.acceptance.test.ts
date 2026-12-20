@@ -195,6 +195,16 @@ const STATUS_TEXT_TOKENS = ['--color-warning-text', '--color-success-text', '--c
 /** Issue #1052 で改めた(2026-12-15・仕様の変更に合わせる=由谷の依頼の原文が #1052 にある): 使用量の棒の黄 1(明るい黄。ほかの警告の --color-warning は変えない)。 */
 const USAGE_BAR_TOKENS = ['--color-usage-warning'] as const;
 
+/** 要件119 で改めた(2026-12-20・仕様の変更に合わせる=req-119.md 契約1・8): Main Area のタブの帯の色 1(ライト #e6e8ec・ダーク #16171b)。 */
+const TAB_STRIP_TOKENS = ['--color-tab-strip'] as const;
+
+/**
+ * 2026-12-20 Issue #1091(由谷が案A を選んだ)で改めた(仕様の変更に合わせる。根拠= Issue #1091): 前は 99 名(タブの帯の色まで)。
+ * 今は Main Area のグループの境目の線の色・フォーカス中のグループの帯の青み・フォーカスしていないグループの濃さの 3 名を足して 102 名
+ * (ライト・ダークで値が違う。名前と値は src/styles/design-tokens-tab-strip.acceptance.test.ts)。
+ */
+const PANE_TOKENS = ['--color-pane-border', '--color-tab-strip-focus', '--opacity-pane-dimmed'] as const;
+
 const TOKEN_NAMES: readonly string[] = [
 	...COLOR_TOKENS,
 	EMPHASIS_TOKEN,
@@ -209,6 +219,8 @@ const TOKEN_NAMES: readonly string[] = [
 	...GRAPH_TOKENS,
 	...STATUS_TEXT_TOKENS,
 	...USAGE_BAR_TOKENS,
+	...TAB_STRIP_TOKENS,
+	...PANE_TOKENS,
 ];
 
 /** 契約 2 の本文に値まで書かれているトークン(空白と先頭 0 の違いは吸収する)。 */
@@ -625,10 +637,13 @@ async function loadBuildThemeCss(): Promise<(theme: unknown) => string> {
 // 要件96 段階2 で改めた(2026-12-07 由谷承認): 線の色 `--color-graph-1`〜`8` の 8 名が入り 86 → 94。
 // Issue #986 で改めた(2026-12-10 由谷承認): 状態の文字の色 `--color-warning-text`・`--color-success-text`・`--color-danger-text` の 3 名が入り 94 → 97。
 // Issue #1052 で改めた(2026-12-15・仕様の変更に合わせる): 使用量の棒の黄 `--color-usage-warning` の 1 名が入り 97 → 98。
-describe('AC-56-1 トークンの集合(契約 2): 生成物 theme.css の :root と正本 themes/default.json の鍵が同じ 98 名', () => {
-	test('名前の集合は 98(色 23+emphasis 1・余白 6・角丸 2・タイポ 15・影 2・遷移 4・ファイル種別 9・検索 3・ターミナル 21・線の色 8・状態の文字の色 3・棒の黄 1)', () => {
-		expect(TOKEN_NAMES.length).toBe(98);
-		expect(new Set(TOKEN_NAMES).size).toBe(98);
+// 要件119 で改めた(2026-12-20・仕様の変更に合わせる): タブの帯の色 `--color-tab-strip` の 1 名が入り 98 → 99。
+// 2026-12-20 Issue #1091(由谷が案A を選んだ)で改めた(仕様の変更に合わせる。根拠= Issue #1091): 前は 99 名。今は境目の線の色
+// `--color-pane-border`・帯の青み `--color-tab-strip-focus`・濃さ `--opacity-pane-dimmed` の 3 名が入り 102 名。
+describe('AC-56-1 トークンの集合(契約 2): 生成物 theme.css の :root と正本 themes/default.json の鍵が同じ 102 名', () => {
+	test('名前の集合は 102(色 23+emphasis 1・余白 6・角丸 2・タイポ 15・影 2・遷移 4・ファイル種別 9・検索 3・ターミナル 21・線の色 8・状態の文字の色 3・棒の黄 1・タブの帯 1・グループの境目と印 3)', () => {
+		expect(TOKEN_NAMES.length).toBe(102);
+		expect(new Set(TOKEN_NAMES).size).toBe(102);
 	});
 
 	test('65 名が theme.css の :root(at-rule の外・属性なし)に定義されている', () => {

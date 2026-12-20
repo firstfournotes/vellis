@@ -111,6 +111,10 @@
 	--color-success-text: #0e6e44;
 	--color-danger-text: #b52a2a;
 	--color-usage-warning: #f2b200;
+	--color-tab-strip: #e6e8ec;
+	--color-pane-border: #cdd0d7;
+	--color-tab-strip-focus: rgba(66,86,232,.11);
+	--opacity-pane-dimmed: 0.62;
 
 	/* Names from 要件#7 kept as aliases (not theme keys). */
 	--color-bg-primary: var(--color-bg-surface);
@@ -195,6 +199,10 @@
 	--color-success-text: #4cc48b;
 	--color-danger-text: #f0716c;
 	--color-usage-warning: #f2b200;
+	--color-tab-strip: #26282e;
+	--color-pane-border: #666b77;
+	--color-tab-strip-focus: rgba(85,102,238,.22);
+	--opacity-pane-dimmed: 0.75;
 }
 
 /* Dark, following the OS (System). */
@@ -271,6 +279,10 @@
 		--color-success-text: #4cc48b;
 		--color-danger-text: #f0716c;
 		--color-usage-warning: #f2b200;
+		--color-tab-strip: #26282e;
+		--color-pane-border: #666b77;
+		--color-tab-strip-focus: rgba(85,102,238,.22);
+		--opacity-pane-dimmed: 0.75;
 	}
 }
 
@@ -379,6 +391,10 @@
 		--color-success-text: #0e6e44;
 		--color-danger-text: #b52a2a;
 		--color-usage-warning: #f2b200;
+		--color-tab-strip: #e6e8ec;
+		--color-pane-border: #cdd0d7;
+		--color-tab-strip-focus: rgba(66,86,232,.11);
+		--opacity-pane-dimmed: 0.62;
 	}
 }
 

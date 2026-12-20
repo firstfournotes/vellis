@@ -32,6 +32,12 @@
  * - Enter・Space は、`<button>` なら環境が押したことにする(jsdom ではキーで click が起きないので、button であることを見る)。
  *   button でない要素にするなら、keydown の Enter・Space で押したことになるのを見る
  * - 読めない(`Plan limits could not be read.`)ときも押せば Usage の窓(全文は Limits にある。元の契約3 の 5 の「押せば全文」の置き換え)
+ *
+ * ## 要件117 で改めた(2026-12-20・test-writer。区分=仕様の変更に合わせる変更。根拠= docs/requirements/req-117.md 契約1〜10・「テストの変更」の表)
+ * 帯は 1 行の組(名前・棒・%)に変わった。帯の DOM の約束は ./AgentsWindowView.req117.wiring.test.ts の冒頭(`usage-pair` …)。
+ * 上の DOM の約束のうち `usage-pace`・`usage-bar*`(帯の中)・`Refresh` の文字・`Updated 3 min ago` の文字は、Agents の窓の帯については
+ * 要件117 のもので置き換える(Usage の窓の `Limits` の `usage-bar*` は今のまま)。期待を変えたのは表の行の分だけで、ほかは見る要素の名前を
+ * 帯の新しい部品に移しただけ(期待を変えない整理)。
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
@@ -130,7 +136,8 @@ function renderView(over: Record<string, unknown> = {}) {
 
 const text = (el: Element | null | undefined) => el?.textContent?.replace(/\s+/g, ' ').trim() ?? '';
 const band = () => screen.getByTestId('usage-band');
-const bars = () => Array.from(band().querySelectorAll('[data-testid="usage-bar"]'));
+// 要件117 で改めた(期待を変えない整理): 帯の 1 本 = 組 `usage-pair`(前は UsageBarList の `usage-bar`)。
+const bars = () => Array.from(band().querySelectorAll('[data-testid="usage-pair"]'));
 const part = (bar: Element, id: string) => bar.querySelector(`[data-testid="${id}"]`) as HTMLElement | null;
 const follows = (a: Node, b: Node) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
 
@@ -144,13 +151,18 @@ afterEach(() => {
 // ---------------------------------------------------------------------------
 
 describe('AC-104-4 / AC-104-9: the band shows one bar per limit', () => {
+	// 要件117 で改めた(仕様の変更に合わせる。AC-117-1・3): 前は帯に名前の全文・`67% used`・`Resets …` の文字。今は `All`・`Fable`・`67%`、全文と Resets は組の title。
 	it('the names, the % words, the resets, in /cost\'s order, all inside the pressable bars', () => {
 		renderView();
 		const all = bars();
 		expect(all.map((b) => b.getAttribute('data-bar-name'))).toEqual(['Current week (all models)', 'Current week (Fable)']);
-		expect(all.map((b) => text(part(b, 'usage-bar-name')))).toEqual(['Current week (all models)', 'Current week (Fable)']);
-		expect(all.map((b) => text(part(b, 'usage-bar-used')))).toEqual(['67% used', '18% of Fable limit']);
-		expect(all.map((b) => text(part(b, 'usage-bar-resets')))).toEqual(['Resets Dec 18 at 12am (Asia/Tokyo)', 'Resets Dec 18 at 12am (Asia/Tokyo)']);
+		expect(all.map((b) => text(part(b, 'usage-pair-name')))).toEqual(['All', 'Fable']);
+		expect(all.map((b) => text(part(b, 'usage-pair-percent')))).toEqual(['67%', '18%']);
+		expect(all.map((b) => b.getAttribute('title'))).toEqual([
+			'Current week (all models) · Resets Dec 18 at 12am (Asia/Tokyo) · Now: day 3 of 7',
+			'Current week (Fable) · Resets Dec 18 at 12am (Asia/Tokyo) · Now: day 3 of 7',
+		]);
+		expect(band().textContent, 'the full names, Resets and the % words live in the titles only').not.toMatch(/Current week|Resets|used|limit/);
 		const pressable = screen.getByTestId('usage-bars');
 		expect(band().contains(pressable)).toBe(true);
 		for (const b of all) expect(pressable.contains(b)).toBe(true);
@@ -163,8 +175,8 @@ describe('AC-104-4 / AC-104-9: the band shows one bar per limit', () => {
 			[first!, 67],
 			[second!, 18],
 		] as const) {
-			const track = part(bar, 'usage-bar-track');
-			const fill = part(bar, 'usage-bar-fill');
+			const track = part(bar, 'usage-pair-track');
+			const fill = part(bar, 'usage-pair-fill');
 			expect(track, 'the track (the rest) is drawn').not.toBeNull();
 			expect(fill).not.toBeNull();
 			expect(track!.contains(fill!), 'the used part lies on the track').toBe(true);
@@ -173,55 +185,70 @@ describe('AC-104-4 / AC-104-9: the band shows one bar per limit', () => {
 		}
 	});
 
+	// 要件117 で改めた(仕様の変更に合わせる。AC-117-2・3): 印の位置は同じ。前は印の下に `Now: day 3 of 7` の文字。今は組の title の末尾。
 	it('AC-104-9: the now mark at the week\'s elapsed part and "Now: day N of 7" under it', () => {
 		renderView();
 		expect(bars(), 'the bars of the default limits').toHaveLength(2);
 		for (const bar of bars()) {
-			const mark = part(bar, 'usage-bar-now');
+			const mark = part(bar, 'usage-pair-now');
 			expect(mark, 'the now mark').not.toBeNull();
+			expect(part(bar, 'usage-pair-track')!.contains(mark!), 'the mark lies on the track').toBe(true);
 			expect(mark!.style.left).toMatch(/%$/);
 			expect(parseFloat(mark!.style.left)).toBeCloseTo((62 / 168) * 100, 1);
-			expect(text(part(bar, 'usage-bar-now-text'))).toBe('Now: day 3 of 7');
+			expect(bar.getAttribute('title')).toMatch(/ · Now: day 3 of 7$/);
 		}
+		expect(band().textContent, 'no "Now: day" words in the band').not.toContain('Now: day');
 	});
 
 	it('AC-104-9: the colour of the used part — blue, yellow, red — as a token in its style', () => {
 		renderView({
 			limits: { seven_day: null, cost: costOf([lim('Current week (all models)', 67), lim('Current week (Fable)', 18), lim('Current week (Opus)', 96)]) },
 		});
-		const colors = bars().map((b) => part(b, 'usage-bar-fill')!.style.backgroundColor.replace(/\s+/g, ''));
+		const colors = bars().map((b) => part(b, 'usage-pair-fill')!.style.backgroundColor.replace(/\s+/g, ''));
 		// Issue #1052 で改めた(2026-12-15・仕様の変更に合わせる): 黄の棒は var(--color-usage-warning)。元は var(--color-warning)。
 		expect(colors).toEqual(['var(--color-usage-warning)', 'var(--color-accent)', 'var(--color-danger)']);
 		// the colour is never the only sign: the % words are there
-		expect(bars().map((b) => text(part(b, 'usage-bar-used')))).toEqual(['67% used', '18% of Fable limit', '96% of Opus limit']);
+		// 要件117 で改めた(仕様の変更に合わせる。AC-117-2): 前は `NN% used`・`NN% of <model> limit`。今は `NN%` だけ。
+		expect(bars().map((b) => text(part(b, 'usage-pair-percent')))).toEqual(['67%', '18%', '96%']);
 	});
 
+	// 要件117 で改めた(仕様の変更に合わせる。AC-117-4): 前は `usage-pace` の行に一文。今は `usage-pace` は無く、全モデルの組に ⚠ と、その title に一文。
 	it('AC-104-9: the pace sentence above the bars when the week runs out before the reset; none when blue', () => {
 		renderView();
-		const pace = screen.getByTestId('usage-pace');
-		expect(text(pace)).toBe("At this pace you'll run out tomorrow evening, before Friday's reset.");
-		expect(band().contains(pace)).toBe(true);
-		expect(follows(pace, screen.getByTestId('usage-bars')), 'the sentence comes before the bars').toBe(true);
+		expect(screen.queryByTestId('usage-pace'), 'no sentence line above the bars').toBeNull();
+		expect(bars()).toHaveLength(2);
+		const [all, fable] = bars();
+		const warn = part(all!, 'usage-pair-warn');
+		expect(warn, 'the ⚠ of the all-models pair').not.toBeNull();
+		expect(text(warn)).toBe('⚠');
+		expect(warn!.getAttribute('title')).toBe("At this pace you'll run out tomorrow evening, before Friday's reset.");
+		expect(part(fable!, 'usage-pair-warn')).toBeNull();
+		expect(band().textContent).not.toContain('At this pace');
 		cleanup();
 		renderView({ limits: { seven_day: null, cost: costOf([lim('Current week (all models)', 30), lim('Current week (Fable)', 96)]) } });
 		expect(screen.queryByTestId('usage-pace')).toBeNull();
+		expect(band().querySelector('[data-testid="usage-pair-warn"]')).toBeNull();
 	});
 
+	// 要件117 で改めた(仕様の変更に合わせる。AC-117-3): 前は帯の `usage-bar-resets` の文字。今は同じ中身を組の title で見る。
 	it('a reset that cannot be read: no now mark, no day, the words as they are', () => {
 		renderView({ limits: { seven_day: null, cost: costOf([lim('Current week (all models)', 40, 'soon')]) } });
+		expect(bars()).toHaveLength(1);
 		const [bar] = bars();
-		expect(text(part(bar!, 'usage-bar-resets'))).toBe('Resets soon');
-		expect(part(bar!, 'usage-bar-now')).toBeNull();
-		expect(part(bar!, 'usage-bar-now-text')).toBeNull();
+		expect(bar!.getAttribute('title')).toBe('Current week (all models) · Resets soon');
+		expect(part(bar!, 'usage-pair-now')).toBeNull();
+		expect(band().textContent).not.toContain('Now: day');
 	});
 
 	it('契約1 の 1a: the relay only (no /cost yet) gives one all-models bar', () => {
 		renderView({ limits: { seven_day: { used_percentage: 12, resets_at: R / 1000, received_at_ms: NOW - 1000 }, cost: costOf([]) } });
+		// 要件117 で改めた(仕様の変更に合わせる。AC-117-1・3): 前は帯の `usage-bar-name`・`usage-bar-used`・`usage-bar-resets` の文字。今は短い名前と title。
 		expect(bars()).toHaveLength(1);
 		const [bar] = bars();
-		expect(text(part(bar!, 'usage-bar-name'))).toBe('Current week (all models)');
-		expect(text(part(bar!, 'usage-bar-used'))).toBe('12% used');
-		expect(text(part(bar!, 'usage-bar-resets'))).toBe('Resets Dec 18 at 12am (Asia/Tokyo)');
+		expect(bar!.getAttribute('data-bar-name')).toBe('Current week (all models)');
+		expect(text(part(bar!, 'usage-pair-name'))).toBe('All');
+		expect(text(part(bar!, 'usage-pair-percent'))).toBe('12%');
+		expect(bar!.getAttribute('title')).toBe('Current week (all models) · Resets Dec 18 at 12am (Asia/Tokyo) · Now: day 3 of 7');
 		expect(screen.queryByTestId('usage-limits-updated'), 'no /cost run yet: nothing to date').toBeNull();
 	});
 
@@ -232,7 +259,8 @@ describe('AC-104-4 / AC-104-9: the band shows one bar per limit', () => {
 				cost: costOf([lim('Current week (all models)', 67), lim('Current week (Fable)', 18)], { fetched_at_ms: NOW - 5 * MIN }),
 			},
 		});
-		expect(bars().map((b) => text(part(b, 'usage-bar-used')))).toEqual(['70% used', '18% of Fable limit']);
+		// 要件117 で改めた(仕様の変更に合わせる。AC-117-1): 前は `70% used`・`18% of Fable limit`。今は `NN%` だけ(どの元の数かの期待は同じ)。
+		expect(bars().map((b) => text(part(b, 'usage-pair-percent')))).toEqual(['70%', '18%']);
 	});
 
 	it('no answer yet: no bar and no line', () => {
@@ -291,18 +319,23 @@ describe('AC-104-10: pressing the bars opens the Usage window; nothing expands i
 		expect(onOpenUsage).toHaveBeenCalledTimes(2);
 	});
 
+	// 要件117 で改めた(仕様の変更に合わせる。AC-117-5・6): 前は `Refresh` の文字のボタンと `Updated 3 min ago` の文字。
+	// 今は ↻(`aria-label="Refresh"`)と、経過の短い文字 `3m`(title が `Updated 3 min ago`)。
 	it('Refresh is outside the bars: it asks for /cost again and opens nothing; Updated says when /cost was read', async () => {
 		const { onOpenUsage, onRefreshLimits } = renderView();
 		const refresh = screen.getByTestId('usage-refresh');
 		expect(refresh.tagName).toBe('BUTTON');
-		expect(text(refresh)).toBe('Refresh');
+		expect(text(refresh)).toBe('↻');
+		expect(refresh.getAttribute('aria-label')).toBe('Refresh');
 		expect(band().contains(refresh)).toBe(true);
 		expect(screen.getByTestId('usage-bars').contains(refresh)).toBe(false);
 		expect((refresh as HTMLButtonElement).disabled).toBe(false);
 		await fireEvent.click(refresh);
 		expect(onRefreshLimits).toHaveBeenCalledTimes(1);
 		expect(onOpenUsage).not.toHaveBeenCalled();
-		expect(text(screen.getByTestId('usage-limits-updated'))).toBe('Updated 3 min ago');
+		const updated = screen.getByTestId('usage-limits-updated');
+		expect(text(updated)).toBe('3m');
+		expect(updated.getAttribute('title')).toBe('Updated 3 min ago');
 	});
 
 	it('契約1 の 5: Refresh is grey while /cost is being read (Rust says so, or the page is waiting)', () => {
@@ -330,7 +363,11 @@ describe('AC-104-6: when /cost cannot be read or fails', () => {
 			},
 		});
 		expect(bars()).toHaveLength(2);
-		expect(text(screen.getByTestId('usage-limits-updated'))).toBe('Updated 12 min ago · failed');
+		// 要件117 で改めた(仕様の変更に合わせる。AC-117-5): 前は `Updated 12 min ago · failed` の文字。今は `12m` が --color-danger、title が前の文。
+		const updated = screen.getByTestId('usage-limits-updated');
+		expect(text(updated)).toBe('12m');
+		expect(updated.getAttribute('title')).toBe('Updated 12 min ago · failed');
+		expect(updated.style.color.replace(/\s+/g, '')).toBe('var(--color-danger)');
 		expect(screen.queryByTestId('usage-limits-message')).toBeNull();
 	});
 

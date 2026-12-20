@@ -8,13 +8,16 @@
 	  印と同じ位置)。ポインタを載せるとフルパス(契約9)
 	- ターミナルのベルの印(要件76 契約10): 表でないターミナルのタブが BEL を受けたら、見出しの前に小さな点を出す
 	- 右クリックのメニューの中身は外(MainArea)が描く。ここは位置と id を返すだけ
-	- 要件92 第3段a: フォーカス中のグループのリストは下線(アクセント色)で示す(`focused`。グループが 1 つのときは外が渡さない
-	  =契約15 の 2)
+	- フォーカスの印(要件119 契約4。要件92 第3段a の帯の下線を置き換えた。Issue #1091 で改めた): グループが 2 つ以上のとき、表のタブの
+	  上端に線(フォーカス中=`focused`=3px のアクセント色・ほか=`dimmed`=2px の薄い字の色)。`focused` の帯は地に青み
+	  (--color-tab-strip-focus)を重ねる。`dimmed` のリストは表のタブの文字も --color-text-secondary(契約5)。
+	  グループが 1 つのときは外がどちらも渡さない(契約15 の 2)
+	- 上に別のグループがある帯は上端に 1px の線(`groupAbove`。要件119 契約2。外が木の形で決める)
 	- 要件92 第4段: タブのドラッグはアプリの中のポインタ追跡((p) 確定。HTML5 の DnD は使わない)。ここは押し始め(`onTabPointerDown`)を
 	  外(MainArea)へ渡すだけで、3 px の見分け・落とす先・印は MainArea と `stores/drag.svelte`。リストの空いたところのダブルクリックは
 	  `onEmptyDoubleClick`(グループの最大化=(ag))
-	- 色(Issue #969): 選んでいるタブ=本文の地の色(--color-bg-surface)・選んでいないタブ=リストの地の一段濃い色
-	  (--color-bg-base)。ライト・ダーク・左右に分けたグループのリストとも同じ
+	- 色(Issue #969・要件119 契約1・2): 選んでいるタブ=本文の地の色(--color-bg-surface)・選んでいないタブ=リストの地の一段濃い色
+	  (--color-tab-strip)。帯の下端とタブの右の線は --color-pane-border(Issue #1091)。ライト・ダーク・左右に分けたグループのリストとも同じ
 	- 印刷では描かない(<style> の印刷用の規則で隠す。print.css は触らない)
 -->
 <script lang="ts" module>
@@ -43,7 +46,9 @@
 		onContextMenu,
 		onTabPointerDown,
 		onEmptyDoubleClick,
-		focused = false
+		focused = false,
+		dimmed = false,
+		groupAbove = false
 	}: {
 		/** 並びの順。 */
 		tabs: TabStripTab[];
@@ -56,8 +61,12 @@
 		onTabPointerDown?: (id: TabId, event: PointerEvent) => void;
 		/** 要件92 第4段 (ag): リストの空いたところ(タブの上でない)のダブルクリック。 */
 		onEmptyDoubleClick?: () => void;
-		/** 契約15 の 2: フォーカス中のグループのリスト(下線)。 */
+		/** 契約15 の 2・要件119 契約4: フォーカス中のグループのリスト(表のタブの上端にアクセント色の線)。 */
 		focused?: boolean;
+		/** 要件119 契約4・5: グループが 2 つ以上のときのフォーカスしていないグループのリスト(上端の線と文字を薄い字の色に)。 */
+		dimmed?: boolean;
+		/** 要件119 契約2: 上に別のグループがある帯(上端に 1px の線)。 */
+		groupAbove?: boolean;
 	} = $props();
 
 	function handleTabPointerDown(event: PointerEvent, id: TabId) {
@@ -109,6 +118,8 @@
 <div
 	class="tab-strip"
 	class:focused
+	class:dimmed
+	class:group-above={groupAbove}
 	role="tablist"
 	aria-label="Tabs"
 	data-testid="tab-strip"
@@ -169,13 +180,18 @@
 		overflow-x: auto;
 		overflow-y: hidden;
 		scrollbar-width: none;
-		background-color: var(--color-bg-base);
-		border-bottom: 1px solid var(--color-border);
+		background-color: var(--color-tab-strip);
+		border-bottom: 1px solid var(--color-pane-border);
 	}
 
-	/* 契約15 の 2: フォーカス中のグループ(グループが 2 つ以上のときだけ)。下端の線をアクセント色に。 */
+	/* Issue #1091 の 3: グループが 2 つ以上のとき、フォーカス中のグループの帯に青みを重ねる(地の色の上に。表のタブは自分の地で隠す)。 */
 	.tab-strip.focused {
-		box-shadow: inset 0 -2px 0 var(--color-accent);
+		background-image: linear-gradient(var(--color-tab-strip-focus), var(--color-tab-strip-focus));
+	}
+
+	/* 要件119 契約2: 上に別のグループがある帯だけ上端にも線(Main Area のいちばん上の帯には引かない)。 */
+	.tab-strip.group-above {
+		border-top: 1px solid var(--color-pane-border);
 	}
 
 	.tab-strip::-webkit-scrollbar {
@@ -189,7 +205,7 @@
 		gap: var(--space-2);
 		max-width: 240px;
 		padding: 0 var(--space-2) 0 var(--space-3);
-		border-right: 1px solid var(--color-border);
+		border-right: 1px solid var(--color-pane-border);
 		color: var(--color-text-secondary);
 		font-family: var(--font-ui);
 		font-size: var(--text-sm);
@@ -204,6 +220,20 @@
 	.tab.active {
 		background-color: var(--color-bg-surface);
 		color: var(--color-text-primary);
+	}
+
+	/*
+	 * 要件119 契約4・5(Issue #1091 の 3・5 で改めた): グループが 2 つ以上のときのフォーカスの印=表のタブの上端の線(フォーカス中=
+	 * 3px のアクセント色・ほか=2px の薄い字の色)。フォーカスしていないグループは表のタブの文字も表でないタブと同じ
+	 * --color-text-secondary(閉じるボタンと未保存の印は自分の色のまま)。
+	 */
+	.tab-strip.dimmed .tab.active {
+		color: var(--color-text-secondary);
+		box-shadow: inset 0 2px 0 var(--color-text-muted);
+	}
+
+	.tab-strip.focused .tab.active {
+		box-shadow: inset 0 3px 0 var(--color-accent);
 	}
 
 	.tab:focus-visible {

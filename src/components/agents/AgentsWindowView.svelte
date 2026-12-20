@@ -1,6 +1,6 @@
 <!--
 	The Agents window (req 94, contracts 1 and 5-11): the usage band (req 104: one bar per weekly limit of `/cost`
-	and the relay; pressing them opens the Usage window), then the sessions grouped
+	and the relay; pressing them opens the Usage window. Req 117: one line, UsageBand.svelte), then the sessions grouped
 	machine -> root -> rows (stage 2b, contract 16): This Mac, then the ssh hosts chosen in the
 	Machines sheet (stage 2, contract 15; the sheet is MachinesSheet.svelte, shared with the document
 	windows' File > SSH Machines…, req 98). Groups and rows come in the order Rust gave them; the
@@ -61,7 +61,7 @@
 	} from '$lib/agents/collapsed-roots';
 	import { limitsView, type UsageLimits } from '$lib/agents/usage-bars';
 	import MachinesSheet from './MachinesSheet.svelte';
-	import UsageBarList from '../usage/UsageBarList.svelte';
+	import UsageBand from './UsageBand.svelte';
 
 	interface Props {
 		snapshot: AgentsSnapshot | null;
@@ -450,31 +450,18 @@
 	{/if}
 
 	{#if snapshot}
-		<section class="usage-band" data-testid="usage-band" aria-label="Usage">
-			{#if pace}
-				<p class="usage-pace" data-testid="usage-pace">{pace}</p>
-			{/if}
-			{#if bars.length > 0 || limitsLine}
-				<button type="button" class="usage-bars" data-testid="usage-bars" title="Open Usage" onclick={() => onOpenUsage?.()}>
-					{#if limitsLine}
-						<span class="usage-limits-message" data-testid="usage-limits-message">{limitsLine}</span>
-					{/if}
-					<UsageBarList {bars} />
-				</button>
-			{/if}
-			<span class="usage-band-foot">
-				{#if limitsUpdated}
-					<span class="usage-limits-updated" data-testid="usage-limits-updated">{limitsUpdated}</span>
-				{/if}
-				<button
-					type="button"
-					class="agents-button"
-					data-testid="usage-refresh"
-					disabled={refreshBusy}
-					onclick={() => onRefreshLimits?.()}>Refresh</button
-				>
-			</span>
-		</section>
+		<UsageBand
+			{bars}
+			{pace}
+			message={limitsLine}
+			updated={limitsUpdated}
+			fetchedAtMs={limits?.cost?.fetched_at_ms ?? null}
+			failed={!!limits?.cost?.failure}
+			nowMs={now}
+			busy={refreshBusy}
+			{onOpenUsage}
+			onRefresh={onRefreshLimits}
+		/>
 
 		{#if snapshot.failure}
 			<p class="agents-failure" data-testid="agents-failure">{snapshot.failure}</p>
@@ -726,67 +713,6 @@
 	.agent-main:focus-visible {
 		outline: 2px solid var(--color-focus-ring);
 		outline-offset: 1px;
-	}
-
-	.usage-band {
-		display: flex;
-		flex-direction: column;
-		gap: var(--space-2);
-		padding: var(--space-2) var(--space-3);
-		border-bottom: 1px solid var(--color-border);
-		background: var(--color-bg-surface);
-		color: var(--color-text-secondary);
-		font-variant-numeric: tabular-nums;
-	}
-
-	.usage-pace {
-		margin: 0;
-		color: var(--color-text-primary);
-	}
-
-	/* The bars are one button: a press opens the Usage window. */
-	.usage-bars {
-		display: flex;
-		flex-direction: column;
-		gap: var(--space-2);
-		width: 100%;
-		min-width: 0;
-		padding: 0;
-		margin: 0;
-		border: 0;
-		border-radius: var(--radius-sm);
-		background: transparent;
-		color: inherit;
-		font: inherit;
-		text-align: left;
-		cursor: pointer;
-	}
-
-	.usage-bars:hover {
-		background: var(--color-bg-hover);
-	}
-
-	.usage-bars:focus-visible {
-		outline: 2px solid var(--color-focus-ring);
-		outline-offset: 1px;
-	}
-
-	.usage-limits-message {
-		color: var(--color-text-secondary);
-	}
-
-	.usage-band-foot {
-		display: flex;
-		align-items: center;
-		justify-content: flex-end;
-		gap: var(--space-2);
-		font-size: var(--text-xs);
-		color: var(--color-text-muted);
-	}
-
-	.usage-band-foot .agents-button:disabled {
-		cursor: default;
-		opacity: 0.5;
 	}
 
 	/* Req 104 contract 4.2: the relay note under the list, small. */

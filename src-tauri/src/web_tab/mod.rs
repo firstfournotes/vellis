@@ -745,7 +745,10 @@ pub fn web_tab_set_bounds<R: Runtime>(
     webview.set_bounds(rect.bounds()).map_err(|e| e.to_string())
 }
 
-/// Show or hide without reloading (契約8 の 1).
+/// Show or hide without reloading (契約8 の 1). `opacity` (0〜1, when given) is how opaque
+/// the page is drawn: a tab in a group not focused is dimmed like the text of
+/// the other tabs (Issue #1091). Set on the native view, so no script goes into
+/// the page.
 #[tauri::command]
 pub fn web_tab_set_visible<R: Runtime>(
     window: Window<R>,
@@ -753,11 +756,22 @@ pub fn web_tab_set_visible<R: Runtime>(
     tabs: tauri::State<'_, WebTabs>,
     label: String,
     visible: bool,
+    opacity: Option<f64>,
 ) -> Result<(), String> {
     let webview = child(&app, &tabs, &window, &label)?;
     if let Some(entry) = tabs.tabs.lock().unwrap().get(&label) {
         entry.background.store(!visible, Ordering::Relaxed);
     }
+    #[cfg(target_os = "macos")]
+    if let Some(opacity) = opacity {
+        let alpha = if opacity.is_finite() { opacity.clamp(0.0, 1.0) } else { 1.0 };
+        // A failure here only leaves the old dimming: showing or hiding still goes on.
+        // SAFETY: on the main thread with the live WKWebView.
+        let _ = webview
+            .with_webview(move |pw| unsafe { native::set_alpha(pw.inner().cast(), alpha) });
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = opacity;
     if visible {
         webview.show().map_err(|e| e.to_string())
     } else {

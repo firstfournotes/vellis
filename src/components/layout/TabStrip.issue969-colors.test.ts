@@ -15,16 +15,20 @@
  *
  * ## 縛るもの
  * - C1 選んだタブ(`.tab.active`)の地の勝者 = `var(--color-bg-surface)`
- * - C2 リスト(`.tab-strip`)の地の勝者 = `var(--color-bg-base)`
- * - C3 選んでいないタブの見える地(`.tab` が塗るならその値・塗らないならリストの地)= `var(--color-bg-base)`。`.tab` 自体が塗るなら
- *      その値は `var(--color-bg-base)`(surface にならない)
+ * - C2 リスト(`.tab-strip`)の地の勝者 = `var(--color-tab-strip)`(要件119 契約1 で改めた。もとは `var(--color-bg-base)`)
+ * - C3 選んでいないタブの見える地(`.tab` が塗るならその値・塗らないならリストの地)= `var(--color-tab-strip)`。`.tab` 自体が塗るなら
+ *      その値は `var(--color-tab-strip)`(surface にならない)(要件119 契約1 で改めた。もとは `var(--color-bg-base)`)
  * - C4 選んだタブの地のトークン = 本文の面(Viewer.svelte の `.viewer` の地)のトークン
  * - C5 theme.css のライト・ダーク・OS に従うダークのそれぞれで、解いた値が 選んだタブ = 本文の面・選んだタブ ≠ 選んでいないタブ・
- *      選んでいないタブのほうが暗い(相対輝度が小さい=「一段濃い色」)
+ *      ライトでは選んでいないタブのほうが暗い(相対輝度が小さい=「一段濃い色」)・ダークでは明るい(Issue #1091 で改めた)
  * - C6 選んだタブにポインタを載せても地は選んだタブの色のまま(`.tab:hover` が `.tab.active` に勝たない)
- * - C7 守り: フォーカスの下線(`.tab-strip.focused` の box-shadow が inset で `var(--color-accent)`)・区切りの罫線
- *      (`.tab-strip` の border-bottom・`.tab` の border-right が `var(--color-border)`。選んだタブ・選んでいないタブとも)
- * - C8 守り: TabStrip の `<style>` が使うトークンは theme.css の `:root` に全部ある(新しいトークンを足さない)
+ * - C7 守り: 区切りの罫線(`.tab-strip` の border-bottom・`.tab` の border-right が `var(--color-pane-border)`(Issue #1091 で改めた。
+ *      要件119 では `var(--color-border-strong)`)。選んだタブ・
+ *      選んでいないタブとも)・リストの下端にアクセント色の box-shadow が無い(フォーカス中のリストでも)
+ *      (要件119 契約2・4 で改めた。もとは「フォーカスの下線= `.tab-strip.focused` の inset の `var(--color-accent)`」と罫線 `var(--color-border)`。
+ *      フォーカスの印は表のタブの上端の線に移った= MainArea.req119-pane-borders.wiring.test.ts が見る)
+ * - C8 守り: TabStrip の `<style>` が使うトークンは theme.css の `:root` に全部ある(使うトークンは theme.css に定義してから使う。
+ *      要件119 で `--color-tab-strip` を足したので題を改めた=期待を変えない整理)
  * - C9 守り: 選んでいないタブにポインタを載せた色が残る。(a) `.tab.__hover`(active なし)の地の勝者 = `var(--color-bg-hover)`
  *      (b) ライト・ダーク・OS に従うダークのそれぞれで、hover の色(rgba の半透明)をリストの地(base)の上にアルファで
  *      重ねた色が base と違う(載せても見た目が変わらない色にしない)。reviewer の指摘(`.tab:hover` を消しても全部緑だった)で足した
@@ -34,6 +38,20 @@
  *   (ライト #f1f2f4 ≠ #ffffff・ダーク #101114 ≠ #1b1c20)と「選んでいないタブのほうが暗い」(今は逆)・C6 の「= surface」
  * - 緑(守り): C3 の「`.tab` 自体は surface を塗らない」・C5 の「選んだタブ ≠ 選んでいないタブ」・C6 の「hover でも hover なしの
  *   選んだタブと同じ地」(今も `.tab.active` が後に書かれて勝つ)・C7・C8
+ *
+ * ## 要件119 で改めたもの(test-writer 2026-12-20・区分= 仕様の変更に合わせる変更。根拠= docs/requirements/req-119.md 契約1・2・4)
+ * - C2・C3: リストの地・選んでいないタブの見える地 `var(--color-bg-base)` → `var(--color-tab-strip)`
+ * - C7: フォーカスの下線(inset のアクセント色)があること → リストの下端にアクセント色の box-shadow が無いこと。罫線 `var(--color-border)` →
+ *   `var(--color-border-strong)`
+ * - C8: 題だけ(「新しいトークンを足さない」→「theme.css に定義してから使う」。判定は同じ=期待を変えない整理)
+ * - C1・C4・C5・C6・C9 は変えない(選んだタブ=本文の面・選んでいないタブのほうが暗い・hover の決まりは要件119 でも同じ)
+ *
+ * ## 2026-12-20 Issue #1091(由谷が案A を選んだ)で改めたもの(区分= 仕様の変更に合わせる変更。根拠= Issue #1091)
+ * - C5「選んでいないタブのほうが一段濃い」: 前はライト・ダーク・OS に従うダークのどれでも、選んでいないタブ(帯の色)のほうが暗い。
+ *   今はライトでは暗く、ダークと OS に従うダークでは明るい(Issue #1091 の 1: 暗いテーマの帯 #26282e は本文 #1b1c20 より明るい)。
+ *   「選んだタブ = 本文の面」「選んだタブ ≠ 選んでいないタブ」は変えない
+ * - C7 の罫線: 前は `var(--color-border-strong)`。今は `var(--color-pane-border)`(Issue #1091 の 2: Main Area のグループの境目の線の
+ *   トークン。明るいテーマは今の --color-border-strong と同じ値・暗いテーマは #666b77)
  *
  * ## 判断の記録(test-writer 2026-12-10)
  * - 「左右のパネルのタブ」= MainArea のグループを左右に分けたときの各グループのタブのリスト(どれも TabStrip)。サイドバーは見出しの
@@ -307,7 +325,8 @@ const THEME_CSS = readFileSync(resolve(__dirname, '../../styles/theme.css'), 'ut
 const TOKENS = tokensOf(THEME_CSS);
 
 const SURFACE = 'var(--color-bg-surface)';
-const BASE = 'var(--color-bg-base)';
+/** 要件119 契約1 で改めた(2026-12-20): リストの地は `--color-bg-base` から `--color-tab-strip` へ。 */
+const TAB_STRIP = 'var(--color-tab-strip)';
 const norm = (v: string | null) => (v === null ? null : v.replace(/\s+/g, '').toLowerCase());
 
 /** 選んでいないタブの見える地(タブが塗らなければリストの地)。 */
@@ -335,25 +354,25 @@ describe('Issue #969: 選んでいるタブ=本文の地の色・選んでいな
 		expect(norm(bgOf(TABSTRIP_RULES, tabs[0])), 'the selected tab paints the body surface').toBe(norm(SURFACE));
 	});
 
-	it('C2: タブのリスト(.tab-strip=選んでいないタブの地)は var(--color-bg-base)', () => {
+	it('C2: タブのリスト(.tab-strip=選んでいないタブの地)は var(--color-tab-strip)(要件119 契約1)', () => {
 		const { strip } = stripOf({ tabs: [{ active: true }, { active: false }] });
-		expect(norm(bgOf(TABSTRIP_RULES, strip)), 'the strip (the ground of unselected tabs) paints the base').toBe(norm(BASE));
+		expect(norm(bgOf(TABSTRIP_RULES, strip)), 'the strip (the ground of unselected tabs) paints the tab-strip colour').toBe(norm(TAB_STRIP));
 	});
 
-	it('C2: フォーカス中のリスト(.tab-strip.focused)の地も var(--color-bg-base)', () => {
+	it('C2: フォーカス中のリスト(.tab-strip.focused)の地も var(--color-tab-strip)(要件119 契約1)', () => {
 		const { strip } = stripOf({ focused: true, tabs: [{ active: true }, { active: false }] });
-		expect(norm(bgOf(TABSTRIP_RULES, strip))).toBe(norm(BASE));
+		expect(norm(bgOf(TABSTRIP_RULES, strip))).toBe(norm(TAB_STRIP));
 	});
 
-	it('C3: 選んでいないタブの見える地(タブが塗らなければリストの地)は var(--color-bg-base)', () => {
+	it('C3: 選んでいないタブの見える地(タブが塗らなければリストの地)は var(--color-tab-strip)(要件119 契約1)', () => {
 		const { strip, tabs } = stripOf({ tabs: [{ active: true }, { active: false }] });
-		expect(norm(unselectedGround(strip, tabs[1])), 'what shows under an unselected tab').toBe(norm(BASE));
+		expect(norm(unselectedGround(strip, tabs[1])), 'what shows under an unselected tab').toBe(norm(TAB_STRIP));
 	});
 
-	it('C3: .tab 自体が地を塗るなら base 側(選んでいないタブが surface を塗らない)', () => {
+	it('C3: .tab 自体が地を塗るならリストの色の側(選んでいないタブが surface を塗らない)', () => {
 		const { tabs } = stripOf({ tabs: [{ active: true }, { active: false }] });
 		const own = bgOf(TABSTRIP_RULES, tabs[1]);
-		if (own !== null) expect(norm(own)).toBe(norm(BASE));
+		if (own !== null) expect(norm(own)).toBe(norm(TAB_STRIP));
 		expect(norm(own)).not.toBe(norm(SURFACE));
 	});
 
@@ -391,10 +410,20 @@ describe('Issue #969: 選んでいるタブ=本文の地の色・選んでいな
 			expect(sameColor(c.active, c.unselected), `${mode}: selected ${c.active} vs unselected ${c.unselected}`).toBe(false);
 		});
 
-		it('選んでいないタブのほうが一段濃い(相対輝度が小さい)', () => {
-			const c = resolved();
-			expect(luminance(c.unselected), `${mode}: unselected ${c.unselected} darker than selected ${c.active}`).toBeLessThan(luminance(c.active));
-		});
+		// 2026-12-20 Issue #1091(由谷が案A を選んだ)で改めた(仕様の変更に合わせる。根拠= Issue #1091): 前はどのモードでも
+		// 「選んでいないタブのほうが一段濃い(相対輝度が小さい)」。今はライトでは濃く、ダーク(手動・OS に従う)では明るい
+		// (暗いテーマの帯 #26282e は本文 #1b1c20 より明るい)。
+		if (mode === 'light') {
+			it('ライト: 選んでいないタブのほうが一段濃い(相対輝度が小さい)', () => {
+				const c = resolved();
+				expect(luminance(c.unselected), `${mode}: unselected ${c.unselected} darker than selected ${c.active}`).toBeLessThan(luminance(c.active));
+			});
+		} else {
+			it('ダーク: 選んでいないタブ(帯の色)のほうが明るい(相対輝度が大きい=Issue #1091 の 1)', () => {
+				const c = resolved();
+				expect(luminance(c.unselected), `${mode}: unselected ${c.unselected} lighter than selected ${c.active}`).toBeGreaterThan(luminance(c.active));
+			});
+		}
 	});
 
 	it('C6: 選んだタブにポインタを載せても、地は hover なしの選んだタブと同じ(.tab:hover が .tab.active に勝たない)', () => {
@@ -408,12 +437,10 @@ describe('Issue #969: 選んでいるタブ=本文の地の色・選んでいな
 		expect(norm(bgOf(TABSTRIP_RULES, hovered))).toBe(norm(SURFACE));
 	});
 
-	it('C7(守り): フォーカス中のリストの下線は inset のアクセント色(.tab-strip.focused の box-shadow)', () => {
+	it('C7(守り): フォーカス中のリストにも下端のアクセント色の線(.tab-strip の box-shadow)が無い(要件119 契約4 で帯の下端の線をやめた)', () => {
 		const { strip } = stripOf({ focused: true, tabs: [{ active: true }, { active: false }] });
 		const w = winner(TABSTRIP_RULES, strip, ['box-shadow']);
-		expect(w, 'a box-shadow reaches the focused strip').not.toBeNull();
-		expect(w!.value).toContain('inset');
-		expect(w!.value.replace(/\s+/g, '')).toContain('var(--color-accent)');
+		expect(w?.value.replace(/\s+/g, '') ?? '', 'no accent underline on the focused strip').not.toContain('var(--color-accent)');
 	});
 
 	it('C7(守り): フォーカスしていないリストには下線(アクセント色の box-shadow)が無い', () => {
@@ -422,19 +449,21 @@ describe('Issue #969: 選んでいるタブ=本文の地の色・選んでいな
 		expect(w?.value.replace(/\s+/g, '') ?? '').not.toContain('var(--color-accent)');
 	});
 
-	it('C7(守り): リストの下の罫線(.tab-strip の border-bottom)は var(--color-border)', () => {
+	// 2026-12-20 Issue #1091(由谷が案A を選んだ)で改めた(仕様の変更に合わせる。根拠= Issue #1091 の 2): 前は var(--color-border-strong)。
+	// 今は var(--color-pane-border)(暗いテーマだけ一段明るい #666b77。明るいテーマは今の --color-border-strong と同じ値)。
+	it('C7(守り): リストの下の罫線(.tab-strip の border-bottom)は var(--color-pane-border)(要件119 契約2・Issue #1091 の 2)', () => {
 		const { strip } = stripOf({ tabs: [{ active: true }, { active: false }] });
 		const w = winner(TABSTRIP_RULES, strip, ['border-bottom', 'border-bottom-color', 'border']);
 		expect(w, 'a bottom border reaches the strip').not.toBeNull();
-		expect(w!.value.replace(/\s+/g, '')).toContain('var(--color-border)');
+		expect(w!.value.replace(/\s+/g, '')).toContain('var(--color-pane-border)');
 	});
 
-	it('C7(守り): タブの区切りの罫線(.tab の border-right)は選んだタブ・選んでいないタブとも var(--color-border)', () => {
+	it('C7(守り): タブの区切りの罫線(.tab の border-right)は選んだタブ・選んでいないタブとも var(--color-pane-border)(要件119 契約2・Issue #1091 の 2)', () => {
 		const { tabs } = stripOf({ tabs: [{ active: true }, { active: false }] });
 		for (const [name, tab] of [['selected', tabs[0]], ['unselected', tabs[1]]] as const) {
 			const w = winner(TABSTRIP_RULES, tab, ['border-right', 'border-right-color', 'border']);
 			expect(w, `${name}: a right border reaches the tab`).not.toBeNull();
-			expect(w!.value.replace(/\s+/g, ''), `${name}: the separator`).toContain('var(--color-border)');
+			expect(w!.value.replace(/\s+/g, ''), `${name}: the separator`).toContain('var(--color-pane-border)');
 		}
 	});
 
@@ -460,7 +489,7 @@ describe('Issue #969: 選んでいるタブ=本文の地の色・選んでいな
 		});
 	});
 
-	it('C8(守り): TabStrip の <style> が使うトークンは theme.css の :root に全部ある(新しいトークンを足さない)', () => {
+	it('C8(守り): TabStrip の <style> が使うトークンは theme.css の :root に全部ある(theme.css に定義してから使う)', () => {
 		const css = styleOf(resolve(__dirname, 'TabStrip.svelte'));
 		const used = [...new Set([...css.matchAll(/var\(\s*(--[\w-]+)/g)].map((m) => m[1]))];
 		const missing = used.filter((name) => TOKENS.light[name] === undefined);

@@ -161,7 +161,9 @@ const AGENTS_WINDOW_COMMANDS = new Set([
 
 const of = (cmd: string) => calls.filter((c) => c.cmd === cmd);
 const triggered = () => of('usage_limits').filter((c) => c.args?.trigger != null);
-const usedWords = () => Array.from(document.querySelectorAll('[data-testid="usage-bar-used"]')).map((e) => e.textContent?.replace(/\s+/g, ' ').trim());
+// 要件117 で改めた(2026-12-20・仕様の変更に合わせる。根拠= req-117.md 契約4・11・AC-117-1): 帯の % は組の `usage-pair-percent` の `NN%` だけ
+// (前は UsageBarList の `usage-bar-used` の `NN% used`・`NN% of Fable limit`)。どの答えの数が描かれるかの期待は同じ。
+const usedWords = () => Array.from(document.querySelectorAll('[data-testid="usage-pair-percent"]')).map((e) => e.textContent?.replace(/\s+/g, ' ').trim());
 
 async function settled() {
 	for (let i = 0; i < 4; i++) {
@@ -203,7 +205,7 @@ describe('AC-104-3 (TS): when the Agents window asks for the limits', () => {
 		await mountPage();
 		await waitFor(() => expect(triggered().length).toBeGreaterThanOrEqual(1));
 		expect(triggered().map((c) => c.args)).toEqual([{ trigger: 'agents_shown' }]);
-		await waitFor(() => expect(usedWords()).toEqual(['67% used', '18% of Fable limit']));
+		await waitFor(() => expect(usedWords()).toEqual(['67%', '18%']));
 	});
 
 	it('shown again (the focus comes back): agents_shown once more (Rust decides whether 5 minutes have passed); a lost focus asks nothing', async () => {
@@ -216,12 +218,12 @@ describe('AC-104-3 (TS): when the Agents window asks for the limits', () => {
 		focusAgentsWindow(true);
 		await waitFor(() => expect(triggered()).toHaveLength(2));
 		expect(triggered()[1]!.args).toEqual({ trigger: 'agents_shown' });
-		await waitFor(() => expect(usedWords()).toEqual(['70% used', '20% of Fable limit']));
+		await waitFor(() => expect(usedWords()).toEqual(['70%', '20%']));
 	});
 
 	it('Refresh: usage_limits with trigger refresh; grey until it answers; the new answer is drawn', async () => {
 		await mountPage();
-		await waitFor(() => expect(usedWords()).toEqual(['67% used', '18% of Fable limit']));
+		await waitFor(() => expect(usedWords()).toEqual(['67%', '18%']));
 		let release: () => void = () => {};
 		holdLimits = new Promise<void>((resolve) => (release = resolve));
 		limitsAnswer = limitsOf(72, 19);
@@ -233,7 +235,7 @@ describe('AC-104-3 (TS): when the Agents window asks for the limits', () => {
 		holdLimits = null;
 		release();
 		await waitFor(() => expect((screen.getByTestId('usage-refresh') as HTMLButtonElement).disabled).toBe(false));
-		await waitFor(() => expect(usedWords()).toEqual(['72% used', '19% of Fable limit']));
+		await waitFor(() => expect(usedWords()).toEqual(['72%', '19%']));
 		expect(of('agents_open_usage')).toHaveLength(0);
 	});
 

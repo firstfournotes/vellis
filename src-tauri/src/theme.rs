@@ -80,6 +80,8 @@ pub enum TokenType {
     Shadow,
     Duration,
     Easing,
+    /// A plain number from 0 to 1 (Issue #1091: how opaque a group not focused is drawn).
+    Opacity,
 }
 
 impl TokenType {
@@ -96,6 +98,7 @@ impl TokenType {
             TokenType::Shadow => "not a shadow",
             TokenType::Duration => "not a duration",
             TokenType::Easing => "not an easing",
+            TokenType::Opacity => "not a number from 0 to 1",
         }
     }
 
@@ -112,6 +115,7 @@ impl TokenType {
             TokenType::Shadow => is_shadow(value),
             TokenType::Duration => is_duration(value),
             TokenType::Easing => is_easing(value),
+            TokenType::Opacity => is_unit_number(value),
         }
     }
 }
@@ -231,6 +235,13 @@ pub const TOKENS: &[(&str, TokenType)] = &[
     ("color-danger-text", TokenType::Color),
     // The yellow of the usage bars only (Issue #1052): a bright yellow
     ("color-usage-warning", TokenType::Color),
+    // The ground of the tab strips of the Main Area groups (req 119): a step darker than the surface
+    ("color-tab-strip", TokenType::Color),
+    // The Main Area groups (Issue #1091): the lines between them, the tint of the focused group's strip, and how
+    // opaque a group not focused is drawn
+    ("color-pane-border", TokenType::Color),
+    ("color-tab-strip-focus", TokenType::Color),
+    ("opacity-pane-dimmed", TokenType::Opacity),
 ];
 
 /// A resolved theme, as sent to the front end (`get_theme`, `theme_changed`).
@@ -662,8 +673,13 @@ fn is_rgb_channel(s: &str) -> bool {
     is_percentage(s) || parse_number(s).is_some_and(|n| n <= 255.0)
 }
 
+/// A plain number from 0 to 1 (no `%`).
+fn is_unit_number(s: &str) -> bool {
+    parse_number(s).is_some_and(|n| n <= 1.0)
+}
+
 fn is_alpha(s: &str) -> bool {
-    is_percentage(s) || parse_number(s).is_some_and(|n| n <= 1.0)
+    is_percentage(s) || is_unit_number(s)
 }
 
 fn is_hue(s: &str) -> bool {
