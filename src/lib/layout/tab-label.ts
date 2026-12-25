@@ -5,7 +5,7 @@
  * (`index.md — docs`)。同じ見出しの組には同じ段数を使い(`docs` と `x/docs` を混ぜない)、段を増やしても区別できない
  * もの(同じ URI)どうしは、区別できる段数で止める。空のタブ(New Tab)は何個あっても添えない。
  */
-import { contentTitle, contentTooltip, uriPath } from './tab-content';
+import { contentTitle, contentTooltip, isLocalTerminalContent, uriPath } from './tab-content';
 import { decodePercentLenient } from '$lib/uri';
 import type { Tab, TabId } from './tabs';
 import { sshTabTitle, sshTabTooltip, type SshHost } from './ssh-title';
@@ -63,7 +63,8 @@ function hintsFor(group: Array<{ id: TabId; uri: string }>): Map<TabId, string |
 /**
  * 窓の中のタブ全部(グループをまたいでよい)から、タブごとの見出しを決める。
  * `sshHosts`(タブの id → ホスト。要件107)にあるターミナルのタブは `ssh: <ホスト>`・説明は `ssh: <利用者>@<ホスト>`。
- * ターミナルでないタブは入っていても今のまま(契約2 の 3)。
+ * この Mac のセッションのタブ(kind tmux・host なし)は `<名前> · ssh: <ホスト>`(要件111 契約11)。ほかのタブは入っていても今のまま
+ * (要件107 契約2 の 3)。
  */
 export function tabLabels(
 	tabs: readonly Tab[],
@@ -72,9 +73,11 @@ export function tabLabels(
 	const labels: Record<TabId, TabLabel> = {};
 	const byTitle = new Map<string, Array<{ id: TabId; uri: string }>>();
 	for (const tab of tabs) {
-		const ssh = tab.content.kind === 'terminal' ? sshHosts?.[tab.id] : undefined;
+		const ssh = isLocalTerminalContent(tab.content) ? sshHosts?.[tab.id] : undefined;
 		if (ssh) {
-			labels[tab.id] = { title: sshTabTitle(ssh), hint: null, tooltip: sshTabTooltip(ssh) };
+			// 要件111 契約11 (m): この Mac のセッションのタブは名前を残して `<名前> · ssh: <ホスト>`(リモートの tmux のタブは #1025 のまま)。
+			const title = tab.content.kind === 'tmux' ? `${contentTitle(tab.content)} · ${sshTabTitle(ssh)}` : sshTabTitle(ssh);
+			labels[tab.id] = { title, hint: null, tooltip: sshTabTooltip(ssh) };
 			continue;
 		}
 		const title = contentTitle(tab.content);

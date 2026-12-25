@@ -9,6 +9,7 @@
  * panel-registry の `isEnabled` と同じ分担)。
  */
 import { detectFileType } from '$lib/file-type';
+import { sanitizeUntrustedText } from '$lib/untrusted-text';
 import { decodePercentLenient } from '$lib/uri';
 
 export type DocumentContent = { kind: 'document'; uri: string };
@@ -17,7 +18,7 @@ export type EmptyContent = { kind: 'empty' };
  * 要件76 のターミナル。セッション ID は持たない(spawn の後に決まり、reload では復元しない。タブの id ↔ セッションの対応は
  * ページが持つ)。
  * 要件76 ステージ2(AC-76-33): folder=Open in Terminal で右クリックしたフォルダの URI(file:// か ssh://。変形しない)。
- * New Terminal Tab では鍵ごと無い(起動するフォルダは root)。reload では今のとおり空のタブに戻す。
+ * フォルダを渡さなければ鍵ごと無い(起動するフォルダは root)。reload では今のとおり空のタブに戻す。
  */
 export type TerminalContent = { kind: 'terminal'; folder?: string };
 /**
@@ -60,6 +61,8 @@ export type BranchesContent = { kind: 'branches' };
  * sessionId=`claude agents --json` の id(attach に渡す)・name=見出しの名前。
  */
 export type ClaudeAttachContent = { kind: 'claude-attach'; sessionId: string; name: string };
+/** 要件130 契約2: ショートカットキーの一覧のタブ(Help ▸ Keyboard Shortcuts)。中身は持たない。 */
+export type ShortcutsContent = { kind: 'shortcuts' };
 export type TabContent =
 	| DocumentContent
 	| EmptyContent
@@ -67,8 +70,15 @@ export type TabContent =
 	| WebContent
 	| TmuxContent
 	| BranchesContent
-	| ClaudeAttachContent;
+	| ClaudeAttachContent
+	| ShortcutsContent;
 export type ContentKind = TabContent['kind'];
+
+/** この Mac のターミナルの中身か: ターミナルか、この Mac の tmux のセッション(host なし。要件111 契約9・11)。 */
+export function isLocalTerminalContent(content: TabContent | undefined): boolean {
+	return content?.kind === 'terminal' || (content?.kind === 'tmux' && content.host === undefined);
+}
+
 /** 表でないあいだ: 'keep'=描いたまま残す・'suspend'=描画の負荷を止める(3D・動画・PDF・音声=契約14 の 2・3)。 */
 export type HiddenPolicy = 'keep' | 'suspend';
 /**
@@ -185,9 +195,12 @@ const TERMINAL_KIND: ContentKindDefinition<TerminalContent> = {
 	reportsProgramStatus: true
 };
 
-/** 要件95 契約6 の 4: tmux のタブの見出し。 */
+/**
+ * 要件111 契約11 (j): セッションのタブ(kind tmux)の見出しは名前だけ。中身の種類が変わっても変わらない。
+ * #1080: 表示にだけ sanitize を通す(照合・attach・保存は生の `content.session`)。
+ */
 export function tmuxTabTitle(session: string): string {
-	return `tmux: ${session}`;
+	return sanitizeUntrustedText(session);
 }
 
 /**
@@ -198,7 +211,8 @@ const TMUX_KIND: ContentKindDefinition<TmuxContent> = {
 	kind: 'tmux',
 	title: (content) => tmuxTabTitle(content.session),
 	// Issue #1001(要件98 試用 8): リモートのタブはホストを添えて、この Mac の同じ名前のタブと見分ける。この Mac は null のまま。
-	tooltip: (content) => (content.host === undefined ? null : `${tmuxTabTitle(content.session)} on ${content.host}`),
+	tooltip: (content) =>
+		content.host === undefined ? null : `tmux: ${tmuxTabTitle(content.session)} on ${sanitizeUntrustedText(content.host)}`,
 	replaceable: () => false,
 	onSplit: 'empty',
 	closeConfirm: () => 'none',
@@ -285,7 +299,27 @@ const BRANCHES_KIND: ContentKindDefinition<BranchesContent> = {
 	reportsProgramStatus: false
 };
 
-/** 登録簿。キー=種類。document・empty・terminal・web・tmux・branches・claude-attach(要件77 が足す)。 */
+/** 要件130 契約2 の 2: Keyboard Shortcuts のタブの見出し(Help ▸ Keyboard Shortcuts と同じ)。 */
+export const KEYBOARD_SHORTCUTS_TAB_TITLE = 'Keyboard Shortcuts';
+
+/**
+ * 要件130 契約2: 文書の横に並べて見るので置き換えない・閉じるときの確認なし・分割しても複製しない・表でないあいだも部品を
+ * 持ち続ける(絞り込みとスクロールが残る)。新しい窓へは移さない(そこで Command + / を押せば開く)。
+ */
+const SHORTCUTS_KIND: ContentKindDefinition<ShortcutsContent> = {
+	kind: 'shortcuts',
+	title: () => KEYBOARD_SHORTCUTS_TAB_TITLE,
+	tooltip: () => null,
+	replaceable: () => false,
+	onSplit: 'empty',
+	closeConfirm: () => 'none',
+	whenHidden: () => 'keep',
+	keepMounted: true,
+	movesToNewWindow: false,
+	reportsProgramStatus: false
+};
+
+/** 登録簿。キー=種類。document・empty・terminal・web・tmux・branches・claude-attach・shortcuts(要件77 が足す)。 */
 export const CONTENT_KINDS: { [K in ContentKind]: ContentKindDefinition<Extract<TabContent, { kind: K }>> } = {
 	document: DOCUMENT_KIND,
 	empty: EMPTY_KIND,
@@ -293,7 +327,8 @@ export const CONTENT_KINDS: { [K in ContentKind]: ContentKindDefinition<Extract<
 	web: WEB_KIND,
 	tmux: TMUX_KIND,
 	branches: BRANCHES_KIND,
-	'claude-attach': CLAUDE_ATTACH_KIND
+	'claude-attach': CLAUDE_ATTACH_KIND,
+	shortcuts: SHORTCUTS_KIND
 };
 
 /** 表の行(知らない kind は throw=表に無いものはタブに入れない)。 */
@@ -325,7 +360,7 @@ export function isTabContent(value: unknown): value is TabContent {
 		const { sessionId, name } = value as { sessionId?: unknown; name?: unknown };
 		return isClaudeAttachId(sessionId) && isTmuxSessionName(name);
 	}
-	return kind === 'empty' || kind === 'terminal' || kind === 'branches';
+	return kind === 'empty' || kind === 'terminal' || kind === 'branches' || kind === 'shortcuts';
 }
 
 export function contentTitle(content: TabContent): string {

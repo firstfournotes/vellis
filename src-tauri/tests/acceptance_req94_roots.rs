@@ -9,7 +9,7 @@
 //!   同じ cwd の結果はためる(`RootCache`: 2 回目は木を読まない)。本物の一時フォルダ(`git init`・`git worktree add`)と、本物のファイルを読む
 //!   `read_git_entry`(先頭 1 行・4 KiB まで)で 1 本ずつ
 //! - AC-94-26: 一覧を組み立てる純関数: 行に root を付ける `attach_roots`(`~` の cwd を home で戻して引く)・`group_by_root` の並び
-//!   (待ちのある root が先・名前の順で大文字小文字を区別しない・Other は最後・0 件は出ない)・同じフォルダ名の root の親のフォルダの添え・
+//!   (待ちのある root が先・名前の順で大文字小文字を区別しない・Other は最後・0 件は出ない〔要件124 で「窓を渡さないとき」に。窓のある root は 0 件でも出る〕)・同じフォルダ名の root の親のフォルダの添え・
 //!   root の中の行の並び(契約5)・`MachineGroup::roots()` と JSON の `roots`(`places` もデータとして残る)・つながらないマシンの薄い行も root の組に残り、
 //!   待ちの数(StatusBar)には数えない。This Mac とリモートの結果に root が付く配線(state.rs の走査)
 //! - AC-94-27: `REMOTE_COMMAND` を /bin/sh で、偽の木(`.git` フォルダ・worktree の `.git` ファイル・相対の gitdir・サブモジュール・大きな `.git`・git の外)と
@@ -524,7 +524,7 @@ fn ac94_26_group_by_root_orders_the_roots_and_their_rows() {
         rooted("beta-work-new", RowStatus::Working(None), beta, 70),
         rooted("beta-work-old", RowStatus::Working(None), beta, 60),
     ];
-    let groups = group_by_root(rows);
+    let groups = group_by_root(rows, &[]);
     assert_eq!(
         names(&groups),
         vec!["beta", "Kappa", "alpha", "Beta2", "gamma", "Other"],
@@ -545,13 +545,21 @@ fn ac94_26_group_by_root_orders_the_roots_and_their_rows() {
     assert_eq!(other.parent_hint, None);
     assert_eq!(other.waiting, 1);
     assert_eq!(keys(other), vec!["other-answer", "other-idle"]);
+    // 要件124 で改めた(2026-12-21・仕様の変更に合わせる。根拠= req-124.md 契約1 の 2・6): 「0 件の root は出ない」は、窓を渡さないときの期待として残す
+    // (`group_by_root` に窓の root の引数が増え、ここでは `&[]`)。窓のある root は行が無くても組になる(下の 2 行。詳しくは acceptance_req124.rs)。
     for g in &groups {
-        assert!(!g.rows.is_empty(), "no empty root: {}", g.name);
+        assert!(!g.rows.is_empty(), "no window given: no empty root: {}", g.name);
         assert_eq!(g.waiting, g.rows.iter().filter(|r| rank(&r.status) == 0).count(), "{}: waiting = the rows of rank 0", g.name);
     }
-    assert!(group_by_root(Vec::new()).is_empty(), "no rows → no roots (not even Other)");
+    assert!(group_by_root(Vec::new(), &[]).is_empty(), "no rows → no roots (not even Other)");
+    let window_only = group_by_root(Vec::new(), &[RowRoot { path: "/Users/me/w/delta".into(), display_path: "~/w/delta".into() }]);
+    assert_eq!(
+        window_only.iter().map(|g| (g.name.as_str(), g.rows.len(), g.has_window)).collect::<Vec<_>>(),
+        vec![("delta", 0, true)],
+        "要件124: a root with a window is a group even with no rows"
+    );
 
-    let only_named = group_by_root(vec![rooted("a", RowStatus::Idle, alpha, 1)]);
+    let only_named = group_by_root(vec![rooted("a", RowStatus::Idle, alpha, 1)], &[]);
     assert_eq!(names(&only_named), vec!["alpha"], "no Other group when every row has a root");
 }
 
@@ -566,7 +574,7 @@ fn ac94_26_same_folder_names_get_their_parent_folder() {
         rooted("solo", RowStatus::Idle, ("/Users/me/w/solo", "~/w/solo"), 4),
         rooted("top", RowStatus::Idle, ("/", "/"), 5),
     ];
-    let groups = group_by_root(rows);
+    let groups = group_by_root(rows, &[]);
     let vellis: Vec<&RootGroup> = groups.iter().filter(|g| g.name == "vellis").collect();
     assert_eq!(
         vellis.iter().map(|g| g.path.as_deref().unwrap()).collect::<Vec<_>>(),
@@ -599,7 +607,7 @@ fn ac94_26_machine_groups_carry_roots_in_their_json() {
     assert_eq!(machines.len(), 1);
     let mac = &machines[0];
     assert_eq!(mac.name, THIS_MAC);
-    assert_eq!(mac.roots(), group_by_root(rows), "the machine's roots are its rows grouped by root");
+    assert_eq!(mac.roots(), group_by_root(rows, &[]), "the machine's roots are its rows grouped by root");
 
     let json = serde_json::to_value(mac).unwrap();
     assert_eq!(json["name"], THIS_MAC);
@@ -607,7 +615,9 @@ fn ac94_26_machine_groups_carry_roots_in_their_json() {
     assert_eq!(json["roots"], serde_json::to_value(mac.roots()).unwrap(), "the JSON carries the roots");
     let first = &json["roots"][0];
     let fields: BTreeSet<&str> = first.as_object().unwrap().keys().map(String::as_str).collect();
-    assert_eq!(fields, ["display_path", "name", "parent_hint", "path", "rows", "waiting"].into_iter().collect::<BTreeSet<_>>());
+    // 要件124 で改めた(2026-12-21・仕様の変更に合わせる。根拠= req-124.md 契約3 の 1: 窓のある組すべてに Show Window を出すため、組に窓の有無を持たせる): `has_window` を足す。
+    assert_eq!(fields, ["display_path", "has_window", "name", "parent_hint", "path", "rows", "waiting"].into_iter().collect::<BTreeSet<_>>());
+    assert_eq!(first["has_window"], false, "要件124: no window was given to machines_of");
     assert_eq!(first["name"], "repo");
     assert_eq!(first["path"], "/Users/me/w/repo");
     assert_eq!(first["display_path"], "~/w/repo");
@@ -636,14 +646,14 @@ fn ac94_26_a_failing_remote_keeps_its_faded_rows_in_their_roots() {
     let mut machine = RemoteMachine::new("mac-mini");
     machine.apply_rows(remote_rows_with_roots.clone(), NOW);
     let fresh = remote_machine_group(&machine);
-    assert_eq!(fresh.roots(), group_by_root(remote_rows_with_roots.clone()));
+    assert_eq!(fresh.roots(), group_by_root(remote_rows_with_roots.clone(), &[]));
 
     machine.apply_failure(RemotePhase::CantConnect { reason: "Connection timed out.".into() });
     let faded = remote_machine_group(&machine);
     assert!(faded.remote.as_ref().unwrap().stale, "the last rows are kept, faded");
     let roots = faded.roots();
     assert_eq!(names(&roots), vec!["render-farm", "Other"], "the faded rows stay in the roots they had");
-    assert_eq!(roots, group_by_root(remote_rows_with_roots));
+    assert_eq!(roots, group_by_root(remote_rows_with_roots, &[]));
 
     let local = vec![rooted("terminal:1", RowStatus::NeedsAnswer, ("/Users/me/w/repo", "~/w/repo"), 5)];
     let machines = all_machines_of(local, &[machine]);
@@ -858,7 +868,7 @@ fn ac94_27_the_remote_command_finds_the_root_of_each_cwd() {
     if outside_ok {
         assert_eq!(by_name("plain").root, Some(RowRoot { path: p(&plain), display_path: "~/plain/p".into() }));
     }
-    let groups = group_by_root(rows);
+    let groups = group_by_root(rows, &[]);
     let repo_group = groups.iter().find(|g| g.path.as_deref() == Some(p(&repo).as_str())).expect("a repo group");
     assert_eq!(repo_group.rows.len(), 6, "the repository and its worktrees are one group");
     assert_eq!(groups.last().unwrap().name, "Other");
@@ -995,6 +1005,18 @@ fn ac94_29_stage2b_code_keeps_the_rules_of_ac94_12() {
             // 要件104 ステージ2 で改めた(2026-12-14・追補a の A7): リモートで同じ数字を集計するコマンドを持つ agents/usage_remote.rs も同じ
             // (リモートの projects / sessions だけ。中身の固定は acceptance_req104_remote_command.rs・acceptance_req104_remote_wiring.rs)。
             if (rel == "agents/usage_log.rs" || rel == "agents/usage_remote.rs") && (*needle == ".claude" || *needle == ".codex") {
+                continue;
+            }
+            // 要件122 で改めた(2026-12-21・区分=仕様の変更に合わせる。根拠=要件122 契約1・起案時判断 (a)): agents/subagents.rs は
+            // `<home>/.claude/projects/*/<sessionId>/subagents/` の meta.json を読むため `.claude` だけを名指してよい(`.codex` とほかの文字列は
+            // 今までどおり禁止。中身の固定は acceptance_req122.rs の ac122_safety_*)。前の期待= subagents.rs も `.claude` を含まない。
+            if rel == "agents/subagents.rs" && *needle == ".claude" {
+                continue;
+            }
+            // 要件122 ステージ2 で改めた(2026-12-21・区分=仕様の変更に合わせる。根拠=要件122 契約10・AC-122-11): リモートで同じ meta.json を読む
+            // 決まった形のコマンドを持つ agents/subagents_remote.rs も `.claude` だけを名指してよい(`.codex` とほかは禁止のまま。中身の固定は
+            // acceptance_req122_stage2.rs)。前の期待= subagents.rs までだけ。
+            if rel == "agents/subagents_remote.rs" && *needle == ".claude" {
                 continue;
             }
             assert!(!code.contains(needle), "{rel}: must not contain {needle:?} (契約12)");

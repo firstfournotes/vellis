@@ -14,9 +14,8 @@ use super::claude_cli::{
     failure_message, AgentsFailure, BackgroundState, ClaudeSession, SessionStatus, WaitingFor,
 };
 use super::process::{place_of, Place, ProcessFacts, TerminalShell, MAX_WALK_DEPTH};
-use super::program_status::{
-    active_child_count, root_record, BlockedKind, ProgramStatusRecord, RecordState,
-};
+use super::program_status::{root_record, BlockedKind, ProgramStatusRecord, RecordState};
+use super::subagents::SubagentRow;
 
 /// The only `app=` whose records become rows in 段階1.
 const CLAUDE_CODE_APP: &str = "claude-code";
@@ -62,8 +61,9 @@ pub enum Origin {
     /// `name` is the bundle's name without `.app` ("Claude", "iTerm", "Terminal"…).
     App { name: String, tty: Option<String> },
     Background { tty: Option<String> },
-    /// requirements.md #109 契約3: a background session of this Mac that no
-    /// tmux pane is attached to.
+    /// requirements.md #109 契約3: a background session (of this Mac, or
+    /// of an ssh root's machine: ステージ2) that no tmux pane of its machine is
+    /// attached to.
     #[serde(rename = "background", serialize_with = "outside_tmux_json")]
     BackgroundOutsideTmux { tty: Option<String> },
     Other { tty: Option<String> },
@@ -197,12 +197,17 @@ pub struct MachineGroup {
     pub name: String,
     pub places: Vec<PlaceGroup>,
     pub remote: Option<RemoteInfo>,
+    /// 要件124 契約1: the roots (git's main folder) of the document windows
+    /// on this machine. `display_path` is written with `~` on This Mac and
+    /// as the path for an ssh host. Not sent itself: it shows in `roots`.
+    pub window_roots: Vec<RowRoot>,
 }
 
 impl MachineGroup {
-    /// 契約16: every row of the machine in root groups ([`group_by_root`]).
+    /// 契約16: every row of the machine in root groups ([`group_by_root`]),
+    /// with the window roots (要件124 契約1).
     pub fn roots(&self) -> Vec<RootGroup> {
-        group_by_root(self.places.iter().flat_map(|p| p.rows.iter().cloned()).collect())
+        group_by_root(self.places.iter().flat_map(|p| p.rows.iter().cloned()).collect(), &self.window_roots)
     }
 }
 
@@ -230,6 +235,9 @@ pub enum RemotePhase {
     CantConnect { reason: String },
     /// The machine was reached but its sessions could not be read.
     CantRead { reason: String },
+    /// 要件124 契約1 の 3: an ssh host that is not in Machines, shown for its
+    /// windows only (its sessions are never read).
+    WindowsOnly,
 }
 
 /// What a remote machine's heading shows (the words are the frontend's).
@@ -286,6 +294,7 @@ pub fn remote_machine_group(machine: &RemoteMachine) -> MachineGroup {
             stale: machine.failing() && !machine.rows.is_empty(),
             as_of_ms: machine.updated_at_ms,
         }),
+        window_roots: Vec::new(),
     }
 }
 
@@ -332,7 +341,7 @@ pub fn group_by_place(rows: Vec<AgentRow>) -> Vec<PlaceGroup> {
 
 /// 段階1: always one machine, This Mac (even with no rows).
 pub fn machines_of(rows: Vec<AgentRow>) -> Vec<MachineGroup> {
-    vec![MachineGroup { name: THIS_MAC.to_string(), places: group_by_place(rows), remote: None }]
+    vec![MachineGroup { name: THIS_MAC.to_string(), places: group_by_place(rows), remote: None, window_roots: Vec::new() }]
 }
 
 /// A row's state (契約6).
@@ -614,16 +623,6 @@ pub fn sanitize_untrusted_text(text: &str) -> String {
         .collect()
 }
 
-/// One child record (a subagent).
-#[derive(Clone, Debug, PartialEq, Serialize)]
-pub struct ChildRow {
-    pub id: String,
-    pub status: RowStatus,
-    pub display: StatusDisplay,
-    pub title: Option<String>,
-    pub msg: Option<String>,
-}
-
 /// One row of the list.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct AgentRow {
@@ -649,7 +648,11 @@ pub struct AgentRow {
     pub changed_at_ms: u64,
     /// While working or waiting only (one shortened line).
     pub msg: Option<String>,
-    pub children: Vec<ChildRow>,
+    /// requirements.md #122: the subagents of the session (its `meta.json`
+    /// files), set by [`super::subagents::attach_subagents`]; never the OSC
+    /// 7501 child records.
+    pub children: Vec<SubagentRow>,
+    /// How many of them are running (契約7 of #122).
     pub active_children: usize,
     pub usage: Option<super::usage::SessionUsage>,
     /// The root the row's cwd belongs to (契約16, 段階2b); `None` = Other
@@ -738,6 +741,9 @@ pub struct RootGroup {
     pub parent_hint: Option<String>,
     pub waiting: usize,
     pub rows: Vec<AgentRow>,
+    /// 要件124 契約3 の 1: a document window has this root (Show Window).
+    /// Never for Other.
+    pub has_window: bool,
 }
 
 /// The last folder name of a root (`/` for `/`): the heading of its card.
@@ -764,12 +770,18 @@ fn parent_hint_of(root: &RowRoot) -> String {
 
 /// 契約16: the rows in root groups. The roots with a waiting row come first,
 /// then the rest; within each, by name ignoring case (the same name: by
-/// path). Other is last. No empty group. The rows of a group are in
+/// path). Then the roots of `windows` without a row (要件124 契約1 の 5: by
+/// name ignoring case, the same name by path). Other is last. A root is a
+/// group only with a row or a window. The rows of a group are in
 /// [`sort_rows`] order (契約5). A name used by two roots or more gets the
 /// parent folder as a hint. The cards are shown only, so they are made of
 /// the roots as shown (Issue #1047: [`sanitize_untrusted_text`]); two roots
 /// that look the same are one card.
-pub fn group_by_root(rows: Vec<AgentRow>) -> Vec<RootGroup> {
+pub fn group_by_root(rows: Vec<AgentRow>, windows: &[RowRoot]) -> Vec<RootGroup> {
+    let shown = |root: &RowRoot| RowRoot {
+        path: sanitize_untrusted_text(&root.path),
+        display_path: sanitize_untrusted_text(&root.display_path),
+    };
     let mut named: Vec<(RowRoot, Vec<AgentRow>)> = Vec::new();
     let mut other: Vec<AgentRow> = Vec::new();
     for row in rows {
@@ -777,13 +789,21 @@ pub fn group_by_root(rows: Vec<AgentRow>) -> Vec<RootGroup> {
             other.push(row);
             continue;
         };
-        let path = sanitize_untrusted_text(&root.path);
-        match named.iter_mut().find(|(r, _)| r.path == path) {
+        let root = shown(root);
+        match named.iter_mut().find(|(r, _)| r.path == root.path) {
             Some((_, group)) => group.push(row),
-            None => {
-                let shown = RowRoot { path, display_path: sanitize_untrusted_text(&root.display_path) };
-                named.push((shown, vec![row]));
-            }
+            None => named.push((root, vec![row])),
+        }
+    }
+    let mut window_paths: Vec<String> = Vec::new();
+    for window in windows {
+        let root = shown(window);
+        if window_paths.contains(&root.path) {
+            continue;
+        }
+        window_paths.push(root.path.clone());
+        if !named.iter().any(|(r, _)| r.path == root.path) {
+            named.push((root, Vec::new()));
         }
     }
     let mut groups: Vec<RootGroup> = named
@@ -794,6 +814,7 @@ pub fn group_by_root(rows: Vec<AgentRow>) -> Vec<RootGroup> {
                 name: root_name(&root.path),
                 parent_hint: Some(parent_hint_of(&root)),
                 waiting: waiting_count(rows.iter()),
+                has_window: window_paths.contains(&root.path),
                 path: Some(root.path),
                 display_path: Some(root.display_path),
                 rows,
@@ -806,9 +827,11 @@ pub fn group_by_root(rows: Vec<AgentRow>) -> Vec<RootGroup> {
             groups[at].parent_hint = None;
         }
     }
+    // waiting → the other agent groups → the window-only groups
+    let tier = |g: &RootGroup| if g.waiting > 0 { 0 } else if !g.rows.is_empty() { 1 } else { 2 };
     groups.sort_by(|a, b| {
-        (a.waiting == 0)
-            .cmp(&(b.waiting == 0))
+        tier(a)
+            .cmp(&tier(b))
             .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
             .then_with(|| a.path.cmp(&b.path))
     });
@@ -821,6 +844,7 @@ pub fn group_by_root(rows: Vec<AgentRow>) -> Vec<RootGroup> {
             parent_hint: None,
             waiting: waiting_count(other.iter()),
             rows: other,
+            has_window: false,
         });
     }
     groups
@@ -886,32 +910,14 @@ fn clean_optional(text: Option<&str>, max: usize) -> Option<String> {
         .filter(|t| !t.is_empty())
 }
 
-fn child_rows(records: &[ProgramStatusRecord]) -> Vec<ChildRow> {
-    records
-        .iter()
-        .filter_map(|r| {
-            let id = r.id.as_deref()?;
-            let status = status_from_record(r, false);
-            Some(ChildRow {
-                id: shorten_msg(&sanitize_untrusted_text(id), NAME_MAX_CHARS),
-                display: display(&status),
-                status,
-                title: clean_optional(r.title.as_deref(), NAME_MAX_CHARS),
-                msg: clean_optional(r.msg.as_deref(), MSG_MAX_CHARS),
-            })
-        })
-        .collect()
-}
-
-/// The state, change time, message and children that the records give a row;
+/// The state, change time and message that the records' root gives a row;
 /// `None` when the records hold no root (the state then comes from the
-/// agents list).
+/// agents list). The child records are not used (requirements.md #122
+/// 契約1・7: the subagents come from their `meta.json`).
 pub(crate) struct FromRecords {
     pub(crate) status: Option<RowStatus>,
     pub(crate) changed_at_ms: Option<u64>,
     pub(crate) msg: Option<String>,
-    pub(crate) children: Vec<ChildRow>,
-    pub(crate) active_children: usize,
 }
 
 pub(crate) fn from_records(records: &[ProgramStatusRecord], read: bool) -> FromRecords {
@@ -920,8 +926,6 @@ pub(crate) fn from_records(records: &[ProgramStatusRecord], read: bool) -> FromR
         status: root.map(|r| status_from_record(r, read)),
         changed_at_ms: root.map(|r| r.changed_at_ms),
         msg: root.and_then(|r| clean_optional(r.msg.as_deref(), MSG_MAX_CHARS)),
-        children: child_rows(records),
-        active_children: active_child_count(records),
     }
 }
 
@@ -949,7 +953,7 @@ fn session_key(session: &ClaudeSession, index: usize) -> String {
 /// - A session with a pid is left out when `alive` says it is gone; its place
 ///   is [`place_of`]. Under a Vellis terminal's shell it becomes one row with
 ///   that terminal's records: name, `sessionId`, cwd and start time from the
-///   session, the state, msg and children from OSC 7501 when there is a
+///   session, the state and msg from OSC 7501 when there is a
 ///   record, else the state from the session. Any other place keeps the
 ///   session's state and carries the tty; it never takes a terminal's
 ///   records.
@@ -984,7 +988,7 @@ pub fn merge_rows(input: &MergeInput<'_>) -> Vec<AgentRow> {
                 let records = terminal.map(|t| claude_records(&t.records)).unwrap_or_default();
                 let read = terminal.is_some_and(|t| t.read);
                 let from = from_records(&records, read);
-                let status = effective_status(from.status.unwrap_or(session_status), from.active_children);
+                let status = from.status.unwrap_or(session_status);
                 rows.push(AgentRow {
                     key: format!("terminal:{session_id}"),
                     kind: "claude",
@@ -998,8 +1002,8 @@ pub fn merge_rows(input: &MergeInput<'_>) -> Vec<AgentRow> {
                     pid: session.pid,
                     started_at_ms: session.started_at_ms,
                     changed_at_ms: from.changed_at_ms.unwrap_or(input.now_ms),
-                    children: from.children,
-                    active_children: from.active_children,
+                    children: Vec::new(),
+                    active_children: 0,
                     usage: None,
                     root: None,
                 });
@@ -1045,7 +1049,7 @@ pub fn merge_rows(input: &MergeInput<'_>) -> Vec<AgentRow> {
             continue;
         }
         let from = from_records(&records, terminal.read);
-        let status = effective_status(from.status.unwrap_or(RowStatus::Idle), from.active_children);
+        let status = from.status.unwrap_or(RowStatus::Idle);
         let changed_at_ms = from
             .changed_at_ms
             .or_else(|| records.iter().map(|r| r.changed_at_ms).max())
@@ -1069,8 +1073,8 @@ pub fn merge_rows(input: &MergeInput<'_>) -> Vec<AgentRow> {
             pid: None,
             started_at_ms: None,
             changed_at_ms,
-            children: from.children,
-            active_children: from.active_children,
+            children: Vec::new(),
+            active_children: 0,
             usage: None,
             root: None,
         });

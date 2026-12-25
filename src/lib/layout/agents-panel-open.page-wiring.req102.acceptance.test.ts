@@ -162,15 +162,19 @@ describe('store: newClaudeAttachTab(sessionId, name)', () => {
 // ---------------------------------------------------------------------------
 
 describe('AC-102-5・7・8・9・11: パネルの配線', () => {
-	test('sidePanel の agents の分岐で AgentSessionsPanel に rootUri・active・onOpenTmux・onOpenAttach・bind:this を渡す', () => {
+	// 要件111 ステージ1 で改めた(2026-12-18・仕様の変更に合わせる。根拠= req-111.md (a)・契約1): Agents のパネルは Sessions のパネルになった。
+	//   前: sidePanel の agents の分岐で <AgentSessionsPanel bind:this={agentsPanel} active={isPanelShown(…'agents')} …>
+	//   後: sidePanel の sessions の分岐で <SessionsPanel bind:this={sessionsPanel} active={isPanelShown(…'sessions')} …>。rootUri・onOpenTmux・
+	//       onOpenAttach の期待は同じ
+	test('sidePanel の sessions の分岐で SessionsPanel に rootUri・active・onOpenTmux・onOpenAttach・bind:this を渡す', () => {
 		const p = page();
-		const agentsBranch = branch(p, "id === 'agents'");
-		const tag = openingTag(agentsBranch, 'AgentSessionsPanel');
-		expect(tag).toMatch(/bind:this=\{agentsPanel\}/);
+		const sessionsBranch = branch(p, "id === 'sessions'");
+		const tag = openingTag(sessionsBranch, 'SessionsPanel');
+		expect(tag).toMatch(/bind:this=\{sessionsPanel\}/);
 		expect(attrExpr(tag, 'rootUri')).toContain('windowState.root');
 		const active = attrExpr(tag, 'active');
 		expect(active).toContain('isPanelShown(');
-		expect(active).toContain("'agents'");
+		expect(active).toContain("'sessions'");
 		expect(attrExpr(tag, 'onOpenTmux')).toContain('openTmuxTab');
 		expect(attrExpr(tag, 'onOpenAttach')).toContain('openClaudeAttachTab');
 	});

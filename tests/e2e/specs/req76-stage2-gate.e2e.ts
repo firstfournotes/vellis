@@ -24,10 +24,15 @@ import {
  * AC-76-36, the device gate (docs/requirements/req-76.md「ステージ2 の見直し」振る舞い 1〜11).
  *
  * A webdriver build on a real, unlocked screen. The spec itself:
- *  - opens terminal tabs (File ▸ New Terminal Tab = the menu's own event `menu_new_terminal_tab`; Open in
- *    Terminal = the tree row's context menu, opened by a `contextmenu` event and pressed by webdriver),
+ *  - opens terminals: in a local root's window every terminal is a tmux session since 要件111 (契約9: no tmux-less
+ *    terminal tab is made there any more) — File ▸ New Session… (the menu's own event `menu_new_session`) opens the
+ *    Sessions panel's kind menu and Terminal is chosen by webdriver (契約7: no name asked, the default name), and Open
+ *    in Terminal (the tree row's context menu, opened by a `contextmenu` event and pressed by webdriver) makes a
+ *    Terminal session in that folder (契約8); both open a tmux tab (TerminalView, `tmux_open`). In an ssh root's
+ *    window Open in Terminal still opens a terminal tab whose login shell runs `ssh -t` (`terminal_spawn`; 要件111
+ *    ステージ2 turns it into the machine's tmux),
  *  - types into them through the same command the keyboard goes through (`terminal_write`, the session id read
- *    from the `terminal_spawn` / `tmux_open` answer): `printf` prints the paths, the line-numbered paths and an
+ *    from the `tmux_open` / `terminal_spawn` answer): `printf` prints the paths, the line-numbered paths and an
  *    OSC 8 hyperlink,
  *  - reads the terminal's rows from the DOM (the WebGL context is refused to the page for this run, so xterm.js
  *    falls back to its DOM renderer — the app's own `catch` — and the rows are text; 判断の記録 1), finds the
@@ -38,10 +43,10 @@ import {
  *    Command flag) arrived; when it did not, the row is `environment`, never a verdict.
  *
  * `local` (VELLIS_GATE_VARIANT, run-gate-spec.sh req76 local; root = <base>/root of req76-fixtures.sh):
- *  - L1  New Terminal Tab: a `Terminal` tab in front in the focused group (the window starts with one empty tab,
- *        which New Terminal Tab replaces in place under the same id — tabs.ts newTerminalTab, req-76.md 判断の記録;
- *        a new tab or that replaced tab both count, see openedTerminalTab); a new `terminal_spawn` session; the
- *        shell's `pwd -P` is the root
+ *  - L1  New Session… ▸ Terminal: `tmux_new_session` with no name (`''`) and `shell`, its answer names the session
+ *        (the default name: the root folder's, `root`); a tab titled with that name only (契約11) in front in the
+ *        focused group (a new tab, or the empty tab the window starts with taken over under the same id — both count,
+ *        see openedTerminalTab); a new `tmux_open` session; the shell's `pwd -P` is the root
  *  - L2  a click WITHOUT Command on a path link opens nothing (no tab, no window, no alert, no open command)
  *  - L3  `docs/guide.md:12` (relative Markdown with a line): a new tab in the terminal's group right of the
  *        terminal tab, in front, the terminal tab kept; the rendered face (an `h1`, no Raw Source, no code face);
@@ -53,25 +58,27 @@ import {
  *  - L8  `./sub/deep` (a folder): no tab, no window, no alert; the Explorer shows and selects that row; the
  *        terminal tab stays in front
  *  - L9  `docs/missing.md`: exactly one alert with the requirement #60 text (`File or folder not found`), no tab,
- *        the terminal's text unchanged
+ *        the terminal's text unchanged (the pane's rows; tmux's own status line — its clock — is not the terminal's
+ *        text and is kept as a fact)
  *  - L10 an OSC 8 hyperlink (`file://<root>/src/b.ts#L12`, shown as `open-b12`): b.ts opens at line 12
- *  - L11 a tmux tab: a session on a THROWAWAY tmux server (TMUX_TMPDIR under the base, the spec's `tmux -S`),
- *        opened from the TMUX panel's row; the app's client is attached to that server; after `cd sub` in the
- *        pane, `deep/inner.md` opens <root>/sub/deep/inner.md (the pane's current folder is the base: from the
- *        root the file would not exist), rendered; `tmux_pane_path` answered the sub folder
- *  - L12 Open in Terminal on the `docs` row: the item is there and enabled; a new `Terminal` tab right of the
- *        tab in front, `terminal_spawn` got that folder, the shell's `pwd -P` is <root>/docs
+ *  - L11 a tmux tab of a session made outside Vellis: a session on the THROWAWAY tmux server (TMUX_TMPDIR under the
+ *        base, the spec's `tmux -S`), opened from its row in the Sessions panel; the app's client is attached to that
+ *        server; after `cd sub` in the pane, `deep/inner.md` opens <root>/sub/deep/inner.md (the pane's current
+ *        folder is the base: from the root the file would not exist), rendered; `tmux_pane_path` answered the sub
+ *        folder
+ *  - L12 Open in Terminal on the `docs` row: the item is there and enabled; `tmux_new_session` got that folder with
+ *        no name and `shell` (契約8), its answer names the session `docs` (the folder's name); a tab titled `docs`
+ *        right of the tab in front, `tmux_open` answered; the shell's `pwd -P` is <root>/docs
  *  - L13 `<base>/out/outside.md` (outside the root): one more window (AX standard windows), `new_window` once
  *        with that file and its folder as the root; this window's tabs and its tab in front unchanged
  *        (last: the new window would cover this one for the real clicks)
  *
  * `ssh` (run-gate-spec.sh req76 ssh; the root is the disposable sshd's `ssh://vellis-e2e<dir>/root`):
- *  - S1  New Terminal Tab: a `Terminal` tab (the empty tab replaced in place, as L1); the shell is remote (`$SSH_CONNECTION` set) and its `pwd -P` is the
- *        remote root folder; the local login shell ran the gate's `ssh` (the wrapper logged `-t … vellis-e2e`)
- *  - S2  `docs/guide.md` Command + clicked: the same host's `ssh://…/docs/guide.md` opens (open_document) in a
- *        new tab right of the terminal, rendered (`h1` Guide)
- *  - S3  Open in Terminal on `docs`: `terminal_spawn` got `ssh://…/docs`; remote; `pwd -P` is <root>/docs
- *  - S4  `exit 0` in that terminal: the shell ends with 0, so the tab closes (契約7)
+ *  - (S1, the File menu's tmux-less terminal on the ssh root, is gone with its menu item: 要件111 契約7・9 / (e). New Session… on an ssh
+ *    root makes the machine's tmux session — 要件108・要件111 ステージ2 —, not a terminal tab; not judged here)
+ *  - (S3・S2・S4, the `ssh -t` terminal that Open in Terminal made on the ssh root, are gone with it: 要件111 ステージ2 契約19 makes
+ *    the machine's tmux session instead. They are judged in tests/e2e/specs/req111-stage2-gate.e2e.ts G2・G6 — see the note at
+ *    the variant's its)
  *  - S5  the real ~/.ssh/known_hosts and ~/.ssh/config were not written (their size and mtime are unchanged)
  *
  * One JSON line per judgement in `$VELLIS_GATE_SHOTS/req76-report.jsonl` (`pass`; a line without `pass` is a
@@ -81,7 +88,8 @@ import {
  *
  * The user's environment (判断の記録 2〜4): no tmux command here runs without `-S <throwaway socket>`, and the
  * app's tmux client finds the same throwaway server through TMUX_TMPDIR (run-gate-spec.sh sets it and drops
- * TMUX / TMUX_PANE); `after` kills that server. The ssh terminal runs the wrapper ssh with the disposable
+ * TMUX / TMUX_PANE) — the sessions New Session… and Open in Terminal make are made there too, and a gate that
+ * would make one without TMUX_TMPDIR under the base stops as `environment`; `after` kills that server (with them). The ssh terminal runs the wrapper ssh with the disposable
  * `-F` config (req76-fixtures.sh: the throwaway home's .zprofile / .bash_profile); the account's login shell
  * must be zsh or bash for that, otherwise the ssh gates stop as `environment`. Nothing opens a browser: no
  * http(s) link is clicked.
@@ -137,13 +145,17 @@ const NOT_FOUND = 'File or folder not found';
 const OPEN_IN_TERMINAL = 'Open in Terminal';
 /** The empty tab's title (src/lib/layout/tab-content.ts EMPTY_TAB_TITLE). */
 const EMPTY_TAB_TITLE = 'New Tab';
-const NEW_TERMINAL_TAB_EVENT = 'menu_new_terminal_tab';
-const NEW_TMUX_SESSION_EVENT = 'menu_new_tmux_session';
+/** File ▸ New Session… (src/lib/layout/tab-menu.ts MENU_NEW_SESSION_EVENT) and its kind (src/lib/tmux-panel.ts TMUX_LAUNCH_LABELS). */
+const NEW_SESSION_EVENT = 'menu_new_session';
+const TERMINAL_KIND = 'Terminal';
+/** The Sessions panel's kind menu and its items (src/components/SessionsPanel.svelte). */
+const LAUNCH_MENU = '.sessions-menu-launch[role="menu"]';
+const LAUNCH_ITEM = `${LAUNCH_MENU} button.sessions-menu-item[role="menuitem"]`;
 /** The prompt of the throwaway home's shell settings (req76-fixtures.sh). */
 const PROMPT = 'g76$';
 const TMUX_SESSION = 'req76gate';
 const OPEN_CMDS = ['open_document', 'open_binary_document'];
-const CAPTURE = ['terminal_spawn', 'tmux_open', 'tmux_pane_path', 'new_window', ...OPEN_CMDS];
+const CAPTURE = ['tmux_new_session', 'tmux_open', 'terminal_spawn', 'tmux_pane_path', 'new_window', ...OPEN_CMDS];
 
 // --- judgement ---------------------------------------------------------------------------------
 
@@ -945,10 +957,10 @@ interface OpenedTerminal {
 }
 /**
  * The tab a terminal opened in (within `timeout`): a tab not in `before`, or — when the tab in front of the focused
- * group was empty (`New Tab`) — that same tab, now holding the terminal under the SAME id. newTerminalTab
- * (src/lib/layout/tabs.ts) replaces an empty tab in front instead of leaving it behind (要件92 第2段「空のタブを取り
- * 残さない」・req-76.md 判断の記録「New Terminal Tab で今のタブが空のとき=置き換える」), and a window starts with one
- * empty tab, so New Terminal Tab right after the start keeps the id. A replaced tab counts only when it was the empty
+ * group was empty (`New Tab`) — that same tab, now holding the terminal under the SAME id. A terminal may take over
+ * an empty tab in front instead of leaving it behind (要件92 第2段「空のタブを取り残さない」・req-76.md 判断の記録「今の
+ * タブが空のとき=置き換える」), and a window starts with one empty tab, so the first terminal right after the start
+ * may keep the id (要件111: whether a session's tab does is the page's; both count). A replaced tab counts only when it was the empty
  * tab in front, its title is no longer `New Tab` and its panel holds an xterm.js terminal; no other tab that was
  * there before ever counts (a document or a terminal tab taken over would stay red).
  */
@@ -968,12 +980,76 @@ async function openedTerminalTab(before: TabInfo[], timeout: number): Promise<Op
 	return (await waitFor(read, (v) => v !== null, timeout)).value;
 }
 
+/** The app's tmux must reach the gate's throwaway server only (TMUX_TMPDIR under the base); else the gate stops. */
+function requireThrowawayTmux(gate: string): void {
+	if (!['/opt/homebrew/bin/tmux', '/usr/local/bin/tmux'].some((p) => fs.existsSync(p))) environment(gate, 'tmux is not installed (/opt/homebrew/bin/tmux, /usr/local/bin/tmux): a terminal of a local root is a tmux session (要件111 契約9)');
+	if (!tmuxTmp || !base || !tmuxTmp.startsWith(base)) environment(gate, `TMUX_TMPDIR (${tmuxTmp}) is not the gate's throwaway folder; refusing to let the app make a tmux session`);
+}
+
+const launchMenuShown = () => browser.execute((sel) => document.querySelector(sel) !== null, LAUNCH_MENU);
+
+/**
+ * File ▸ New Session… (要件111 契約7): the Sessions panel (revealed when hidden) opens its kind menu. The panel opens it
+ * only once tmux answered its first read, so the event is sent again until the menu is up.
+ */
+async function openLaunchMenu(gate: string): Promise<void> {
+	const shown = await waitFor(
+		async () => {
+			if (await launchMenuShown()) return true;
+			await emitMenu(NEW_SESSION_EVENT);
+			await pause(700);
+			return launchMenuShown();
+		},
+		(v) => v,
+		20_000,
+		300,
+	);
+	must(gate, 'File ▸ New Session… opened the Sessions panel’s kind menu', shown.ok);
+}
+
+/** The kind menu goes without a choice (Escape, as a person's). */
+async function closeLaunchMenu(): Promise<void> {
+	await browser.execute(() => {
+		document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+	});
+}
+
+/**
+ * New Session… ▸ Terminal (要件111 契約7・9): Terminal is chosen in the kind menu; no name is asked — the page sends
+ * `tmux_new_session` with name '' and launch `shell`, Rust makes the session with the default name on the throwaway
+ * server and the page opens its tmux tab (the caller waits for it: `startTerminal(…, 'tmux_open', …)`).
+ */
+async function newTerminalSession(gate: string): Promise<void> {
+	requireThrowawayTmux(gate);
+	await openLaunchMenu(gate);
+	const clicked = await browser.execute(
+		(sel, label) => {
+			const b = Array.from(document.querySelectorAll<HTMLButtonElement>(sel)).find((x) => (x.textContent ?? '').trim() === label);
+			if (!b || b.disabled) return false;
+			b.click();
+			return true;
+		},
+		LAUNCH_ITEM,
+		TERMINAL_KIND,
+	);
+	must(gate, `the kind menu’s ${TERMINAL_KIND} item was chosen`, clicked);
+}
+
+/** What `tmux_new_session` was asked and answered (要件111 契約7・8). */
+function madeSession(made: CapturedIpc | null): { args: { name?: unknown; launch?: unknown; folder?: unknown } | null; name: string | null } {
+	const body = made?.body as { name?: unknown } | null | undefined;
+	return {
+		args: (made?.args as { name?: unknown; launch?: unknown; folder?: unknown } | null | undefined) ?? null,
+		name: made?.ok && typeof body?.name === 'string' ? body.name : null,
+	};
+}
+
 /**
  * Open a terminal tab by `start` and wait for its prompt; the tab (read again once the prompt is there), whether it
- * replaced the empty tab in front, the session id and the `cmd` answer. The session must be a NEW one: the first
- * `cmd` answer captured after `start`.
+ * replaced the empty tab in front, the session id, the `cmd` answer and — for a Terminal session — the
+ * `tmux_new_session` call (`made`). The session must be a NEW one: the first `cmd` answer captured after `start`.
  */
-async function startTerminal(gate: string, start: () => Promise<void>, cmd: 'terminal_spawn' | 'tmux_open', promptTimeout: number): Promise<{ tab: TabInfo; replaced: boolean; sid: number; spawn: CapturedIpc | null }> {
+async function startTerminal(gate: string, start: () => Promise<void>, cmd: 'terminal_spawn' | 'tmux_open', promptTimeout: number): Promise<{ tab: TabInfo; replaced: boolean; sid: number; spawn: CapturedIpc | null; made: CapturedIpc | null }> {
 	const before = await tabs();
 	const mark = (await captured()).length;
 	await start();
@@ -990,7 +1066,8 @@ async function startTerminal(gate: string, start: () => Promise<void>, cmd: 'ter
 	const p = await waitRows(tab.id, hasPrompt, promptTimeout);
 	must(gate, `the shell’s prompt (${PROMPT}) appeared`, p.ok, { rows: p.rows });
 	const now = (await tabs()).find((t) => t.id === tab.id) ?? tab;
-	return { tab: now, replaced: opened!.replaced, sid: s.value.id!, spawn: s.value.entry };
+	const made = (await captured()).slice(mark).find((c) => c.cmd === 'tmux_new_session') ?? null;
+	return { tab: now, replaced: opened!.replaced, sid: s.value.id!, spawn: s.value.entry, made };
 }
 
 // =======================================================================================
@@ -1113,11 +1190,14 @@ describe('Requirement #76 stage 2 AC-76-36 — terminal links on a local root (r
 		await restoreGateRecorder().catch(() => undefined);
 	});
 
-	it('L1: File ▸ New Terminal Tab opens a Terminal tab whose shell starts in the root', async () => {
-		const t = await startTerminal('L1', () => emitMenu(NEW_TERMINAL_TAB_EVENT), 'terminal_spawn', 20_000);
+	it('L1: File ▸ New Session… ▸ Terminal opens a Terminal session’s tab whose shell starts in the root', async () => {
+		const t = await startTerminal('L1', () => newTerminalSession('L1'), 'tmux_open', 20_000);
 		term = { tab: t.tab, sid: t.sid };
 		const list = await tabs();
-		judge('L1', 'a tab titled Terminal, in front of the focused group', t.tab.title === 'Terminal' && t.tab.focused && frontTab(list)?.id === t.tab.id, { tab: t.tab, replaced: t.replaced });
+		const made = madeSession(t.made);
+		judge('L1', 'tmux_new_session was asked with no name and launch shell (no name asked — 要件111 契約7 (f))', made.args?.name === '' && made.args?.launch === 'shell' && made.args?.folder === undefined, { made: t.made });
+		judge('L1', `the session has the default name: the root folder’s (${path.basename(root)})`, made.name === path.basename(root), { name: made.name });
+		judge('L1', 'a tab titled with the session’s name only, in front of the focused group', made.name !== null && t.tab.title === made.name && t.tab.focused && frontTab(list)?.id === t.tab.id, { tab: t.tab, replaced: t.replaced, name: made.name });
 		const p = await probePwd(t.tab.id, t.sid, 'local-new');
 		judge('L1', 'the shell’s pwd -P is the root', pwdIs(p, realRoot()), { pwd: p, expected: realRoot() });
 	});
@@ -1192,7 +1272,12 @@ describe('Requirement #76 stage 2 AC-76-36 — terminal links on a local root (r
 		const after = await tabs();
 		judge('L9', 'no tab opened', after.length === before.tabs.length, { after });
 		const rowsAfter = await rows(term!.tab.id);
-		judge('L9', 'the terminal’s text did not change', JSON.stringify(rowsAfter) === JSON.stringify(before.rows), { before: before.rows, after: rowsAfter });
+		// The terminal is a tmux session (要件111 契約9): its last row is tmux's status line, whose clock may turn in
+		// between. That row is not the terminal's text; it is kept as a fact, the pane's rows are judged.
+		const pane = (r: string[] | null) => (r ? r.slice(0, -1) : null);
+		const status = (r: string[] | null) => (r && r.length > 0 ? r[r.length - 1] : null);
+		fact('L9', 'tmux’s status line before and after (not judged)', { before: status(before.rows), after: status(rowsAfter) });
+		judge('L9', 'the terminal’s text did not change (the pane’s rows)', JSON.stringify(pane(rowsAfter)) === JSON.stringify(pane(before.rows)), { before: before.rows, after: rowsAfter });
 	});
 
 	it('L10: Command + click on an OSC 8 hyperlink (file://…/src/b.ts#L12) opens b.ts at line 12', async () => {
@@ -1202,29 +1287,30 @@ describe('Requirement #76 stage 2 AC-76-36 — terminal links on a local root (r
 		await judgeCursor('L10', opened!.id, 'req76 b.ts line ', 12, null);
 	});
 
-	it('L11: in a tmux tab, a relative path after `cd sub` opens from the pane’s folder', async () => {
+	it('L11: in the tmux tab of a session made outside Vellis, a relative path after `cd sub` opens from the pane’s folder', async () => {
 		if (!tmuxBin) environment('L11', 'tmux is not installed (/opt/homebrew/bin/tmux, /usr/local/bin/tmux)');
 		if (!tmuxTmp || !tmuxTmp.startsWith(base)) environment('L11', `TMUX_TMPDIR (${tmuxTmp}) is not the gate's throwaway folder; refusing to touch tmux`);
 		tmux(['-f', path.join(base, 'tmux.conf'), 'new-session', '-d', '-s', TMUX_SESSION, '-x', '120', '-y', '32', '-c', root]);
-		fact('L11', 'a session on the throwaway tmux server', { sessions: tmux(['list-sessions', '-F', '#{session_name}\t#{session_path}']) });
-		// The TMUX panel: File ▸ New tmux Session reveals it with its name field; the field is not used (Escape).
-		await emitMenu(NEW_TMUX_SESSION_EVENT);
-		await pause(500);
-		await browser.execute(() => {
-			document.querySelector('[data-testid="tmux-name-input"]')?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-		});
+		fact('L11', 'the sessions on the throwaway tmux server', { sessions: tmux(['list-sessions', '-F', '#{session_name}\t#{session_path}']) });
+		// The Sessions panel: New Session… reveals it with its kind menu; the menu is not used (Escape).
+		await openLaunchMenu('L11');
+		await closeLaunchMenu();
 		const row = await waitFor(
-			() => browser.execute((name) => Array.from(document.querySelectorAll<HTMLElement>('[data-testid^="tmux-row-"]')).some((r) => (r.textContent ?? '').includes(name)), TMUX_SESSION),
+			() =>
+				browser.execute(
+					(name) => Array.from(document.querySelectorAll<HTMLElement>('[data-testid^="tmux-row-"] .tmux-row-name')).some((e) => (e.textContent ?? '').trim() === name),
+					TMUX_SESSION,
+				),
 			(v) => v,
 			20_000,
 		);
-		must('L11', 'the TMUX panel lists the session', row.ok);
+		must('L11', 'the Sessions panel lists the session', row.ok);
 		const t = await startTerminal(
 			'L11',
 			async () => {
 				await browser.execute((name) => {
 					Array.from(document.querySelectorAll<HTMLElement>('[data-testid^="tmux-row-"]'))
-						.find((r) => (r.textContent ?? '').includes(name))
+						.find((r) => (r.querySelector('.tmux-row-name')?.textContent ?? '').trim() === name)
 						?.click();
 				}, TMUX_SESSION);
 			},
@@ -1251,18 +1337,20 @@ describe('Requirement #76 stage 2 AC-76-36 — terminal links on a local root (r
 		judge('L11', 'no alert', (await alerts()).length === before.alerts);
 	});
 
-	it('L12: Open in Terminal on the docs folder starts a terminal whose shell is in that folder', async () => {
+	it('L12: Open in Terminal on the docs folder makes a Terminal session whose shell is in that folder', async () => {
+		requireThrowawayTmux('L12');
 		const front = frontTab(await tabs());
 		const folder = fileUri(`${root}/docs`);
-		const t = await startTerminal('L12', () => openInTerminalFromTree('L12', folder), 'terminal_spawn', 20_000);
+		const t = await startTerminal('L12', () => openInTerminalFromTree('L12', folder), 'tmux_open', 20_000);
 		const after = await tabs();
 		const frontBefore = after.find((x) => x.id === front?.id);
+		const made = madeSession(t.made);
 		// The tab in front is a document here (L11's inner.md, or L10's b.ts), so a new tab right of it. Were it the
-		// empty tab, newTerminalTab replaces it in place (openedTerminalTab): then the same tab, now the terminal, in front.
+		// empty tab, it is taken over in place (openedTerminalTab): then the same tab, now the session's, in front.
 		const placed = t.replaced ? !!front && t.tab.id === front.id && front.title === EMPTY_TAB_TITLE : !!frontBefore && t.tab.group === frontBefore.group && t.tab.index === frontBefore.index + 1;
-		judge('L12', 'a Terminal tab in front, right of the tab that was in front (or that empty tab replaced), same group', t.tab.title === 'Terminal' && frontTab(after)?.id === t.tab.id && placed, { tab: t.tab, replaced: t.replaced, previous: frontBefore ?? front });
-		const args = t.spawn?.args as { folder?: unknown } | null;
-		judge('L12', 'terminal_spawn got the folder', args?.folder === folder, { args });
+		judge('L12', 'tmux_new_session got the folder, with no name and launch shell (要件111 契約8)', made.args?.folder === folder && made.args?.name === '' && made.args?.launch === 'shell', { made: t.made });
+		judge('L12', 'the session has the default name: the folder’s (docs)', made.name === 'docs', { name: made.name });
+		judge('L12', 'a tab titled with the session’s name only in front, right of the tab that was in front (or that empty tab taken over), same group', made.name !== null && t.tab.title === made.name && frontTab(after)?.id === t.tab.id && placed, { tab: t.tab, replaced: t.replaced, previous: frontBefore ?? front, name: made.name });
 		const p = await probePwd(t.tab.id, t.sid, 'local-oit');
 		const want = path.join(realRoot(), 'docs');
 		judge('L12', 'the shell’s pwd -P is the folder', pwdIs(p, want), { pwd: p, expected: want });
@@ -1295,7 +1383,6 @@ describe('Requirement #76 stage 2 AC-76-36 — terminal links on a local root (r
 describe('Requirement #76 stage 2 AC-76-36 — the terminal of an ssh root (the disposable sshd on localhost)', function () {
 	this.timeout(900_000);
 	let pid = 0;
-	let term: { tab: TabInfo; sid: number } | null = null;
 	let oit: { tab: TabInfo; sid: number } | null = null;
 	const realSshRoot = () => fs.realpathSync(sshRootDir);
 	const wrapperLog = () => path.join(probeDir, 'ssh-wrapper.log');
@@ -1327,71 +1414,30 @@ describe('Requirement #76 stage 2 AC-76-36 — the terminal of an ssh root (the 
 		await restoreGateRecorder().catch(() => undefined);
 	});
 
-	it('S1: New Terminal Tab on the ssh root runs a remote shell in the root folder, through the disposable ssh', async () => {
-		requireShell('S1');
-		const t = await startTerminal('S1', () => emitMenu(NEW_TERMINAL_TAB_EVENT), 'terminal_spawn', 45_000);
-		term = { tab: t.tab, sid: t.sid };
-		judge('S1', 'a tab titled Terminal, in front', t.tab.title === 'Terminal' && frontTab(await tabs())?.id === t.tab.id, { tab: t.tab, replaced: t.replaced });
-		const p = await probePwd(t.tab.id, t.sid, 'ssh-new', 30_000);
-		judge('S1', 'the shell is remote ($SSH_CONNECTION set)', p.remote === true, { pwd: p });
-		judge('S1', 'its pwd -P is the remote root folder', pwdIs(p, realSshRoot()), { pwd: p, expected: realSshRoot() });
-		const log = fs.existsSync(wrapperLog()) ? fs.readFileSync(wrapperLog(), 'utf8').split('\n').filter(Boolean) : [];
-		judge('S1', 'the login shell ran the gate’s ssh: `-t` to vellis-e2e', log.some((l) => /(^|\s)-t(\s|$)/.test(l) && l.includes('vellis-e2e')), { log });
-	});
-
-	it('S2: Command + click on docs/guide.md in the ssh terminal opens the same host’s document, rendered', async () => {
-		requireShell('S2');
-		must('S2', 'precondition: the terminal of S1', term !== null);
-		must('S2', 'precondition: the terminal tab comes to the front', await activateTab(term!.tab.id));
-		await typeLine('S2', term!.sid, `${CLEAR}; printf 'S3> %s\\n' docs/guide.md`);
-		const printed = await waitRows(term!.tab.id, (rs) => rs.some((x) => x === 'S3> docs/guide.md'), 15_000);
-		if (!printed.ok) environment('S2', 'the printed path did not appear', { rows: printed.rows });
-		const pt = await linkPoint(term!.tab.id, 'S3> docs/guide.md', 'docs/guide.md');
-		if (!pt.ok) environment('S2', `the link is not on screen: ${pt.why}`, { point: pt });
-		const before = { tabs: await tabs(), mark: (await captured()).length, alerts: (await alerts()).length };
-		await realClick('S2', pid, term!.tab.id, { x: pt.x!, y: pt.y! }, ['cmd']);
-		const opened = await newTab(before.tabs, 20_000);
-		const after = await tabs();
-		const termNow = after.find((x) => x.id === term!.tab.id);
-		must('S2', 'a new tab opened (guide.md)', opened !== null, { after });
-		judge('S2', 'guide.md in front, right of the terminal tab, same group', opened!.title === 'guide.md' && frontTab(after)?.id === opened!.id && !!termNow && opened!.group === termNow.group && opened!.index === termNow.index + 1, { opened, terminal: termNow });
-		const want = `${sshUri}/docs/guide.md`;
-		const opens = (await captured()).slice(before.mark).filter((c) => OPEN_CMDS.includes(c.cmd));
-		judge('S2', `opened ${want}`, opens.some((c) => JSON.stringify(c.args).includes(want)), { opens });
-		const face = await waitFor(() => mdFace(opened!.id), (v) => !!v && v.h1.includes('Guide'), 20_000);
-		judge('S2', 'the rendered face (h1 “Guide”), not Raw Source', !!face.value && face.value.h1.includes('Guide') && !face.value.raw && !face.value.code, { face: face.value });
-		judge('S2', 'no alert', (await alerts()).length === before.alerts);
-	});
-
-	it('S3: Open in Terminal on docs starts a remote shell in that folder', async () => {
-		requireShell('S3');
-		const folder = `${sshUri}/docs`;
-		const t = await startTerminal('S3', () => openInTerminalFromTree('S3', folder), 'terminal_spawn', 45_000);
-		oit = { tab: t.tab, sid: t.sid };
-		const args = t.spawn?.args as { folder?: unknown } | null;
-		judge('S3', 'terminal_spawn got the ssh folder', args?.folder === folder, { args });
-		judge('S3', 'a Terminal tab in front', t.tab.title === 'Terminal' && frontTab(await tabs())?.id === t.tab.id, { tab: t.tab });
-		const p = await probePwd(t.tab.id, t.sid, 'ssh-oit', 30_000);
-		const want = path.join(realSshRoot(), 'docs');
-		judge('S3', 'the shell is remote and its pwd -P is the folder', p.remote === true && pwdIs(p, want), { pwd: p, expected: want });
-	});
-
-	it('S4: `exit 0` in the ssh terminal ends it with 0, so the tab closes', async () => {
-		requireShell('S4');
-		must('S4', 'precondition: the terminal of S3', oit !== null);
-		await typeLine('S4', oit!.sid, 'exit 0');
-		const r = await waitFor(tabs, (list) => !list.some((t) => t.id === oit!.tab.id), 15_000);
-		const left = r.ok ? null : await rows(oit!.tab.id);
-		judge('S4', 'the tab closed', r.ok, { rows: left });
-	});
-
+	// S1 (the File menu's tmux-less terminal on the ssh root) is gone with its menu item (要件111 契約7・9 / (e)). The ssh root's terminal
+	// tab is now made by Open in Terminal only (S3, first), and S2 clicks in that terminal.
+	//
+	// 要件111 ステージ2 で改めた(2026-12-20・区分 A=仕様の変更に合わせる。根拠= req-111.md 契約19・AC-111-15、影響「要件76: ssh の
+	// root の `ssh -t` のターミナル(契約6)は、接続先の tmux のセッションに替わる」): ssh の root の窓に、この Mac のログインシェルが
+	// `ssh -t` するターミナルのタブを作る道が無くなった。S3・S2・S4 はそのターミナルの振る舞い(terminal_spawn・`-t` のラッパーの行・
+	// `exit 0` でタブが閉じる)なので、この variant から消した(振る舞いが仕様から無くなった)。
+	//   前: S3(Open in Terminal on docs → terminal_spawn に folder・`Terminal` のタブ・リモートの pwd -P が docs・ラッパーに `-t vellis-e2e`)
+	//       S2(そのターミナルで ./guide.md を Command + クリック → `<root>/docs/guide.md` が描かれて開く。2026-12-19 の注記の区分は
+	//       「期待を変えない整理〔spec の誤り〕」と書いていたが、main との差は A=仕様の変更に合わせる〔req-111.md 判断の記録 ステージ1 の
+	//       テストの変更・21 の申し送り〕。`guide.md` → `./guide.md` は 契約13 のリンクの決まりに合わせたもの)
+	//       S4(`exit 0` でタブが閉じる)
+	//   後: この variant は S5 だけ。ssh の root の Open in Terminal(接続先の tmux のセッション・そのペインが docs・`ssh -t` の
+	//       ログインシェルが無い)と、相対のリンクの起点(そのペインの今のフォルダ= `<root>/docs`。S2 の期待「`./guide.md` は
+	//       `<root>/docs/guide.md`」を引き継ぐ)は tests/e2e/specs/req111-stage2-gate.e2e.ts の G2・G6(接続先の tmux を使い捨ての
+	//       サーバーで動かす=この variant の sshd は TMUX_TMPDIR を渡さないので、ここで接続先の tmux を作ると利用者の既定の tmux に届く)
 	it('S5: the real ~/.ssh/known_hosts and ~/.ssh/config were not written', () => {
 		const now = sshFiles.map(statOf);
 		judge('S5', 'their size and mtime are unchanged (or they still do not exist)', JSON.stringify(now) === JSON.stringify(sshStatBefore), { files: sshFiles, before: sshStatBefore, after: now });
 	});
 
 	it('ssh verdict: every gate judged, none failed, none stopped by the environment', () => {
-		const expected = ['S1', 'S2', 'S3', 'S4', 'S5'];
+		// 要件111 ステージ2(A): 前= ['S3', 'S2', 'S4', 'S5']・後= ['S5'](S3・S2・S4 は上の注記のとおり req111-stage2-gate へ)
+		const expected = ['S5'];
 		const missing = expected.filter((g) => !judged.has(g));
 		report(REPORT, { gate: 'verdict', variant: VARIANT, pass: fails.length === 0 && environments.length === 0 && missing.length === 0, fails, environments, missing });
 		if (fails.length || environments.length || missing.length) {
@@ -1425,8 +1471,11 @@ describe('Requirement #76 stage 2 AC-76-36 — the terminal of an ssh root (the 
  *     CLICKS <n>                                        the number of button presses the TUI has received
  * On every button press and release it receives, the TUI writes all its rows again (the same text) and the CLICKS
  * row — an application that redraws when it is clicked, as Claude Code does.
- * It runs in a plain terminal tab (G0〜G4) and in a tab of the throwaway tmux server (G0t〜G4t; that server's `mouse`
- * option is left at its default, so tmux relays the pane's mouse mode out and the clicks in).
+ * It runs in a Terminal session's tab made by New Session… ▸ Terminal (G0〜G5; 要件111 契約9: there is no tmux-less
+ * terminal tab in a local root's window any more) and in the tab of a session the spec made outside Vellis, opened from
+ * its row in the Sessions panel (G0t〜G5t). Both are sessions of the throwaway tmux server, which G0 starts first with
+ * the spec's settings (<base>/tmux.conf; the session of G0t), so both run under the same server; its `mouse` option is
+ * left at its default, so tmux relays the pane's mouse mode out and the clicks in.
  *
  *  - G0 / G0t  the control (what stays as it is — decision (A)): a click WITHOUT Command on a link, and a Command +
  *              click where there is no link, each reach the TUI as one SGR press (`ESC[<b;x;yM`) and its release
@@ -1535,6 +1584,15 @@ describe('Requirement #76 stage 2 AC-76-36 — the terminal of an ssh root (the 
  *     device meets the case the fix is for. To drop it: the two `it`s G5 / G5t and their names in the verdict's
  *     `expected`.
  *
+ * 要件111 ステージ1 (test-writer 2026-12-19; 区分 A, 根拠 = req-111.md 契約7・9・11 / AC-111-6・8・11):
+ * 11. The plain terminal tab of G0〜G5 (the File menu's tmux-less terminal, `terminal_spawn`) cannot be made any more: G0 makes a
+ *     Terminal session with New Session… ▸ Terminal (no name asked) and runs the fake TUI in its tmux tab; the judgements
+ *     of G0〜G5 are unchanged. The two halves now differ in how the session came (made by Vellis / made outside and
+ *     opened from its row), no longer in whether tmux is between — the condition 由谷 works in (Claude Code in tmux) is
+ *     met by both. The TMUX panel of 6 is the Sessions panel now (the same rows, `tmux-row-<id>`, the same rule of
+ *     reading only while its window is in front); G0t reveals it with New Session… and leaves the kind menu by Escape
+ *     (no name field is left to close). The notes 1〜10 above are kept as they were written.
+ *
  * Run (the build and the tools as in the header of this file; never while the screen is locked):
  *   scripts/gate-device/req76-gate.sh tui
  * Not run on a device when written (2026-12-09): the red / green verdict belongs to the test runner.
@@ -1542,7 +1600,7 @@ describe('Requirement #76 stage 2 AC-76-36 — the terminal of an ssh root (the 
 const OPEN_URL = 'plugin:opener|open_url';
 const TUI_PYTHON = '/usr/bin/python3';
 const TUI_TMUX_SESSION = 'req978gate';
-/** G0t: the TMUX panel must list the session within this long of the app being in front without a break… */
+/** G0t: the Sessions panel must list the session within this long of the app being in front without a break… */
 const TMUX_ROW_HOLD_MS = 20_000;
 /** …and the wait for it ends after this long in all (the front lost and taken back in between). */
 const TMUX_ROW_CAP_MS = 60_000;
@@ -1918,7 +1976,7 @@ async function docText(tabId: string): Promise<string | null> {
 	}, tabId);
 }
 
-describe('Issue #978 — Command + click inside a TUI with mouse reporting (a fake Claude Code), in a terminal tab and a tmux tab', function () {
+describe('Issue #978 — Command + click inside a TUI with mouse reporting (a fake Claude Code), in a Terminal session’s tab and a tmux tab', function () {
 	this.timeout(900_000);
 	let pid = 0;
 	const root = localRoot;
@@ -1945,18 +2003,19 @@ describe('Issue #978 — Command + click inside a TUI with mouse reporting (a fa
 
 	/** A terminal tab the fake TUI runs in. */
 	interface Tui {
-		name: 'plain' | 'tmux';
+		/** `session` = the Terminal session New Session… made (G0〜G5); `tmux` = the session made outside Vellis (G0t〜G5t). */
+		name: 'session' | 'tmux';
 		tab: TabInfo;
 		sid: number;
 		/** Every byte the TUI received (its stdin), as it came. */
 		log: string;
 	}
-	let plain: Tui | null = null;
+	let viaSession: Tui | null = null;
 	let viaTmux: Tui | null = null;
 	/** G0 / G0t passed its first judgement: a click without Command is seen in the TUI's input. */
-	const controlPassed: Record<Tui['name'], boolean> = { plain: false, tmux: false };
+	const controlPassed: Record<Tui['name'], boolean> = { session: false, tmux: false };
 	/** G0 / G0t came as far as judging that (passed or not). Not judged = the environment stopped the gate before it (round 3, 9). */
-	const controlJudged: Record<Tui['name'], boolean> = { plain: false, tmux: false };
+	const controlJudged: Record<Tui['name'], boolean> = { session: false, tmux: false };
 
 	const logSize = (t: Tui) => (fs.existsSync(t.log) ? fs.statSync(t.log).size : 0);
 	const clicksRow = async (t: Tui) => (await rows(t.tab.id))?.find((x) => x.startsWith('CLICKS ')) ?? null;
@@ -2353,7 +2412,7 @@ describe('Issue #978 — Command + click inside a TUI with mouse reporting (a fa
 			fact('teardown', 'the IPC log could not be read', { error: String(e) });
 		}
 		// `q` ends the fake TUIs (they put the terminal back); the tabs and the tmux server go with the app.
-		for (const t of [plain, viaTmux]) {
+		for (const t of [viaSession, viaTmux]) {
 			if (t) await invokeFromPage('terminal_write', { id: t.sid, data: [0x71] }).catch(() => undefined);
 		}
 		try {
@@ -2366,57 +2425,65 @@ describe('Issue #978 — Command + click inside a TUI with mouse reporting (a fa
 		await restoreGateRecorder().catch(() => undefined);
 	});
 
-	it('G0: in a terminal tab, the fake TUI turns mouse reporting on; a click without Command and a Command + click off a link reach it', async () => {
-		const t = await startTerminal('G0', () => emitMenu(NEW_TERMINAL_TAB_EVENT), 'terminal_spawn', 20_000);
-		plain = await startTui('G0', 'plain', t.tab, t.sid);
-		await control('G0', plain);
+	it('G0: in a Terminal session’s tab (New Session… ▸ Terminal), the fake TUI turns mouse reporting on; a click without Command and a Command + click off a link reach it', async () => {
+		requireThrowawayTmux('G0');
+		// The spec starts the throwaway server first with its settings (and the session of G0t), so the session New
+		// Session… makes runs under the same server as G0t's.
+		tmux(['-f', path.join(base, 'tmux.conf'), 'new-session', '-d', '-s', TUI_TMUX_SESSION, '-x', '120', '-y', '32', '-c', root]);
+		const t = await startTerminal('G0', () => newTerminalSession('G0'), 'tmux_open', 20_000);
+		fact('G0', 'the session New Session… made (tmux_new_session)', { made: t.made, tab: t.tab });
+		viaSession = await startTui('G0', 'session', t.tab, t.sid);
+		await control('G0', viaSession);
 	});
 
 	it('G1: symptom 1 — Command + click on docs/guide.md opens it as a Vellis tab and is not sent to the TUI', async () => {
-		await symptom1('G1', plain);
+		await symptom1('G1', viaSession);
 	});
 
 	it('G2: symptom 2 — Command + click on Read(package.json) and on src/data/config.json opens each JSON file as a Vellis tab', async () => {
-		await symptom2('G2', plain);
+		await symptom2('G2', viaSession);
 	});
 
 	it('G3: symptom 3 — Command + click on a plain URL and on an OSC 8 hyperlink asks for the browser (open_url, blocked here)', async () => {
-		await symptom3('G3', plain);
+		await symptom3('G3', viaSession);
 	});
 
 	it('G4: after full-width characters, a URL and a path open when their last character is Command + clicked', async () => {
-		await afterWide('G4', plain);
+		await afterWide('G4', viaSession);
 	});
 
 	it('G5: a Command + click on docs/guide.md with no move of the pointer onto it first opens it and is not sent to the TUI', async () => {
-		await noMoveFirst('G5', plain);
+		await noMoveFirst('G5', viaSession);
 	});
 
-	it('G0t: in a tmux tab, the fake TUI turns mouse reporting on through tmux; the same two clicks reach it', async () => {
+	it('G0t: in the tab of a session made outside Vellis, the fake TUI turns mouse reporting on through tmux; the same two clicks reach it', async () => {
 		if (!tmuxBin) environment('G0t', 'tmux is not installed (/opt/homebrew/bin/tmux, /usr/local/bin/tmux)');
 		if (!tmuxTmp || !tmuxTmp.startsWith(base)) environment('G0t', `TMUX_TMPDIR (${tmuxTmp}) is not the gate's throwaway folder; refusing to touch tmux`);
-		tmux(['-f', path.join(base, 'tmux.conf'), 'new-session', '-d', '-s', TUI_TMUX_SESSION, '-x', '120', '-y', '32', '-c', root]);
-		fact('G0t', 'a session on the throwaway tmux server; its `mouse` option is the default', { sessions: tmux(['list-sessions', '-F', '#{session_name}\t#{session_path}']), mouse: tmux(['show-options', '-gv', 'mouse']).trim() });
-		// The TMUX panel lists again only while its window is in front (req-95.md 契約4 の 5, `shouldPollTmux`), so a row
-		// that does not come while another application has the front is not the product's. As G1〜G4 do before a click,
-		// the app is brought to the front first (it stops as `environment` when it cannot be), and the front is watched
-		// while the row is waited for.
+		// Made by G0 (the server's first session); made here when G0 did not get that far.
+		const have = fs.existsSync(tmuxSock) ? tmux(['list-sessions', '-F', '#{session_name}']).split('\n') : [];
+		if (!have.includes(TUI_TMUX_SESSION)) tmux(['-f', path.join(base, 'tmux.conf'), 'new-session', '-d', '-s', TUI_TMUX_SESSION, '-x', '120', '-y', '32', '-c', root]);
+		fact('G0t', 'the sessions on the throwaway tmux server; its `mouse` option is the default', { sessions: tmux(['list-sessions', '-F', '#{session_name}\t#{session_path}']), mouse: tmux(['show-options', '-gv', 'mouse']).trim() });
+		// The Sessions panel reads again only while its window is in front (req-95.md 契約4 の 5), so a row that does not
+		// come while another application has the front is not the product's. As G1〜G4 do before a click, the app is
+		// brought to the front first (it stops as `environment` when it cannot be), and the front is watched while the
+		// row is waited for.
 		const frontOnEntry = frontApp(pid);
 		if (!frontOnEntry.app) await takeFront(pid, 5_000);
 		await ensureFront('G0t', pid);
-		fact('G0t', 'the app is in front before the TMUX panel’s row is waited for', { front_on_entry: frontOnEntry, front: frontApp(pid), page_has_focus: await pageHasFocus() });
+		fact('G0t', 'the app is in front before the Sessions panel’s row is waited for', { front_on_entry: frontOnEntry, front: frontApp(pid), page_has_focus: await pageHasFocus() });
 		const ipcMark = (await readGateRecord()).ipc.length;
-		// The TMUX panel: File ▸ New tmux Session reveals it with its name field; the field is not used (Escape).
-		await emitMenu(NEW_TMUX_SESSION_EVENT);
-		await pause(500);
-		await browser.execute(() => {
-			document.querySelector('[data-testid="tmux-name-input"]')?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-		});
+		// The Sessions panel: New Session… reveals it with its kind menu; the menu is not used (Escape).
+		await openLaunchMenu('G0t');
+		await closeLaunchMenu();
 		// The judgement is the same as before (the row is in the panel within 20 s); the 20 s now are 20 s of the app
 		// in front without a break (60 s at most in all, when the front is lost and taken back in between).
 		const row = await waitForInFront(
 			pid,
-			() => browser.execute((name) => Array.from(document.querySelectorAll<HTMLElement>('[data-testid^="tmux-row-"]')).some((r) => (r.textContent ?? '').includes(name)), TUI_TMUX_SESSION),
+			() =>
+				browser.execute(
+					(name) => Array.from(document.querySelectorAll<HTMLElement>('[data-testid^="tmux-row-"] .tmux-row-name')).some((e) => (e.textContent ?? '').trim() === name),
+					TUI_TMUX_SESSION,
+				),
 			(v) => v,
 			TMUX_ROW_HOLD_MS,
 			TMUX_ROW_CAP_MS,
@@ -2432,16 +2499,16 @@ describe('Issue #978 — Command + click inside a TUI with mouse reporting (a fa
 			rows: await browser.execute(() => Array.from(document.querySelectorAll<HTMLElement>('[data-testid^="tmux-row-"]')).map((r) => (r.textContent ?? '').trim().slice(0, 80))),
 		};
 		if (!row.ok && row.held_ms < TMUX_ROW_HOLD_MS) {
-			environment('G0t', `the app did not stay frontmost with a focused window for ${TMUX_ROW_HOLD_MS / 1000} s while the TMUX panel’s row was waited for (front_losses says who had the front); the panel lists again only while its window is in front, so the missing row is not the product’s`, waited);
+			environment('G0t', `the app did not stay frontmost with a focused window for ${TMUX_ROW_HOLD_MS / 1000} s while the Sessions panel’s row was waited for (front_losses says who had the front); the panel reads again only while its window is in front, so the missing row is not the product’s`, waited);
 		}
-		if (row.losses.length) fact('G0t', 'the app lost the front while the TMUX panel’s row was waited for; the front was asked back each time', waited);
-		must('G0t', 'the TMUX panel lists the session', row.ok, waited);
+		if (row.losses.length) fact('G0t', 'the app lost the front while the Sessions panel’s row was waited for; the front was asked back each time', waited);
+		must('G0t', 'the Sessions panel lists the session', row.ok, waited);
 		const t = await startTerminal(
 			'G0t',
 			async () => {
 				await browser.execute((name) => {
 					Array.from(document.querySelectorAll<HTMLElement>('[data-testid^="tmux-row-"]'))
-						.find((r) => (r.textContent ?? '').includes(name))
+						.find((r) => (r.querySelector('.tmux-row-name')?.textContent ?? '').trim() === name)
 						?.click();
 				}, TUI_TMUX_SESSION);
 			},

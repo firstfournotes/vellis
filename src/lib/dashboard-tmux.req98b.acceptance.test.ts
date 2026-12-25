@@ -25,6 +25,14 @@
  * - 見出しの 1 行は要件94 の `machineNote`(`$lib/agents/snapshot`)をそのまま使う(`Can't connect · as of HH:MM`)。マシンの見出しの
  *   小さな `ssh` も要件94 の `SSH_BADGE`。ここでは新しく定義しない(重ねて定義しないことはページ配線の走査で見る)
  *
+ * ## 要件129 で改めた(2026-12-22・仕様の変更に合わせる=機能を削った。根拠= req-129.md 契約3 の 1〜3)
+ * Dashboard の区画 TMUX を外したので、区画だけが使う `REMOTE_TMUX_REFRESH_INTERVAL_MS`・`ADD_SSH_MACHINE_LABEL`・
+ * `dashboardRemoteTmuxRoots`・`sshMachineHomeUri` と、見出しの文言(要件94 の `SSH_BADGE`・`machineNote`)の試験を外した。
+ * 前= 取り直しは 10 秒・見出しのボタンは Add SSH Machine…・知っているルートの並び・見出しで開く URI・後= どれも無い
+ * (`$lib/dashboard-tmux` から外れたことは `req129.page-wiring.acceptance.test.ts` が固定する)。tmux のパネル(`TmuxPanel.svelte`)と
+ * リモートのタブ(`layout/tmux-tabs.ts`)が使う `REMOTE_TMUX_NOT_INSTALLED_MESSAGE` と、File ▸ SSH Machines… の
+ * `MENU_SSH_MACHINES_EVENT` は残すので、その 2 つの綴りの試験は残す。
+ *
  * ## 判断の記録(test-writer 2026-12-10)
  * - マシンの見出しで開くのは、`tmux_list` の答えの `home`(リモートの $HOME)を知っていれば `ssh://<host><home>`。ssh の root を開く
  *   道(`set_root` → ssh のファイルシステム)は `/~` を展開しないので、契約15 の `ssh://<host>/~` をそのまま開くと開けない。知らない
@@ -33,90 +41,12 @@
  */
 import { describe, expect, test } from 'vitest';
 import * as dashboardTmux from './dashboard-tmux';
-import { CANT_CONNECT_NOTE, SSH_BADGE, machineNote } from './agents/snapshot';
-
-type RootsFn = (bookmarks: readonly { uri: string; kind: 'folder' | 'file' }[], history: readonly string[], host: string) => string[];
-type HomeFn = (host: string, home: string | null) => string;
 
 const mod = dashboardTmux as unknown as Record<string, unknown>;
-const roots = (...args: Parameters<RootsFn>) => {
-	expect(typeof mod.dashboardRemoteTmuxRoots, 'dashboard-tmux.ts exports dashboardRemoteTmuxRoots').toBe('function');
-	return (mod.dashboardRemoteTmuxRoots as RootsFn)(...args);
-};
-const homeUri = (...args: Parameters<HomeFn>) => {
-	expect(typeof mod.sshMachineHomeUri, 'dashboard-tmux.ts exports sshMachineHomeUri').toBe('function');
-	return (mod.sshMachineHomeUri as HomeFn)(...args);
-};
 
-describe('契約11・13: 定数', () => {
-	test('取り直しは 10 秒ごと(この Mac の 2 秒とは別)', () => {
-		expect(mod.REMOTE_TMUX_REFRESH_INTERVAL_MS).toBe(10_000);
-	});
-
-	test('tmux が無いマシンの 1 行・見出しのボタン・File の知らせ', () => {
+describe('契約11・13: 定数(要件129 の後も残すもの)', () => {
+	test('tmux が無いマシンの 1 行・File の知らせ', () => {
 		expect(mod.REMOTE_TMUX_NOT_INSTALLED_MESSAGE).toBe('tmux is not installed on this machine.');
-		expect(mod.ADD_SSH_MACHINE_LABEL).toBe('Add SSH Machine…');
 		expect(mod.MENU_SSH_MACHINES_EVENT).toBe('menu_ssh_machines');
-	});
-
-	test('見出しの ssh と失敗の 1 行は要件94 のものを使う(文言をそろえる)', () => {
-		expect(SSH_BADGE).toBe('ssh');
-		const asOf = new Date(2026, 11, 10, 9, 5).getTime();
-		expect(machineNote({ phase: { kind: 'cant_connect', reason: 'Connection timed out.' }, stale: true, as_of_ms: asOf })).toBe(
-			`${CANT_CONNECT_NOTE} · as of 09:05`
-		);
-	});
-});
-
-const WORK_APP = 'ssh://work/srv/app';
-const WORK_HOME = 'ssh://work/home/me';
-const NAS = 'ssh://alice@nas:2222/home/alice/notes';
-const LOCAL = 'file:///Users/x/aurora';
-
-describe('契約12: そのマシンの知っているルート(ssh:// の Bookmarks のフォルダ → Recent Folders)', () => {
-	test('そのマシンの ssh:// だけ。Bookmarks のフォルダが先・履歴が後・ファイルの Bookmark は入らない', () => {
-		const got = roots(
-			[
-				{ uri: WORK_HOME, kind: 'folder' },
-				{ uri: 'ssh://work/home/me/plan.md', kind: 'file' },
-				{ uri: LOCAL, kind: 'folder' },
-				{ uri: NAS, kind: 'folder' },
-			],
-			[WORK_APP, LOCAL, 'ssh://other/srv/app', WORK_HOME],
-			'work'
-		);
-		expect(got).toEqual([WORK_HOME, WORK_APP]);
-	});
-
-	test('authority は字面で比べる(alice@work・work:2222・workshop は work ではない)', () => {
-		const history = ['ssh://alice@work/a', 'ssh://work:2222/b', 'ssh://workshop/c', 'ssh://work/d', 'ssh://work'];
-		expect(roots([], history, 'work')).toEqual(['ssh://work/d']);
-		expect(roots([], history, 'alice@work')).toEqual(['ssh://alice@work/a']);
-		expect(roots([{ uri: NAS, kind: 'folder' }], [], 'alice@nas:2222')).toEqual([NAS]);
-	});
-
-	test('normalizeBookmarkUri で同じものは先の書き方だけ・履歴は全部', () => {
-		expect(roots([{ uri: `${WORK_APP}/`, kind: 'folder' }], [WORK_APP, WORK_HOME, WORK_HOME], 'work')).toEqual([`${WORK_APP}/`, WORK_HOME]);
-		const history = Array.from({ length: 14 }, (_, i) => `ssh://work/srv/f${i}`);
-		expect(roots([], history, 'work')).toEqual(history);
-	});
-
-	test('何も無ければ空・入力を書き換えない', () => {
-		expect(roots([], [], 'work')).toEqual([]);
-		const bookmarks = Object.freeze([Object.freeze({ uri: WORK_HOME, kind: 'folder' as const })]);
-		const history = Object.freeze([WORK_APP]);
-		expect(roots(bookmarks, history, 'work')).toEqual([WORK_HOME, WORK_APP]);
-	});
-});
-
-describe('契約15: マシンの見出しで開く URI', () => {
-	test('home を知っていれば ssh://<host><home>', () => {
-		expect(homeUri('work', '/home/me')).toBe('ssh://work/home/me');
-		expect(homeUri('alice@nas:2222', '/Users/alice')).toBe('ssh://alice@nas:2222/Users/alice');
-	});
-
-	test('知らなければ ssh://<host>/~', () => {
-		expect(homeUri('work', null)).toBe('ssh://work/~');
-		expect(homeUri('alice@nas:2222', null)).toBe('ssh://alice@nas:2222/~');
 	});
 });

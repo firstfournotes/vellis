@@ -24,9 +24,6 @@
 import { describe, expect, test } from 'vitest';
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import * as tabMenu from './tab-menu';
-import { panelRegistry } from './panel-registry';
-import { defaultSideLayout, hidePanel, isPanelShown, revealPanel, setPanelFolded, setSideCollapsed } from './side-layout';
 
 const SRC = resolve(__dirname, '../..');
 const read = (rel: string) => (existsSync(resolve(SRC, rel)) ? readFileSync(resolve(SRC, rel), 'utf-8') : '');
@@ -78,62 +75,17 @@ function handlerText(src: string, args: string): string {
 	return text;
 }
 
-describe('AC-102-2: File ▸ New Agent Session… の Web の受け口', () => {
-	test('tab-menu.ts のイベント名は menu.rs と同じ綴り', () => {
-		expect((tabMenu as Record<string, unknown>).MENU_NEW_AGENT_SESSION_EVENT).toBe('menu_new_agent_session');
-	});
-
-	test('AgentSessionsPanel.svelte があり、種類のメニューを開く openLaunchMenu を外に出す', () => {
-		const panel = withoutComments(read('components/AgentSessionsPanel.svelte'));
-		expect(panel, 'src/components/AgentSessionsPanel.svelte exists').not.toBe('');
-		expect(panel).toMatch(/export\s+function\s+openLaunchMenu\s*\(/);
-	});
-
-	test('+page.svelte は AgentSessionsPanel を sidePanel の agents に置き、bind:this で持つ', () => {
-		const p = page();
-		expect(p).toMatch(/import\s+AgentSessionsPanel\s+from\s+'\.\.\/components\/AgentSessionsPanel\.svelte'/);
-		expect(p).toMatch(/let\s+agentsPanel\s*=\s*\$state</);
-		const at = p.search(/id\s*===\s*'agents'/);
-		expect(at, "the sidePanel snippet has an `id === 'agents'` branch").toBeGreaterThanOrEqual(0);
-		const tag = p.indexOf('<AgentSessionsPanel', at);
-		expect(tag, 'the agents branch renders <AgentSessionsPanel').toBeGreaterThan(at);
-		expect(p.slice(tag, p.indexOf('/>', tag))).toMatch(/bind:this=\{agentsPanel\}/);
-	});
-
-	test('MENU_NEW_AGENT_SESSION_EVENT の受け口: root の無い窓では何もせず、パネルを出して種類のメニューを開く', () => {
-		const p = page();
-		expect(p).toMatch(/import\s*\{[^}]*\bMENU_NEW_AGENT_SESSION_EVENT\b[^}]*\}\s*from\s*'\$lib\/layout\/tab-menu'/);
-		const text = handlerText(p, listenArgs(p, 'MENU_NEW_AGENT_SESSION_EVENT'));
-		expect(text).toContain('windowState.root');
-		expect(text).toContain('rootPicker.open');
-		expect(text).toMatch(/revealPanel\(\s*'agents'\s*\)/);
-		expect(text).toMatch(/agentsPanel\??\.openLaunchMenu\(\)/);
-		// root を見てから出す(root の無い窓ではパネルも出さない)
-		expect(text.indexOf('windowState.root')).toBeLessThan(text.search(/revealPanel\(\s*'agents'\s*\)/));
-		expect(text.search(/revealPanel\(\s*'agents'\s*\)/)).toBeLessThan(text.search(/openLaunchMenu\(\)/));
-		// New tmux Session の受け口と取り違えない
-		expect(text).not.toMatch(/revealPanel\(\s*'tmux'\s*\)/);
-		expect(text).not.toContain('openNameInput');
-	});
-
-	test('revealPanel(agents): 隠していれば出し、畳んでいれば開き、右の側を畳んでいれば開く', () => {
-		const registry = panelRegistry(() => false);
-		let layout = defaultSideLayout(registry);
-		layout = hidePanel(layout, 'agents');
-		layout = setPanelFolded(layout, 'agents', true);
-		layout = setSideCollapsed(layout, 'right', true);
-		expect(isPanelShown(layout, 'agents')).toBe(false);
-		const shown = revealPanel(layout, 'agents');
-		expect(shown.hidden).not.toContain('agents');
-		expect(shown.folded).not.toContain('agents');
-		expect(shown.sides.right.collapsed).toBe(false);
-		expect(isPanelShown(shown, 'agents')).toBe(true);
-	});
-});
+// 要件111 ステージ1 第2周a で消した(2026-12-18・仕様の変更に合わせる。根拠= req-111.md (a)(e)・契約1・7・AC-111-6): File ▸ New Agent
+// Session… と Agents のパネル(sidePanel の agents)は無くなった。前= AC-102-2 の 5 件(tab-menu.ts の MENU_NEW_AGENT_SESSION_EVENT・
+// AgentSessionsPanel.svelte の openLaunchMenu・+page の agents の分岐と agentsPanel・受け口が revealPanel('agents') → openLaunchMenu・
+// revealPanel('agents') の純関数)・後= sessions-panel.page-wiring.req111.acceptance.test.ts の「AC-111-6: File ▸ New Session…」
+// (MENU_NEW_SESSION_EVENT・SessionsPanel の openLaunchMenu・+page の sessions の分岐と sessionsPanel・受け口が root の無い窓では何もせず
+// revealPanel('sessions') → openLaunchMenu・revealPanel('sessions') の純関数)。
 
 describe('AC-102-5: パネルは自分で claude agents --json を呼ばない(Web の側)', () => {
-	test('AgentSessionsPanel.svelte と agent-panel.ts に claude を走らせる口が無い', () => {
-		for (const rel of ['components/AgentSessionsPanel.svelte', 'lib/agents/agent-panel.ts']) {
+	// 要件111 で改めた(B・期待は同じ): Agents のパネルは Sessions のパネル(SessionsPanel.svelte)に替わった(契約1)。
+	test('SessionsPanel.svelte と agent-panel.ts に claude を走らせる口が無い', () => {
+		for (const rel of ['components/SessionsPanel.svelte', 'lib/agents/agent-panel.ts']) {
 			const src = withoutComments(read(rel));
 			expect(src, `${rel} exists`).not.toBe('');
 			expect(src).not.toContain('--json');

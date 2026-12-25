@@ -58,6 +58,12 @@
  *     またいだら赤)。要素の `style` 属性の `color` も解く(`colorWithInline`)。textContent は今のまま
  *   - B2 畳んだ状態でも root の名前は 13px・700 以上・primary、数は 600 未満・secondary(N2)
  *
+ * 要件122(2026-12-21 test-writer が足した。describe.each の最後の「要件122」の 5 つ): 行の頭の開閉の印(`agent-twisty-<key>`・
+ * `subagent-twisty-<id>`)は root の印と同じシェブロン(印の中の最初の要素か、印の ::before を枠線か「›」などの字で描く。三角は不可)で、
+ * 畳む=右(>)・開く=下(∨)・色は muted か secondary。印の幅は固定の長さで、子の無い行の空き(`*-twisty-space-*`)も同じ幅。サブエージェントの
+ * 行の字は行の名前より小さく、入れ子の段は 1 つ上の段より右から始まる(字下げはスタイルシートで。この検査は style 属性の余白を読まない)。
+ * 終わった行(`data-state="finished"`)は薄い(opacity < 1)・作業中と止まっている? は薄くない。説明(`subagent-desc-<id>`)は 1 行で切れて「…」。
+ *
  * 判定しないもの: 見た目の釣り合い・シェブロンの大きさ・ホバーの色(試用で見る)。実機の計算値と押して畳む/開くは
  * `tests/e2e/specs/issue979-root-heading-gate.e2e.ts`。既存のテスト(AC-94-14・AC-94-26・AC-94-28・roots の配線)は
  * 書き換えずにそのまま流す。
@@ -89,6 +95,7 @@ import {
 	type RootGroup,
 	type RowStatus,
 	type StatusDisplay,
+	type SubagentRow,
 } from '$lib/agents/snapshot';
 
 const REPO_ROOT = resolve(__dirname, '../../..');
@@ -362,9 +369,19 @@ const INITIAL: Readonly<Record<string, string>> = {
 	content: 'normal',
 	display: 'inline',
 	'row-gap': 'normal',
+	// 要件122 で足した(2026-12-21・期待を変えない整理: 見る性質を足しただけで、上の性質の扱いは変わらない): 開閉の印・終わった行の薄さ・説明の 1 行
+	opacity: '1',
+	'overflow-x': 'visible',
+	'text-overflow': 'clip',
+	position: 'static',
+	width: 'auto',
+	// 要件122 ステージ2 で足した(2026-12-21・期待を変えない整理: 見る性質を足しただけ): サブエージェントの一覧が縮むこと
+	'min-width': 'auto',
 };
 const NON_INHERITED = Object.keys(INITIAL);
-const LONGHANDS = new Set<string>([...INHERITED, ...NON_INHERITED]);
+/** Inherited longhands read straight from the cascade (not carried in Computed): see `inheritedValue`. */
+const WRAP_LONGHANDS = ['white-space', 'text-wrap-mode', 'text-wrap'] as const;
+const LONGHANDS = new Set<string>([...INHERITED, ...NON_INHERITED, ...WRAP_LONGHANDS]);
 
 interface Rule {
 	selectors: string[];
@@ -548,6 +565,7 @@ function expand(prop: string, v: string): Record<string, string> | null {
 		return Object.fromEntries(SIDES.map((s, i) => [`${prop}-${s}`, vals[i]!]));
 	}
 	if (prop === 'gap') return { 'row-gap': wide ? lv : words(v)[0]! };
+	if (prop === 'overflow') return { 'overflow-x': wide ? lv : words(v)[0]! };
 	return null;
 }
 
@@ -802,8 +820,13 @@ interface Chevron {
 	colorWhy: string;
 }
 
-function chevronOf(button: Element, tokens: Tokens): Chevron | null {
-	const el = button.querySelector('[data-testid="agents-root-chevron"]');
+/**
+ * The open / folded mark in `button`: the element `markSelector` finds in it (the root heading's `agents-root-chevron`),
+ * else the button's ::before. 要件122 で `markSelector` を足した(2026-12-21・期待を変えない整理: 既定は今までの root の印のまま。
+ * 行の頭の開閉の印には `'*'`=印の中の最初の要素、無ければ印の ::before を渡す)。
+ */
+function chevronOf(button: Element, tokens: Tokens, markSelector = '[data-testid="agents-root-chevron"]'): Chevron | null {
+	const el = button.querySelector(markSelector);
 	let c: Computed;
 	let parent: Computed;
 	let glyph: string;
@@ -853,6 +876,29 @@ function chevronOf(button: Element, tokens: Tokens): Chevron | null {
 		colors,
 		colorWhy: glyph !== '' ? c.why.color : `the border colours of ${shown.join(', ')}`,
 	};
+}
+
+/** 要件122: an inherited wrap longhand of `el` (the nearest declaration on it or an ancestor), with where it came from. */
+function inheritedValue(el: Element, prop: (typeof WRAP_LONGHANDS)[number], tokens: Tokens): { value: string; why: string } {
+	for (let e: Element | null = el; e; e = e.parentElement) {
+		const w = cascaded(e, null, tokens)[prop];
+		if (w && w.value.toLowerCase() !== 'inherit') return { value: w.value.toLowerCase(), why: `${elLabel(e)} ← ${w.from}` };
+	}
+	return { value: '', why: 'not declared' };
+}
+/** 要件122: the opacity `el` is drawn with (its own times every ancestor's), with the boxes that lower it. */
+function drawnOpacity(el: Element, tokens: Tokens): { value: number; why: string[] } {
+	let value = 1;
+	const why: string[] = [];
+	for (let e: Element | null = el; e; e = e.parentElement) {
+		const c = computedStyle(e, tokens);
+		const raw = c.v.opacity!.trim();
+		const o = raw.endsWith('%') ? Number.parseFloat(raw) / 100 : Number.parseFloat(raw);
+		if (!Number.isFinite(o)) continue;
+		if (o !== 1) why.push(`${elLabel(e)} ${raw} (${c.why.opacity})`);
+		value *= o;
+	}
+	return { value, why };
 }
 
 // ─── the rendered window ─────────────────────────────────────────────────────────────────────────
@@ -983,19 +1029,48 @@ const NINE_STATES: { status: RowStatus; display: StatusDisplay }[] = [
 	{ status: { kind: 'unknown', detail: 'zzz' }, display: { symbol: '?', label: 'Unknown', detail: 'zzz' } },
 ];
 
-/** One row per state; each row has 9 children (sub-agents), one per state, in a turned order. */
+/**
+ * 要件122 の 3 つの状態(契約3・4・6): 作業中・止まっている?(状態は不明の扱い)・終わった。Rust の display() の記号。
+ * 要件122 で改めた(2026-12-21・区分=仕様の変更に合わせる。根拠=要件122 契約1・5・6): 子の行は 7501 の子の記録(9 つの状態・`title`)から
+ * meta.json のサブエージェント(この 3 つの状態)に変わった。
+ */
+const SUB_STATES = [
+	{ state: 'running', status: { kind: 'working', detail: null }, display: { symbol: '●', label: 'Working', detail: null } },
+	{ state: 'stalled', status: { kind: 'unknown', detail: null }, display: { symbol: '?', label: 'Unknown', detail: null } },
+	{ state: 'finished', status: { kind: 'done' }, display: { symbol: '✓', label: 'Done', detail: null } },
+] as const;
+
+function sub(id: string, st: (typeof SUB_STATES)[number], children: SubagentRow[] = []): SubagentRow {
+	return {
+		id,
+		state: st.state,
+		status: st.status,
+		display: st.display,
+		team: null,
+		agent_type: 'general-purpose',
+		description: `a long description of what ${id} does, long enough to be cut at the end of its line in a narrow window`,
+		model: 'Sonnet 5.5',
+		started_at_ms: NOW - 120_000,
+		finished_at_ms: st.state === 'finished' ? NOW - 60_000 : null,
+		children,
+		more: 0,
+	} as SubagentRow;
+}
+
+/**
+ * One row per state; each row has its subagents, one per state (the running one has a running child, so a subagent line
+ * has an open / folded mark too).
+ */
 const STATUS_ROWS: AgentRow[] = NINE_STATES.map((s, i) =>
 	row(`pid:${6100 + i}`, `st-${s.status.kind}`, {
 		status: s.status,
 		display: s.display,
 		pid: 6100 + i,
-		children: NINE_STATES.map((c, j) => {
-			const cs = NINE_STATES[(i + j) % NINE_STATES.length]!;
-			return { id: `c${i}-${j}`, status: cs.status, display: cs.display, title: `child ${c.status.kind}`, msg: null };
-		}),
-		active_children: NINE_STATES.length,
+		children: SUB_STATES.map((st, j) => sub(`c${i}-${j}`, st, j === 0 ? [sub(`c${i}-${j}-0`, SUB_STATES[0])] : [])),
+		active_children: 2,
 	}),
 );
+const allSubs = (rows: readonly SubagentRow[]): SubagentRow[] => rows.flatMap((r) => [r, ...allSubs(r.children)]);
 
 function renderStatusView() {
 	const snap: AgentsSnapshot = {
@@ -1038,12 +1113,6 @@ function statusPieces(el: Element, d: StatusDisplay): { head: Element[]; detail:
 		else out.mixed.push(piece);
 	}
 	return out;
-}
-
-/** In a child's item: the outermost element whose text is the child's status text (the item itself also holds the title). */
-function childStatusElement(li: Element, d: StatusDisplay): Element | null {
-	const full = statusFullText(d);
-	return Array.from(li.querySelectorAll('*')).find((e) => text(e) === full) ?? null;
 }
 
 /**
@@ -1419,7 +1488,11 @@ describe.each(CONTEXTS)('Issue #979 (案B: a card per root) — theme section %s
 	// Issue #986 で改めた(2026-12-10 由谷承認の既存テストの書き換え 1): B5 の状態の文字の色は `--color-text-secondary` の
 	// 一色から、状態ごとのトークンに。記号と状態の文字(`display.symbol` と `display.label`)= 状態のトークン、詳細
 	// (` · <detail>`)= `--color-text-secondary` のまま。親の行と子の行(サブエージェント)の両方。
-	it('B5 (Issue #986): the status symbol + label are the state’s colour token; the detail stays --color-text-secondary (parent and child rows)', async () => {
+	// 要件122 で改めた(2026-12-21・区分=仕様の変更に合わせる。根拠=要件122 契約5・6・(c)(e)): 子の行の部分だけ。
+	// 前の期待= `+N`(`agent-children-<key>`)を押して開いた `agent-children-list-<key>` の li ごとに、子の状態の文字
+	// (`記号 文字 · 詳細`)が 9 つの状態のトークンで塗られる。後の期待= 押さなくても出ているサブエージェントの行ごとに、状態の印
+	// (`subagent-status-<id>`。記号だけ)が 3 つの状態(作業中・止まっている?・終わった)のトークンで塗られる。親の行の部分は変えない。
+	it('B5 (Issue #986): the status symbol + label are the state’s colour token; the detail stays --color-text-secondary (parent rows; the subagent marks too)', async () => {
 		const want = (kind: string) => {
 			const name = STATUS_TOKEN_OF[kind];
 			if (!name) throw new Error(`no token for ${kind}`);
@@ -1428,7 +1501,6 @@ describe.each(CONTEXTS)('Issue #979 (案B: a card per root) — theme section %s
 		const distinct = ['--color-warning-text', '--color-success-text', '--color-accent-text', '--color-danger-text', '--color-text-secondary'].map(col);
 		expect(new Set(distinct).size, `the 5 status colours differ in this section: ${distinct.join(' ')}`).toBe(5);
 		renderStatusView();
-		for (const r of STATUS_ROWS) await fireEvent.click(screen.getByTestId(`agent-children-${r.key}`));
 		const checked: string[] = [];
 		const problems: string[] = [];
 		const judge = (where: string, el: Element, kind: string, display: StatusDisplay) => {
@@ -1456,21 +1528,31 @@ describe.each(CONTEXTS)('Issue #979 (案B: a card per root) — theme section %s
 				continue;
 			}
 			judge(`row ${r.key}`, el, r.status.kind, r.display);
-			const list = screen.getByTestId(`agent-children-list-${r.key}`);
-			const items = Array.from(list.querySelectorAll('li'));
-			if (items.length !== r.children.length) problems.push(`row ${r.key}: ${items.length} child items, want ${r.children.length}`);
-			r.children.forEach((child, i) => {
-				const li = items[i];
-				const el2 = li ? childStatusElement(li, child.display) : null;
-				if (!el2) problems.push(`row ${r.key} child ${child.id}: no element in its item reads "${statusFullText(child.display)}"`);
-				else judge(`row ${r.key} child ${child.id}`, el2, child.status.kind, child.display);
-			});
+			for (const child of allSubs(r.children)) {
+				const mark = document.querySelector(`[data-testid="subagent-status-${child.id}"]`);
+				const where = `row ${r.key} child ${child.id}`;
+				if (!mark) {
+					problems.push(`${where}: no subagent-status-${child.id}`);
+					continue;
+				}
+				if (text(mark) !== child.display.symbol) problems.push(`${where}: text "${text(mark)}" is not the mark "${child.display.symbol}"`);
+				const walker = document.createTreeWalker(mark, NodeFilter.SHOW_TEXT);
+				let pieces = 0;
+				for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+					if ((n.textContent ?? '').trim() === '') continue;
+					pieces++;
+					const c = colorWithInline(n.parentElement!, tokens);
+					if (normColor(c.color) !== want(child.status.kind)) problems.push(`${where} [${child.state}] mark in ${elLabel(n.parentElement!)}: ${c.color}, want ${STATUS_TOKEN_OF[child.status.kind]} ${want(child.status.kind)} (${c.why})`);
+				}
+				if (pieces === 0) problems.push(`${where}: the mark has no text`);
+				checked.push(`${where}:${child.state}`);
+			}
 		}
 		expect(problems).toEqual([]);
-		// all 9 states, on parent rows and on child rows
+		// all 9 states on parent rows; the 3 subagent states on the subagent lines
 		const kinds = (side: 'row' | 'child') => new Set(checked.filter((c) => (side === 'child') === c.includes(' child ')).map((c) => c.split(':').at(-1)));
 		expect(kinds('row').size).toBe(9);
-		expect(kinds('child').size).toBe(9);
+		expect(kinds('child')).toEqual(new Set(['running', 'stalled', 'finished']));
 	});
 
 	it('B5 (guard): the row text (agent-name) is still the window’s base size --text-sm', () => {
@@ -1497,6 +1579,114 @@ describe.each(CONTEXTS)('Issue #979 (案B: a card per root) — theme section %s
 		for (const h of screen.getAllByTestId('agents-root-hint')) {
 			const c = computedStyle(h, tokens);
 			expect(normColor(c.color), `hint ${h.textContent}: ${c.why.color}`).toBe(muted);
+		}
+	});
+
+	// ─── 要件122(2026-12-21 test-writer が足した): サブエージェントの行の見た目(AC-122-5・6。契約5・6・(c)(d)(e)) ───
+
+	const twisties = () => Array.from(document.querySelectorAll('[data-testid^="agent-twisty-"]:not([data-testid^="agent-twisty-space-"]), [data-testid^="subagent-twisty-"]:not([data-testid^="subagent-twisty-space-"])'));
+	const markOf = (twisty: Element) => chevronOf(twisty, tokens, '*');
+	const markTransformable = (twisty: Element, ch: Chevron) => {
+		const box = twisty.firstElementChild ? computedStyle(twisty.firstElementChild, tokens) : computedStyle(twisty, tokens, 'before');
+		return ch.transformable || ['absolute', 'fixed'].includes(box.v.position!.toLowerCase());
+	};
+
+	it('要件122 AC-122-5: the open / folded mark at the head of a row is a chevron like the root’s (">" folded, "∨" open), not a triangle', async () => {
+		renderStatusView();
+		const all = twisties();
+		expect(all.length, 'a mark on every parent row and on every subagent line with children').toBe(STATUS_ROWS.length * 2);
+		for (const twisty of all) {
+			const id = twisty.getAttribute('data-testid');
+			expect(TRIANGLES.some((t) => text(twisty).includes(t)), `${id}: a triangle in its text "${text(twisty)}"`).toBe(false);
+			const open = markOf(twisty);
+			expect(open, `${id}: no mark (neither an element in it nor its ::before with content)`).not.toBeNull();
+			expect(open!.base, `${id} ${open!.where}: ${open!.shapeWhy}`).not.toBeNull();
+			expect(markTransformable(twisty, open!), `${id} ${open!.where}: ${open!.displayWhy}`).toBe(true);
+			expect(angleGap(open!.dir, 90), `${id} open: direction ${open!.dir}° (${open!.shapeWhy}; ${open!.rotWhy})`).toBeLessThanOrEqual(1);
+			for (const c of open!.colors) expect([muted, secondary], `${id} open: ${c} (${open!.colorWhy})`).toContain(c);
+		}
+		for (const id of all.map((t) => t.getAttribute('data-testid')!)) {
+			await fireEvent.click(screen.getByTestId(id));
+			const folded = markOf(screen.getByTestId(id))!;
+			expect(folded, `${id} folded: no mark`).not.toBeNull();
+			expect(angleGap(folded.dir, 0), `${id} folded: direction ${folded.dir}° (${folded.shapeWhy}; ${folded.rotWhy})`).toBeLessThanOrEqual(1);
+			for (const c of folded.colors) expect([muted, secondary], `${id} folded: ${c} (${folded.colorWhy})`).toContain(c);
+			await fireEvent.click(screen.getByTestId(id));
+		}
+	});
+
+	it('要件122 AC-122-5: a row without subagents keeps the width of the mark (the names line up)', () => {
+		renderStatusView();
+		const mark = computedStyle(screen.getByTestId(`agent-twisty-${STATUS_ROWS[0]!.key}`), tokens);
+		const markWidth = lengthPx(mark.v.width!, mark);
+		expect(Number.isFinite(markWidth) && markWidth > 0, `the mark has a fixed width: ${mark.v.width} (${mark.why.width})`).toBe(true);
+		const subMark = computedStyle(screen.getByTestId(`subagent-twisty-${STATUS_ROWS[0]!.children[0]!.id}`), tokens);
+		expect(lengthPx(subMark.v.width!, subMark), `a subagent line's mark: ${subMark.v.width} (${subMark.why.width})`).toBe(markWidth);
+		const spaces = Array.from(document.querySelectorAll('[data-testid^="subagent-twisty-space-"]'));
+		expect(spaces.length).toBeGreaterThan(0);
+		for (const sp of spaces) {
+			const c = computedStyle(sp, tokens);
+			expect(lengthPx(c.v.width!, c), `${sp.getAttribute('data-testid')}: width ${c.v.width} (${c.why.width})`).toBe(markWidth);
+		}
+		cleanup();
+		renderView();
+		for (const sp of Array.from(document.querySelectorAll('[data-testid^="agent-twisty-space-"]'))) {
+			const c = computedStyle(sp, tokens);
+			expect(lengthPx(c.v.width!, c), `${sp.getAttribute('data-testid')}: width ${c.v.width} (${c.why.width})`).toBe(markWidth);
+		}
+	});
+
+	it('要件122 AC-122-5: the subagent lines are small (under the row text) and a level deeper starts further right', () => {
+		renderStatusView();
+		const rowText = computedStyle(screen.getByTestId(`agent-name-${STATUS_ROWS[0]!.key}`), tokens).fontSize;
+		for (const r of STATUS_ROWS) {
+			for (const s of allSubs(r.children)) {
+				const c = computedStyle(screen.getByTestId(`subagent-type-${s.id}`), tokens);
+				expect(c.fontSize, `subagent ${s.id} text: ${c.why['font-size']}`).toBeLessThan(rowText);
+			}
+			const card = screen.getByTestId(`subagent-row-${r.children[0]!.id}`).closest('[data-testid="agents-root"]')!;
+			const outer = leftFrom(card, screen.getByTestId(`subagent-row-${r.children[0]!.id}`), tokens, 'border');
+			const inner = leftFrom(card, screen.getByTestId(`subagent-row-${r.children[0]!.children[0]!.id}`), tokens, 'border');
+			expect(Number.isFinite(outer.px) && Number.isFinite(inner.px), `${outer.parts.join(' / ')} | ${inner.parts.join(' / ')}`).toBe(true);
+			expect(inner.px, `the 2nd level at ${inner.px}px (${inner.parts.join(' / ')}); the 1st at ${outer.px}px (${outer.parts.join(' / ')})`).toBeGreaterThan(outer.px);
+		}
+	});
+
+	it('要件122 AC-122-3・6: a finished subagent line is faded (opacity under 1); a running or stalled one is not', () => {
+		renderStatusView();
+		for (const r of STATUS_ROWS) {
+			for (const s of allSubs(r.children)) {
+				const o = drawnOpacity(screen.getByTestId(`subagent-row-${s.id}`), tokens);
+				if (s.state === 'finished') expect(o.value, `${s.id} (finished): ${o.why.join(' · ') || 'nothing lowers it'}`).toBeLessThan(1);
+				else expect(o.value, `${s.id} (${s.state}): ${o.why.join(' · ')}`).toBe(1);
+			}
+		}
+	});
+
+	it('要件122 AC-122-6: a long description is cut to one line (no wrap, hidden overflow, an ellipsis)', () => {
+		renderStatusView();
+		for (const s of allSubs(STATUS_ROWS[0]!.children)) {
+			const el = screen.getByTestId(`subagent-desc-${s.id}`);
+			const c = computedStyle(el, tokens);
+			const ws = inheritedValue(el, 'white-space', tokens);
+			const mode = inheritedValue(el, 'text-wrap-mode', tokens);
+			const wrap = inheritedValue(el, 'text-wrap', tokens);
+			const nowrap = ['nowrap', 'pre'].includes(ws.value) || mode.value === 'nowrap' || wrap.value.split(/\s+/).includes('nowrap');
+			expect(nowrap, `${s.id}: white-space ${ws.value} (${ws.why}); text-wrap-mode ${mode.value}; text-wrap ${wrap.value}`).toBe(true);
+			expect(c.v['overflow-x']!.toLowerCase(), `${s.id}: ${c.why['overflow-x']}`).toMatch(/^(hidden|clip)$/);
+			expect(c.v['text-overflow']!.toLowerCase(), `${s.id}: ${c.why['text-overflow']}`).toBe('ellipsis');
+		}
+	});
+
+	// 要件122 ステージ2(2026-12-21 test-writer が足した。申し送り「min-width: 0 の後戻りを見張るのは実機のゲートだけ」): ステージ1 の直し (A)
+	it('要件122 AC-122-6: the subagent lists may shrink below their widest line (min-width 0), so the description is cut and the model and the time stay in the card', () => {
+		renderStatusView();
+		const lists = Array.from(document.querySelectorAll('[data-testid^="agent-subagents-"], [data-testid^="subagent-children-"]'));
+		expect(lists.length, 'the status view has subagent lists and nested lists').toBeGreaterThan(1);
+		expect(lists.some((el) => el.getAttribute('data-testid')!.startsWith('subagent-children-')), 'a nested list too').toBe(true);
+		for (const el of lists) {
+			const c = computedStyle(el, tokens);
+			expect(lengthPx(c.v['min-width']!, c), `${el.getAttribute('data-testid')}: min-width ${c.v['min-width']} (${c.why['min-width']})`).toBe(0);
 		}
 	});
 });

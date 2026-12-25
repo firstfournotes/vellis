@@ -70,14 +70,20 @@ const KNOWN_MINIMUM_PER_FILE: Record<string, number> = {
 	'src/components/FindInFolder.svelte': 3,
 	'src/components/InstructionDialog.svelte': 1,
 	'src/components/TerminalView.svelte': 1,
-	'src/components/TmuxPanel.svelte': 2,
 	'src/components/WebTabView.svelte': 2,
 	// 2026-12-13 取り込み: 要件98 ステージ2(契約11)で Machines のシートが MachinesSheet.svelte に切り出されたので置き場を替え、
 	// 要件102 の Session Name の欄(AgentSessionsPanel.svelte)を足した
 	'src/components/agents/MachinesSheet.svelte': 2,
-	'src/components/AgentSessionsPanel.svelte': 1,
+	// 要件111 ステージ1 で改めた(2026-12-18・仕様の変更に合わせる。根拠= req-111.md (f)・契約1・7): TmuxPanel.svelte(名前の欄と名前の
+	// 変更の欄の 2)と AgentSessionsPanel.svelte(名前の欄の 1)は Sessions のパネル 1 つになり、新しいセッションの名前の欄は無くなった((f))。
+	// SessionsPanel.svelte の既知の最小数は名前の変更の欄の 1 つ(行の Rename Session…=要件95 契約14・要件116。tmux のセッションの行と
+	// 子の行で欄を分けるかは実装に任せるので、最小数は 1)。前= TmuxPanel 2・AgentSessionsPanel 1・合計 17・後= SessionsPanel 1・合計 15。
+	// 要件111 ステージ2 で改めた(2026-12-20・期待を締める整理。根拠= req-111.md 判断の記録 ステージ1 の 21 の申し送り「名前を変える欄は
+	// 2 つある」): ステージ1 の実装は名前の変更の欄を 2 つ持つ(tmux のセッションの行 `tmux-rename-input` とエージェントの行
+	// `agents-rename-input-<key>`)。前= SessionsPanel 1・合計 15・後= SessionsPanel 2・合計 16(どちらも最小数。走査の数は今と同じ)。
+	'src/components/SessionsPanel.svelte': 2,
 };
-const KNOWN_MINIMUM_TOTAL = 17;
+const KNOWN_MINIMUM_TOTAL = 16;
 
 // ---------------------------------------------------------------------------
 // 走査の仕掛け(Svelte のマークアップから <input> / <textarea> の開きタグと属性を切り出す)
@@ -613,7 +619,8 @@ describe('AC5(見張り): src/ の .svelte の文字の欄(<textarea>・type の
 	it('(a) 文字の欄でない <input>(AudioViewer / VideoViewer の type="range"・TmuxPanel / AgentsWindowView の type="checkbox")は数えない', () => {
 		expect(inFile('src/components/AudioViewer.svelte'), 'AudioViewer has only a range').toEqual([]);
 		expect(inFile('src/components/VideoViewer.svelte'), 'VideoViewer has only a range').toEqual([]);
-		expect(inFile('src/components/TmuxPanel.svelte').some((f) => f.keys.includes('data-testid=tmux-show-all')), 'the Show All checkbox').toBe(false);
+		// 要件111 で改めた(B・期待は同じ): Show All の checkbox は SessionsPanel.svelte に移った。前= TmuxPanel.svelte。
+		expect(inFile('src/components/SessionsPanel.svelte').some((f) => f.keys.includes('data-testid=tmux-show-all')), 'the Show All checkbox').toBe(false);
 	});
 
 	it('(b)(c) 許す一覧の各項目は実在する文字の欄を指し、理由が空でない', () => {

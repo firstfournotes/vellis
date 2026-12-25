@@ -43,8 +43,12 @@ pub struct WindowState<R: tauri::Runtime = tauri::Wry> {
 
 impl<R: tauri::Runtime> WindowState<R> {
     /// The user selected the window's root: the current `root_uri` is it.
+    ///
+    /// requirements.md #129 契約1 の 4: a window bound to a machine is an
+    /// ordinary window from now on; nothing brings the binding back.
     pub fn mark_root_selected(&mut self) {
         self.root_selected = true;
+        self.initial_args.dashboard_machine = None;
     }
 
     /// The window's page started over: nothing is selected yet.
@@ -61,6 +65,19 @@ impl<R: tauri::Runtime> WindowState<R> {
     pub fn clear_root_failed(&mut self) {
         self.root_failed = false;
     }
+}
+
+/// The machine a Dashboard window is bound to (requirements.md #129 契約1):
+/// the window was opened by New Window on a remote machine of the Agents
+/// window, and its Select Folder… picks a folder on that machine. JSON:
+/// `{ "host": "...", "home": "..." | null }`.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+pub struct DashboardMachine {
+    /// The machine as written in the Agents list (`[user@]host[:port]`).
+    pub host: String,
+    /// Its home when it is known (absolute, no control characters, at most
+    /// 4096 bytes), else `None` (the home read over the connection is used).
+    pub home: Option<String>,
 }
 
 /// Arguments used to initialise a window.
@@ -87,6 +104,10 @@ pub struct WindowArgs {
     /// 契約9 の 3 — Move Tab to New Window on a Web tab).  `None` for every
     /// other route; `Default` never invents one.  Travels verbatim.
     pub web_url: Option<String>,
+    /// The machine the window's Dashboard is bound to (requirements.md #129
+    /// 契約1).  Only New Window on a remote machine of the Agents window sets
+    /// it; the window still shows the Dashboard (`needs_root_selection`).
+    pub dashboard_machine: Option<DashboardMachine>,
 }
 
 impl WindowArgs {
@@ -309,6 +330,7 @@ impl<R: tauri::Runtime> WindowManager<R> {
                 show_changed: false,
                 expanded_dirs,
                 web_url: None,
+                dashboard_machine: None,
             },
         );
         label
@@ -328,9 +350,28 @@ impl<R: tauri::Runtime> WindowManager<R> {
                 show_changed: false,
                 expanded_dirs: Vec::new(),
                 web_url: Some(web_url),
+                dashboard_machine: None,
             },
         );
         label
+    }
+
+    /// New Window on a remote machine of the Agents window (requirements.md
+    /// #129 契約1 の 1): a new label, no path, no root, bound to `machine`.
+    /// Otherwise the same as `register_new_window(None, None)`.
+    pub fn register_new_window_on_machine(&mut self, machine: DashboardMachine) -> String {
+        let label = self.next_label();
+        self.register_window(label.clone(), WindowArgs { dashboard_machine: Some(machine), ..WindowArgs::default() });
+        label
+    }
+
+    /// The machine the window `label` is bound to now (requirements.md #129
+    /// 契約1): `None` for a window that was not bound, has opened a root
+    /// since, or is not registered.
+    pub fn dashboard_machine(&self, label: &str) -> Option<DashboardMachine> {
+        self.windows
+            .get(label)
+            .and_then(|state| state.initial_args.dashboard_machine.clone())
     }
 
     /// Unregister a window, dropping its DocumentSessions (which triggers RAII unsubscribe).
@@ -571,6 +612,8 @@ mod tests {
                 expanded_dirs: vec![],
                 // requirements.md #93 契約9 の 3 の欄の追加に伴う追記のみ(アサーション不変)。
                 web_url: None,
+                // requirements.md #129 契約1 の欄の追加に伴う追記のみ(アサーション不変)。
+                dashboard_machine: None,
             },
         );
         let state = wm.get("win-1").unwrap();

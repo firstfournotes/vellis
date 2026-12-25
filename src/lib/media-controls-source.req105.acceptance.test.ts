@@ -456,7 +456,7 @@ describe('AC-105-7(CSS): .media-shortcuts は nowrap・overflow hidden で折り
 		});
 	}
 
-	test('一覧の markup(class="media-shortcuts")は VideoViewer と AudioViewer の中にだけあり、名前に shortcut を含む .svelte は無い(新しい部品にしない)', () => {
+	test('一覧の markup(class="media-shortcuts")は VideoViewer と AudioViewer の中にだけあり、名前に shortcut を含む .svelte は要件130 のタブの中身だけ(プレーヤーの一覧は新しい部品にしない)', () => {
 		const files = svelteFilesUnderSrc();
 		expect(files.length, 'src の下の .svelte を読めること').toBeGreaterThan(20);
 		const withList = files
@@ -464,7 +464,9 @@ describe('AC-105-7(CSS): .media-shortcuts は nowrap・overflow hidden で折り
 			.map((f) => relative(REPO_ROOT, f));
 		expect(withList).toEqual(['src/components/AudioViewer.svelte', 'src/components/VideoViewer.svelte']);
 		const named = files.map((f) => relative(REPO_ROOT, f)).filter((f) => /shortcut/i.test(f));
-		expect(named, '名前に shortcut を含む .svelte').toEqual([]);
+		// 要件130 で改めた(2026-12-22・仕様の変更に合わせる。根拠= req-130.md 契約2 の 1): Help ▸ Keyboard Shortcuts のタブの中身(KeyboardShortcutsView)だけを許す。
+		// プレーヤーの一覧は 2 つのビューアの中のまま(上の withList)。
+		expect(named, '名前に shortcut を含む .svelte').toEqual(['src/components/KeyboardShortcutsView.svelte']);
 	});
 });
 

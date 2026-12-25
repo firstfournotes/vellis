@@ -5,7 +5,8 @@
  * 本ファイルの持ち場:
  * - AC-51-3 音声プレーヤー(AudioViewer)の主要文言の値固定:
  *   再生/停止・消音/消音中・波形の拡大/縮小/等倍・シーク(再生位置)・
- *   プレーヤー本体の aria-label が英語。remote(ssh)の出し分けは不変(契約⑩)
+ *   プレーヤー本体の aria-label が英語。remote(ssh)も同じプレーヤーと英語名
+ *   (要件133 契約11 で改めた。前は契約⑩=出し分けは不変でプレースホルダ)
  * - AC-51-4 動画プレーヤー(VideoViewer)の主要文言の値固定:
  *   再生/停止・コマ送り(±1/±10 の名前と title)・波形3ボタン。
  *   波形帯を持たない(インライン再生できない)動画で当該ボタンが出ない
@@ -37,7 +38,7 @@
  * 文言の妥当性そのもの・読み上げの自然さは人間ゲート(acceptance/acceptance.md #51)。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import type { Mock } from 'vitest';
 import AudioViewer from './AudioViewer.svelte';
 import VideoViewer from './VideoViewer.svelte';
@@ -162,15 +163,31 @@ describe('AC-51-3: AudioViewer の主要 UI のアクセシブル名は英語の
 		expect(document.querySelector('[aria-label="Resize Waveform"]')).not.toBeNull();
 	});
 
-	it('出し分け不変: remote(ssh)ではプレーヤーを出さずプレースホルダ(英語)を出す', () => {
+	// 要件133 で改めた(2026-12-24・仕様の変更に合わせる。根拠= req-133.md 契約11): 前は「プレーヤーを出さずプレースホルダ(英語)を出す」。
+	// プレースホルダの英語の確かめは、読み込めなかったとき(`error`)の表示で続ける。
+	it('remote(ssh)でもプレーヤーを英語名で出し、読み込めないときのプレースホルダも英語', async () => {
 		render(AudioViewer, {
-			props: { uri: 'ssh://alice@host:22/srv/take.mp3', src: '' },
+			props: {
+				uri: 'ssh://alice@host:22/srv/take.mp3',
+				src: 'vellis-asset://ssh/alice@host:22/srv/take.mp3',
+			},
 		});
 
+		await waitFor(() => expect(document.querySelector('audio')).not.toBeNull());
+		expect(document.querySelector('.audio-placeholder')).toBeNull();
+		expect(screen.getByRole('button', { name: 'Play' })).toBeTruthy();
+		expect(screen.getByRole('slider', { name: 'Playback Position' })).toBeTruthy();
+		expect(screen.getByRole('button', { name: 'Mute' })).toBeTruthy();
+		const label = screen.getByRole('application').getAttribute('aria-label') ?? '';
+		expect(label.startsWith('Audio player (')).toBe(true);
+		expect(label).toContain('take.mp3');
+		expect(label).not.toMatch(CJK_PATTERN);
+
+		await fireEvent(document.querySelector('audio')!, new Event('error'));
+		await waitFor(() => expect(document.querySelector('.audio-placeholder')).not.toBeNull());
 		expect(document.querySelector('audio')).toBeNull();
 		expect(screen.queryByRole('button', { name: 'Play' })).toBeNull();
 		const placeholder = document.querySelector('.audio-placeholder');
-		expect(placeholder).not.toBeNull();
 		const text = placeholder?.textContent ?? '';
 		expect(text.length).toBeGreaterThan(0);
 		expect(text).toContain('take.mp3');

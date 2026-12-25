@@ -1539,7 +1539,13 @@ fn ac106_7_the_rows_the_cards_and_the_commands_keep_their_shape() {
     ]);
     let mut seen = 0;
     for card in machine["roots"].as_array().expect("the cards") {
-        assert_eq!(keys_of(card), set(&["display_path", "name", "parent_hint", "path", "rows", "waiting"]), "a card has the 6 keys it had");
+        // 要件124 で改めた(2026-12-21・仕様の変更に合わせる。根拠= req-124.md 契約3 の 1: 窓のある組に Show Window)
+        // カードに `has_window` を足して 7 個に。
+        assert_eq!(
+            keys_of(card),
+            set(&["display_path", "has_window", "name", "parent_hint", "path", "rows", "waiting"]),
+            "a card has the 6 keys it had and has_window (要件124)"
+        );
         for row in card["rows"].as_array().expect("the rows of a card") {
             assert_eq!(keys_of(row), row_keys, "a row has the 16 keys it had (nothing about a worktree or a window)");
             if !row["root"].is_null() {

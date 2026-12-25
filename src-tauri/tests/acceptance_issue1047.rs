@@ -564,7 +564,13 @@ fn i1047_ac2_every_shown_string_is_sanitized_and_the_shapes_do_not_change() {
         assert_eq!(object_keys(&row["root"]), set(&["path", "display_path"]), "{key}: a root is its path, twice");
     }
     for card in machine["roots"].as_array().expect("roots") {
-        assert_eq!(object_keys(card), set(&["path", "display_path", "name", "parent_hint", "waiting", "rows"]), "a card has its 6 keys");
+        // 要件124 で改めた(2026-12-21・仕様の変更に合わせる。根拠= req-124.md 契約3 の 1: 窓のある組に Show Window)
+        // カードに `has_window` を足して 7 個に。
+        assert_eq!(
+            object_keys(card),
+            set(&["path", "display_path", "name", "parent_hint", "waiting", "rows", "has_window"]),
+            "a card has its 7 keys"
+        );
         for row in card["rows"].as_array().expect("rows") {
             assert_eq!(object_keys(row), row_keys, "a card's row has its 16 keys");
         }

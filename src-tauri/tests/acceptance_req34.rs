@@ -294,6 +294,8 @@ fn init_window_response_serializes_expanded_dirs() {
         ],
         // 要件93 契約9 の 3(2026-12-04)の欄の追加に伴うリテラルの追記のみ(アサーション不変)。
         web_url: None,
+        // 要件129 契約1(2026-12-22)の欄の追加に伴うリテラルの追記のみ(アサーション不変)。
+        dashboard_machine: None,
     };
 
     let v = serde_json::to_value(&resp).expect("InitWindowResponse must serialize");
@@ -325,6 +327,8 @@ fn init_window_response_serializes_empty_expanded_dirs_as_empty_array() {
         expanded_dirs: vec![],
         // 要件93 契約9 の 3(2026-12-04)の欄の追加に伴うリテラルの追記のみ(アサーション不変)。
         web_url: None,
+        // 要件129 契約1(2026-12-22)の欄の追加に伴うリテラルの追記のみ(アサーション不変)。
+        dashboard_machine: None,
     };
 
     let v = serde_json::to_value(&resp).expect("InitWindowResponse must serialize");

@@ -735,7 +735,8 @@ fn ac94_5_app_name_of_path_takes_the_outermost_bundle() {
     assert_eq!(app_name_of_path(""), None);
 }
 
-/// 20. Vellis の行は 7501 の記録と 1 行にまとまる: 名前・sessionId・cwd・始めた時刻は agents から、状態・msg・子は 7501 から。
+/// 20. Vellis の行は 7501 の記録と 1 行にまとまる: 名前・sessionId・cwd・始めた時刻は agents から、状態・msg は 7501 から
+///     (要件122 で改めた: 子=サブエージェントは 7501 から作らない)。
 #[test]
 fn ac94_5_a_vellis_session_merges_with_its_terminal_records() {
     let mut s = session(Some(1500), "alpha", Some(SessionStatus::Idle));
@@ -775,9 +776,11 @@ fn ac94_5_a_vellis_session_merges_with_its_terminal_records() {
     assert_eq!(row.started_at_ms, Some(1_796_328_000_000));
     assert_eq!(row.changed_at_ms, 500, "when the root record last changed");
     assert_eq!(row.msg.as_deref(), Some("approve Bash: rm probe-perm.txt"), "msg is shown while waiting");
-    assert_eq!(row.active_children, 1);
-    assert_eq!(row.children.len(), 1);
-    assert_eq!(row.children[0].id, "a9aeeda4f2c9349db");
+    // 要件122 で改めた(2026-12-21・区分=仕様の変更に合わせる。根拠=要件122 契約1・5・7・起案時判断 (j)): サブエージェントの一覧と数は
+    // `meta.json` から作り(`subagents::attach_subagents`)、7501 の子の記録は使わない。前の期待= active_children 1・children に 7501 の子 1 つ
+    // (id a9aeeda4f2c9349db)。後の期待= merge_rows は子を作らない(0・空)。状態・msg は今のまま 7501 の根の記録から。
+    assert_eq!(row.active_children, 0, "OSC 7501 children are not counted (req 122 contract 7)");
+    assert!(row.children.is_empty(), "OSC 7501 children are not listed (req 122 contract 1・(j))");
 }
 
 /// 21. 7501 の記録がまだ無い Vellis のセッションは agents の状態で出す。記録はあるが agents に無いターミナルは 7501 だけで出す。
@@ -886,7 +889,10 @@ fn ac94_5_only_vellis_rows_merge_with_terminal_records() {
     assert_eq!(iterm.msg, None);
     let vellis = rows.iter().find(|r| r.key == "terminal:1").expect("the terminal's own row");
     assert_eq!(vellis.msg.as_deref(), Some("Reading inbox.md"));
-    assert_eq!(vellis.active_children, 1);
+    // 要件122 で改めた(2026-12-21・区分=仕様の変更に合わせる。根拠=要件122 契約1・7・(j)): 前の期待= 7501 の子 1 つを数えて 1。
+    // 後の期待= 7501 の子は数えない(0)。meta.json のサブエージェントは acceptance_req122.rs が見る。
+    assert_eq!(vellis.active_children, 0);
+    assert!(vellis.children.is_empty());
     assert_eq!(vellis.pid, None);
 }
 
@@ -1109,10 +1115,11 @@ fn ac94_14_this_mac_is_always_the_one_machine() {
     ]);
     assert_eq!(machines.len(), 1);
     // 要件94 段階2 で更新(2026-12-07): MachineGroup にリモートの状態 `remote`(This Mac は None)が増えた(契約15 (s4)。判定は変えていない)。
+    // 要件124 で整理(2026-12-21・期待を変えない整理): 窓の組の root(`window_roots`)の欄が増えた。machines_of は空で作る。
     assert_eq!(machines[0], MachineGroup { name: THIS_MAC.into(), places: group_by_place(vec![
         plain_row("terminal:1", vellis_origin(1), RowStatus::Idle, 1),
         plain_row("pid:500", Origin::Tmux { tty: None, session: None }, RowStatus::NeedsPermission, 1),
-    ]), remote: None });
+    ]), remote: None, window_roots: vec![] });
     assert_eq!(titles(&machines[0].places), vec!["Vellis", "tmux"]);
 
     let state = std::fs::read_to_string(manifest_dir().join("src/agents/state.rs")).expect("src/agents/state.rs");

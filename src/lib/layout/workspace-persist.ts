@@ -86,8 +86,8 @@ function parseWorkspace(value: unknown): Workspace | null {
 					? { kind: 'web', url: raw.content.url }
 					: raw.content.kind === 'tmux'
 						? tmuxContent(raw.content.session, raw.content.host)
-						: raw.content.kind === 'branches'
-							? { kind: 'branches' }
+						: raw.content.kind === 'branches' || raw.content.kind === 'shortcuts'
+							? { kind: raw.content.kind }
 							: raw.content.kind === 'claude-attach'
 								? { kind: 'claude-attach', sessionId: raw.content.sessionId, name: raw.content.name }
 								: { kind: 'empty' };

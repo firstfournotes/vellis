@@ -37,9 +37,9 @@
  *    `pdfSrc` と同型)。`audioSrc` の存在が `AudioViewer.svelte` を選ぶ合図。
  * 4. `src/lib/audio-viewing.ts`(新規・純関数 VM。video-viewing.ts の家風):
  *    - `audioViewMode(uri: string): AudioViewMode`
- *      `type AudioViewMode = 'inline' | 'remote'` の**2値**(対象拡張子はすべて
- *      再生できる前提なので「非対応コンテナ」の枝を持たない=`videoViewMode` との差)。
- *      判別は URI スキームのみ(`ssh:` → `'remote'`・それ以外 `'inline'`)
+ *      対象拡張子はすべて再生できる前提なので「非対応コンテナ」の枝を持たない
+ *      (=`videoViewMode` との差)。ローカルも ssh リモートも `'inline'`(要件133 契約11 で
+ *      改めた。前は `'inline' | 'remote'` の2値で、`ssh:` → `'remote'`)
  *    - `toAudioSrc(absoluteUri: string): string` = `toAssetUri`(toVideoSrc と同じ流儀)
  *    - `audioAxisDuration(mediaDuration: number | undefined, analyzedDuration: number | null | undefined): number`
  *      横軸に使う尺の優先規則(契約④(b)):
@@ -220,16 +220,17 @@ describe('経路選択 — audio は watch-only セッションを張る(要件#
 // audioViewMode / toAudioSrc — 表示判定の一点集約(契約②)
 // ---------------------------------------------------------------------------
 
-describe('audioViewMode — inline / remote の2値(要件#50 契約②)', () => {
+describe('audioViewMode — 表示の形(要件#50 契約②・要件133 契約11)', () => {
 	test('ローカルの wav / mp3 / m4a はインライン再生(inline)', () => {
 		for (const ext of AUDIO_EXTENSIONS) {
 			expect(audioViewMode(`${ROOT}/music/take.${ext}`), `.${ext}`).toBe('inline');
 		}
 	});
 
-	test('ssh リモートは3拡張子とも remote(要件#19 の前例どおり導線なしプレースホルダ)', () => {
+	// 要件133 で改めた(2026-12-24・仕様の変更に合わせる。根拠= req-133.md 契約11): 前は 3 つの拡張子とも 'remote'。
+	test('ssh リモートも3拡張子ともインライン再生(要件133 契約11)', () => {
 		for (const ext of AUDIO_EXTENSIONS) {
-			expect(audioViewMode(`ssh://alice@host:22/remote/take.${ext}`), `.${ext}`).toBe('remote');
+			expect(audioViewMode(`ssh://alice@host:22/remote/take.${ext}`), `.${ext}`).toBe('inline');
 		}
 	});
 

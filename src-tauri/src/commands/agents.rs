@@ -16,7 +16,9 @@ use crate::agents::program_status::ProgramStatusRecord;
 use crate::agents::publish;
 use crate::agents::remote::{normalize_remote_hosts, remote_hosts_changed, SshHostList};
 use crate::fs::ssh_config::{default_ssh_dir, read_ssh_config_host_names};
-use crate::settings::{default_settings_path, read_remote_hosts, set_remote_hosts, RemoteHostsSetting};
+use crate::settings::{
+    default_settings_path, read_remote_hosts, set_remote_hosts, RemoteHostsBases, RemoteHostsSetting,
+};
 use crate::agents::table::AgentsSnapshot;
 use crate::agents::window::{emit_window_state, remember, show_agents_window};
 use crate::agents::{AgentsState, AGENTS_SHOW_TERMINAL_EVENT, AGENTS_WINDOW_LABEL};
@@ -149,26 +151,35 @@ pub fn agents_terminal_shown(
 
 /// 契約15 (s1): what the Machines sheet lists — the `Host` names of
 /// `~/.ssh/config` (and its `Include`s), the hosts chosen in `settings.json`,
-/// and what was wrong with that key.
+/// and what was wrong with that key. The hosts chosen become the asking
+/// window's base for its next save (Issue #1041).
 #[tauri::command]
-pub fn agents_ssh_hosts() -> SshHostList {
+pub fn agents_ssh_hosts(window: Window, bases: State<'_, RemoteHostsBases>) -> SshHostList {
     let config_hosts = default_ssh_dir()
         .map(|dir| read_ssh_config_host_names(&dir))
         .unwrap_or_default();
     let RemoteHostsSetting { hosts: selected, warnings } = default_settings_path()
         .map(|path| read_remote_hosts(&path))
         .unwrap_or_default();
+    bases.remember(window.label(), &selected);
     SshHostList { config_hosts, selected, warnings }
 }
 
 /// 契約15 (s1): save the chosen hosts — checked (契約12), written to
 /// `agents.remoteHosts` keeping the rest of `settings.json` as it is, and
-/// looked at at once. Answers the list saved.
+/// looked at at once. Only what the window changed since it read the list is
+/// applied to the list in the file now, so a host another window added
+/// meanwhile is kept (Issue #1041). Answers the list saved.
 #[tauri::command]
-pub fn agents_set_remote_hosts(hosts: Vec<String>, app: AppHandle) -> Result<Vec<String>, String> {
+pub fn agents_set_remote_hosts(
+    hosts: Vec<String>,
+    window: Window,
+    app: AppHandle,
+    bases: State<'_, RemoteHostsBases>,
+) -> Result<Vec<String>, String> {
     let hosts = normalize_remote_hosts(&hosts)?;
     let path = default_settings_path().ok_or_else(|| "There is no home folder for settings.json.".to_string())?;
-    set_remote_hosts(&path, &hosts)?;
+    let saved = bases.save(&path, window.label(), &hosts, |p, h| set_remote_hosts(p, h))?;
     remote_hosts_changed(&app);
-    Ok(hosts)
+    Ok(saved)
 }

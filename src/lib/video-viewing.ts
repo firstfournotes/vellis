@@ -12,7 +12,8 @@
  *   任せ、変換もサムネイル生成もしない(依存を増やさない)
  * - WebKit がデコードできるのは mp4 / mov / webm の3コンテナだけ。mkv / avi は
  *   黙って無音の黒画面になるより、初めから再生を試みずに OS の既定アプリへ渡す
- * - ssh リモートは拡張子によらず再生対象外(Q4)。判別は URI スキームのみで、
+ * - ssh リモートも同じ出し分け(要件133 契約11・15。前は拡張子によらず再生対象外=Q4)。
+ *   違うのは「既定アプリで開く」を出さないことだけ。判別は URI スキームのみで、
  *   パスの中身では分岐しない(`context-menu.ts` の `isRemote` と同じ規則)
  */
 import { pathForReveal } from './context-menu';
@@ -20,10 +21,9 @@ import { toAssetUri } from './uri';
 
 /**
  * 表示形態。`inline` = アプリ内で再生・`unsupported-container` = デコードできない
- * コンテナのプレースホルダ(既定アプリへの導線あり)・`remote` = ssh のプレースホルダ
- * (導線なし。要件#19 で ssh の「既定アプリで開く」が disabled なのと同じ理由)。
+ * コンテナのプレースホルダ(手元のファイルには既定アプリへの導線あり)。
  */
-export type VideoViewMode = 'inline' | 'unsupported-container' | 'remote';
+export type VideoViewMode = 'inline' | 'unsupported-container';
 
 /**
  * WebKit がそのままデコードするコンテナ。ここに無い動画は再生を試みない。
@@ -49,7 +49,6 @@ function hasInlineContainer(uri: string): boolean {
  * (= `DisplayResult.videoSrc` が付いている文書)。
  */
 export function videoViewMode(uri: string): VideoViewMode {
-	if (isRemote(uri)) return 'remote';
 	return hasInlineContainer(uri) ? 'inline' : 'unsupported-container';
 }
 

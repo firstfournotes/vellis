@@ -87,7 +87,8 @@ import {
 	terminalTabs,
 	type Workspace,
 } from './tabs';
-import { MENU_NEW_TERMINAL_TAB_EVENT, buildTabMenu, type TabMenuEntry, type TabMenuItem, type TabMenuItemId } from './tab-menu';
+import * as tabMenu from './tab-menu';
+import { buildTabMenu, type TabMenuEntry, type TabMenuItem, type TabMenuItemId } from './tab-menu';
 import { tabLabels } from './tab-label';
 import { parseWorkspaceSnapshot, serializeWorkspaceSnapshot } from './workspace-persist';
 import { clearBell, ringBell, type BellMarks } from './terminal-tabs';
@@ -132,7 +133,8 @@ describe('読み替え 2・要件92 契約16: 登録簿に terminal の行があ
 	// 要件93 段階1 で改めた(2026-12-03 由谷承認・docs/requirements/req-93.md 契約1 の 1): 要件93 が web の行を足した(値は要件93 のテスト)。
 	test('CONTENT_KINDS のキーは document・empty・terminal・tmux・web', () => {
 		// 要件102 ステージ1 周回2 で改めた(2026-12-10 由谷承認 4): claude-attach の行を足す(値は claude-attach-tab.req102.acceptance.test.ts)。
-		expect(Object.keys(CONTENT_KINDS).sort()).toEqual(['branches', 'claude-attach', 'document', 'empty', 'terminal', 'tmux', 'web']); // 要件95(2026-12-05 由谷承認): tmux・要件96(2026-12-06 要件側更新の承認 3): branches
+		// 要件130 で改めた(2026-12-22・仕様の変更に合わせる。根拠= req-130.md 契約2 の 1・2): shortcuts の行を足す(値は shortcuts-tab.req130.acceptance.test.ts)。
+		expect(Object.keys(CONTENT_KINDS).sort()).toEqual(['branches', 'claude-attach', 'document', 'empty', 'shortcuts', 'terminal', 'tmux', 'web']); // 要件95(2026-12-05 由谷承認): tmux・要件96(2026-12-06 要件側更新の承認 3): branches
 	});
 
 	test('terminal の行は 8 つの決めごとを持つ(kind・title・tooltip・replaceable・onSplit・closeConfirm・whenHidden・keepMounted)', () => {
@@ -368,9 +370,15 @@ describe('読み替え 4・(o) 確定: ターミナルのタブは Move Tab to N
 // 契約2(読み替え 3)— メニューのイベント名
 // ---------------------------------------------------------------------------
 
-describe('AC-76-15(読み替え 3): File ▸ New Terminal Tab のイベント名は Rust と同じ綴り', () => {
-	test("MENU_NEW_TERMINAL_TAB_EVENT = 'menu_new_terminal_tab'", () => {
-		expect(MENU_NEW_TERMINAL_TAB_EVENT).toBe('menu_new_terminal_tab');
+// 要件111 ステージ1 で改めた(2026-12-18・仕様の変更に合わせる。根拠= req-111.md 契約7・AC-111-6): File ▸ New Terminal Tab は無くなり、
+// File ▸ New Session…(MENU_NEW_SESSION_EVENT = 'menu_new_session')に替わった。
+//   前: MENU_NEW_TERMINAL_TAB_EVENT = 'menu_new_terminal_tab'
+//   後: tab-menu.ts に MENU_NEW_TERMINAL_TAB_EVENT は無く、MENU_NEW_SESSION_EVENT = 'menu_new_session'(Rust と同じ綴り)
+describe('AC-76-15(読み替え 3・要件111 で改めた): File のターミナルのイベント名は Rust と同じ綴り', () => {
+	test("MENU_NEW_TERMINAL_TAB_EVENT は無く、MENU_NEW_SESSION_EVENT = 'menu_new_session'", () => {
+		const names = tabMenu as unknown as Record<string, unknown>;
+		expect(names.MENU_NEW_TERMINAL_TAB_EVENT).toBeUndefined();
+		expect(names.MENU_NEW_SESSION_EVENT).toBe('menu_new_session');
 	});
 });
 

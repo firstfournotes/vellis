@@ -9,8 +9,8 @@
  *   ミュートが DOM に居る(VideoViewer と同じ見た目の自前バー)
  * - **キーボード操作(契約⑩)**: Space で再生/停止・**←→ で ±5 秒・Shift+←→ で
  *   ±1 秒**(音声にフレームは無いので要件#37 のコマ送りを置き換える)
- * - **remote プレースホルダ(契約②)**: ssh:// では `<audio>` を出さず
- *   プレースホルダを出す(導線なし=要件#19 の前例)
+ * - **ssh リモート**: 手元と同じ `<audio>` を出す(要件133 契約11 で改めた。前は契約②=
+ *   `<audio>` を出さずプレースホルダ)。待ち・失敗は AudioViewer.req133.wiring.test.ts
  * - **再生ヘッドの rAF 駆動(契約④)**: `requestVideoFrameCallback` は
  *   `HTMLAudioElement` に無いので、再生中は `requestAnimationFrame` で
  *   `currentTime` を読む。rAF をモックしてコールバック1回で時刻表示へ
@@ -38,8 +38,8 @@
  *   - シークバー= `input type="range"` / aria-label「再生位置」
  *   - 時刻表示= `.audio-time`(mm:ss を含む表記。83.5 秒なら「1:23」を含む=
  *     `formatMilliTime` の HH:MM:SS.mmm でも m:ss でも可)
- *   - remote プレースホルダ= `.audio-placeholder`(文言は契約⑫=2周目の持ち場なので
- *     ここでは固定しない)
+ *   - 読み込めないときのプレースホルダ= `.audio-placeholder`(文言は契約⑫=2周目の
+ *     持ち場なのでここでは固定しない)
  *
  * ## スタブの設計(VideoViewer.wiring.test.ts の家風)
  * - ResizeObserver: jsdom に無い。即発火版(将来の波形帯の bind:clientWidth 用。
@@ -56,7 +56,7 @@
  * 実再生の体感・2時間級ファイルのプローブは人間ゲート。ここは配線の生存だけを見る。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import AudioViewer from './AudioViewer.svelte';
 // クリックシークが吸着(要件#37)を通らないことの観測点(契約⑧)。実体はそのまま、
 // nearestFrame だけを spy で包む(呼ばれないことを固定する)。
@@ -92,7 +92,7 @@ const PROPS = {
 	src: 'vellis-asset://local/Users/a/music/take.wav',
 };
 
-/** ssh リモート(audioViewMode → 'remote')の props。 */
+/** ssh リモートの props。 */
 const REMOTE_PROPS = {
 	uri: 'ssh://alice@host:22/remote/take.wav',
 	src: 'vellis-asset://ssh/alice@host:22/remote/take.wav',
@@ -262,11 +262,16 @@ describe('AudioViewer 配線スモーク(要件#50 1周目=契約③⑨⑩)', ()
 		expect(media.time).toBeCloseTo(30);
 	});
 
-	it('ssh リモートは <audio> を出さずプレースホルダを出す(契約②=導線なし)', () => {
+	// 要件133 で改めた(2026-12-24・仕様の変更に合わせる。根拠= req-133.md 契約11): 前は「<audio> を出さずプレースホルダを出す」。
+	// src には読み取りの id(`load=`)が付く。知らせを聞き始めてから置くので、出るのを待つ。
+	it('ssh リモートも <audio> を1つだけ出し、プレースホルダを出さない(要件133 契約11)', async () => {
 		render(AudioViewer, { props: REMOTE_PROPS });
 
-		expect(document.querySelector('audio')).toBeNull();
-		expect(document.querySelector('.audio-placeholder')).not.toBeNull();
+		await waitFor(() => expect(document.querySelectorAll('audio')).toHaveLength(1));
+		const audio = document.querySelector('audio') as HTMLAudioElement;
+		expect(audio.getAttribute('src')).toMatch(/^vellis-asset:\/\/ssh\/alice@host:22\/remote\/take\.wav\?load=/);
+		expect(audio.hasAttribute('controls')).toBe(false);
+		expect(document.querySelector('.audio-placeholder')).toBeNull();
 	});
 
 	it('再生ヘッドは rAF 駆動 ―― play 後のコールバック1回で currentTime が時刻表示へ反映される(契約④)', async () => {

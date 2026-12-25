@@ -188,12 +188,12 @@ export function newEmptyTab(ws: Workspace): { workspace: Workspace; tabId: TabId
 }
 
 /**
- * 要件76 読み替え 3(File ▸ New Terminal Tab): フォーカス中のグループの今のタブの右隣に terminal のタブを作って表にする。
+ * 要件76 読み替え 3(今は Open in Terminal): フォーカス中のグループの今のタブの右隣に terminal のタブを作って表にする。
  * 今のタブが空なら置き換える(openDocument の 'new-tab' と同じ=空のタブを取り残さない)。
  */
 export function newTerminalTab(ws: Workspace, folder?: string): { workspace: Workspace; tabId: TabId } {
 	const current = activeTab(ws);
-	// 要件76 ステージ2(AC-76-33): Open in Terminal のフォルダ。New Terminal Tab では鍵を置かない
+	// 要件76 ステージ2(AC-76-33): Open in Terminal のフォルダ。渡されなければ鍵を置かない
 	const content: TabContent = folder === undefined ? { kind: 'terminal' } : { kind: 'terminal', folder };
 	if (current.content.kind === 'empty') {
 		return { workspace: { ...ws, tabs: { ...ws.tabs, [current.id]: { id: current.id, content } } }, tabId: current.id };

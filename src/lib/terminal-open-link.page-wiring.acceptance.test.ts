@@ -16,6 +16,8 @@
  *     (`windowState.root` / `rootPicker.open` を見る)、`workspace.openInTerminal(<フォルダの URI>)` を呼ぶ。ssh の root でも止めない
  *     (受け口に `file://`・`ssh://`・`isRemote` の判定を書かない。root の配下かは Rust が確かめる)
  *   - New Terminal Tab の受け口は今のまま `workspace.newTerminalTab()`(引数なし)
+ *   (要件111 ステージ1・2 で改めた: New Terminal Tab は無くなり、Open in Terminal はどの root でも Terminal のセッション〔tmux〕を作る。
+ *   store の openInTerminal・newTerminalTab は消す=req-111.md 契約9・19。下の AC-76-33 の節)
  *   - kept の terminal の分岐の `<TerminalView>` に `folder={tab.content.folder}`(tmux の分岐には渡さない)
  *   - terminal と tmux の両方の `<TerminalView>` に `rootUri={…windowState.root…}` と `onOpenLink={…}` を渡す
  *   - `onOpenLink` の受け口は `$lib/terminal-open-link` の `openTerminalLink(plan, deps)` を呼ぶ。deps は
@@ -172,44 +174,57 @@ function openLinkHandler(tag: string, depth = 3): string {
 // ---------------------------------------------------------------------------
 
 describe('AC-76-33(見直し後の 8): Open in Terminal を押すとフォルダを持った terminal のタブが開き、TerminalView に folder が渡る', () => {
-	test('store は openInTerminal(folder: string): TabId を持ち、tabs の newTerminalTab に folder を渡して今の文書を外す', () => {
+	// 要件111 ステージ2 で改めた(2026-12-20・区分 A=仕様の変更に合わせる。根拠= req-111.md 契約9・19・AC-111-8・15: 種類 terminal の
+	// タブを作る道は ssh の root の窓にも無い。呼び元の無くなった store の口を消す=判断の記録 ステージ1 の 21 の申し送り)。
+	//   前: store は openInTerminal(folder: string): TabId を持ち、tabs の newTerminalTab に folder を渡して今の文書を外す
+	//   後: store に openInTerminal も newTerminalTab も無い(種類 terminal のタブを作る口が無い。tabs.ts の純関数 newTerminalTab は
+	//       テストの素材として残してよい)
+	test('store に openInTerminal( も newTerminalTab( も無い(種類 terminal のタブを作る口が無い=契約9・19)', () => {
 		const src = store();
-		const at = src.search(/\n\s*openInTerminal\s*\(\s*folder\s*:\s*string\s*\)\s*:\s*TabId\s*\{/);
-		expect(at, 'workspace.svelte.ts must declare openInTerminal(folder: string): TabId').toBeGreaterThanOrEqual(0);
-		const body = balanced(src, src.indexOf('{', at + 1), '{', '}');
-		expect(body).toMatch(/newTerminalTab(In)?\(\s*this\.state\s*,\s*folder\s*\)/);
-		expect(body).toMatch(/clearDocument\(/);
-		expect(body).toMatch(/this\.#leave\(/);
+		expect(src, 'workspace.svelte.ts must not declare openInTerminal(…)').not.toMatch(/\n\s*openInTerminal\s*\(/);
+		expect(src, 'workspace.svelte.ts must not declare newTerminalTab(…)').not.toMatch(/\n\s*newTerminalTab\s*\(/);
+		expect(src, 'nor call the tabs.ts newTerminalTab').not.toMatch(/\bnewTerminalTab(In)?\(\s*this\.state/);
 	});
 
-	test('store の newTerminalTab(): TabId は引数なしのまま(New Terminal Tab は folder を持たない)', () => {
-		const src = store();
-		expect(src).toMatch(/\n\s*newTerminalTab\s*\(\s*\)\s*:\s*TabId\s*\{/);
-		const at = src.search(/\n\s*newTerminalTab\s*\(\s*\)\s*:\s*TabId\s*\{/);
-		const body = balanced(src, src.indexOf('{', at + 1), '{', '}');
-		expect(body).toMatch(/newTerminalTab(In)?\(\s*this\.state\s*\)/);
-	});
-
-	test('+page の <ContextMenu> は onOpenInTerminal を受け、workspace.openInTerminal(…) を呼ぶ', () => {
+	// 要件111 ステージ1 で改めた(2026-12-18・仕様の変更に合わせる。根拠= req-111.md 契約8・9・AC-111-7・8。ssh の root の分岐は loop-item の
+	// 決定=ステージ1 では ssh の root の Open in Terminal だけ今のまま): Open in Terminal は、手元の root ではそのフォルダを作業のフォルダにした
+	// Terminal のセッション(tmux)を作って開く。
+	//   前: 受け口が workspace.openInTerminal(<フォルダの URI>) を呼ぶ(どの root でも)
+	//   後: 受け口(openFolderInTerminal)は、手元の root では createSession('shell', folder)、ssh の root では今のまま
+	//       workspace.openInTerminal(folder)。root の無い窓では何もしないのは同じ
+	// 要件111 ステージ2 で改めた(2026-12-20・区分 A。根拠= req-111.md 契約19・AC-111-15: ssh の root の Open in Terminal も接続先の tmux)。
+	//   前(ステージ1): 手元は createSession(shell, folder)・ssh の root は workspace.openInTerminal(…)
+	//   後: どの root でも createSession('shell', folder)。workspace.openInTerminal( は無い
+	test('+page の <ContextMenu> は onOpenInTerminal を受け、どの root でも createSession(shell, folder)(workspace.openInTerminal は無い)', () => {
 		const tags = openingTags(page(), 'ContextMenu');
 		expect(tags.length, '+page.svelte に <ContextMenu が 1 つ').toBe(1);
 		const value = attrValue(tags[0] as string, 'onOpenInTerminal');
 		expect(value, '<ContextMenu> must take onOpenInTerminal={…}').not.toBeNull();
 		const text = expand(page(), value as string);
-		expect(text).toContain('workspace.openInTerminal(');
+		expect(text).toMatch(/\bcreateSession\(\s*['"]shell['"]\s*,\s*folder\s*\)/);
+		expect(text).not.toContain('workspace.openInTerminal(');
 		expect(text, 'root の無い窓(Dashboard)では何もしない').toMatch(/windowState\.root|rootPicker\.open/);
 	});
 
-	test('Open in Terminal の受け口は ssh の root でも止めない(scheme の判定を書かない。root の配下かは Rust が確かめる)', () => {
-		const [tag] = openingTags(page(), 'ContextMenu');
-		const text = expand(page(), attrValue(tag as string, 'onOpenInTerminal') as string);
-		expect(text).not.toMatch(/['"`]file:\/\/|['"`]ssh:\/\/|isRemote|isSshUri|isFileUri|startsWith\(\s*['"`](?:file|ssh)/);
+	// 要件111 ステージ1 で改めた(2026-12-18・仕様の変更に合わせる。根拠= 同上): 前= 受け口に scheme の判定を書かない(どの root でも
+	// workspace.openInTerminal)・後= 受け口は ssh の root かどうかで分かれる(手元=tmux のセッション・ssh の root=今のターミナル)。
+	// 手元の root の配下かは今のまま Rust(tmux_new_session の folder=new_session_cwd)が確かめるので、file:// の判定は書かない。
+	// 要件111 ステージ2 で改めた(2026-12-20・区分 A。根拠= req-111.md 契約19・AC-111-15): 前(ステージ1)= ssh の root かどうかで分かれる
+	// (ssh の判定が createSession より前)・後= 分かれない(ssh の root も手元も createSession('shell', folder)。root の配下かは Rust が
+	// 確かめる=ssh の root は new_remote_session_cwd)。受け口に file:// も ssh:// の判定も書かない。
+	test('Open in Terminal の受け口は root の種類で分かれない(file:// も ssh:// の判定も書かない。root の配下かは Rust が確かめる)', () => {
+		const body = functionBody(page(), 'openFolderInTerminal');
+		expect(body, '+page.svelte must keep openFolderInTerminal(folder)').not.toBeNull();
+		expect(body).not.toMatch(/['"`]file:\/\/|isFileUri|startsWith\(\s*['"`]file/);
+		expect(body, 'openFolderInTerminal no longer tells an ssh root apart').not.toMatch(/['"`]ssh:\/\/|startsWith\(\s*['"`]ssh|sshRootMachine\(|[Rr]emote/);
+		expect(body).toMatch(/\bcreateSession\(\s*['"]shell['"]\s*,\s*folder\s*\)/);
 	});
 
-	test('New Terminal Tab の受け口は今のまま workspace.newTerminalTab()(folder を渡さない)', () => {
-		const body = functionBody(page(), 'openNewTerminalTab');
-		expect(body, '+page.svelte must keep openNewTerminalTab').not.toBeNull();
-		expect(body).toMatch(/workspace\.newTerminalTab\(\s*\)/);
+	// 要件111 ステージ1 で改めた(2026-12-18・仕様の変更に合わせる。根拠= req-111.md (e)・契約7・9・AC-111-6・8): File ▸ New Terminal Tab は無い。
+	//   前: openNewTerminalTab が workspace.newTerminalTab() を呼ぶ・後: openNewTerminalTab は無く、+page に workspace.newTerminalTab( は無い
+	test('New Terminal Tab の受け口(openNewTerminalTab)は無く、workspace.newTerminalTab( を呼ぶ所も無い(要件111)', () => {
+		expect(functionBody(page(), 'openNewTerminalTab')).toBeNull();
+		expect(page()).not.toMatch(/workspace\.newTerminalTab\(/);
 	});
 
 	test('terminal の分岐の <TerminalView> は folder={tab.content.folder}。tmux の分岐には folder を渡さない', () => {

@@ -517,7 +517,11 @@ describe('AC-94-2: the Agents window page calls only the commands allowed for it
 		// 要件104 で改めた(2026-12-10 由谷承認 3): 帯の棒の command 2 つ(agents_open_usage / usage_limits)を許可の集合に足す(Rust の AGENTS_WINDOW_COMMANDS と同じ)。
 		// 要件116 で改めた(2026-12-16・仕様の変更に合わせる。根拠= req-116.md 契約1・2): Agents の窓の Rename Session… が呼ぶ `tmux_rename_session` を
 		// 許可の集合に足す(Rust の AGENTS_WINDOW_COMMANDS の末尾と同じ。ほかの tmux の command は足さない)。
-		const allowed = new Set(['agents_snapshot', 'agents_focus_session', 'agents_set_always_on_top', 'agents_mark_read', 'get_theme', 'agents_ssh_hosts', 'agents_set_remote_hosts', 'agents_end_session', 'agents_open_root', 'agents_root_windows', 'agents_open_usage', 'usage_limits', 'tmux_rename_session']);
+		// 要件124 で改めた(2026-12-21・仕様の変更に合わせる。根拠= req-124.md 契約3 の 5): Agents の窓の Show Window が呼ぶ
+		// `agents_show_root_window` を許可の集合に足す(Rust の AGENTS_WINDOW_COMMANDS の agents_root_windows の直後と同じ)。
+		// 要件125 で改めた(2026-12-21・仕様の変更に合わせる。根拠= req-125.md 契約3 の 1): Agents の窓のマシンの見出しの New Window が呼ぶ
+		// `agents_new_window` を許可の集合に足す(Rust の AGENTS_WINDOW_COMMANDS の agents_show_root_window の直後と同じ)。
+		const allowed = new Set(['agents_snapshot', 'agents_focus_session', 'agents_set_always_on_top', 'agents_mark_read', 'get_theme', 'agents_ssh_hosts', 'agents_set_remote_hosts', 'agents_end_session', 'agents_open_root', 'agents_root_windows', 'agents_show_root_window', 'agents_new_window', 'agents_open_usage', 'usage_limits', 'tmux_rename_session']);
 		const seen = new Set<string>();
 		for (const [rel, src] of sources) {
 			for (const m of src.matchAll(/invoke(?:<[^>]*>)?\(\s*'([a-z_]+)'/g)) {

@@ -9,6 +9,7 @@
  * ID とラベルは本文の右クリックのメニュー(`$lib/context-menu`)と同じ。
  */
 import { RELOAD_FILE_LABEL } from '$lib/reload-file';
+import { isGitHostLink } from '$lib/external-link';
 import type { FormatItemId } from './commands';
 import type { TableHandleItemId } from './table-commands';
 import type { ActiveFormat } from './active-format';
@@ -44,7 +45,8 @@ export interface EditorContextMenuInput {
 	active?: ActiveFormat;
 	/**
 	 * 要件92 追補b 契約 3(#898): 右クリックしたリンクの行き先(`openableLinkUri` で解いたアプリの形の URI)。あれば先頭に
-	 * Open in New Tab と区切り線。省略・null は今の並び。
+	 * Open in New Tab と区切り線。Git のホストのリンクなら URL の原文で、Markdown の面だけ先頭に Open in Browser と区切り線
+	 * (要件131 契約2 の 4)。省略・null は今の並び。
 	 */
 	link?: string | null;
 }
@@ -230,21 +232,28 @@ export const EDITOR_MENU_RELOAD_FILE_NATIVE_ID = 'ctx-reload-file';
 export const EDITOR_MENU_PIN = 'pin-to-bookmarks';
 /** 要件92 追補b 契約 3(#898): リンクの上の Open in New Tab(本文のメニュー `$lib/context-menu` と同じ id・ラベル)。 */
 export const EDITOR_MENU_OPEN_IN_NEW_TAB = 'open-in-new-tab';
+/** 要件131 契約2 の 4: Git のホストのリンクの上の Open in Browser(本文のメニューと同じ id・ラベル)。 */
+export const EDITOR_MENU_OPEN_IN_BROWSER = 'open-link-in-browser';
 export const EDITOR_MENU_UNPIN = 'unpin-from-bookmarks';
+
+/** リンクの上で開いたときに先頭に置く項目と区切り線。 */
+function linkMenu({ surface, link }: EditorContextMenuInput): EditorMenuEntry[] {
+	if (!link) return [];
+	if (!isGitHostLink(link)) return [{ kind: 'item', id: EDITOR_MENU_OPEN_IN_NEW_TAB, label: 'Open in New Tab' }, { kind: 'separator' }];
+	if (surface !== 'markdown') return [];
+	return [{ kind: 'item', id: EDITOR_MENU_OPEN_IN_BROWSER, label: 'Open in Browser' }, { kind: 'separator' }];
+}
 
 /**
  * どの面でも Cut / Copy / Paste / ─ / Reload File / Pin to Bookmarks(済みなら Unpin from Bookmarks)。
  * 第3段 3-4: Markdown の面(rendered)だけ、区切り線の後に Format ▸(表の中なら続けて Table ▸)と区切り線が入る。
- * 要件92 追補b 契約 3: `link` があれば先頭に Open in New Tab と区切り線。
+ * 要件92 追補b 契約 3: `link` があれば先頭に Open in New Tab と区切り線(Git のホストの URL なら Open in Browser=要件131)。
  */
 export function buildEditorContextMenu(input: EditorContextMenuInput): EditorMenuEntry[] {
 	const markdownMenus: EditorMenuEntry[] =
 		input.surface === 'markdown' ? [formatMenu(input.active), ...(input.inTable ? [tableMenu()] : []), { kind: 'separator' }] : [];
-	const linkMenus: EditorMenuEntry[] = input.link
-		? [{ kind: 'item', id: EDITOR_MENU_OPEN_IN_NEW_TAB, label: 'Open in New Tab' }, { kind: 'separator' }]
-		: [];
 	return [
-		...linkMenus,
+		...linkMenu(input),
 		{ kind: 'predefined', item: 'Cut' },
 		{ kind: 'predefined', item: 'Copy' },
 		{ kind: 'predefined', item: 'Paste' },

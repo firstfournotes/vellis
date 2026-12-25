@@ -11,6 +11,10 @@
 //!   windows ([`EndingTargets`], managed once by the app)
 //! - [`LocalEndRunner`]: This Mac's tmux ([`TmuxClient`]) and `claude`
 //!   ([`run_claude_rm`]); no process is started here
+//! - ステージ2 (契約9): the rows of a machine — [`remote_end_plan`] from the
+//!   machine's read, [`remote_row_host`] (the Agents window's machine of a
+//!   row), and [`run_remote_end_plan_once`] through a [`RemoteMachine`] with
+//!   the fixed commands of [`super::remote`] only
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -19,12 +23,18 @@ use std::time::Duration;
 
 use serde::Serialize;
 
+use super::remote::{
+    parse_remote_claude_rm, parse_remote_pane_kill, remote_claude_rm_command, remote_kill_pane_command,
+    remote_pane_not_closed_message, remote_panes_not_read_message, RemoteMachine, RemotePaneKill, RemotePanelRead,
+};
 use super::{claude_attach_check, is_claude_attach_id, AGENT_PANE_NOT_FOUND_MESSAGE};
-use crate::agents::claude_cli::{first_nonempty_line, run_claude_rm, ClaudeSession};
+use crate::agents::claude_cli::{claude_rm_timed_out_message, first_nonempty_line, run_claude_rm, ClaudeSession, CLAUDE_RM_TIMEOUT};
 use crate::agents::process::{self, ProcessFacts};
-use crate::agents::table::{background_session_of, pane_up_the_parents, AgentRow, Origin, PaneClient};
+use crate::agents::remote::{clean, remote_failure_message, row_session_id, RemoteFailure};
+use crate::agents::table::{background_session_of, pane_up_the_parents, AgentRow, AgentsSnapshot, Origin, PaneClient};
 use crate::agents::{is_agents_window, CLAUDE_NOT_FOUND_MESSAGE};
 use crate::terminal::terminal_allowed;
+use crate::tmux::remote::REMOTE_TMUX_NOT_INSTALLED_MESSAGE;
 use crate::tmux::{TmuxClient, TMUX_NOT_INSTALLED_MESSAGE};
 
 /// What ending a row does.
@@ -332,6 +342,261 @@ fn attach_runs_under(pane_pid: i32, id: &str, pids: &[i32], facts_of: &dyn Fn(i3
             && !facts_of(facts.parent).is_some_and(|parent| parent.is_claude())
             && pane_up_the_parents(pid, &parent_of, &pane).is_some()
     })
+}
+
+// ---------------------------------------------------------------------------
+// ステージ2: the rows of a machine (契約9)
+// ---------------------------------------------------------------------------
+
+/// What ending a row of a machine (an ssh root's panel, or a remote machine
+/// of the Agents window) does.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RemoteEndPlan {
+    /// A tmux row (an `agent view` too): close the pane whose pid is
+    /// `pane_pid`, once the row's process `pid` still runs under it.
+    ClosePane { pid: i32, pane_pid: i32 },
+    /// A Background row, or a tmux · Background row tied by a `claude agents`
+    /// pane: `claude rm <id>`.
+    RemoveBackground { id: String },
+    /// A tmux · Background row tied by the pane of its `claude attach`:
+    /// remove the background session, and only then close that pane.
+    RemoveBackgroundThenClosePane { id: String, pane_pid: i32 },
+    /// Nothing is ended (契約6); one line says why.
+    Refuse { text: String },
+}
+
+/// 契約3〜6 on a machine: `row` is the row the window shows (the panel's read
+/// in an ssh root's window, the Agents window's list there), `read` what was
+/// read of the machine at the press (the ids, the parents and the panes come
+/// from it). A tmux row → the pane its pid runs under, only while the read
+/// still lists it as a tmux row (the window's list may be older, and its pid
+/// may be another process by now); none → the fixed line. A tmux · Background
+/// row → its id (a background session of the list) and the pane of its
+/// `claude attach` (a `claude agents` pane stays); a Background row → the
+/// `claude rm` of the listed id (as it is shown: no pane is closed for it).
+/// Both only while the read still lists the same row ([`lists_same_row`]) and
+/// only with the id of the row's own session: `claude rm` cannot be undone,
+/// and the pid of an older row may be another background session's by now.
+/// Any other place → one line. `None`: nothing starts (the same row is no
+/// longer listed, no such background session, or an id of another shape).
+pub fn remote_end_plan(row: &AgentRow, read: &RemotePanelRead) -> Option<RemoteEndPlan> {
+    if matches!(row.origin, Origin::Tmux { .. }) {
+        let listed = read.rows.iter().any(|r| r.key == row.key && matches!(r.origin, Origin::Tmux { .. }));
+        let pane = row.pid.filter(|_| listed).and_then(|pid| Some((pid, read.agent_pane_pid(pid)?)));
+        return Some(match pane {
+            Some((pid, pane_pid)) => RemoteEndPlan::ClosePane { pid, pane_pid },
+            None => RemoteEndPlan::Refuse { text: AGENT_PANE_NOT_FOUND_MESSAGE.to_string() },
+        });
+    }
+    // Every other place is planned as This Mac's rows are ([`end_plan`]),
+    // with the ids of the machine's list (of the row's own session when it
+    // tells one: another session may be listed with the same pid).
+    let own: Vec<ClaudeSession> = read
+        .sessions
+        .iter()
+        .filter(|s| row.session_id.is_none() || row_session_id(s) == row.session_id)
+        .cloned()
+        .collect();
+    Some(match end_plan(row, &own)? {
+        EndPlan::RemoveBackground { .. } | EndPlan::RemoveBackgroundThenClosePane { .. } if !lists_same_row(read, row) => return None,
+        EndPlan::RemoveBackground { id } => RemoteEndPlan::RemoveBackground { id },
+        EndPlan::RemoveBackgroundThenClosePane { id, pane_pid } => RemoteEndPlan::RemoveBackgroundThenClosePane { id, pane_pid },
+        EndPlan::Refuse { text } => RemoteEndPlan::Refuse { text },
+        // Only a tmux row (planned above) closes a pane by its terminal.
+        EndPlan::ClosePane { .. } => RemoteEndPlan::Refuse { text: AGENT_PANE_NOT_FOUND_MESSAGE.to_string() },
+    })
+}
+
+/// Whether `read` lists the row `row`: the same key and the same session (a
+/// row without a session id is told by its key alone). The place is not
+/// compared: the Agents window shows a tmux · Background row as Background.
+fn lists_same_row(read: &RemotePanelRead, row: &AgentRow) -> bool {
+    read.rows
+        .iter()
+        .any(|listed| listed.key == row.key && (row.session_id.is_none() || listed.session_id == row.session_id))
+}
+
+/// 契約7・9: the plan of a row of an ssh root's window, from what looking it
+/// up on `host` gave: the row and its read → [`remote_end_plan`]; the machine
+/// was read and the row is gone → `None`; the machine could not be read → its
+/// one line, as in the Agents window.
+pub fn ssh_root_end_plan(
+    host: &str,
+    looked_up: Result<Option<(Arc<RemotePanelRead>, AgentRow)>, RemoteFailure>,
+) -> Option<RemoteEndPlan> {
+    match looked_up {
+        Ok(found) => found.and_then(|(read, row)| remote_end_plan(&row, &read)),
+        Err(failure) => Some(RemoteEndPlan::Refuse { text: remote_failure_line(host, &failure) }),
+    }
+}
+
+/// 契約9: the host of the Agents window's row `key` — the name of the remote
+/// machine whose rows hold it (never read from the key's words). This Mac's
+/// row, or a key no machine lists → `None`.
+pub fn remote_row_host(snapshot: &AgentsSnapshot, key: &str) -> Option<String> {
+    remote_row(snapshot, key).map(|(host, _)| host.to_string())
+}
+
+/// The Agents window's row `key` of a remote machine, with the machine's name.
+pub fn remote_row<'a>(snapshot: &'a AgentsSnapshot, key: &str) -> Option<(&'a str, &'a AgentRow)> {
+    snapshot.machines.iter().filter(|machine| machine.remote.is_some()).find_map(|machine| {
+        let row = machine.places.iter().flat_map(|place| place.rows.iter()).find(|row| row.key == key)?;
+        Some((machine.name.as_str(), row))
+    })
+}
+
+/// What a plan of a machine ends ([`end_target`] on a machine): the host and
+/// the background session's id when it runs `claude rm`, the host and the
+/// pane's pid when it closes a pane (the row's pid is not part of it). Never
+/// one of This Mac's targets. A refused plan ends nothing (`None`).
+pub fn remote_end_target(host: &str, plan: &RemoteEndPlan) -> Option<String> {
+    match plan {
+        RemoteEndPlan::RemoveBackground { id } | RemoteEndPlan::RemoveBackgroundThenClosePane { id, .. } => {
+            Some(format!("remote {host} background {id}"))
+        }
+        RemoteEndPlan::ClosePane { pane_pid, .. } => Some(format!("remote {host} pane {pane_pid}")),
+        RemoteEndPlan::Refuse { .. } => None,
+    }
+}
+
+/// requirements.md #110 ステージ2 (見直しの指摘4): the one line when `host`
+/// cannot be reached or read — [`remote_failure_message`] without line
+/// breaks or control characters, cut to about 300 characters (a
+/// `ClaudeNotFound`'s long `Searched: <PATH>` included). Empty → "Could not
+/// end this session.".
+pub fn remote_failure_line(host: &str, failure: &RemoteFailure) -> String {
+    clean_line(&remote_failure_message(host, failure))
+}
+
+/// One line of a failure to reach or read `host` (untrusted: cleaned).
+fn remote_notice(host: &str, failure: &RemoteFailure) -> AgentEndAnswer {
+    AgentEndAnswer::Notice { text: remote_failure_line(host, failure) }
+}
+
+/// One line of untrusted text: no line break, no control character.
+fn clean_notice(text: &str) -> AgentEndAnswer {
+    AgentEndAnswer::Notice { text: clean_line(text) }
+}
+
+/// `text` as one line of about 300 characters (empty → "Could not end this
+/// session.").
+fn clean_line(text: &str) -> String {
+    let line = clean(&one_line(text), 300);
+    if line.trim().is_empty() {
+        "Could not end this session.".to_string()
+    } else {
+        line
+    }
+}
+
+/// `claude rm <id>` on the machine: `None` when it removed it, else the answer.
+async fn remote_claude_rm(machine: &impl RemoteMachine, host: &str, id: &str) -> Option<AgentEndAnswer> {
+    let Ok(command) = remote_claude_rm_command(id) else {
+        return Some(AgentEndAnswer::Nothing);
+    };
+    match machine.run_within(&command, CLAUDE_RM_TIMEOUT).await {
+        Ok(stdout) => parse_remote_claude_rm(host, &stdout).err().map(|text| clean_notice(&text)),
+        Err(RemoteFailure::TimedOut) => Some(clean_notice(&claude_rm_timed_out_message(id, Some(host)))),
+        Err(failure) => Some(remote_notice(host, &failure)),
+    }
+}
+
+/// Close the pane whose pid is `pane_pid` on the machine. `gone_is_ended`: a
+/// pane no longer there counts as ended (after its background session was
+/// removed, its `claude attach` ends with it).
+async fn remote_close_pane(machine: &impl RemoteMachine, host: &str, pane_pid: i32, gone_is_ended: bool) -> AgentEndAnswer {
+    let Ok(command) = remote_kill_pane_command(pane_pid) else {
+        return notice(AGENT_PANE_NOT_FOUND_MESSAGE);
+    };
+    match machine.run(&command).await {
+        Ok(stdout) => match parse_remote_pane_kill(&stdout) {
+            RemotePaneKill::Closed => AgentEndAnswer::Ended,
+            RemotePaneKill::NoPane if gone_is_ended => AgentEndAnswer::Ended,
+            RemotePaneKill::NoPane => notice(AGENT_PANE_NOT_FOUND_MESSAGE),
+            RemotePaneKill::NoTmux => notice(REMOTE_TMUX_NOT_INSTALLED_MESSAGE),
+            RemotePaneKill::NotRead => clean_notice(&remote_pane_not_closed_message(host)),
+        },
+        Err(failure) => remote_notice(host, &failure),
+    }
+}
+
+/// Read the machine again right before a pane is closed: `None` when tmux
+/// there told its panes and `still_there` holds of the read; else the one
+/// line (unreadable, no tmux, panes not known, or no longer there), and
+/// nothing is to run.
+async fn remote_recheck(
+    machine: &impl RemoteMachine,
+    host: &str,
+    still_there: impl FnOnce(&RemotePanelRead) -> bool,
+) -> Option<AgentEndAnswer> {
+    let (read, tmux) = match machine.read().await {
+        Ok(read) => read,
+        Err(failure) => return Some(remote_notice(host, &failure)),
+    };
+    if tmux.tmux_missing {
+        return Some(notice(REMOTE_TMUX_NOT_INSTALLED_MESSAGE));
+    }
+    if tmux.panes.is_none() {
+        return Some(clean_notice(&remote_panes_not_read_message(host)));
+    }
+    (!still_there(&read)).then(|| notice(AGENT_PANE_NOT_FOUND_MESSAGE))
+}
+
+/// 契約3〜7 on a machine: carry `plan` out on `machine` (the host `host`),
+/// one at a time per target across the windows ([`remote_end_target`] in
+/// `targets`; while it is being ended, nothing is done and the answer is
+/// [`END_SESSION_IN_PROGRESS`]; freed once it answered). A refusal answers its
+/// line and an id of another shape `Nothing`, both touching nothing. Only the
+/// fixed commands run there ([`remote_claude_rm_command`],
+/// [`remote_kill_pane_command`]). A plan that closes a pane reads the machine
+/// again right before (ステージ1 の判断 12 and the check of the row's process
+/// on a machine): unreadable, no tmux, panes not known, or the row's process
+/// (the `claude attach` of the id) no longer under that pane → one line and
+/// nothing runs. A background session is removed before its pane is closed;
+/// when `claude rm` refuses, the pane stays. Every line is one line.
+pub async fn run_remote_end_plan_once(
+    machine: &impl RemoteMachine,
+    host: &str,
+    plan: &RemoteEndPlan,
+    targets: &EndingTargets,
+) -> AgentEndAnswer {
+    if let RemoteEndPlan::RemoveBackground { id } | RemoteEndPlan::RemoveBackgroundThenClosePane { id, .. } = plan {
+        if !is_claude_attach_id(id) {
+            return AgentEndAnswer::Nothing;
+        }
+    }
+    let _guard = match remote_end_target(host, plan) {
+        Some(target) => match targets.begin(&target) {
+            Some(guard) => Some(guard),
+            None => return notice(END_SESSION_IN_PROGRESS),
+        },
+        None => None,
+    };
+    match plan {
+        RemoteEndPlan::ClosePane { pid, pane_pid } => {
+            if let Some(answer) = remote_recheck(machine, host, |read| read.agent_pane_pid(*pid) == Some(*pane_pid)).await {
+                return answer;
+            }
+            remote_close_pane(machine, host, *pane_pid, false).await
+        }
+        RemoteEndPlan::RemoveBackground { id } => remote_claude_rm(machine, host, id).await.unwrap_or(AgentEndAnswer::Ended),
+        RemoteEndPlan::RemoveBackgroundThenClosePane { id, pane_pid } => {
+            let attached = |read: &RemotePanelRead| {
+                read.rows.iter().any(|row| {
+                    matches!(&row.origin, Origin::TmuxBackground { background_id, pane_pid: p, client: PaneClient::Attach, .. }
+                        if background_id == id && p == pane_pid)
+                })
+            };
+            if let Some(answer) = remote_recheck(machine, host, attached).await {
+                return answer;
+            }
+            match remote_claude_rm(machine, host, id).await {
+                Some(answer) => answer,
+                None => remote_close_pane(machine, host, *pane_pid, true).await,
+            }
+        }
+        RemoteEndPlan::Refuse { text } => AgentEndAnswer::Notice { text: text.clone() },
+    }
 }
 
 /// 契約1 (h): the windows that may end a row's session — the Agents window

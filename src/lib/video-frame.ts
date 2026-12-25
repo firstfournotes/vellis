@@ -16,11 +16,10 @@
  * バーはフレーム系だけを畳んで再生を続ける(契約⑦ fail-open)。
  */
 import { invoke } from '$lib/ipc';
+import { LARGE_FRAME_STEP } from '$lib/media-steps';
+import { isShortcut } from '$lib/shortcuts';
 
-/**
- * Shift+←/→ の歩幅(契約④)。±1 側は固定で、粗い方の歩幅だけをここで調整できる。
- */
-export const LARGE_FRAME_STEP = 10;
+export { LARGE_FRAME_STEP };
 
 /**
  * Rust コマンド `get_video_frame_index` の応答(serde camelCase)。
@@ -270,12 +269,15 @@ export function frameKeyAction(
 	shiftKey: boolean,
 	index: FrameIndex | null,
 ): FrameKeyAction | null {
-	if (key === ' ') return { kind: 'toggle-play' };
+	// Shift が付いていても再生 / 停止(Shift は渡さない)。
+	if (isShortcut({ key }, 'media.play')) return { kind: 'toggle-play' };
 	if (!index) return null;
 
-	const frames = shiftKey ? LARGE_FRAME_STEP : 1;
-	if (key === 'ArrowRight') return { kind: 'step', frames };
-	if (key === 'ArrowLeft') return { kind: 'step', frames: -frames };
+	const pressed = { key, shiftKey };
+	if (isShortcut(pressed, 'media.forward')) return { kind: 'step', frames: 1 };
+	if (isShortcut(pressed, 'media.back')) return { kind: 'step', frames: -1 };
+	if (isShortcut(pressed, 'media.forward-shift')) return { kind: 'step', frames: LARGE_FRAME_STEP };
+	if (isShortcut(pressed, 'media.back-shift')) return { kind: 'step', frames: -LARGE_FRAME_STEP };
 	return null;
 }
 

@@ -1,6 +1,6 @@
 <!--
 	要件93: Web のタブの中身。上端に操作の帯(戻る・進む・再読み込み / 中止・URL の欄・Open Local File・Open in Browser=契約5)、
-	その下に知らせの 1 行と検索の欄(契約3 の 5・契約4 の 7・契約7 の 2)、その下に子の Web ビューの下敷き(.web-surface)。
+	その下に知らせの 1 行と検索の欄(契約3 の 5・契約4 の 7・契約7 の 2。ログインの画面ではパスキーの知らせ=要件131 契約3)、その下に子の Web ビューの下敷き(.web-surface)。
 	下敷きの矩形を測って Rust(web_tab_set_bounds)へ渡し、子の Web ビューをそこに重ねる(契約1 の 2〜4)。見せる・隠すは
 	ページが `$lib/web-tab/visibility` で決めて `visible` で渡す(契約8)。フォーカスしていないグループにあるとき(`dimmed`)は、
 	ページも本文と同じ濃さ(トークン --opacity-pane-dimmed)で薄くする(Issue #1091 の 6。ツールバーは MainArea の枠の濃さで薄くなる)。
@@ -11,9 +11,12 @@
 	import { openUrl } from '@tauri-apps/plugin-opener';
 	import { invoke } from '$lib/ipc';
 	import { listen } from '$lib/events';
+	import { isImeKey } from '$lib/ime-key';
+	import { isShortcut } from '$lib/shortcuts';
 	import { observeAppearance } from '$lib/theme';
 	import { resetWebTabsOnce } from '$lib/web-tab/overlay.svelte';
 	import type { WebLocalFile as LocalTarget } from '$lib/web-tab/menu';
+	import { isLoginPage } from '$lib/web-tab/login-notice';
 	import Icon from './Icon.svelte';
 
 	interface Props {
@@ -70,6 +73,8 @@
 	let canGoForward = $state(false);
 	let currentUrl = $state('');
 	let message = $state<string | null>(null);
+	/** ログインの画面の知らせ(要件131 契約3)を、このタブで閉じた。 */
+	let loginNoticeDismissed = $state(false);
 	/** 今の URL の手元のファイル(無ければ Open Local File は灰色)。 */
 	let localTarget = $state<LocalTarget | null>(null);
 	let findOpen = $state(false);
@@ -183,7 +188,8 @@
 	}
 
 	function onUrlKey(event: KeyboardEvent) {
-		if (event.isComposing) return;
+		// Issue #1034, #1084: the Escape that cancels a conversion and the Enter that confirms it are left to the IME.
+		if (isImeKey(event)) return;
 		if (event.key === 'Enter') {
 			event.preventDefault();
 			void go();
@@ -241,13 +247,14 @@
 	}
 
 	function onFindKey(event: KeyboardEvent) {
-		if (event.isComposing) return;
+		// Issue #1034, #1084: the Escape that cancels a conversion and the Enter that confirms it are left to the IME.
+		if (isImeKey(event)) return;
 		// Enter / Shift + Enter と Command + G で次・前へ(契約7 の 2)。Shift + Command + G はメニューの Go to Path が受ける。
-		const next = event.key === 'Enter' || (event.metaKey && event.key.toLowerCase() === 'g');
-		if (next) {
+		const { key, metaKey } = event;
+		if (isShortcut({ key }, 'find.next') || isShortcut({ key, metaKey }, 'find.next-web')) {
 			event.preventDefault();
 			if (label && findQuery.length > 0) void invoke('web_tab_find', { label, query: findQuery, backwards: event.shiftKey });
-		} else if (event.key === 'Escape') {
+		} else if (isShortcut({ key }, 'find.close')) {
 			event.preventDefault();
 			findOpen = false;
 		}
@@ -445,6 +452,15 @@
 		<div class="web-message web-notice" role="status">
 			<span class="web-notice-text">{notice}</span>
 			<button type="button" class="web-btn" title="Dismiss" aria-label="Dismiss" onclick={() => onDismissNotice?.()}
+				><Icon name="x" /></button
+			>
+		</div>
+	{/if}
+	{#if !loginNoticeDismissed && isLoginPage(currentUrl)}
+		<div class="web-message web-notice web-login-notice" role="status">
+			<span class="web-notice-text">Passkeys do not work in Vellis.</span>
+			<button type="button" class="web-btn web-text" onclick={openInBrowser}>Open in Browser</button>
+			<button type="button" class="web-btn" title="Dismiss" aria-label="Dismiss" onclick={() => (loginNoticeDismissed = true)}
 				><Icon name="x" /></button
 			>
 		</div>

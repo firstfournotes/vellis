@@ -108,12 +108,14 @@ const TOKEN_NAMES: readonly string[] = [
  * 作業木の仮の承認=由谷に確かめる)+ 第2段 2-3 の `RawSourceEditor.svelte`(同じく仮の承認)= 26 個。名前の集合で固定する。
  */
 const STAGE2_COMPONENT_FILES = [
-	// 要件102 ステージ1(2026-12-10): root の下のエージェントのパネル。色はトークンだけ。AC-56-3 の部品の集合への追加=由谷の常の扱い(承認不要・記帳する)。
-	// 名前は要件94 の旧名と AC-94-15 で当たるので AgentSessionsPanel に改めた(2026-12-10)。
-	'AgentSessionsPanel.svelte',
+	// 要件102 ステージ1(2026-12-10): root の下のエージェントのパネル(AgentSessionsPanel.svelte)。
+	// 要件111 ステージ1(2026-12-18・根拠= req-111.md 契約1): AgentSessionsPanel.svelte と TmuxPanel.svelte はパネルごと無くなり、Sessions の
+	// パネル SessionsPanel.svelte 1 つになった。外すのは部品が無くなったため・足すのは AC-56-3 の部品の集合への追加=由谷の常の扱い(承認不要・記帳する)。
 	'AudioViewer.svelte',
 	// 要件96 段階1(2026-12-06): ブランチのツリーのタブ。色はトークンだけ。AC-56-3 の部品の集合への追加=由谷の常の扱い(承認不要・記帳する)。
 	'BranchesView.svelte',
+	// 要件130(2026-12-22): Help ▸ Keyboard Shortcuts のタブの中身。色はトークンだけ。AC-56-3 の部品の集合への追加(承認不要・記帳する)。
+	'KeyboardShortcutsView.svelte',
 	// 要件102 ステージ1 周回2(2026-12-10): claude-attach のタブの薄い部品(TerminalView を 1 つ描くだけ。要件76/95 の既存テストと両立させるため)。色は書かない。AC-56-3 の部品の集合への追加=由谷の常の扱い(承認不要・記帳する)。
 	'ClaudeAttachView.svelte',
 	// 要件#74 第1段(2026-11-16 由谷承認の要件側更新): コードと plain text の面(CodeMirror 6)。トークンだけで描く(契約 2)。
@@ -127,6 +129,10 @@ const STAGE2_COMPONENT_FILES = [
 	'EmptyState.svelte',
 	'Explorer.svelte',
 	'ExplorerItem.svelte',
+	// 要件121(2026-12-20): ssh の root の Explorer へ落としたものを送るときの進みの行と、同じ名前のときのページの中のダイアログ。
+	// 色はトークンだけ(AC-121-10)。AC-56-3 の部品の集合への追加=由谷の常の扱い(承認不要・記帳する)。
+	'ExplorerUploadBar.svelte',
+	'ExplorerUploadDialog.svelte',
 	'FindBar.svelte',
 	'FindInFolder.svelte',
 	// 要件#74 第4段 4-2(2026-11-17 由谷の許可=新しい部品の名前を集合に足すだけ): 書式のツールバー。トークンだけで描く(契約 2)。
@@ -145,13 +151,17 @@ const STAGE2_COMPONENT_FILES = [
 	'PdfViewer.svelte',
 	'ProvenancePanel.svelte',
 	'RecentFiles.svelte',
+	// 要件129(2026-12-22): マシンに結びついた Dashboard の Select Folder… が開く、リモートのフォルダを選ぶシート。色はトークンだけ。
+	// AC-56-3 の部品の集合への追加=由谷の常の扱い(承認不要・記帳する)。
+	'RemoteFolderSheet.svelte',
+	// 要件111 ステージ1(2026-12-18): Sessions のパネル。色はトークンだけ。
+	'SessionsPanel.svelte',
 	// 要件#74 第4段 4-3(2026-11-17 由谷の許可=新しい部品の名前を集合に足すだけ): 浮遊バー。トークンだけで描く(契約 2)。
 	'SelectionBar.svelte',
 	'StatusBar.svelte',
 	// 要件76 で改めた(2026-12-01 由谷承認): 要件76 段階1a のターミナルの部品(xterm.js)。色は --color-terminal-* のトークンだけ(要件76 契約10)。AC-56-3 の部品の集合への追加=由谷の常の扱い(承認不要・記帳する)。
 	'TerminalView.svelte',
-	// 要件95 段階1(2026-12-05): tmux のセッションのパネル。色はトークンだけ。AC-56-3 の部品の集合への追加=由谷の常の扱い(承認不要・記帳する)。
-	'TmuxPanel.svelte',
+	// 要件95 段階1(2026-12-05): tmux のセッションのパネル(TmuxPanel.svelte)。要件111 で SessionsPanel.svelte に替わった(上)。
 	'UpdateBanner.svelte',
 	'VideoViewer.svelte',
 	'Viewer.svelte',

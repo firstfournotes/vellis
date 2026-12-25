@@ -31,20 +31,25 @@ import {
  *        mode to enter), whose code block node view puts the language field in its `<pre>`. Read in the DOM. Real
  *        keys are NOT typed into it: its change event rewrites the fence's language, which would leave the document
  *        dirty (a `skipped` row says so)
- *  - T1  the terminal's search field (TerminalView, `input[aria-label="Find in terminal"]`): File ▸ New Terminal Tab
- *        (`menu_new_terminal_tab`), then Command + F as a keydown on xterm.js's helper textarea (xterm hands it to the
- *        app's custom key handler, which opens the search bar — 要件76 契約12). Read in the real WKWebView's DOM
+ *  - T1  the terminal's search field (TerminalView, `input[aria-label="Find in terminal"]`) of a Terminal session's tab:
+ *        File ▸ New Session… (`menu_new_session`) opens the Sessions panel's kind menu, Terminal is chosen (要件111
+ *        契約7: no name is asked, a tmux session with the default name on the THROWAWAY tmux server, opened in a tmux
+ *        tab whose content is TerminalView — 契約9), then Command + F as a keydown on xterm.js's helper textarea (xterm
+ *        hands it to the app's custom key handler, which opens the search bar — 要件76 契約12). Read in the real
+ *        WKWebView's DOM
  *  - W1  the Web tab's URL field (WebTabView, `input.web-url[placeholder^="Enter a URL"]`): File ▸ Open URL…
  *        (`menu_open_url`) opens a Web tab with an EMPTY address — no child web view is created, nothing is loaded.
  *        `web_tab_create` / `web_tab_navigate` / `plugin:opener|open_url` are blocked at the fetch layer as well, so
  *        nothing can reach the network even by accident (the number of such attempts is a fact)
  *  - W2  the Web tab's find-in-page field (`input[placeholder="Find in page"]`): Edit ▸ Find (`menu_find`) with the
  *        Web tab in front (要件93 契約7 の 2)
- *  - X1  the TMUX panel's name field (TmuxPanel, `tmux-name-input`): File ▸ New tmux Session
- *        (`menu_new_tmux_session`) reveals the panel and opens the field; closed with Escape (no session is made)
- *  - X2  the TMUX panel's rename field (`tmux-rename-input`): the spec starts a session on a THROWAWAY tmux server
- *        (TMUX_TMPDIR under the run's short base, `tmux -S <that socket>` — never the user's server), right-clicks its
- *        row, Rename Session…; closed with Escape (nothing is renamed)
+ *  - X1  the Sessions panel's name fields since 要件111 (f): New Session… ▸ Terminal (T1) asked no name — no text field
+ *        showed in the Sessions panel (`panel-sessions`) while the session was made —, and the name field that is left,
+ *        Rename Session…'s (SessionsPanel, `tmux-rename-input`), on the row of the session T1 made: its row
+ *        right-clicked, Rename Session…; closed with Escape (nothing is renamed)
+ *  - X2  the same rename field (`tmux-rename-input`) on a session made outside Vellis: the spec starts a session on the
+ *        THROWAWAY tmux server (TMUX_TMPDIR under the run's short base, `tmux -S <that socket>` — never the user's
+ *        server), right-clicks its row in the Sessions panel, Rename Session…; closed with Escape (nothing is renamed)
  *  - A1  the Agents window's Machines sheet (AgentsWindowView, `machines-filter` and `machines-add-input`):
  *        `agents_show_window` (what the StatusBar's count calls), the webdriver session switches to the window
  *        labelled `agents`, Machines… is pressed (the hosts come from the throwaway home's empty ~/.ssh/config);
@@ -66,8 +71,9 @@ import {
  * `claude` in the throwaway home's ~/.local/bin that lists no session (`agents --json` → `[]`), an app PATH without
  * the folders that hold another `claude`, and a refusal to run when the login shell's PATH (path_helper: /etc/paths,
  * /etc/paths.d) would still find one (as `req94s2b`), so the Agents window never runs the user's Claude Code; TMUX_TMPDIR under a short base (/tmp/v985.XXXXXX; a socket path
- * must stay short), its server killed by the spec's `after` and by the script's trap. tmux missing
- * (/opt/homebrew/bin/tmux, /usr/local/bin/tmux) → X1 / X2 are `environment` rows.
+ * must stay short), its server killed by the spec's `after` and by the script's trap (with the session New Session…
+ * made on it). tmux missing (/opt/homebrew/bin/tmux, /usr/local/bin/tmux) → T1 / X1 / X2 are `environment` rows (a
+ * Terminal session needs tmux — 要件111 契約10).
  *
  * Build and run (from the repository root; the binary is a copy outside src-tauri/target, not named `vellis` — lib.sh):
  *   pnpm tauri build --debug --no-bundle -f webdriver,dev-features
@@ -98,11 +104,11 @@ const pause = (ms: number) => browser.pause(ms);
 const TYPED = 'abc def. ghi teh jkl';
 
 /** The words and events of the product. */
-const NEW_TERMINAL_TAB_EVENT = 'menu_new_terminal_tab'; // src/lib/layout/tab-menu.ts
-const NEW_TMUX_SESSION_EVENT = 'menu_new_tmux_session'; // src/lib/layout/tab-menu.ts
+const NEW_SESSION_EVENT = 'menu_new_session'; // src/lib/layout/tab-menu.ts MENU_NEW_SESSION_EVENT (File ▸ New Session…)
+const TERMINAL_KIND = 'Terminal'; // src/lib/tmux-panel.ts TMUX_LAUNCH_LABELS.shell (the kind menu's third item)
 const OPEN_URL_EVENT = 'menu_open_url'; // src/lib/web-tab/menu.ts MENU_OPEN_URL_EVENT
 const FIND_EVENT = 'menu_find'; // src/lib/find-in-document.ts MENU_FIND_EVENT
-const RENAME_SESSION = 'Rename Session…'; // src/components/TmuxPanel.svelte
+const RENAME_SESSION = 'Rename Session…'; // src/lib/sessions/session-rows.ts sessionRowMenuItems
 const AGENTS_LABEL = 'agents';
 
 const CODE_DOC = 'code.md'; // run-gate-spec.sh issue985: a fenced ```python block
@@ -115,7 +121,10 @@ const SEL = {
 	terminalSearch: '.terminal-view input[aria-label="Find in terminal"]',
 	webUrl: 'input.web-url[placeholder^="Enter a URL"]',
 	webFind: 'input[placeholder="Find in page"]',
-	tmuxName: '[data-testid="tmux-name-input"]',
+	/** The Sessions panel (src/components/layout/Sidebar.svelte `panel-{id}`) and its kind menu (SessionsPanel.svelte). */
+	sessionsPanel: '[data-testid="panel-sessions"]',
+	launchMenu: '.sessions-menu-launch[role="menu"]',
+	launchItem: '.sessions-menu-launch[role="menu"] button.sessions-menu-item[role="menuitem"]',
 	tmuxRename: '[data-testid="tmux-rename-input"]',
 	machinesButton: '[data-testid="agents-machines"]',
 	machinesFilter: '[data-testid="machines-filter"]',
@@ -206,6 +215,10 @@ function globalDefault(key: string): string {
 let realInputBlocked: string | null = null;
 let pid = 0;
 let lastOwnInput = 0;
+/** T1: the tmux session New Session… ▸ Terminal made (its default name), for X1; null = none. */
+let appSession: string | null = null;
+/** T1: the most text fields the Sessions panel showed while New Session… ▸ Terminal made the session (X1). */
+let newSessionTextFields = 0;
 
 function realInputReason(): string | null {
 	if (!realinput) return 'VELLIS_GATE_REALINPUT is not set (real keys are optional for this gate)';
@@ -415,6 +428,71 @@ function controlFacts(): Record<string, unknown> {
 	};
 }
 
+/**
+ * File ▸ New Session… ▸ Terminal (要件111 契約7). The panel opens its kind menu only once tmux answered its first read,
+ * so the event is sent again until the menu is up. Null = Terminal was chosen; else why not. `textFields` = the most text
+ * fields the Sessions panel showed from the choice until the terminal came (契約7 (f): no name is asked).
+ */
+async function newTerminalSession(): Promise<{ refusal: string | null; textFields: number }> {
+	const shown = await until(async () => {
+		if (await exists(SEL.launchMenu)) return true;
+		await emitMenu(NEW_SESSION_EVENT);
+		await pause(700);
+		return exists(SEL.launchMenu);
+	}, 20_000, 300);
+	if (!shown) return { refusal: 'File ▸ New Session… did not open the Sessions panel’s kind menu (Claude Code / Codex / Terminal)', textFields: 0 };
+	const clicked = await browser.execute(
+		(sel, label) => {
+			const b = Array.from(document.querySelectorAll<HTMLButtonElement>(sel)).find((x) => (x.textContent ?? '').trim() === label);
+			if (!b || b.disabled) return false;
+			b.click();
+			return true;
+		},
+		SEL.launchItem,
+		TERMINAL_KIND,
+	);
+	if (!clicked) return { refusal: `the kind menu had no ${TERMINAL_KIND} item to choose`, textFields: 0 };
+	let textFields = 0;
+	await until(async () => {
+		const n = await browser.execute((s) => document.querySelectorAll(`${s} input[type="text"]`).length, SEL.sessionsPanel);
+		textFields = Math.max(textFields, n);
+		return exists(SEL.terminalHelper);
+	}, 20_000, 100);
+	return { refusal: null, textFields };
+}
+
+/** Right-click the Sessions panel's row of the tmux session `name`, then Rename Session…; null = its field is up. */
+async function openRenameField(name: string): Promise<string | null> {
+	const rowFound = await until(
+		async () =>
+			browser.execute(
+				(n) => Array.from(document.querySelectorAll<HTMLElement>('[data-testid^="tmux-row-"] .tmux-row-name')).some((e) => (e.textContent ?? '').trim() === n),
+				name,
+			),
+		20_000,
+		300,
+	);
+	if (!rowFound) return `the Sessions panel did not list the session ${name}`;
+	const opened = await browser.execute((n) => {
+		const row = Array.from(document.querySelectorAll<HTMLElement>('[data-testid^="tmux-row-"]')).find(
+			(r) => (r.querySelector('.tmux-row-name')?.textContent ?? '').trim() === n,
+		);
+		if (!row) return false;
+		const r = row.getBoundingClientRect();
+		row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: r.left + 8, clientY: r.top + 4 }));
+		return true;
+	}, name);
+	if (!opened) return `the row of ${name} could not be right-clicked`;
+	await pause(300);
+	const pressed = await browser.execute((item) => {
+		const b = Array.from(document.querySelectorAll<HTMLElement>('[role="menu"] [role="menuitem"]')).find((x) => (x.textContent ?? '').trim() === item);
+		b?.click();
+		return b !== undefined;
+	}, RENAME_SESSION);
+	if (!pressed || !(await waitFor(SEL.tmuxRename, 5_000))) return `Rename Session… did not open the rename field of ${name} (pressed: ${pressed})`;
+	return null;
+}
+
 /** K for one field of the document window (optional). */
 async function typeInto(label: string, sel: string): Promise<void> {
 	const typed = await realType(label, sel);
@@ -429,7 +507,7 @@ async function typeInto(label: string, sel: string): Promise<void> {
 
 // --- the gates ---------------------------------------------------------------------------------
 
-describe('Issue #985 gate: the terminal search, the TMUX panel, the Web tab and the Agents window’s Machines sheet turn off automatic capitalisation and correction', function () {
+describe('Issue #985 gate: the terminal search, the Sessions panel, the Web tab and the Agents window’s Machines sheet turn off automatic capitalisation and correction', function () {
 	this.timeout(600_000);
 	let docHandle = '';
 
@@ -527,12 +605,28 @@ describe('Issue #985 gate: the terminal search, the TMUX panel, the Web tab and 
 		skipped('K', 'the code block’s language field is not typed into: its change event rewrites the fence’s language (the document would become dirty)');
 	});
 
-	it('T1: the terminal’s search field (Find in terminal)', async () => {
-		await emitMenu(NEW_TERMINAL_TAB_EVENT);
-		if (!(await waitFor(SEL.terminalHelper, 20_000))) {
-			blocked('T1', 'File ▸ New Terminal Tab did not show a terminal (no xterm helper textarea)');
+	it('T1: the terminal’s search field (Find in terminal) in a Terminal session’s tab', async () => {
+		const refusal = tmuxRefusal();
+		if (refusal) {
+			blocked('T1', refusal);
 			return;
 		}
+		const made = await newTerminalSession();
+		newSessionTextFields = made.textFields;
+		if (made.refusal) {
+			blocked('T1', made.refusal);
+			return;
+		}
+		if (!(await waitFor(SEL.terminalHelper, 20_000))) {
+			blocked('T1', 'File ▸ New Session… ▸ Terminal did not show a terminal (no xterm helper textarea)');
+			return;
+		}
+		try {
+			appSession = tmux(['list-sessions', '-F', '#{session_name}']).split('\n').find((s) => s !== '' && s !== TMUX_SESSION) ?? null;
+		} catch (e) {
+			fact('T1', 'the throwaway tmux server could not be listed', { error: String(e) });
+		}
+		fact('T1', 'the session New Session… ▸ Terminal made on the throwaway tmux server', { session: appSession });
 		// Command + F reaches xterm.js's keydown on its helper textarea; xterm asks the app's custom key handler first.
 		await browser.execute((s) => {
 			const ta = document.querySelector<HTMLTextAreaElement>(s);
@@ -574,75 +668,49 @@ describe('Issue #985 gate: the terminal search, the TMUX panel, the Web tab and 
 		});
 	});
 
-	it('X1 / X2: the TMUX panel’s name field and its rename field (a throwaway tmux server)', async () => {
+	it('X1 / X2: the Sessions panel’s name fields — none asked by New Session…, the rename field (a throwaway tmux server)', async () => {
 		const refusal = tmuxRefusal();
 		if (refusal) {
 			blocked('X1', refusal);
 			blocked('X2', refusal);
 			return;
 		}
+
+		// X1: the session T1 made with New Session… ▸ Terminal (no name asked), then its row's Rename Session… field.
+		if (appSession === null) {
+			blocked('X1', 'T1 made no session with New Session… ▸ Terminal (see T1)');
+		} else {
+			judge('X1', 'New Session… ▸ Terminal asked no name: no text field showed in the Sessions panel while the session was made (要件111 契約7 (f))', newSessionTextFields === 0, {
+				text_fields: newSessionTextFields,
+				session: appSession,
+			});
+			const why = await openRenameField(appSession);
+			if (why) {
+				blocked('X1', why);
+			} else {
+				await judgeField('X1', SEL.tmuxRename, `the Sessions panel’s rename field of ${appSession}, made by New Session… (tmux-rename-input)`);
+				await typeInto('the Sessions panel’s rename field (the session New Session… made)', SEL.tmuxRename);
+				await pressEscapeIn(SEL.tmuxRename);
+			}
+		}
+
+		// X2: a session made outside Vellis on the same throwaway server.
 		try {
 			tmux(['new-session', '-d', '-s', TMUX_SESSION, '-x', '100', '-y', '30', '-c', root]);
 		} catch (e) {
-			blocked('X1', `the throwaway tmux session could not be started: ${String(e)}`);
-			blocked('X2', 'no throwaway tmux session');
+			blocked('X2', `the throwaway tmux session could not be started: ${String(e)}`);
 			return;
 		}
-		fact('X', 'a session on the throwaway tmux server', { sessions: tmux(['list-sessions', '-F', '#{session_name}\t#{session_path}']) });
-
-		await emitMenu(NEW_TMUX_SESSION_EVENT);
-		if (!(await waitFor(SEL.tmuxName, 15_000))) {
-			blocked('X1', 'File ▸ New tmux Session did not open the TMUX panel’s name field (is tmux found by the app?)', {
-				panel: await exists('[data-testid="tmux-new"]'),
-			});
-		} else {
-			await judgeField('X1', SEL.tmuxName, 'the TMUX panel’s name field (tmux-name-input)');
-			await typeInto('the TMUX panel’s name field', SEL.tmuxName);
-			await pressEscapeIn(SEL.tmuxName);
-		}
-
-		const rowFound = await until(
-			async () =>
-				browser.execute(
-					(name) => Array.from(document.querySelectorAll<HTMLElement>('[data-testid^="tmux-row-"]')).some((r) => (r.textContent ?? '').includes(name)),
-					TMUX_SESSION,
-				),
-			20_000,
-			300,
-		);
-		if (!rowFound) {
-			blocked('X2', `the TMUX panel did not list the throwaway session ${TMUX_SESSION}`);
+		fact('X', 'the sessions on the throwaway tmux server', { sessions: tmux(['list-sessions', '-F', '#{session_name}\t#{session_path}']) });
+		const why = await openRenameField(TMUX_SESSION);
+		if (why) {
+			blocked('X2', why);
 			return;
 		}
-		const opened = await browser.execute(
-			(name, item) => {
-				const row = Array.from(document.querySelectorAll<HTMLElement>('[data-testid^="tmux-row-"]')).find((r) => (r.textContent ?? '').includes(name));
-				if (!row) return 'no row';
-				const r = row.getBoundingClientRect();
-				row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: r.left + 8, clientY: r.top + 4 }));
-				return item;
-			},
-			TMUX_SESSION,
-			RENAME_SESSION,
-		);
-		if (opened !== RENAME_SESSION) {
-			blocked('X2', `the session's row could not be right-clicked: ${opened}`);
-			return;
-		}
-		await pause(300);
-		const pressed = await browser.execute((item) => {
-			const b = Array.from(document.querySelectorAll<HTMLElement>('[role="menu"] [role="menuitem"]')).find((x) => (x.textContent ?? '').trim() === item);
-			b?.click();
-			return b !== undefined;
-		}, RENAME_SESSION);
-		if (!pressed || !(await waitFor(SEL.tmuxRename, 5_000))) {
-			blocked('X2', 'Rename Session… did not open the rename field', { pressed });
-			return;
-		}
-		await judgeField('X2', SEL.tmuxRename, 'the TMUX panel’s rename field (tmux-rename-input)');
-		await typeInto('the TMUX panel’s rename field', SEL.tmuxRename);
+		await judgeField('X2', SEL.tmuxRename, `the Sessions panel’s rename field of ${TMUX_SESSION}, made outside Vellis (tmux-rename-input)`);
+		await typeInto('the Sessions panel’s rename field (a session made outside Vellis)', SEL.tmuxRename);
 		await pressEscapeIn(SEL.tmuxRename);
-		fact('X', 'the session was not renamed (Escape)', { sessions: tmux(['list-sessions', '-F', '#{session_name}']) });
+		fact('X', 'no session was renamed (Escape)', { sessions: tmux(['list-sessions', '-F', '#{session_name}']) });
 	});
 
 	it('A1: the Agents window’s Machines sheet — Filter and Other host', async () => {

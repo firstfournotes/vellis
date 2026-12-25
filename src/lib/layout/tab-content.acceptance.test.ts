@@ -94,7 +94,8 @@ describe('契約16 の 1: 中身の種類の登録簿は document と empty(と�
 	// (値は web-tab.acceptance.test.ts)。
 	test('キーは document・empty・terminal・tmux・web(要件77 はここに行を足す)', () => {
 		// 要件102 ステージ1 周回2 で改めた(2026-12-10 由谷承認 4): claude-attach の行を足す(値は claude-attach-tab.req102.acceptance.test.ts)。
-		expect(Object.keys(CONTENT_KINDS).sort()).toEqual(['branches', 'claude-attach', 'document', 'empty', 'terminal', 'tmux', 'web']); // 要件95(2026-12-05 由谷承認): tmux・要件96(2026-12-06 要件側更新の承認 3): branches
+		// 要件130 で改めた(2026-12-22・仕様の変更に合わせる。根拠= req-130.md 契約2 の 1・2): shortcuts の行を足す(値は shortcuts-tab.req130.acceptance.test.ts)。
+		expect(Object.keys(CONTENT_KINDS).sort()).toEqual(['branches', 'claude-attach', 'document', 'empty', 'shortcuts', 'terminal', 'tmux', 'web']); // 要件95(2026-12-05 由谷承認): tmux・要件96(2026-12-06 要件側更新の承認 3): branches
 	});
 
 	test.each(Object.entries(CONTENT_KINDS))('%s の行は kind・title・tooltip・replaceable・onSplit・closeConfirm・whenHidden を持つ', (key, row) => {

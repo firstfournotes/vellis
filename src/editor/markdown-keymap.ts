@@ -23,6 +23,7 @@ import { undoMarkdownInputRule } from './input-rules';
 import { insertParagraphAtGap } from './gap-cursor';
 import { goToCellBelow } from './table-commands';
 
+import { keymapKey } from '$lib/shortcuts';
 import { markdownSchema as schema } from './markdown-schema';
 
 const listItem = schema.nodes.list_item!;
@@ -70,16 +71,16 @@ const liftAtItemStart: Command = (state, dispatch) => {
 /** フォーカスを面の外へ逃がさない(Tab で何もしないとき)。 */
 const swallow: Command = () => true;
 
-/** キー名 → Command。 */
+/** キー名 → Command。Help ▸ Keyboard Shortcuts に載せるキーは `$lib/shortcuts` の表から読む(要件130 契約3)。 */
 export const MARKDOWN_KEYMAP: Readonly<Record<string, Command>> = {
 	// gap cursor の上の Enter は空の段落を作る(第3段 3-1)。表のセルでは 1 つ下のセルの先頭へ(セルは割れない=3-10)
 	Enter: chainCommands(insertParagraphAtGap, goToCellBelow, newlineInCode, splitListItem(listItem), splitBlock),
-	'Shift-Enter': insertHardBreak,
+	[keymapKey('editor.line-break')]: insertHardBreak,
 	// 入力規則の直後の Backspace は記号の文字に戻す(契約11・第3段 3-1)
 	Backspace: chainCommands(undoMarkdownInputRule, deleteSelection, liftAtItemStart, joinBackward, selectNodeBackward),
 	Delete: chainCommands(deleteSelection, joinForward, selectNodeForward),
-	Tab: chainCommands(sinkListItem(listItem), goToNextCell(1), swallow),
-	'Shift-Tab': chainCommands(liftListItem(listItem), goToNextCell(-1), swallow),
+	[keymapKey('editor.indent')]: chainCommands(sinkListItem(listItem), goToNextCell(1), swallow),
+	[keymapKey('editor.outdent')]: chainCommands(liftListItem(listItem), goToNextCell(-1), swallow),
 	// 入力規則の直後の Command + Z は記号の文字に戻す(2 回目は普通の undo=契約11)
 	'Mod-z': chainCommands(undoMarkdownInputRule, undo),
 	'Shift-Mod-z': redo,

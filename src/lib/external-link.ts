@@ -6,6 +6,8 @@
  *   確かめられている
  * - 窓(+page.svelte)が `setExternalLinkTarget` で口を 1 つ登録し、部品(Viewer・MarkdownEditor・TerminalView・HTML の
  *   表示)は `if (!openLinkInWebTab(url)) openUrl(url)` の形で呼ぶ
+ * - 要件131 契約2: Command + Option + クリックだけは Web のタブにせず、既定のブラウザで開く(`opensInBrowserByModifier`。
+ *   Viewer・MarkdownEditor・TerminalView)
  */
 
 /** 要件93 policy.rs の `BUILTIN_HOSTS` と同じ並び(テストが policy.rs と比べる)。 */
@@ -26,7 +28,8 @@ function hostAllowed(host: string, extra: string | null): boolean {
 	);
 }
 
-function parse(url: string): URL | null {
+/** 読めない URL は null(投げない)。 */
+export function parseUrl(url: string): URL | null {
 	try {
 		return new URL(url);
 	} catch {
@@ -36,7 +39,7 @@ function parse(url: string): URL | null {
 
 /** 窓の root の remote の Web の URL から、そのホスト(読めない・null なら null)。 */
 function remoteHost(remoteWebUrl: string | null): string | null {
-	return remoteWebUrl === null ? null : parse(remoteWebUrl)?.hostname || null;
+	return remoteWebUrl === null ? null : parseUrl(remoteWebUrl)?.hostname || null;
 }
 
 /**
@@ -44,7 +47,7 @@ function remoteHost(remoteWebUrl: string | null): string | null {
  * (同じホストだけ)なら true。読めない URL は false。
  */
 export function linkOpensInWebTab(url: string, remoteWebUrl: string | null): boolean {
-	const u = parse(url);
+	const u = parseUrl(url);
 	// https の URL は空でないホストを持つ(空なら new URL が投げる)ので、Rust の host_str() が None の枝は要らない。
 	if (u?.protocol !== 'https:') return false;
 	return hostAllowed(u.hostname, remoteHost(remoteWebUrl));
@@ -63,6 +66,16 @@ let target: ExternalLinkTarget | null = null;
 /** 窓の +page.svelte が 1 回登録する(null で外す)。後から登録した口が前の口に代わる。 */
 export function setExternalLinkTarget(next: ExternalLinkTarget | null): void {
 	target = next;
+}
+
+/** 要件131: Git のホストの URL か(要件99 契約1 で Web のタブと決まる URL)。登録が無ければ remote なしとして決める。 */
+export function isGitHostLink(url: string): boolean {
+	return linkOpensInWebTab(url, target?.remoteWebUrl() ?? null);
+}
+
+/** 要件131 契約2 の 1: Git のホストの URL の Command + Option + クリックか。true なら呼ぶ側は `openUrl(url)` だけを呼ぶ。 */
+export function opensInBrowserByModifier(url: string, event: { metaKey: boolean; altKey: boolean }): boolean {
+	return event.metaKey && event.altKey && isGitHostLink(url);
 }
 
 /**

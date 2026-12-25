@@ -104,6 +104,16 @@
 			.finally(askRootWindows);
 	}
 
+	/** Req 124 contract 3 no 4: Show Window — the machine's name and the root's path only; Rust picks the window. */
+	function showRootWindow(machine: string, root: string) {
+		void invoke('agents_show_root_window', { machine, root }).catch(() => {});
+	}
+
+	/** Req 125 contract 1・3: New Window of a machine's heading — the machine's name only; Rust decides the root. */
+	function newWindow(machine: string) {
+		void invoke('agents_new_window', { machine }).catch(() => {});
+	}
+
 	/**
 	 * Req 104: the bars' sources; with a trigger Rust may run `/cost` first. The answer that comes last wins: Rust
 	 * answers from its state when the question is done, so a later answer is never older (a `/cost` run answers last).
@@ -222,6 +232,8 @@
 		{openMachinesSignal}
 		{storage}
 		onOpenRoot={openRoot}
+		onShowRootWindow={showRootWindow}
+		onNewWindow={newWindow}
 		{openRootKeys}
 		{rootWindowNames}
 		onSessionEnded={refresh}

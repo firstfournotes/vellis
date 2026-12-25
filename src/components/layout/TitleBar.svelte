@@ -1,13 +1,19 @@
 <!--
 	タイトルバーの帯(要件92 追補a)。窓は Overlay(信号機ボタンは macOS のまま左上)で、その右から窓の右端までをここが描く。
-	中央に窓のタイトル(薄い色)、右端に Left / Right Sidebar の切り替えボタン。配置(SideLayout)は知らない: 開いているかを
+	中央に窓のタイトル(薄い色)、右端に Agents(要件127)・Left / Right Sidebar の切り替えボタン。配置(SideLayout)は知らない: 開いているかを
 	受け取って描き、押されたことを返すだけ(判断はページが `toggleSideCollapsed` で行う=View ▸ Show … Sidebar と同じ)。
 
 	空いたところは窓のドラッグとダブルクリックの最大化(`data-tauri-drag-region`)。Tauri の drag.js は mousedown の target 自身の
 	属性だけを見るので、文字とボタン以外の要素には全部付ける。
+
+	Agents のボタン(要件127)は Dashboard のあいだも出す。押すと StatusBar の待ちの数(WaitingCount.svelte)と同じ
+	`agents_show_window` で Agents の窓を出して前面にし(隠さない)、待ちの数も同じ購読(`subscribeAgentsSnapshot`)から読む。
 -->
 <script lang="ts">
+	import { onMount } from 'svelte';
 	import Icon from '../Icon.svelte';
+	import { invoke } from '$lib/ipc';
+	import { subscribeAgentsSnapshot } from '$lib/agents/snapshot';
 	import { TITLE_BAR_HEIGHT, titleBarInset } from '$lib/layout/title-bar';
 
 	let {
@@ -29,6 +35,34 @@
 	} = $props();
 
 	let bar = $state<HTMLElement | null>(null);
+
+	/* Agents の窓の待ちの数(要件127 契約2。StatusBar の待ちの数と同じ値)。 */
+	let waitingCount = $state(0);
+	const agentsLabel = $derived(waitingCount > 0 ? `Show Agents (${waitingCount} waiting)` : 'Show Agents');
+	const agentsBadge = $derived(waitingCount > 9 ? '9+' : String(waitingCount));
+
+	onMount(() => {
+		let off: (() => void) | null = null;
+		let disposed = false;
+		subscribeAgentsSnapshot((snapshot) => {
+			waitingCount = snapshot.waiting_count;
+		})
+			.then((unsubscribe) => {
+				if (disposed) unsubscribe();
+				else off = unsubscribe;
+			})
+			.catch(() => {
+				// Tauri の外(テスト): 聞くものが無い。
+			});
+		return () => {
+			disposed = true;
+			off?.();
+		};
+	});
+
+	function showAgentsWindow() {
+		void invoke('agents_show_window').catch(() => {});
+	}
 
 	/*
 	 * タイトルの文字の上から押してドラッグしても、本文の文字が選ばれないようにする(帯の空いたところは drag.js が
@@ -55,8 +89,21 @@
 	<div class="title-bar-center" data-tauri-drag-region>
 		<span class="title-bar-title" data-testid="title-bar-title">{title}</span>
 	</div>
-	{#if showSidebarToggles}
-		<div class="title-bar-actions" data-tauri-drag-region>
+	<div class="title-bar-actions" data-tauri-drag-region>
+		<button
+			type="button"
+			class="title-bar-toggle title-bar-agents"
+			data-testid="title-bar-agents"
+			aria-label={agentsLabel}
+			title={agentsLabel}
+			onclick={showAgentsWindow}
+			><Icon name="agents" size={14} />{#if waitingCount > 0}<span
+					class="title-bar-agents-badge"
+					data-testid="title-bar-agents-badge"
+					aria-hidden="true">{agentsBadge}</span
+				>{/if}</button
+		>
+		{#if showSidebarToggles}
 			<button
 				type="button"
 				class="title-bar-toggle title-bar-toggle-left"
@@ -75,8 +122,8 @@
 				aria-pressed={rightSidebarShown}
 				onclick={() => onToggleRightSidebar?.()}><Icon name="panel-r" size={14} /></button
 			>
-		</div>
-	{/if}
+		{/if}
+	</div>
 </header>
 
 <style>
@@ -174,6 +221,27 @@
 	.title-bar-toggle:hover {
 		background-color: var(--color-bg-hover);
 		color: var(--color-text-primary);
+	}
+
+	/*
+	 * Agents の待ちの印(要件127 契約2): アイコンの右上に重ねる(ボタンの大きさを変えない)。色は待ちの色。
+	 */
+	.title-bar-agents-badge {
+		position: absolute;
+		top: 0;
+		right: 1px;
+		box-sizing: border-box;
+		min-width: 11px;
+		height: 11px;
+		padding: 0 2px;
+		border-radius: 5.5px;
+		background-color: var(--color-warning-text);
+		color: var(--color-bg-base);
+		font-size: 8px;
+		font-weight: 600;
+		line-height: 11px;
+		text-align: center;
+		pointer-events: none;
 	}
 
 	.title-bar-toggle:focus-visible {

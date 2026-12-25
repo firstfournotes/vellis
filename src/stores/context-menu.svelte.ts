@@ -59,7 +59,7 @@ class ContextMenuStore {
 	webRepository = $state<WebRepository | null>(null);
 	/**
 	 * 本文のメニューをリンクの上で開いたときの行き先(要件92 追補b 契約 3・#898=`openableLinkUri` で解いたアプリの形の URI)。
-	 * ほかでは null。
+	 * Git のホストのリンクなら、その URL の原文(要件131 契約2 の 4)。ほかでは null。
 	 */
 	linkUri = $state<string | null>(null);
 
@@ -98,7 +98,7 @@ class ContextMenuStore {
 	/**
 	 * 文書の本文の右クリック(要件#80 契約 8)。項目は今の文書の Reload File と Pin / Unpin
 	 * (要件#83 契約 7)。`docUri` を省くと窓の今の文書。`linkUri`(リンクの上で開いたときの行き先)があれば
-	 * 先頭に Open in New Tab(要件92 追補b 契約 3)。
+	 * 先頭に Open in New Tab(要件92 追補b 契約 3)、Git のホストの URL なら Open in Browser(要件131 契約2 の 4)。
 	 */
 	openViewerAt(x: number, y: number, docUri?: string | null, linkUri?: string | null): void {
 		this.reset();

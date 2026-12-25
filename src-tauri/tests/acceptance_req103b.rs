@@ -430,7 +430,9 @@ fn ac103_6_the_agents_window_may_call_the_two_and_none_of_the_document_windows_c
     }
     // 要件110 で改めた(2026-12-14・仕様の変更に合わせる。根拠= req-110.md 契約1 (h)・契約3): Agents の窓の右クリックの End Session…(`agents_end_session`。agents_set_remote_hosts の直後)が入る。main への取り込み(2026-12-15)で要件104 の 2 つと合わせて 11 → 12。末尾の 2 つは変えない。
     // 要件116 で改めた(2026-12-16・仕様の変更に合わせる。根拠= req-116.md 起案時判断 (a)(f)・契約1・2): Agents の窓の Rename Session… の tmux_rename_session を末尾に足して 12 → 13。
-    assert_eq!(AGENTS_WINDOW_COMMANDS.len(), 13, "要件94 の 7 つ + 要件103 の 2 つ + 要件104 の 2 つ + 要件110 の 1 つ + 要件116 の 1 つ — nothing else is opened to the Agents window");
+    // 要件124 で改めた(2026-12-21・仕様の変更に合わせる。根拠= req-124.md 契約3 の 5): Show Window の agents_show_root_window を agents_root_windows の直後に足して 13 → 14(上の 2 つの並びは変えない)。
+    // 要件125 で改めた(2026-12-21・仕様の変更に合わせる。根拠= req-125.md 契約3 の 1): New Window の agents_new_window を agents_show_root_window の直後に足して 14 → 15(上の 2 つの並びは変えない)。
+    assert_eq!(AGENTS_WINDOW_COMMANDS.len(), 15, "要件94 の 7 つ + 要件103 の 2 つ + 要件104 の 2 つ + 要件110 の 1 つ + 要件116 の 1 つ + 要件124 の 1 つ + 要件125 の 1 つ — nothing else is opened to the Agents window");
 
     // 新しい窓への引き渡しは文書の窓の command。Agents の窓には開けない。
     assert!(!AGENTS_WINDOW_COMMANDS.contains(&"agent_root_pending"));
@@ -460,9 +462,12 @@ fn ac103_6_the_agents_window_may_call_the_two_and_none_of_the_document_windows_c
         assert_eq!(gate.matches(&format!("\"{cmd}\"")).count(), 1, "gate.rs lists \"{cmd}\" once");
     }
     assert!(!gate.contains("agent_root_pending"), "gate.rs does not name the document windows' hand-off");
-    for cmd in ["agent_panel_list", "agent_panel_set_shown", "agent_panel_open", "agent_panel_new_session", "claude_attach_open", "new_window"] {
+    // 要件125 で改めた(2026-12-21・仕様の変更に合わせる。根拠= req-125.md 契約3 の 1・AC-125-3): gate.rs に Agents の窓の "agents_new_window" が入ったので、
+    // 文書の窓の command `new_window` の判定を部分文字列から、引用符つきの名前そのもの("new_window")に改めた(ほかの 5 つは今までどおり部分文字列)。
+    for cmd in ["agent_panel_list", "agent_panel_set_shown", "agent_panel_open", "agent_panel_new_session", "claude_attach_open"] {
         assert!(!gate.contains(cmd), "gate.rs still does not list {cmd} (要件102 契約11 の 5 のまま)");
     }
+    assert!(!gate.contains("\"new_window\""), "gate.rs still does not list new_window (要件102 契約11 の 5 のまま)");
 }
 
 // mock の gate で通る・通らないを見るための、同じ名前の probe(本物の command は AppState が要るので mock では呼べない)。
@@ -542,16 +547,27 @@ fn ac103_6_the_three_commands_follow_claude_attach_open_in_both_handler_lists() 
     // main への取り込み(2026-12-12): #989 の terminal_set_clipboard が入って 96 / 95。
     // 要件107 で改めた(2026-12-12 由谷承認 R1): ssh の接続先を見る command `terminal_ssh_status` を両方の一覧の retain_documents の直後に 1 つ足して 97 / 96(並び・名前のほかの assert は変えない)。
     // 要件104 で改めた(2026-12-13・docs/requirements/req-104.md「要件側更新の承認」3): Usage の窓の command 3 つ(agents_open_usage・usage_limits・usage_report)を両方の一覧の agent_root_pending の直後に足して 100 / 99(並び・名前のほかの assert は変えない)。
-    assert_eq!(lists[0].len(), 101, "webdriver list: 92 + terminal_set_clipboard (#989) + 3 (要件103) + 3 usage commands (要件104) + agents_end_session (要件110)");
-    assert_eq!(lists[1].len(), 100, "default list: 91 + terminal_set_clipboard (#989) + 3 (要件103) + 3 usage commands (要件104) + agents_end_session (要件110)");
+    // 要件120 で改めた(2026-12-20・仕様の変更に合わせる。根拠= req-120.md 契約1・2・9): リモートのターミナルへの落とし込みの command 2 つ(terminal_send_drop・terminal_send_local_drop)を両方の一覧の terminal_ssh_status の直後に足して 103 / 102(並び・名前のほかの assert は変えない)。
+    // 要件121 で改めた(2026-12-20・仕様の変更に合わせる。根拠= req-121.md 契約3・5・6): Explorer の送りの command 8 つ(explorer_upload_conflicts・begin・make_dir・file_start・chunk・file_end・abort・finish)を両方の一覧の terminal_send_local_drop の直後に足して 111 / 110(並び・名前のほかの assert は変えない)。
+    // 要件124 で改めた(2026-12-21・仕様の変更に合わせる。根拠= req-124.md 契約3 の 5): agents_show_root_window を両方の一覧の agents_end_session の直後(webdriver 版は __test_list_windows の前)に 1 つ足して 102 / 101。
+    // 取り込み(2026-12-22): main(要件120・121)の固定に要件124 の agents_show_root_window の 1 本を合わせる。
+    // 要件125 で改めた(2026-12-21・仕様の変更に合わせる。根拠= req-125.md 契約3 の 1): Agents の窓の New Window の command `agents_new_window` を両方の一覧の agents_show_root_window の直後(webdriver 版は __test_list_windows の前)に 1 つ足して 103 / 102。
+    // 取り込み(2026-12-22): main(要件120・121・124)の固定に要件125 の agents_new_window の 1 本を合わせる。
+    // 要件129 で改めた(2026-12-22・仕様の変更に合わせる。根拠= req-129.md 契約2 の 5): リモートのフォルダの一覧の command `list_remote_folders` を両方の一覧の list_dir の直後に 1 つ足して 104 / 103(並び・名前のほかの assert は変えない)。
+    // 取り込み(2026-12-22): main(要件120・121・124・125)の固定に要件129 の list_remote_folders の 1 本を合わせる。
+    // 要件130 で改めた(2026-12-22・仕様の変更に合わせる。根拠= req-130.md 契約3 の 1): メニューの一覧を返す command(keyboard_shortcuts)が get_theme の直後に入り 115 / 114。
+    assert_eq!(lists[0].len(), 115, "webdriver list: 92 + terminal_set_clipboard (#989) + 3 (要件103) + 3 usage commands (要件104) + agents_end_session (要件110) + 2 remote drop commands (要件120) + 8 explorer upload commands (要件121) + keyboard_shortcuts (要件130)");
+    assert_eq!(lists[1].len(), 114, "default list: 91 + terminal_set_clipboard (#989) + 3 (要件103) + 3 usage commands (要件104) + agents_end_session (要件110) + 2 remote drop commands (要件120) + 8 explorer upload commands (要件121) + keyboard_shortcuts (要件130)");
     assert_eq!(lists[0].last().map(String::as_str), Some("__test_list_windows"), "the webdriver helper stays last");
     // 要件104 で改めた(同上): 既定の一覧の最後は要件103 の 3 つでなく、その直後に続く要件104 の 3 つになる。
     // 要件110 で改めた(2026-12-14・仕様の変更に合わせる。根拠= req-110.md 契約1 (h)・契約3)。main への取り込み(2026-12-15)で要件104 に合わせた: 行を終わらせる command `agents_end_session` を両方の一覧の要件104 の 3 つ(… usage_report)の直後(webdriver 版は __test_list_windows の前)に 1 つ足して 101 / 100(既定の一覧は要件104 の 3 つのあとに agents_end_session で終わる)。
     let pending = lists[1].iter().position(|n| n == "agent_root_pending").expect("agent_root_pending");
     assert_eq!(
         &lists[1][pending + 1..],
-        &["agents_open_usage", "usage_limits", "usage_report", "agents_end_session"].map(String::from),
-        "the default list ends with the three, then 要件104's three, then 要件110's command"
+        // 要件124 で改めた(2026-12-21・仕様の変更に合わせる。根拠= req-124.md 契約3 の 5): 要件110 の command の後に agents_show_root_window が続く。
+        // 要件125 で改めた(2026-12-21・仕様の変更に合わせる。根拠= req-125.md 契約3 の 1): その後に agents_new_window が続く。
+        &["agents_open_usage", "usage_limits", "usage_report", "agents_end_session", "agents_show_root_window", "agents_new_window"].map(String::from),
+        "the default list ends with the three, then 要件104's three, then 要件110's command, then 要件124's, then 要件125's"
     );
 
     assert_eq!(
@@ -868,7 +884,9 @@ fn ac103_4_the_new_code_opens_no_session_itself_and_the_panels_command_stays_the
     assert!(squash(&params).contains("window:Window"), "… and the calling window (the tab is made in the window that calls it)");
     let body = fn_body(&panel, "agent_panel_open");
     assert!(squash(&body).starts_with("letlabel=caller(&window)?;"), "… checked first, as before");
-    assert!(calls(&body, "plan_for_key") && calls(&body, "panel_rows"), "… and decides with the panel's own functions, as before");
+    // 要件111 で改めた(2026-12-18・仕様の変更に合わせる。根拠= req-111.md 契約6・14・(h)): Sessions のパネルの Show All で出た行も
+    // 開けるよう、行はこの Mac の行(`local_rows(`)で引く。前の期待= `panel_rows(`(root の範囲)で引く。
+    assert!(calls(&body, "plan_for_key") && calls(&body, "local_rows"), "… and decides with the panel's own plan, looking the key up in This Mac's rows");
 }
 
 // ---------------------------------------------------------------------------
@@ -1408,9 +1426,11 @@ fn ac103_1_the_note_is_made_by_init_window_only_and_no_public_field_is_added() {
         ["sessions", "root_uri", "root_watch", "dir_watches", "initial_args"],
         "WindowState gets no new public field (the note is private, like the selected mark)"
     );
+    // 要件129 で改めた(2026-12-22・仕様の変更に合わせる。根拠= req-129.md 契約1): マシンに結びついた Dashboard の窓のマシンを
+    // `WindowArgs.dashboard_machine` に持つ(開いたときの引数。書き換えない)。前= 6 つの欄・後= 末尾に dashboard_machine を足した 7 つ。
     assert_eq!(
         pub_fields(&manager_code, "WindowArgs"),
-        ["initial_path", "root", "show_marks", "show_changed", "expanded_dirs", "web_url"],
+        ["initial_path", "root", "show_marks", "show_changed", "expanded_dirs", "web_url", "dashboard_machine"],
         "WindowArgs is not touched (what a window was opened with is not rewritten)"
     );
     assert_eq!(pub_fields(&code_of(FOR_ROOT_FILE), "WindowRoot"), ["label", "root"], "WindowRoot stays a label and a root");

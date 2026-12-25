@@ -17,6 +17,10 @@
  *   (この窓のタブで開いているセッションを Dashboard から押したとき、Rust の `tmux_reveal` がこの窓に合図を送る)
  * - `Dashboard.svelte` は `$lib/tmux-panel` の `TMUX_REFRESH_INTERVAL_MS`・`TMUX_NOT_INSTALLED_MESSAGE`・`TMUX_EMPTY_MESSAGE` を使い回す
  *
+ * ## 要件129 で改めた(2026-12-22・仕様の変更に合わせる=機能を削った。根拠= req-129.md 契約3 の 1・3)
+ * Dashboard の区画 TMUX を外したので、`tmuxActive`・区画の定数・`onOpenTmux`・`onRevealLocalTmux` の試験を外した。残すのは
+ * `onOpened` の受け口と `TMUX_REVEAL_TAB_EVENT` の受け口の 2 件。
+ *
  * ## 判断の記録(test-writer 2026-12-10)
  * - 受け口の文字面は、属性の式と、そこから名指しする関数の本体(2 段まで)を合わせて見る(関数の分け方は縛らない)
  * - Dashboard を閉じる口は `closeDashboard(` か `handleDashboardTrigger(` のどちらでもよい
@@ -28,7 +32,6 @@ import { resolve } from 'node:path';
 const SRC = resolve(__dirname, '..');
 const read = (rel: string) => readFileSync(resolve(SRC, rel), 'utf-8');
 const page = () => withoutComments(read('routes/+page.svelte'));
-const dashboard = () => withoutComments(read('components/Dashboard.svelte'));
 
 /** コメント(`//`・`/* … *\/`・`<!-- … -->`)を落とす。URL の `://` は残す。 */
 function withoutComments(src: string): string {
@@ -116,39 +119,15 @@ function attribute(tag: string, name: string): string | null {
 	return body.slice(1, -1);
 }
 
-describe('契約6: Dashboard は窓が前面の間だけ取り直す(tmuxActive)', () => {
-	test('<Dashboard tmuxActive={…windowFocused…}>', () => {
-		const expr = attribute(dashboardTag(page()), 'tmuxActive');
-		expect(expr, '<Dashboard> gets tmuxActive').not.toBeNull();
-		expect(expr!).toMatch(/\bwindowFocused\b/);
-	});
+// 要件129 で外した(2026-12-22・仕様の変更に合わせる=機能を削った。根拠= req-129.md 契約3 の 1・3): 「契約6: Dashboard は窓が前面の間だけ
+// 取り直す(tmuxActive)」の 2 件と「契約2: 区画の 1 行の英語は $lib/tmux-panel の定数」。前= <Dashboard tmuxActive={…windowFocused…}>・
+// Dashboard.svelte が TMUX_REFRESH_INTERVAL_MS・TMUX_NOT_INSTALLED_MESSAGE・TMUX_EMPTY_MESSAGE を使う・後= 区画も取り直しも無い
+// (req129.page-wiring.acceptance.test.ts と Dashboard.req129.wiring.test.ts が固定する)。
 
-	test('Dashboard.svelte は取り直しの間隔に $lib/tmux-panel の TMUX_REFRESH_INTERVAL_MS を使う', () => {
-		const src = dashboard();
-		expect(src).toMatch(/import\s*\{[^}]*\bTMUX_REFRESH_INTERVAL_MS\b[^}]*\}\s*from\s*'\$lib\/tmux-panel'/);
-		const importEnd = src.indexOf("'$lib/tmux-panel'");
-		expect(src.indexOf('TMUX_REFRESH_INTERVAL_MS', importEnd), 'used outside the import').toBeGreaterThan(-1);
-	});
-});
-
-describe('契約2: 区画の 1 行の英語は $lib/tmux-panel の定数', () => {
-	test('Dashboard.svelte が TMUX_NOT_INSTALLED_MESSAGE と TMUX_EMPTY_MESSAGE を import して使う', () => {
-		const src = dashboard();
-		for (const name of ['TMUX_NOT_INSTALLED_MESSAGE', 'TMUX_EMPTY_MESSAGE']) {
-			expect(src).toMatch(new RegExp(`import\\s*\\{[^}]*\\b${name}\\b[^}]*\\}\\s*from\\s*'\\$lib/tmux-panel'`));
-		}
-		expect(src).not.toMatch(/['"`]tmux is not installed\.['"`]/);
-		expect(src).not.toMatch(/['"`]No tmux sessions\.['"`]/);
-	});
-});
-
-describe('契約7・AC-98-4: 押したら root を替えた後に tmux のタブを作る(onOpenTmux → openTmuxTab)', () => {
-	test('<Dashboard onOpenTmux={…}> の受け口が openTmuxTab を呼ぶ', () => {
-		const src = page();
-		const expr = attribute(dashboardTag(src), 'onOpenTmux');
-		expect(expr, '<Dashboard> gets onOpenTmux').not.toBeNull();
-		expect(expand(src, expr!)).toContain('openTmuxTab(');
-	});
+describe('契約7・AC-98-4: Dashboard と tmux のタブ', () => {
+	// 要件129 で外した(同上): 「<Dashboard onOpenTmux={…}> の受け口が openTmuxTab を呼ぶ」。前= 区画の行で root を替えた後に tmux の
+	// タブを作る・後= Dashboard に tmux の行が無い。onOpened の受け口と TMUX_REVEAL_TAB_EVENT の受け口(Agents のパネル・ほかの窓から
+	// 表にするとき)は残すので、その 2 件は残す。
 
 	test('onOpened の受け口は今のまま(handleDashboardOpened)', () => {
 		expect(attribute(dashboardTag(page()), 'onOpened')).toBe('handleDashboardOpened');
@@ -170,32 +149,5 @@ describe('契約7・AC-98-4: 押したら root を替えた後に tmux のタブ
 	});
 });
 
-// ---------------------------------------------------------------------------
-// 仕上げのレビュー(コミット d68d12f9)の指摘5 に対応する追加(test-writer 2026-12-10)
-//
-// 契約7 の 1「この Vellis のどこかのタブで既に開いていればそのタブを表にする」(root は替えない)。この窓のまだ attach して
-// いない tmux のタブ(立ち上げ直して戻したまま一度も表にしていないタブ)は Rust の TmuxState に無いので、`tmux_reveal` では
-// 見つからない。ページがこの窓のタブ(`findTmuxTab(workspace.state, session)`)を見て答える受け口を Dashboard に渡す。
-// - `<Dashboard … onRevealLocalTmux={…}>`: 見つかれば `closeDashboard()` してから `workspace.activate(tab)` して true、
-//   無ければ false。窓に root が無い(起動の Dashboard)ときは false でよい(縛らない)
-// ---------------------------------------------------------------------------
-
-describe('指摘5・契約7 の 1: この窓のタブで開いていれば root を替えずにそのタブを表にする(onRevealLocalTmux)', () => {
-	test('<Dashboard onRevealLocalTmux={…}> の受け口が findTmuxTab(workspace.state, …) で探し、閉じてから表にする', () => {
-		const src = page();
-		const expr = attribute(dashboardTag(src), 'onRevealLocalTmux');
-		expect(expr, '<Dashboard> gets onRevealLocalTmux').not.toBeNull();
-		const text = expand(src, expr!);
-		const find = text.search(/\bfindTmuxTab\(\s*workspace\.state\s*,/);
-		const close = text.search(/\bcloseDashboard\(/);
-		const activate = text.search(/\bworkspace\.activate\(/);
-		expect(find, 'looks in this window: findTmuxTab(workspace.state, session)').toBeGreaterThanOrEqual(0);
-		expect(close, 'closes the Dashboard (closeDashboard)').toBeGreaterThanOrEqual(0);
-		expect(activate, 'brings the tab to the front (workspace.activate)').toBeGreaterThanOrEqual(0);
-		expect(find).toBeLessThan(close);
-		expect(close, 'the Dashboard closes before the tab comes to the front').toBeLessThan(activate);
-		expect(text, 'answers true when it found the tab').toMatch(/\btrue\b/);
-		expect(text, 'answers false when it did not').toMatch(/\bfalse\b/);
-		expect(text, 'the root is not changed here').not.toMatch(/\bset_root\b|\bapplyRoot\(/);
-	});
-});
+// 要件129 で外した(同上): 「指摘5・契約7 の 1: この窓のタブで開いていれば root を替えずにそのタブを表にする(onRevealLocalTmux)」。
+// 前= <Dashboard onRevealLocalTmux={…}> が findTmuxTab で探して閉じてから表にする・後= Dashboard に tmux の行が無い。

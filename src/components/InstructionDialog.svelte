@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { isImeKey } from '$lib/ime-key';
+
 	/**
 	 * Modal for entering an AI instruction against a marked range.
 	 * Spec: `docs/ai-collab.md` 改訂 2 §11.2.
@@ -37,6 +39,8 @@
 
 	function handleKeydown(e: KeyboardEvent) {
 		if (e.key === 'Escape') {
+			// Issue #1034: the Escape that cancels a conversion is left to the IME.
+			if (isImeKey(e)) return;
 			e.preventDefault();
 			onCancel();
 		} else if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {

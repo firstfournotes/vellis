@@ -44,19 +44,25 @@ import { installGateRecorder, invokeFromPage, readCapturedIpc, readGateRecord, r
  *       `Open theta in Vellis`
  *   W2  (b) 契約3 の 1・契約4 の 1: the worktree's window is open (opened by the gate) — the worktree's rows say
  *       `Show theta-wt`, the row of R itself still `Open theta in Vellis`; a press on the tmux row brings THAT window
- *       forward (AXMain) and shows a `tmux: theta` tab there (the agent's pane active on the throwaway server); a press on
+ *       forward (AXMain) and shows a `theta` tab there (要件111 契約11: a tmux tab's title is the session's name only;
+ *       `tmux: theta` before) (the agent's pane active on the throwaway server); a press on
  *       the Background row brings it forward and shows a `claude: p106-wt-bg` tab (the fake claude got `attach`); no
  *       window is added; that window asked agent_panel_open with the row's key only; no one line in any form
- *   W3  契約1 の 2・契約2 の 3: the worktree's window's Agents panel lists the worktree's two rows only (not the row of R,
- *       not the row of notes), each with the worktree mark (data-testid agents-worktree-<key>) and the folder as before
- *       (`src`, `.`)
+ *   W3  契約1 の 2・契約2 の 3: the worktree's window's Sessions panel (要件111 契約1; the Agents panel before it) lists the
+ *       worktree's two sessions only (not the row of R, not the row of notes): since 要件111 契約2 の 1 the tmux session
+ *       `theta` (under the window's root) is ONE row that holds its one agent p106-wt-tmux (no row of the agent's own),
+ *       its folder `src` (its front pane: the agent's, made active by W2's press); the Background row with the worktree
+ *       mark (data-testid agents-worktree-<key>) and the folder `.` as before. Before 要件111: two agent rows, each with
+ *       the mark (`src`, `.`)
  *   W4  (a) 契約3 の 2・契約1 の 4: no window of the worktree or the repository — a press on the tmux row opens ONE window
- *       on file://~/w/theta (the repository, not the worktree), in front, with a `tmux: theta` tab (the hand-off at its
+ *       on file://~/w/theta (the repository, not the worktree), in front, with a `theta` tab (the hand-off at its
  *       start); then the rows say `Show theta`; a press on the Background row (main in front first) brings that window
  *       forward with a `claude: p106-wt-bg` tab (the event's way); then the window is closed and the other order is run:
  *       Background opens the window (hand-off), tmux brings it forward (event). No one line on any of the four
- *   W5  契約1 の 1・契約2 の 2: the repository's window's Agents panel lists the worktree's rows mixed with the row of R —
- *       `theta-wt/src` and `theta-wt` with the worktree mark, `.` without it — and not the row of notes
+ *   W5  契約1 の 1・契約2 の 2: the repository's window's Sessions panel lists the worktree's rows mixed with the row of R —
+ *       `theta-wt/src` and `theta-wt` with the worktree mark, `.` without it — and not the row of notes; no other row
+ *       (要件111 契約6: the tmux session `theta` lives in ~/w/theta-wt, outside this window's root, so it is no session
+ *       row here and its agent p106-wt-tmux stays a row of its own, as the agents' range of 要件106 has it)
  *   W6  契約3 の 1 with both windows open: the worktree's rows say `Show theta-wt` and the row of R `Show theta`; with no
  *       tab of the row open anywhere (the gate first closes the one W4 left in the repository's window: with it open the
  *       product brings THAT tab forward and answers `shown` — one claude-attach tab per session), a press
@@ -66,7 +72,7 @@ import { installGateRecorder, invokeFromPage, readCapturedIpc, readGateRecord, r
  *   the last `it` fails when any judgement failed or any gate was stopped by the environment
  * Every press is also judged as G13 of 要件103 is (契約6 の 1): the Agents page sent agents_mark_read and agents_open_root
  * with the row's key only, and otherwise only agents_root_windows / agents_snapshot without an argument.
- * "No one line" = the Agents panel of the window that shows the session shows no click notice (`agents-click-notice`)
+ * "No one line" = the Sessions panel of the window that shows the session shows no click notice (`agents-click-notice`)
  * at all while the session's tab comes and for 5 s after it — neither `This session can't be shown here.` (契約5 の 2)
  * nor 要件103's `Not running under this folder — it can't be shown here.` (契約5 の 1).
  * Not here (tmux, the worktree's window and the repository's window both open): a press on the tmux row then goes to
@@ -91,6 +97,9 @@ import { installGateRecorder, invokeFromPage, readCapturedIpc, readGateRecord, r
  * self-skipping otherwise. Without VELLIS_GATE_REALINPUT (or when no real click reaches the page) the rows are pressed
  * by webdriver's click instead, and the run is stopped as `environment` — never green. Not run on a device when written
  * (2026-12-12, 要件106 周回3): the red / green verdict belongs to the test runner.
+ * 要件111 ステージ1 (2026-12-18, 仕様の変更に合わせる; req-111.md 契約1・2・6・11): the Agents panel and the tmux panel are one
+ * Sessions panel (`panel-sessions`), a tmux session is one row that holds its one agent, a tmux tab's title is the
+ * session's name only (a tmux tab is told by the throwaway server's session names). Not run on a device when written.
  */
 
 const DEVICE = process.env.VELLIS_GATE_DEVICE === '1';
@@ -116,7 +125,8 @@ const showHint = (name: string) => `Show ${name}`;
 const openHint = (name: string) => `Open ${name} in Vellis`;
 const REPO_NAME = 'theta';
 const WT_NAME = 'theta-wt';
-const TMUX_TITLE = 'tmux: theta';
+/** 要件111 契約11: the tmux tab's title is the session's name only (`tmux: theta` before). */
+const TMUX_TITLE = 'theta';
 const WT_BG_TITLE = 'claude: p106-wt-bg';
 const R_BG_TITLE = 'claude: p106-r-bg';
 const NAMES = ['p106-wt-tmux', 'p106-wt-bg', 'p106-r-bg', 'p106-n-other'];
@@ -519,6 +529,8 @@ async function bringDocFront(gate: string, label: string): Promise<boolean> {
 interface TabInfo {
 	id: string;
 	title: string;
+	/** The tab's hover text (its `title` attribute); null when it has none. */
+	tooltip: string | null;
 	selected: boolean;
 	group: string;
 	focused: boolean;
@@ -530,6 +542,7 @@ async function tabs(): Promise<TabInfo[]> {
 			return {
 				id: el.dataset.tabId ?? '',
 				title: (el.querySelector('.tab-title')?.textContent ?? '').trim(),
+				tooltip: el.getAttribute('title'),
 				selected: el.getAttribute('aria-selected') === 'true',
 				group: g?.dataset.groupId ?? '',
 				focused: g?.dataset.focused === 'true',
@@ -538,7 +551,19 @@ async function tabs(): Promise<TabInfo[]> {
 	);
 }
 const frontTab = (list: TabInfo[]) => list.find((t) => t.focused && t.selected) ?? null;
-const isSessionTab = (t: TabInfo) => t.title.startsWith('tmux:') || t.title.startsWith('claude:');
+/**
+ * The names of the sessions on the gate's throwaway tmux server (set in `before`). 要件111 契約11: a tmux tab's title is
+ * its session's name only, so a tab is told for a tmux tab by these names.
+ */
+let tmuxSessionNames: () => string[] = () => [];
+let tmuxNamesRead = { at: 0, names: [] as string[] };
+function knownTmuxNames(): string[] {
+	if (Date.now() - tmuxNamesRead.at > 2_000) tmuxNamesRead = { at: Date.now(), names: tmuxSessionNames() };
+	return tmuxNamesRead.names;
+}
+/** A tmux tab: titled with a session's name on the throwaway server, or a remote one (its hover text `tmux: <name> on <host>`). */
+const isTmuxTab = (t: TabInfo) => (t.tooltip ?? '').startsWith('tmux: ') || knownTmuxNames().includes(t.title);
+const isSessionTab = (t: TabInfo) => isTmuxTab(t) || t.title.startsWith('claude:');
 async function activateTab(id: string): Promise<boolean> {
 	await browser.execute((tid) => {
 		document.querySelector<HTMLElement>(`.tab-strip .tab[data-tab-id="${tid}"]`)?.click();
@@ -561,8 +586,15 @@ async function plainTabToFront(label: string): Promise<boolean> {
 	return (await waitFor(tabs, (l) => !!frontTab(l) && !isSessionTab(frontTab(l)!), 5_000)).ok;
 }
 interface PanelRow {
+	/** An agent's row: its key (`agents-row-<key>`); a tmux session's row: `tmux:<session id>` (`tmux-row-<id>`). */
 	key: string;
-	/** The folder field's text (`.agents-row-folder`); null when the row shows none. */
+	/** 要件111 契約2 の 1: a tmux session's row (one row per session, holding the agent of its pane). */
+	tmux: boolean;
+	/** A tmux session's row: the session's name (`.tmux-row-name`); null for an agent's row. */
+	session: string | null;
+	/** A tmux session's row: the name of the agent it holds (`.session-agent-name`); null when it shows none. */
+	agentName: string | null;
+	/** The folder field's text (`.agents-row-folder`, a tmux session's `.tmux-row-folder`); null when the row shows none. */
 	folder: string | null;
 	/** The worktree mark (data-testid agents-worktree-<key>) is in the row. */
 	mark: boolean;
@@ -573,19 +605,32 @@ interface PanelFacts {
 	rows: PanelRow[];
 	clickNotice: string | null;
 }
+/** The Sessions panel of the current window (要件111 契約1; the Agents panel before it): every row, child rows too. */
 async function panelFacts(): Promise<PanelFacts> {
 	return browser.execute(() => {
 		const collapse = (s: string | null | undefined) => (s ?? '').replace(/\s+/g, ' ').trim();
-		const panel = document.querySelector('[data-testid="panel-agents"] .agents-panel');
+		const panel = document.querySelector('[data-testid="panel-sessions"] .sessions-panel');
 		const line = panel?.querySelector('[data-testid="agents-click-notice"]') ?? null;
 		return {
 			present: panel !== null,
 			rows: panel
-				? Array.from(panel.querySelectorAll<HTMLElement>('button[data-testid^="agents-row-"]')).map((b) => {
-						const key = (b.getAttribute('data-testid') ?? '').replace(/^agents-row-/, '');
-						const folder = b.querySelector('.agents-row-folder');
-						const mark = b.querySelector(`[data-testid="agents-worktree-${CSS.escape(key)}"]`);
-						return { key, folder: folder ? collapse(folder.textContent) : null, mark: mark !== null, markTitle: mark?.getAttribute('title') ?? null };
+				? Array.from(panel.querySelectorAll<HTMLElement>('.session-row[data-testid^="agents-row-"], .session-row[data-testid^="tmux-row-"]')).map((b) => {
+						const testid = b.getAttribute('data-testid') ?? '';
+						const tmux = testid.startsWith('tmux-row-');
+						const key = tmux ? `tmux:${testid.replace(/^tmux-row-/, '')}` : testid.replace(/^agents-row-/, '');
+						const folder = b.querySelector(tmux ? '.tmux-row-folder' : '.agents-row-folder');
+						const mark = b.querySelector('[data-testid^="agents-worktree-"]');
+						const name = b.querySelector('.tmux-row-name');
+						const agentName = b.querySelector('.session-agent-name');
+						return {
+							key,
+							tmux,
+							session: tmux && name ? collapse(name.textContent) : null,
+							agentName: agentName ? collapse(agentName.textContent) : null,
+							folder: folder ? collapse(folder.textContent) : null,
+							mark: mark !== null,
+							markTitle: mark?.getAttribute('title') ?? null,
+						};
 					})
 				: [],
 			clickNotice: line ? collapse(line.textContent) : null,
@@ -618,13 +663,13 @@ interface SessionWatch {
 	/** The tab titled `title` was in front of the window within the time. */
 	tabOk: boolean;
 	tabs: TabInfo[];
-	/** Every text the Agents panel's click notice showed while watched (none = no one line). */
+	/** Every text the Sessions panel's click notice showed while watched (none = no one line). */
 	notices: string[];
 	after_ms: number | null;
 }
 /**
  * Watch the current window until the tab `title` is in front (at most `ms`), and `settle` ms more: the session's tab,
- * and every one line its Agents panel shows (the line stays 4 s, so it is watched from the moment the window is there).
+ * and every one line its Sessions panel shows (the line stays 4 s, so it is watched from the moment the window is there).
  */
 async function watchSession(title: string, ms: number, settle = 5_000): Promise<SessionWatch> {
 	const start = Date.now();
@@ -648,7 +693,7 @@ async function watchSession(title: string, ms: number, settle = 5_000): Promise<
 function judgeNoLine(gate: string, what: string, w: SessionWatch): void {
 	judge(
 		gate,
-		`${what}: no one line in that window’s Agents panel (neither "${SESSION_NOT_SHOWN_NOTICE}" nor "${OLD_NOT_UNDER_ROOT_NOTICE}" nor any other)`,
+		`${what}: no one line in that window’s Sessions panel (neither "${SESSION_NOT_SHOWN_NOTICE}" nor "${OLD_NOT_UNDER_ROOT_NOTICE}" nor any other)`,
 		w.notices.length === 0,
 		{ notices: w.notices, new_words_seen: w.notices.includes(SESSION_NOT_SHOWN_NOTICE), old_words_seen: w.notices.includes(OLD_NOT_UNDER_ROOT_NOTICE) },
 	);
@@ -1137,6 +1182,11 @@ describe('要件106 gate: a session in a git worktree outside its repository sho
 		await waitForAppMounted();
 		current = await browser.getWindowHandle();
 		ex = readExpect();
+		const tmuxEx = ex;
+		tmuxSessionNames = () => {
+			const out = tmuxOr(tmuxEx, ['list-sessions', '-F', '#{session_name}']);
+			return out.startsWith('ERROR:') ? [] : out.split('\n').filter(Boolean);
+		};
 		pid = appPid();
 		await installGateRecorder();
 		await setIpcCapture(DOC_CAPTURE);
@@ -1245,17 +1295,22 @@ describe('要件106 gate: a session in a git worktree outside its repository sho
 		const end = await tabs();
 		judge('W2', '(b) the worktree’s window has one tmux tab and one claude-attach tab of the rows', end.filter((t) => t.title === TMUX_TITLE).length === 1 && end.filter((t) => t.title === WT_BG_TITLE).length === 1, { tabs: end });
 
-		// W3: the worktree's window's Agents panel — the worktree's rows only, with the mark.
+		// W3: the worktree's window's Sessions panel (要件111 契約1) — the worktree's sessions only. 要件111 契約2 の 1: the tmux
+		// session `theta` (under this window's root) is one row that holds its one agent p106-wt-tmux — no row of the agent's
+		// own (before 要件111: the agent's row, folder "src" with the worktree mark). Its folder is its front pane's (要件95):
+		// the agent's pane, made active by the press above.
 		const kT = R('p106-wt-tmux').key;
 		const kB = R('p106-wt-bg').key;
-		const panel = await waitFor(() => safe(panelFacts, null), (p) => !!p && p.rows.some((x) => x.key === kT) && p.rows.some((x) => x.key === kB), 20_000, 500);
+		const isTheta = (x: PanelRow) => x.tmux && x.session === e.tmux.session;
+		const panel = await waitFor(() => safe(panelFacts, null), (p) => !!p && p.rows.some(isTheta) && p.rows.some((x) => x.key === kB), 20_000, 500);
 		const rows = panel.value?.rows ?? [];
-		judge('W3', '契約1 の 2: the worktree’s window’s Agents panel lists the worktree’s two rows and no other (not the row of ~/w/theta, not the row of notes)', panel.ok && rows.length === 2, { rows });
-		const rT = rows.find((x) => x.key === kT);
+		judge('W3', `契約1 の 2・要件111 契約2: the worktree’s window’s Sessions panel lists the worktree’s two sessions and no other — the tmux session ${e.tmux.session} and the Background row (not the row of ~/w/theta, not the row of notes)`, panel.ok && rows.length === 2, { rows });
+		const rT = rows.find(isTheta);
 		const rB = rows.find((x) => x.key === kB);
-		judge('W3', '契約2 の 3: the tmux row’s folder is "src" (relative to the window’s root, as before) with the worktree mark', !!rT && rT.folder === 'src' && rT.mark, { row: rT });
+		judge('W3', `要件111 契約2 の 1・契約4: the tmux session ${e.tmux.session}’s row holds its agent p106-wt-tmux (its name shown, no row of the agent’s own) and its folder is "src" (relative to the window’s root)`, !!rT && rT.agentName === 'p106-wt-tmux' && rT.folder === 'src' && !rows.some((x) => x.key === kT), { row: rT });
+		fact('W3', 'the tmux session’s row and the worktree mark (要件111 契約4 does not list the mark for a tmux session’s row: recorded, not judged)', { mark: rT?.mark ?? null, markTitle: rT?.markTitle ?? null });
 		judge('W3', '契約2 の 3: the Background row’s folder is "." with the worktree mark', !!rB && rB.folder === '.' && rB.mark, { row: rB });
-		judge('W3', 'the mark says Worktree on hover (title, 質問 11)', !!rT && !!rB && rT.markTitle === 'Worktree' && rB.markTitle === 'Worktree', { tmux: rT, background: rB });
+		judge('W3', 'the mark says Worktree on hover (title, 質問 11)', !!rB && rB.markTitle === 'Worktree', { background: rB });
 		judge('W3', 'nothing in that panel is the row of ~/w/theta itself', !rows.some((x) => x.key === R('p106-r-bg').key), { rows });
 		fact('W3', 'screenshot of the worktree’s window', { file: await shot('req106-w3-wt-panel') });
 
@@ -1284,24 +1339,26 @@ describe('要件106 gate: a session in a git worktree outside its repository sho
 		await judgeHints('W4', 'after the press opened the repository’s window (契約4 の 1)', { 'p106-wt-tmux': showHint(REPO_NAME), 'p106-wt-bg': showHint(REPO_NAME), 'p106-r-bg': showHint(REPO_NAME) }, 25_000);
 		fact('W4', 'screenshot of the repository’s window with the tmux tab', { file: await inWindow(win1, () => shot('req106-w4-repo-tmux')) });
 
-		// W5: the repository's window's Agents panel — the worktree's rows mixed with the row of R, with the worktree's name and mark.
+		// W5: the repository's window's Sessions panel — the worktree's rows mixed with the row of R, with the worktree's name
+		// and mark. 要件111 契約6: the tmux session `theta` lives in ~/w/theta-wt, outside this window's root (要件95 契約4 の 1),
+		// so it is no session row here; its agent p106-wt-tmux is in the agents' range (要件106) and stays a row of its own.
 		await switchTo(win1);
 		const kT = tmuxRow.key;
 		const kB = bgRow.key;
 		const kR = R('p106-r-bg').key;
 		const panel = await waitFor(() => safe(panelFacts, null), (p) => !!p && [kT, kB, kR].every((k) => p.rows.some((x) => x.key === k)), 20_000, 500);
 		const rows = panel.value?.rows ?? [];
-		judge('W5', '契約1 の 1: the repository’s window’s Agents panel lists the worktree’s two rows and the row of ~/w/theta itself', panel.ok, { rows });
+		judge('W5', '契約1 の 1: the repository’s window’s Sessions panel lists the worktree’s two rows and the row of ~/w/theta itself', panel.ok, { rows });
 		const rT = rows.find((x) => x.key === kT);
 		const rB = rows.find((x) => x.key === kB);
 		const rR = rows.find((x) => x.key === kR);
-		judge('W5', '契約2 の 2: the tmux row’s folder is "theta-wt/src" (the worktree’s folder name and the rest) with the worktree mark', !!rT && rT.folder === `${WT_NAME}/src` && rT.mark, { row: rT });
+		judge('W5', '契約2 の 2: the row of p106-wt-tmux (an agent’s row here: its tmux session is outside this root) has the folder "theta-wt/src" (the worktree’s folder name and the rest) with the worktree mark', !!rT && rT.folder === `${WT_NAME}/src` && rT.mark, { row: rT });
 		judge('W5', '契約2 の 2: the Background row’s folder is "theta-wt" with the worktree mark', !!rB && rB.folder === WT_NAME && rB.mark, { row: rB });
 		judge('W5', 'the mark says Worktree on hover (title)', !!rT && !!rB && rT.markTitle === 'Worktree' && rB.markTitle === 'Worktree', { tmux: rT, background: rB });
 		judge('W5', '契約2 の 3: the row of ~/w/theta itself says "." without the mark', !!rR && rR.folder === '.' && !rR.mark, { row: rR });
 		judge('W5', 'the row of notes/docs is not in it (cwd outside ~/w/theta, root ~/w/notes/docs)', !rows.some((x) => x.key === R('p106-n-other').key), { rows });
-		judge('W5', 'the worktree’s rows are mixed in the one list (契約1 の 3: no list of their own): the panel has exactly these three rows', rows.length === 3, { rows });
-		fact('W5', 'screenshot of the repository’s window’s Agents panel', { file: await shot('req106-w5-repo-panel') });
+		judge('W5', 'the worktree’s rows are mixed in the one list (契約1 の 3: no list of their own): the panel has exactly these three rows (no tmux session’s row: theta is outside this root)', rows.length === 3 && !rows.some((x) => x.tmux), { rows });
+		fact('W5', 'screenshot of the repository’s window’s Sessions panel', { file: await shot('req106-w5-repo-panel') });
 
 		await mainToFront('W4');
 		const n0 = attaches(e.calls, 'p106-wt-bg');

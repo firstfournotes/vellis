@@ -53,21 +53,22 @@ const EXPECTED_TABLE: Omit<PanelDefinition, 'flag'>[] = [
 	{ id: 'marks', title: 'MARKS', defaultSide: 'right', defaultVisible: false },
 	// 要件95 段階1 で改めた(2026-12-05 由谷承認・docs/requirements/req-95.md 契約1): 5 行目 tmux(フラグなし・右・既定で表示)。
 	// 要件102 ステージ1 で改めた(2026-12-10 由谷承認 1・docs/requirements/req-102.md 契約1 の 1): marks の後・tmux の前に agents(フラグなし・右・既定で表示)。
-	{ id: 'agents', title: 'AGENTS', defaultSide: 'right', defaultVisible: true },
-	{ id: 'tmux', title: 'TMUX', defaultSide: 'right', defaultVisible: true },
+	// 要件111 ステージ1 で改めた(2026-12-18・仕様の変更に合わせる。根拠= req-111.md (a)・契約1・AC-111-1): agents と tmux の 2 行を
+	// sessions の 1 行(SESSIONS・右・既定で表示・フラグなし。今の agents の位置)にまとめた。前= agents・tmux の 2 行(6 行)・後= sessions(5 行)。
+	{ id: 'sessions', title: 'SESSIONS', defaultSide: 'right', defaultVisible: true },
 ];
 
 describe('AC-92-1: 登録簿は契約3 の 4 行 + 要件95 の tmux の 5 行と一致する(識別子・見出し・既定の置き場・既定の表示)', () => {
-	// 要件102(承認 1): agents が入り 6 行。
-	test('PANEL_TABLE は 6 行で、この順・この値', () => {
-		expect(PANEL_TABLE).toHaveLength(6);
+	// 要件102(承認 1): agents が入り 6 行。要件111: agents と tmux が sessions 1 つになり 5 行。
+	test('PANEL_TABLE は 5 行で、この順・この値', () => {
+		expect(PANEL_TABLE).toHaveLength(5);
 		expect(PANEL_TABLE.map(({ id, title, defaultSide, defaultVisible }) => ({ id, title, defaultSide, defaultVisible }))).toEqual(
 			EXPECTED_TABLE
 		);
 	});
 
 	test('PANEL_IDS は表の id の列', () => {
-		expect([...PANEL_IDS]).toEqual(['explorer', 'recent-files', 'find-in-folder', 'marks', 'agents', 'tmux']);
+		expect([...PANEL_IDS]).toEqual(['explorer', 'recent-files', 'find-in-folder', 'marks', 'sessions']);
 	});
 
 	test('識別子は英小文字とハイフンだけ(契約2)', () => {
@@ -96,13 +97,13 @@ describe('AC-92-1: 登録簿は契約3 の 4 行 + 要件95 の tmux の 5 行�
 });
 
 describe('AC-92-1: panelRegistry(isEnabled) — ai_marks が無効なら marks が除かれる', () => {
-	// 要件102(承認 1): agents が入り 6 行 / 5 行。
-	test('全部有効 → 6 行(表と同じ順)', () => {
-		expect(panelRegistry(allOn).map((r) => r.id)).toEqual(['explorer', 'recent-files', 'find-in-folder', 'marks', 'agents', 'tmux']);
+	// 要件102(承認 1): agents が入り 6 行 / 5 行。要件111(契約1): sessions 1 つで 5 行 / 4 行。
+	test('全部有効 → 5 行(表と同じ順)', () => {
+		expect(panelRegistry(allOn).map((r) => r.id)).toEqual(['explorer', 'recent-files', 'find-in-folder', 'marks', 'sessions']);
 	});
 
-	test('全部無効 → marks を除く 5 行', () => {
-		expect(panelRegistry(allOff).map((r) => r.id)).toEqual(['explorer', 'recent-files', 'find-in-folder', 'agents', 'tmux']);
+	test('全部無効 → marks を除く 4 行', () => {
+		expect(panelRegistry(allOff).map((r) => r.id)).toEqual(['explorer', 'recent-files', 'find-in-folder', 'sessions']);
 	});
 
 	test('isEnabled には ai_marks だけを聞く(他のフラグ名は聞かない)', () => {
@@ -114,10 +115,10 @@ describe('AC-92-1: panelRegistry(isEnabled) — ai_marks が無効なら marks �
 		expect(new Set(asked)).toEqual(new Set([AI_MARKS_FLAG]));
 	});
 
-	// 要件102(承認 1): agents が入り 6 行 / 5 行。
-	test('ai_marks だけ真 → 6 行・ai_marks だけ偽 → 5 行(他のフラグの真偽は関係ない)', () => {
-		expect(panelRegistry((n) => n === AI_MARKS_FLAG)).toHaveLength(6);
-		expect(panelRegistry((n) => n !== AI_MARKS_FLAG)).toHaveLength(5);
+	// 要件102(承認 1): agents が入り 6 行 / 5 行。要件111(契約1): 5 行 / 4 行。
+	test('ai_marks だけ真 → 5 行・ai_marks だけ偽 → 4 行(他のフラグの真偽は関係ない)', () => {
+		expect(panelRegistry((n) => n === AI_MARKS_FLAG)).toHaveLength(5);
+		expect(panelRegistry((n) => n !== AI_MARKS_FLAG)).toHaveLength(4);
 	});
 
 	test('返る行は表の行と同じ値(見出し・置き場・表示)で、呼ぶたびに新しい配列(表を書き換えない)', () => {
@@ -129,18 +130,19 @@ describe('AC-92-1: panelRegistry(isEnabled) — ai_marks が無効なら marks �
 			EXPECTED_TABLE
 		);
 		a.pop();
-		expect(PANEL_TABLE).toHaveLength(6); // 要件102(承認 1)
+		expect(PANEL_TABLE).toHaveLength(5); // 要件102(承認 1)・要件111(契約1)
 	});
 });
 
 describe('AC-92-1: isPanelId — 登録簿の識別子だけを通す(契約2「登録簿に無い識別子は捨てる」の材料)', () => {
-	// 要件102(承認 1): agents を足して 6 つ。
-	test('6 つの識別子は真', () => {
-		for (const id of ['explorer', 'recent-files', 'find-in-folder', 'marks', 'agents', 'tmux']) expect(isPanelId(id)).toBe(true);
+	// 要件102(承認 1): agents を足して 6 つ。要件111(契約1): agents・tmux が sessions になり 5 つ。
+	test('5 つの識別子は真', () => {
+		for (const id of ['explorer', 'recent-files', 'find-in-folder', 'marks', 'sessions']) expect(isPanelId(id)).toBe(true);
 	});
 
 	test('知らない綴り・大文字・空・非文字列は偽', () => {
-		for (const v of ['outline', 'Explorer', 'recent_files', '', ' explorer', null, undefined, 1, {}, ['explorer']]) {
+		// 要件111(契約1): もう無い agents・tmux も偽。
+		for (const v of ['agents', 'tmux', 'Sessions', 'outline', 'Explorer', 'recent_files', '', ' explorer', null, undefined, 1, {}, ['explorer']]) {
 			expect(isPanelId(v), String(v)).toBe(false);
 		}
 	});

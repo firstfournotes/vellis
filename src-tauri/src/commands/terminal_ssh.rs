@@ -10,14 +10,17 @@
 
 use std::collections::HashMap;
 
-use tauri::{State, Window};
+use tauri::{Manager, State, Window};
 
+use super::tmux::{blocking, client};
 use super::AppState;
-use crate::terminal::session::TerminalManager;
+use crate::sessions::{tmux_tab_ssh_hosts, tmux_tabs_now};
+use crate::terminal::session::{pane_ssh_host, TerminalManager};
 use crate::terminal::ssh_host::{
     title_after_root_change, window_ssh_host, window_title_with_ssh, SshHost, SSH_TITLE_SEPARATOR,
 };
 use crate::terminal::terminal_allowed;
+use crate::tmux::TmuxState;
 use crate::window::title::derive_window_title;
 
 fn caller(window: &Window) -> Result<String, String> {
@@ -34,15 +37,37 @@ fn caller(window: &Window) -> Result<String, String> {
 /// `focused` session is one of them, and otherwise as its root names it:
 /// `<name> — ssh: <root's host>` for an ssh root, `<name>` for a local one
 /// (契約3 の追補 4・5).
+///
+/// requirements.md #111 契約11 (m): a tmux tab of this Mac whose session's
+/// selected pane runs ssh in front is one of them too (its host told the way
+/// of #107, on the pane's terminal). The session is the one the tab shows now;
+/// a tab whose session is not known has no host.
 #[tauri::command]
 pub async fn terminal_ssh_status(
     focused: Option<u32>,
     window: Window,
     state: State<'_, AppState>,
     terminals: State<'_, TerminalManager>,
+    tmux: State<'_, TmuxState>,
 ) -> Result<HashMap<u32, SshHost>, String> {
     let label = caller(&window)?;
-    let hosts = terminals.ssh_hosts_of(&label);
+    let mut hosts = terminals.ssh_hosts_of(&label);
+    if !tmux.local_tabs_of(&label).is_empty() {
+        if let Some(tmux_client) = client(&window, &tmux).await {
+            // The panes' processes are read off the async thread too (tmux and sysctl).
+            let (app, owner) = (window.app_handle().clone(), label.clone());
+            let tab_hosts = blocking(move || {
+                let terminals = app.state::<TerminalManager>();
+                let now = tmux_tabs_now(&app.state::<TmuxState>(), &owner, &|id| terminals.shell_pid(&owner, id).ok(), &tmux_client)?;
+                let tabs: HashMap<u32, String> = now.into_iter().filter_map(|(id, session)| Some((id, session?))).collect();
+                let active = tmux_client.list_active_pane_pids().unwrap_or_default();
+                Ok(tmux_tab_ssh_hosts(&tabs, &active, &pane_ssh_host))
+            })
+            .await
+            .unwrap_or_default();
+            hosts.extend(tab_hosts);
+        }
+    }
     let host = focused.and_then(|id| hosts.get(&id));
     let now = window.title().ok();
     // A window this command never named stays as init_window / set_root left

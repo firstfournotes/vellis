@@ -27,6 +27,8 @@
  * export function agentPanelRowView(row: AgentRow, rootDisplay: string): AgentPanelRowView;
  *   // symbol / label / detail は row.display(Rust の display() の記号と文字)のまま・colorToken は statusColorToken(row.status)・
  *   // subagents は subagentLabel(row.children.length)
+ *   //   → 要件122 で改めた(2026-12-21・仕様の変更に合わせる。根拠=要件122 契約5「Agents のパネルは数の元だけを契約1・3 にそろえる」・契約7):
+ *   //     subagents は subagentLabel(row.active_children)(Rust が meta.json から数えた動いているサブエージェントの数。止まっている?・終わったものは数えない)
  * export interface AgentPanelLaunchInput { remote: boolean; tmuxAvailable: boolean; claudeFound: boolean; codexFound: boolean }
  * export interface AgentPanelLaunchState { claude: boolean; codex: boolean; notice: string | null }
  * export function agentPanelLaunchState(input: AgentPanelLaunchInput): AgentPanelLaunchState;
@@ -69,7 +71,7 @@ import {
 	subagentLabel,
 } from './agent-panel';
 import { statusColorToken } from './status-color';
-import type { AgentRow, ChildRow, Origin, RowStatus, StatusDisplay } from './snapshot';
+import type { AgentRow, Origin, RowStatus, StatusDisplay, SubagentRow } from './snapshot';
 
 const REPO_ROOT = resolve(__dirname, '../../..');
 const NOW = 1_796_500_000_000;
@@ -87,8 +89,26 @@ const STATES: { status: RowStatus; display: StatusDisplay; rank: number; token: 
 	{ status: { kind: 'unknown', detail: null }, display: { symbol: '?', label: 'Unknown', detail: null }, rank: 4, token: '--color-text-secondary' },
 ];
 
-function child(id: string): ChildRow {
-	return { id, status: { kind: 'working' }, display: { symbol: '●', label: 'Working', detail: null }, title: null, msg: null };
+// 要件122 で改めた(2026-12-21・期待を変えない整理): 子の形を 7501 の `ChildRow` から meta.json の `SubagentRow` に。
+function child(id: string, state: SubagentRow['state'] = 'running'): SubagentRow {
+	const look = {
+		running: { status: { kind: 'working', detail: null }, display: { symbol: '●', label: 'Working', detail: null } },
+		stalled: { status: { kind: 'unknown', detail: null }, display: { symbol: '?', label: 'Unknown', detail: null } },
+		finished: { status: { kind: 'done' }, display: { symbol: '✓', label: 'Done', detail: null } },
+	}[state];
+	return {
+		id,
+		state,
+		...look,
+		team: null,
+		agent_type: 'general-purpose',
+		description: `task ${id}`,
+		model: 'Sonnet 5.5',
+		started_at_ms: NOW - 60_000,
+		finished_at_ms: state === 'finished' ? NOW - 30_000 : null,
+		children: [],
+		more: 0,
+	} as SubagentRow;
 }
 
 function row(key: string, over: Partial<AgentRow> = {}): AgentRow {
@@ -230,9 +250,16 @@ describe('AC-102-4: サブエージェントの数', () => {
 		expect(subagentLabel(12)).toBe('12 subagents');
 	});
 
-	it('子の記録の数から', () => {
+	// 要件122 で改めた(2026-12-21・区分=仕様の変更に合わせる。根拠=要件122 契約5・7・AC-122-5「Agents のパネルには一覧が出ず、数だけが契約3 の数」):
+	// 前の期待= 子の記録の数(row.children.length: 子 2 つ → '2 subagents')。後の期待= Rust が数えた動いているサブエージェントの数
+	// (row.active_children)。一覧(children)の行の数・止まっている?・終わったもの・入れ子の深さには左右されない。
+	it('動いているサブエージェントの数(active_children)から', () => {
 		expect(agentPanelRowView(row('pid:1'), ROOT).subagents).toBeNull();
-		expect(agentPanelRowView(row('pid:1', { children: [child('a'), child('b')] }), ROOT).subagents).toBe('2 subagents');
+		expect(agentPanelRowView(row('pid:1', { children: [child('a'), child('b')], active_children: 2 }), ROOT).subagents).toBe('2 subagents');
+		// 動いている= a・d・e・f の 4 つ(一覧の 1 段目は 3 行)
+		const tree = [child('a', 'running'), child('b', 'stalled'), { ...child('d'), children: [child('e'), child('f')] }];
+		expect(agentPanelRowView(row('pid:1', { children: tree, active_children: 4 }), ROOT).subagents).toBe('4 subagents');
+		expect(agentPanelRowView(row('pid:1', { children: [child('s', 'stalled'), child('t', 'finished')], active_children: 0 }), ROOT).subagents).toBeNull();
 	});
 });
 
@@ -247,6 +274,7 @@ describe('AC-102-4: 1 行の中身(まとめ)', () => {
 				cwd: '~/work/vellis/src',
 				origin: { place: 'tmux', tty: 'ttys003', session: 'vellis-2' } as Origin,
 				children: [child('x')],
+				active_children: 1,
 			}),
 			ROOT
 		);

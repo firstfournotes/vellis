@@ -91,8 +91,7 @@ const VIDEO_EXTENSIONS = new Set(['mp4', 'mov', 'webm', 'mkv', 'avi']);
  *
  * flac / ogg は WebKit の対応が版依存なので `binary` に据え置く — 「対応と
  * 言った形式が黙って無音になる」ことを避ける(要件#28 で mkv/avi を
- * プレースホルダにしたのと同じ筋)。ssh リモートもここを通り、再生できるか
- * どうかの出し分けは表示側(`audio-viewing.ts` の `audioViewMode`)の持ち場。
+ * プレースホルダにしたのと同じ筋)。ssh リモートもここを通る(要件133)。
  */
 const AUDIO_EXTENSIONS = new Set(['wav', 'mp3', 'm4a']);
 
@@ -299,13 +298,12 @@ export async function renderForDisplay(
 		case 'video':
 			// 画像・3D と同じ形: 本体バイトは本文に載せず、`<video src>` が asset URI を
 			// 取りに行く(要件#28 ②)。`content` は空(`open_binary_document` 経由)。
-			// インライン再生できないコンテナ・ssh もここを通り、プレースホルダの
+			// インライン再生できないコンテナもここを通り、プレースホルダの
 			// 出し分けは `videoViewMode` が引き受ける。
 			return { html: '', index: null, videoSrc: toAssetUri(uri) };
 		case 'audio':
 			// 動画と同じ形: 本体バイトは本文に載せず、`<audio src>` が asset URI を
 			// 取りに行く(要件#50 契約①)。`content` は空(`open_binary_document` 経由)。
-			// ssh もここを通り、プレースホルダの出し分けは `audioViewMode` が引き受ける。
 			return { html: '', index: null, audioSrc: toAssetUri(uri) };
 		case 'pdf':
 			// 動画と同じ形: 本体バイトは本文に載せず、`<iframe src>` が asset URI を

@@ -213,10 +213,11 @@ function expectRemoteTmuxCall(text: string, where: string) {
 }
 
 describe('AC-108-9・AC-108-10・AC-108-12: +page.svelte は host でリモートの tmux のタブを開く', () => {
-	test('<AgentSessionsPanel onOpenTmux={…}>: host があれば openRemoteTmuxTab', () => {
+	// 要件111 で改めた(B・期待は同じ。2026-12-18): Agents のパネル(AgentSessionsPanel)は Sessions のパネル(SessionsPanel)に替わった(契約1)。
+	test('<SessionsPanel onOpenTmux={…}>: host があれば openRemoteTmuxTab', () => {
 		const p = withoutComments(read('routes/+page.svelte'));
-		const tag = openingTag(p, 'AgentSessionsPanel');
-		expectRemoteTmuxCall(handlerText(p, attrExpr(tag, 'onOpenTmux')), '<AgentSessionsPanel onOpenTmux>');
+		const tag = openingTag(p, 'SessionsPanel');
+		expectRemoteTmuxCall(handlerText(p, attrExpr(tag, 'onOpenTmux')), '<SessionsPanel onOpenTmux>');
 	});
 
 	test('openRowFromAgentsWindow の onOpenTmux も同じ(Agents の窓のリモートの行=契約12b)', () => {
@@ -231,16 +232,17 @@ describe('AC-108-9・AC-108-10・AC-108-12: +page.svelte は host でリモー�
 		expectRemoteTmuxCall(handlerText(p, expr), 'openRowFromAgentsWindow');
 	});
 
-	test('<AgentSessionsPanel windowFocused={windowFocused}>(5 秒の取り直しは窓が前面のときだけ)', () => {
+	test('<SessionsPanel windowFocused={windowFocused}>(5 秒の取り直しは窓が前面のときだけ)', () => {
 		const p = withoutComments(read('routes/+page.svelte'));
-		const tag = openingTag(p, 'AgentSessionsPanel');
+		const tag = openingTag(p, 'SessionsPanel');
 		expect(attrExpr(tag, 'windowFocused')).toMatch(/\bwindowFocused\b/);
 		// active は今のまま(パネルが表に出ているか。Rust の 2 秒の読みの合図=要件102 契約3 の 2)
 		expect(attrExpr(tag, 'active')).toContain('isPanelShown(');
 	});
 
-	test('AgentSessionsPanel は 5 秒を $lib/tmux-panel の TMUX_REMOTE_REFRESH_INTERVAL_MS から読む(数を書かない)', () => {
-		const panel = withoutComments(read('components/AgentSessionsPanel.svelte'));
+	test('SessionsPanel は 5 秒を $lib/tmux-panel の TMUX_REMOTE_REFRESH_INTERVAL_MS から読む(数を書かない)', () => {
+		const panel = withoutComments(read('components/SessionsPanel.svelte'));
+		expect(panel.length, 'SessionsPanel.svelte exists').toBeGreaterThan(0);
 		expect(panel).toMatch(/import\s*\{[^}]*\bTMUX_REMOTE_REFRESH_INTERVAL_MS\b[^}]*\}\s*from\s*'\$lib\/tmux-panel'/);
 		expect(panel).not.toMatch(/\b5000\b/);
 	});

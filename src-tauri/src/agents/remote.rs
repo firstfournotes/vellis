@@ -26,6 +26,9 @@ use tauri::{AppHandle, Manager};
 use super::claude_cli::{parse_agents_json, ClaudeSession, SessionKind};
 use super::poll::{remote_poll_decision, PollDecision, RemotePollContext};
 use super::process::{place_of, Place, ProcessFacts};
+use super::subagents::SubagentFile;
+#[cfg(feature = "provider-ssh")]
+use super::subagents_remote::{remote_subagent_session_ids, remote_subagents_command, remote_subagents_of_run};
 use super::table::{
     display, display_name, sanitize_untrusted_text, shorten_home, shorten_msg, sort_rows, status_from_session,
     AgentRow, Origin, RemotePhase,
@@ -39,7 +42,7 @@ use crate::git_root::{resolve_root, GitEntry, GIT_FILE_MAX_BYTES};
 use crate::fs::ssh_config::is_valid_host_target;
 use crate::fs::uri::Authority;
 use crate::settings::MAX_REMOTE_HOSTS;
-use crate::tmux::parse_pane_sessions;
+use crate::tmux::unescape_tmux_name;
 
 // ---------------------------------------------------------------------------
 // The one command (契約15 (s2))
@@ -50,13 +53,22 @@ use crate::tmux::parse_pane_sessions;
 /// interactive login shell (`$SHELL -ilc`, then `-lc`; else the command's
 /// own), with `$HOME/.local/bin` added. A macro so that both constants stay
 /// one `concat!` of literals.
+///
+/// Issue #1139: a process the rc files leave behind may keep the login shell's
+/// standard output, so the capture does not wait for it to close. What such a
+/// process holds is the pipe to `sed`, and `sed` quits at the line
+/// `__VELLIS_SHELL_DONE__`, which this command (not the login shell) prints
+/// once the login shell has ended, with or without a `PATH`. The empty line
+/// after it is for the `sed` of BusyBox and toybox, which handles a line only
+/// once it has read the next one. `LC_ALL=C`: in a UTF-8 locale, `sed` may stop
+/// at bytes of the rc files that are not UTF-8.
 macro_rules! login_path_prelude {
     () => {
         r#"vl_home="${HOME:-}"
 vl_path=""
 for vl_flags in -ilc -lc; do
   if [ -z "$vl_path" ] && [ -n "${SHELL:-}" ]; then
-    vl_out=$("$SHELL" "$vl_flags" 'printf "__VELLIS_PATH_BEGIN__%s__VELLIS_PATH_END__" "$PATH"' </dev/null 2>/dev/null)
+    vl_out=$({ "$SHELL" "$vl_flags" 'printf "__VELLIS_PATH_BEGIN__%s__VELLIS_PATH_END__" "$PATH"' </dev/null 2>/dev/null; printf '\n__VELLIS_SHELL_DONE__\n\n'; } | LC_ALL=C sed '/^__VELLIS_SHELL_DONE__$/q')
     case "$vl_out" in
       *__VELLIS_PATH_BEGIN__*__VELLIS_PATH_END__*)
         vl_path=${vl_out##*__VELLIS_PATH_BEGIN__}
@@ -88,15 +100,19 @@ pub(crate) use login_path_prelude;
 /// printed and `vl_ttail` is `0` when the watchdog cut the call (anything
 /// else: it ended on its own). Indented for the inside of an `if`. A macro so
 /// that both commands stay one `concat!` of literals.
+///
+/// `tmux_watchdog!(@run <var>, <line>)` runs `<line>` (one line that starts
+/// the job in the background, its stdout through the relay) under the same
+/// watchdog: requirements.md #109 ステージ2 (code-review 1 回目の指摘1) reads
+/// `list-panes`' exit code and standard error that way.
 macro_rules! tmux_watchdog {
-    ($var:literal, $args:literal) => {
+    (@run $var:literal, $($run:tt)+) => {
         concat!(
             "  ",
             $var,
-            r#"=$(
-    ( "$vl_tmux" -u "#,
-            $args,
-            r#" 2>/dev/null </dev/null | cat ) 3>&- &
+            "=$(\n    ",
+            $($run)+,
+            r#"
     vl_tp=$!
     (
       trap 'kill "$vl_tnap" 2>/dev/null; exit 1' TERM
@@ -131,6 +147,12 @@ macro_rules! tmux_watchdog {
 "#
         )
     };
+    ($var:literal, $args:literal) => {
+        $crate::agents::remote::tmux_watchdog!(
+            @run $var,
+            concat!(r#"( "$vl_tmux" -u "#, $args, r#" 2>/dev/null </dev/null | cat ) 3>&- &"#)
+        )
+    };
 }
 pub(crate) use tmux_watchdog;
 
@@ -141,6 +163,9 @@ pub(crate) use tmux_watchdog;
 /// `claude agents --json` (and `claude --version` only when that fails), then
 /// `ps -A -o pid=,ppid=,comm=,args=`, and prints it all once between the
 /// marks below. What the rc files print around it is dropped by the reader.
+/// The copy of the output (fd 3) is made after the login shell ran (Issue
+/// #1121): a process its rc files leave behind would keep the copy, and so
+/// the ssh channel, open.
 ///
 /// `claude agents --json` runs under a watchdog (`REMOTE_WATCHDOG_SECS`, the
 /// same digits written by hand in `${VELLIS_WATCHDOG_SECS:-12}`): past it,
@@ -163,7 +188,23 @@ pub(crate) use tmux_watchdog;
 /// that is not a cut run. When claude was not found or its watchdog cut the
 /// run, tmux is not asked. Its lines are
 /// cut to [`REMOTE_TMUX_MAX_LINE_BYTES`] (512) bytes and the first
-/// [`REMOTE_TMUX_MAX_LINES`] (1024) kept.
+/// [`REMOTE_TMUX_MAX_LINES`] (1024) kept. requirements.md #109 ステージ2: each
+/// line is [`REMOTE_PANES_FORMAT`] (the pane's pid, its session's name, its
+/// folder and its title, by real tabs), and [`REMOTE_MARK_TMUX_READ`] follows
+/// the section when tmux was found, `list-panes` was not cut and it either
+/// succeeded or failed saying there is no server (`no server running`, or
+/// `error connecting to … (No such file or directory)`: zero panes are known;
+/// its lines are dropped). Any other failure is no mark (the panes are not
+/// known). tmux's standard error is only held in a shell variable for that,
+/// never printed. Only a line whose first field is a number (digits only)
+/// is printed: with exactly three tabs and no other control character, as it
+/// is; else, with a tab and a session name free of control characters, as
+/// `<pid>\t<session>` only (a folder or a title with a tab, a line break, an
+/// ESC or a CR loses its folder and its title, the pane stays); anything else
+/// is dropped. So a pane's folder never prints a mark, a roots line, a folder
+/// or a title of its own; a piece after a line break shaped `<digits>\t<word>`
+/// may stay as such a pid and session (line by line it cannot be told from a
+/// real line cut short).
 ///
 /// 契約16 (段階2b): `claude agents --json`'s standard output is also kept
 /// (claude writes it to the capture through fd 3 while its standard error
@@ -186,11 +227,11 @@ pub(crate) use tmux_watchdog;
 /// claude; otherwise the section is empty. The root itself is decided here
 /// by [`resolve_root`] ([`RemoteRead::root_of`]).
 pub const REMOTE_COMMAND: &str = concat!(
-    r#"exec 3>&1
-vl_wd="${VELLIS_WATCHDOG_SECS:-12}"
+    r#"vl_wd="${VELLIS_WATCHDOG_SECS:-12}"
 vl_twd="${VELLIS_TMUX_WATCHDOG_SECS:-2}"
 "#,
     login_path_prelude!(),
+    "exec 3>&1\n",
     r###"vl_claude=""
 vl_tmux=""
 vl_rest="$vl_path:"
@@ -268,14 +309,50 @@ echo __VELLIS_PS_BEGIN__
 ps -A -o pid=,ppid=,comm=,args= 2>/dev/null | cut -b 1-512
 echo __VELLIS_PS_END__
 echo __VELLIS_TMUX_BEGIN__
+vl_tread=""
 if [ -n "$vl_tmux" ] && [ -n "$vl_claude" ] && [ -z "$vl_cut" ]; then
+  vl_tverdict() {
+    if [ "$1" = 0 ]; then
+      vl_tv=0
+    else
+      case "$2" in
+        *"no server running"*|*"error connecting to"*"(No such file or directory)"*) vl_tv=2 ;;
+        *) vl_tv=1 ;;
+      esac
+    fi
+    printf '\n__VL_TV__ %s' "$vl_tv"
+  }
 "###,
-    tmux_watchdog!("vl_panes", "list-panes -a -F '#{pane_pid} #{session_name}'"),
-    r###"  if [ "$vl_ttail" != 0 ] && [ -n "$vl_panes" ]; then
-    printf '%s\n' "$vl_panes" | cut -b 1-512 | head -n 1024
+    tmux_watchdog!(
+        @run "vl_panes",
+        concat!(
+            r#"( ( vl_terr=$( ( "$vl_tmux" -u list-panes -a -F "#,
+            "'#{pane_pid}\t#{session_name}\t#{pane_current_path}\t#{pane_title}'",
+            r#" 2>&1 1>&4 4>&- </dev/null ) 2>/dev/null ); vl_tverdict "$?" "$vl_terr" ) 4>&1 | cat ) 3>&- &"#
+        )
+    ),
+    r###"  if [ "$vl_ttail" != 0 ]; then
+    case "$vl_panes" in
+      *__VL_TV__*)
+        vl_tv=${vl_panes##*__VL_TV__ }
+        vl_panes=$(printf '%s' "${vl_panes%__VL_TV__*}")
+        ;;
+      *) vl_tv=1 ;;
+    esac
+    case "$vl_tv" in
+      0)
+        vl_tread=1
+        if [ -n "$vl_panes" ]; then
+          printf '%s\n' "$vl_panes" | LC_ALL=C awk -F '\t' '$1 !~ /^[0-9]+$/ { next } NF == 4 && $0 !~ /[\001-\010\013-\037\177]/ { print; next } NF > 1 && $2 !~ /[\001-\037\177]/ { print $1 "\t" $2 }' | cut -b 1-512 | head -n 1024
+        fi
+        ;;
+      2) vl_tread=1 ;;
+    esac
   fi
 fi
 echo __VELLIS_TMUX_END__
+[ -z "$vl_tread" ] || echo __VELLIS_TMUX_READ__
+[ -n "$vl_tmux" ] || echo __VELLIS_TMUX_NONE__
 echo __VELLIS_ROOTS_BEGIN__
 if [ -n "$vl_claude" ] && [ -z "$vl_cut" ] && [ "$vl_code" = 0 ]; then
   vl_skip=""
@@ -366,11 +443,27 @@ pub const REMOTE_MARK_STDERR_END: &str = "__VELLIS_STDERR_END__";
 pub const REMOTE_MARK_PS_BEGIN: &str = "__VELLIS_PS_BEGIN__";
 pub const REMOTE_MARK_PS_END: &str = "__VELLIS_PS_END__";
 /// Issue #963: after `__VELLIS_PS_END__`, the lines between these two marks
-/// are `tmux list-panes -a -F '#{pane_pid} #{session_name}'` (none when the
-/// host has no tmux or no server). The section is optional: an output
-/// without it, or with a broken one, reads as no names.
+/// are `tmux list-panes -a -F '<REMOTE_PANES_FORMAT>'` (none when the host
+/// has no tmux or no server). The section is optional: an output without it,
+/// or with a broken one, reads as no names.
 pub const REMOTE_MARK_TMUX_BEGIN: &str = "__VELLIS_TMUX_BEGIN__";
 pub const REMOTE_MARK_TMUX_END: &str = "__VELLIS_TMUX_END__";
+/// requirements.md #109 ステージ2: the `list-panes -a -F` format of
+/// [`REMOTE_COMMAND`] (real tabs; the command writes the same literal by
+/// hand). The title comes last: a line `cut` short loses its title's end only.
+pub const REMOTE_PANES_FORMAT: &str = "#{pane_pid}\t#{session_name}\t#{pane_current_path}\t#{pane_title}";
+/// requirements.md #109 ステージ2: after `__VELLIS_TMUX_END__` (and before
+/// `__VELLIS_ROOTS_BEGIN__`), printed only when tmux was found,
+/// `list-panes` ended without its watchdog and it succeeded or told there is
+/// no server (code-review 1 回目の指摘1): the panes are known, zero of them
+/// included. Another failure of tmux prints no mark (not known).
+pub const REMOTE_MARK_TMUX_READ: &str = "__VELLIS_TMUX_READ__";
+/// requirements.md #109 ステージ2 (仕上げの 4 回目の見直し (1)): after
+/// `__VELLIS_TMUX_END__` (and before `__VELLIS_ROOTS_BEGIN__`), printed only
+/// when no executable tmux was found on the searched `PATH`. Never with
+/// [`REMOTE_MARK_TMUX_READ`]; a tmux that is there but fails, has no server
+/// or is cut by its watchdog prints neither this.
+pub const REMOTE_MARK_TMUX_NONE: &str = "__VELLIS_TMUX_NONE__";
 /// The seconds the remote's `tmux list-panes` may take (Issue #963). The
 /// command writes the same digits by hand.
 pub const REMOTE_TMUX_WATCHDOG_SECS: u64 = 2;
@@ -690,10 +783,24 @@ pub struct RemoteRead {
     /// Issue #963: the panes of the host's tmux (pane pid → session name);
     /// empty when the output has no (or a broken) tmux section.
     pub tmux_panes: HashMap<i32, String>,
+    /// requirements.md #109 ステージ2: the panes of the host's tmux (pane pid →
+    /// its session, folder and title) when they are known — the read mark
+    /// [`REMOTE_MARK_TMUX_READ`] and a whole tmux section (`Some` of none: no
+    /// pane); `None` when they are not (no tmux, a cut `list-panes`, a broken
+    /// section).
+    pub panes: Option<HashMap<i32, RemotePane>>,
+    /// requirements.md #109 ステージ2 (仕上げの 4 回目の見直し (1)): the
+    /// machine has no tmux — [`REMOTE_MARK_TMUX_NONE`] follows a whole tmux
+    /// section (the whole line, a CR at its end aside).
+    pub tmux_missing: bool,
     /// 契約16: by cwd, the first `.git` the remote found up its folders (the
     /// folder holding it and how it looked), `None` when there was none;
     /// empty when the output has no (or a broken) roots section.
     pub git_facts: HashMap<String, Option<(String, GitEntry)>>,
+    /// requirements.md #122 contract 10: by session id, the subagents a second
+    /// run of the host gave (empty from [`parse_remote_output`], and when that
+    /// run failed).
+    pub subagents: HashMap<String, Vec<SubagentFile>>,
 }
 
 impl RemoteRead {
@@ -801,24 +908,77 @@ fn git_facts_of_output(stdout: &str) -> HashMap<String, Option<(String, GitEntry
     HashMap::new()
 }
 
+/// A pane of a remote's tmux (requirements.md #109 ステージ2): one line of
+/// [`REMOTE_PANES_FORMAT`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RemotePane {
+    pub session_name: String,
+    pub current_path: String,
+    pub title: String,
+}
+
+/// requirements.md #109 ステージ2: the lines of a tmux section
+/// ([`REMOTE_PANES_FORMAT`], split with `lines()`) → pane pid → pane. Each
+/// line is split at its first three tabs (a tab in the folder pushes the
+/// rest into the title). A line without a tab, whose pid is not a number, or
+/// whose session's name is empty (or blank) is dropped; a line cut short
+/// keeps an empty folder and title. The name and the title are read back with
+/// [`unescape_tmux_name`] (Issues #1050, #1081), so the name is the one the
+/// tmux list has (`crate::sessions::attach_session_agents_by_name`).
+pub fn parse_remote_panes(lines: &str) -> HashMap<i32, RemotePane> {
+    lines
+        .lines()
+        .filter_map(|line| {
+            let mut fields = line.trim_end_matches('\r').splitn(4, '\t');
+            let pid = fields.next()?.parse::<i32>().ok()?;
+            let session_name = fields.next()?;
+            if session_name.trim().is_empty() {
+                return None;
+            }
+            let pane = RemotePane {
+                session_name: unescape_tmux_name(session_name),
+                current_path: fields.next().unwrap_or_default().to_string(),
+                title: unescape_tmux_name(fields.next().unwrap_or_default()),
+            };
+            Some((pid, pane))
+        })
+        .collect()
+}
+
 /// Issue #963: the tmux section of one run's output (see
 /// [`REMOTE_MARK_TMUX_BEGIN`]): only after `__VELLIS_PS_END__` and before
 /// `__VELLIS_REMOTE_END__`. A section without its end mark, or an end mark
-/// without its start, gives no panes.
-fn tmux_panes_of_output(stdout: &str) -> HashMap<i32, String> {
-    let Some(begin) = stdout.find(REMOTE_MARK_BEGIN) else {
-        return HashMap::new();
-    };
+/// without its start, gives no panes (`None`). With it, whether
+/// [`REMOTE_MARK_TMUX_READ`] and whether [`REMOTE_MARK_TMUX_NONE`] follow it
+/// before `__VELLIS_REMOTE_END__` (requirements.md #109 ステージ2).
+fn tmux_section_of_output(stdout: &str) -> Option<TmuxSection> {
+    let begin = stdout.find(REMOTE_MARK_BEGIN)?;
     let mut after_ps = false;
     let mut section: Option<Vec<&str>> = None;
+    let mut panes: Option<HashMap<i32, RemotePane>> = None;
+    let (mut read, mut none) = (false, false);
     for line in stdout[begin..].lines() {
-        let trimmed = line.trim_end();
+        // 仕上げの 3 回目の見直し (A): a mark is the whole line (a CR at its
+        // end aside): `__VELLIS_TMUX_END__<TAB>` is a line of the section.
+        let trimmed = line.strip_suffix('\r').unwrap_or(line);
+        if panes.is_some() {
+            // After the section: only the read and the none marks are looked for.
+            if trimmed == REMOTE_MARK_TMUX_READ {
+                read = true;
+            } else if trimmed == REMOTE_MARK_TMUX_NONE {
+                none = true;
+            } else if trimmed == REMOTE_MARK_END {
+                break;
+            }
+            continue;
+        }
         if let Some(lines) = section.as_mut() {
             if trimmed == REMOTE_MARK_TMUX_END {
-                return parse_pane_sessions(&lines.join("\n"));
+                panes = Some(parse_remote_panes(&lines.join("\n")));
+                continue;
             }
             if trimmed == REMOTE_MARK_END {
-                return HashMap::new();
+                return None;
             }
             lines.push(line);
             continue;
@@ -826,13 +986,29 @@ fn tmux_panes_of_output(stdout: &str) -> HashMap<i32, String> {
         if trimmed == REMOTE_MARK_END {
             break;
         }
-        if trimmed == REMOTE_MARK_PS_END {
+        if line.trim_end() == REMOTE_MARK_PS_END {
             after_ps = true;
         } else if after_ps && trimmed == REMOTE_MARK_TMUX_BEGIN {
             section = Some(Vec::new());
         }
     }
-    HashMap::new()
+    panes.map(|panes| TmuxSection { panes, read, none })
+}
+
+/// What [`tmux_section_of_output`] found: the section's panes, and whether
+/// the read mark and the none mark followed it.
+struct TmuxSection {
+    panes: HashMap<i32, RemotePane>,
+    read: bool,
+    none: bool,
+}
+
+/// The remote's `$HOME` from one run's output whenever its frame can be read,
+/// whether or not its list can (no `claude`, a failed or unreadable
+/// `claude agents --json`): `None` when the frame cannot be read or the home
+/// line is empty (要件125 契約2 の 2).
+pub fn remote_output_home(stdout: &str) -> Option<String> {
+    split_remote_output(stdout).ok().and_then(|out| out.home)
 }
 
 /// One run's output → its sessions and processes, or why there are none:
@@ -858,14 +1034,23 @@ pub fn parse_remote_output(stdout: &str) -> Result<RemoteRead, RemoteFailure> {
             "More than {REMOTE_MAX_SESSIONS} sessions were listed."
         )));
     }
+    let section = tmux_section_of_output(stdout);
+    let tmux_panes = section
+        .as_ref()
+        .map(|section| section.panes.iter().map(|(pid, pane)| (*pid, pane.session_name.clone())).collect())
+        .unwrap_or_default();
+    let tmux_missing = section.as_ref().is_some_and(|section| section.none);
     Ok(RemoteRead {
         claude,
         searched,
         sessions,
         ps: parse_ps(&ps),
         home,
-        tmux_panes: tmux_panes_of_output(stdout),
+        tmux_panes,
+        panes: section.and_then(|section| section.read.then_some(section.panes)),
+        tmux_missing,
         git_facts: git_facts_of_output(stdout),
+        subagents: HashMap::new(),
     })
 }
 
@@ -913,6 +1098,11 @@ pub(crate) fn phase_with_reason(failure: &RemoteFailure, reason: String) -> Remo
 /// Untrusted text from a remote, made safe to show on one line.
 pub(crate) fn clean(text: &str, max: usize) -> String {
     shorten_msg(&sanitize_untrusted_text(text), max)
+}
+
+/// The session id as a machine's row holds it (untrusted: cleaned).
+pub(crate) fn row_session_id(session: &ClaudeSession) -> Option<String> {
+    session.session_id.as_deref().map(|sid| clean(sid, 120))
 }
 
 /// The one line under a failing machine's heading (English).
@@ -968,13 +1158,18 @@ pub struct RemoteRowsInput<'a> {
     pub now_ms: u64,
 }
 
-/// A row's key on a remote: `remote:<host>:pid:<pid>`; without a pid, a
+/// The key of a remote's row that has a pid: `remote:<host>:pid:<pid>`.
+pub(crate) fn remote_pid_key(host: &str, pid: i32) -> String {
+    format!("remote:{host}:pid:{pid}")
+}
+
+/// A row's key on a remote: [`remote_pid_key`]; without a pid, a
 /// background session by its `id` (`remote:<host>:bg:<id>`), any other by
 /// its `sessionId` (`remote:<host>:session:<sessionId>`), then by its `id`,
 /// then by its place in the list (`remote:<host>:bg:#<index>`).
 pub fn remote_row_key(host: &str, session: &ClaudeSession, index: usize) -> String {
     if let Some(pid) = session.pid {
-        return format!("remote:{host}:pid:{pid}");
+        return remote_pid_key(host, pid);
     }
     let background = matches!(session.kind, Some(SessionKind::Background));
     match (&session.id, &session.session_id) {
@@ -1024,7 +1219,7 @@ pub fn remote_rows_with_facts(input: &RemoteRowsInput<'_>, facts: &HashMap<i32, 
             status,
             name: display_name(session.name.as_deref(), session.cwd.as_deref()),
             cwd,
-            session_id: session.session_id.as_deref().map(|sid| clean(sid, 120)),
+            session_id: row_session_id(session),
             pid: session.pid,
             started_at_ms: session.started_at_ms,
             changed_at_ms: input.now_ms,
@@ -1243,15 +1438,17 @@ async fn host_loop(
         let interval = match remote_poll_decision(&ctx) {
             PollDecision::Run { interval } => {
                 #[cfg(feature = "provider-ssh")]
-                let result = run_once(&pool, &host).await;
+                let (result, home) = run_once(&pool, &host).await;
                 #[cfg(not(feature = "provider-ssh"))]
-                let result: Result<RemoteRead, RemoteFailure> =
-                    Err(RemoteFailure::Unreachable("this build has no ssh".to_string()));
+                let (result, home): (Result<RemoteRead, RemoteFailure>, Option<String>) =
+                    (Err(RemoteFailure::Unreachable("this build has no ssh".to_string())), None);
                 if stop.load(Ordering::SeqCst) {
                     return;
                 }
                 if let Some(state) = app.try_state::<AgentsState>() {
                     state.apply_remote_result(&host, result);
+                    // 要件125: the home of a run whose list could not be read.
+                    state.apply_remote_home(&host, home);
                 }
                 super::publish(&app);
                 interval
@@ -1267,10 +1464,31 @@ async fn host_loop(
 }
 
 /// One run of [`REMOTE_COMMAND`] on `host`, cut off after
-/// `REMOTE_RUN_TIMEOUT` (opening the connection included) → `TimedOut`.
+/// `REMOTE_RUN_TIMEOUT` (opening the connection included) → `TimedOut`; and
+/// the remote's home whenever the output's frame could be read.
+/// After a good one, the subagents of its rows' sessions are asked for with
+/// a second fixed command (requirements.md #122 contract 10); when that run
+/// fails, the read stays good, without subagents.
 #[cfg(feature = "provider-ssh")]
-async fn run_once(pool: &crate::fs::ssh::ExecPool, host: &str) -> Result<RemoteRead, RemoteFailure> {
-    parse_remote_output(&run_fixed_command(pool, host, REMOTE_COMMAND).await?)
+async fn run_once(
+    pool: &crate::fs::ssh::ExecPool,
+    host: &str,
+) -> (Result<RemoteRead, RemoteFailure>, Option<String>) {
+    let stdout = match run_fixed_command(pool, host, REMOTE_COMMAND).await {
+        Ok(stdout) => stdout,
+        Err(failure) => return (Err(failure), None),
+    };
+    let home = remote_output_home(&stdout);
+    let mut read = parse_remote_output(&stdout);
+    if let Ok(read) = &mut read {
+        let session_ids = remote_subagent_session_ids(read);
+        let session_ids: Vec<&str> = session_ids.iter().map(String::as_str).collect();
+        if let Some(command) = remote_subagents_command(&session_ids) {
+            let run = run_fixed_command(pool, host, &command).await;
+            read.subagents = remote_subagents_of_run(run, &session_ids);
+        }
+    }
+    (read, home)
 }
 
 /// One run of a fixed `command` on `host` over the shared connection, cut off

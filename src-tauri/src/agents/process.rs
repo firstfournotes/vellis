@@ -460,12 +460,29 @@ pub fn tty_of(pid: i32) -> Option<String> {
     (!name.is_empty() && name != "??").then_some(name)
 }
 
+/// requirements.md #111 契約11 (m): the foreground process group of `pid`'s
+/// controlling terminal (`e_tpgid`), or `None` when it cannot be told (no
+/// such process, another user's, no terminal).
+pub fn terminal_foreground_pgid_of(pid: i32) -> Option<i32> {
+    let info = bsd_info(pid)?;
+    if info.e_tdev == 0 || info.e_tdev == u32::MAX {
+        return None;
+    }
+    let pgid = info.e_tpgid as i32;
+    (pgid > 0).then_some(pgid)
+}
+
+/// `tty` as `ps` writes it (`ttys003`, `pts/3`): without `/dev/`.
+pub(crate) fn short_tty(tty: &str) -> &str {
+    tty.strip_prefix("/dev/").unwrap_or(tty)
+}
+
 /// requirements.md #113 判断 19: whether `pid`'s process group is the
 /// foreground process group of its controlling terminal, and that terminal
 /// is `tty` (tmux's `#{pane_tty}`, such as `/dev/ttys003`). `false` when it
 /// cannot be told (no such process, no terminal, another user's process).
 pub fn holds_foreground_of(pid: i32, tty: &str) -> bool {
     let Some(info) = bsd_info(pid) else { return false };
-    let tty = tty.strip_prefix("/dev/").unwrap_or(tty);
+    let tty = short_tty(tty);
     info.pbi_pgid != 0 && info.pbi_pgid == info.e_tpgid && !tty.is_empty() && tty_of(pid).as_deref() == Some(tty)
 }

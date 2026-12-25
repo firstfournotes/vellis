@@ -1115,14 +1115,25 @@ fn ac107_6_the_command_is_registered_once_in_both_lists_and_not_for_the_agents_w
     }
     // 要件104 で改めた(2026-12-13・docs/requirements/req-104.md「要件側更新の承認」3): Usage の窓の command 3 つ(agents_open_usage・usage_limits・usage_report)を
     // 両方の一覧の agent_root_pending の直後に足して 100 / 99。既定の一覧の最後は agent_root_pending でなく、その直後に続く要件104 の 3 つになる(要件103 の 3 つの並びは変えない)。
-    assert_eq!((lists[0].len(), lists[1].len()), (101, 100), "one command is added (要件107), then three (要件104), then one (要件110)");
+    // 要件120 で改めた(2026-12-20・仕様の変更に合わせる。根拠= req-120.md 契約1・2・9): リモートのターミナルへの落とし込みの command 2 つ(terminal_send_drop・terminal_send_local_drop)を両方の一覧の terminal_ssh_status の直後に足して 103 / 102(並び・名前のほかの assert は変えない)。
+    // 要件121 で改めた(2026-12-20・仕様の変更に合わせる。根拠= req-121.md 契約3・5・6): Explorer の送りの command 8 つ(explorer_upload_conflicts・begin・make_dir・file_start・chunk・file_end・abort・finish)を両方の一覧の terminal_send_local_drop の直後に足して 111 / 110(並び・名前のほかの assert は変えない)。
+    // 要件124 で改めた(2026-12-21・仕様の変更に合わせる。根拠= req-124.md 契約3 の 5): agents_show_root_window を両方の一覧の agents_end_session の直後に 1 つ足して 102 / 101。
+    // 取り込み(2026-12-22): main(要件120・121)の固定に要件124 の agents_show_root_window の 1 本を合わせる。
+    // 要件125 で改めた(2026-12-21・仕様の変更に合わせる。根拠= req-125.md 契約3 の 1): Agents の窓の New Window の command `agents_new_window` を両方の一覧の agents_show_root_window の直後(webdriver 版は __test_list_windows の前)に 1 つ足して 103 / 102。
+    // 取り込み(2026-12-22): main(要件120・121・124)の固定に要件125 の agents_new_window の 1 本を合わせる。
+    // 要件129 で改めた(2026-12-22・仕様の変更に合わせる。根拠= req-129.md 契約2 の 5): リモートのフォルダの一覧の command `list_remote_folders` を両方の一覧の list_dir の直後に 1 つ足して 104 / 103(並び・名前のほかの assert は変えない)。
+    // 取り込み(2026-12-22): main(要件120・121・124・125)の固定に要件129 の list_remote_folders の 1 本を合わせる。
+    // 要件130 で改めた(2026-12-22・仕様の変更に合わせる。根拠= req-130.md 契約3 の 1): メニューの一覧を返す command(keyboard_shortcuts)が get_theme の直後に入り 115 / 114。
+    assert_eq!((lists[0].len(), lists[1].len()), (115, 114), "one command is added (要件107), then three (要件104), then one (要件110) + 2 remote drop commands (要件120) + 8 explorer upload commands (要件121) + keyboard_shortcuts (要件130)");
     assert_eq!(lists[0].last().map(String::as_str), Some("__test_list_windows"), "the webdriver helper stays last");
     // 要件110 で改めた(2026-12-14・仕様の変更に合わせる。根拠= req-110.md 契約1 (h)・契約3)。main への取り込み(2026-12-15)で要件104 に合わせた: 行を終わらせる command `agents_end_session` を両方の一覧の要件104 の 3 つ(… usage_report)の直後(webdriver 版は __test_list_windows の前)に 1 つ足して 101 / 100(既定の一覧は要件104 の 3 つのあとに agents_end_session で終わる)。
     let pending = lists[1].iter().position(|n| n == "agent_root_pending").expect("agent_root_pending");
     assert_eq!(
         &lists[1][pending + 1..],
-        &["agents_open_usage", "usage_limits", "usage_report", "agents_end_session"].map(String::from),
-        "the default list ends with 要件103's three, then 要件104's three, then 要件110's command"
+        // 要件124 で改めた(2026-12-21・仕様の変更に合わせる。根拠= req-124.md 契約3 の 5): 要件110 の command の後に agents_show_root_window が続く。
+        // 要件125 で改めた(2026-12-21・仕様の変更に合わせる。根拠= req-125.md 契約3 の 1): その後に agents_new_window が続く。
+        &["agents_open_usage", "usage_limits", "usage_report", "agents_end_session", "agents_show_root_window", "agents_new_window"].map(String::from),
+        "the default list ends with 要件103's three, then 要件104's three, then 要件110's command, then 要件124's, then 要件125's"
     );
     assert!(
         squash(&code_of("src/lib.rs")).matches("commands::terminal_ssh::terminal_ssh_status,").count() == 2,

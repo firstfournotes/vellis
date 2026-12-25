@@ -133,7 +133,9 @@ describe('AC-102-10: 中身の種類 claude-attach の決めごと(契約8 の 1
 		expect(CONTENT_KINDS.terminal.keepMounted).toBe(true);
 		expect(CONTENT_KINDS.tmux.onSplit).toBe('empty');
 		expect(CONTENT_KINDS.tmux.keepMounted).toBe(true);
-		expect(contentTitle({ kind: 'tmux', session: 'vellis' })).toBe('tmux: vellis');
+		// 要件111 で改めた(2026-12-18・仕様の変更に合わせる。根拠= req-111.md (j)・契約11・AC-111-11): セッションのタブの見出しは名前だけ。
+		// 前= 'tmux: vellis'・後= 'vellis'(onSplit・keepMounted は同じ)。
+		expect(contentTitle({ kind: 'tmux', session: 'vellis' })).toBe('vellis');
 	});
 });
 

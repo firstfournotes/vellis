@@ -4,10 +4,11 @@
  * `@codemirror/commands` から必要なものだけを選んで組む(`basicSetup`・`defaultKeymap` 丸ごと・
  * `searchKeymap` は使わない)。入れないもの: `menu.rs` のアクセラレータ・Format の表のキー(契約8)・
  * Option + Command + U(raw=契約23)・Command + D / Command + Shift + D(複数カーソル)・
- * Command + Option + 矢印(要件75 の分割の案)・Option + 上下(行の移動=第3段)・Command + /(コメント=
- * 第3段)・Command + ] / Command + [(Format の字下げ)。
+ * Command + Option + 矢印(要件75 の分割の案)・Command + ] / Command + [(Format の字下げ)。
  *
  * 文字の入力は CodeMirror の既定(contenteditable の入力)のまま。括弧・引用符の補完は入れない。
+ *
+ * Help ▸ Keyboard Shortcuts に載せるキー(字下げ・行の移動・コメント)は `$lib/shortcuts` の表から読む(要件130 契約3)。
  */
 import { EditorSelection, type EditorState, type StateCommand } from '@codemirror/state';
 import type { KeyBinding } from '@codemirror/view';
@@ -55,6 +56,7 @@ import {
 	toggleComment,
 	undo,
 } from '@codemirror/commands';
+import { keymapKey } from '$lib/shortcuts';
 
 /** 字下げの単位の文字列(`indentUnit` の facet。タブの文書ではタブ 1 つ)。 */
 function unitOf(state: EditorState): string {
@@ -130,7 +132,7 @@ const toggleCommentIfEditable: StateCommand = (target) => !target.state.readOnly
 /** `@codemirror/commands` から選んで組んだ割り当て。 */
 export const CODE_KEYMAP: readonly KeyBinding[] = [
 	{ key: 'Enter', run: newlineKeepIndent },
-	{ key: 'Tab', run: insertIndentUnit, shift: indentLess, preventDefault: true },
+	{ key: keymapKey('editor.indent'), run: insertIndentUnit, shift: indentLess, preventDefault: true },
 	{ key: 'Mod-z', run: undo, preventDefault: true },
 	{ key: 'Mod-Shift-z', run: redo, preventDefault: true },
 	{ key: 'ArrowLeft', run: cursorCharLeft, shift: selectCharLeft, preventDefault: true },
@@ -140,9 +142,10 @@ export const CODE_KEYMAP: readonly KeyBinding[] = [
 	{ key: 'Alt-ArrowLeft', run: cursorGroupLeft, shift: selectGroupLeft, preventDefault: true },
 	{ key: 'Alt-ArrowRight', run: cursorGroupRight, shift: selectGroupRight, preventDefault: true },
 	// 第3段 3-3(3-13): 行の移動と注釈の切り替え
-	{ key: 'Alt-ArrowUp', run: moveLines(-1) },
-	{ key: 'Alt-ArrowDown', run: moveLines(1) },
-	{ key: 'Mod-/', run: toggleCommentIfEditable, preventDefault: true },
+	{ key: keymapKey('editor.move-line-up'), run: moveLines(-1) },
+	{ key: keymapKey('editor.move-line-down'), run: moveLines(1) },
+	// 切り替えるものが無いとき(注釈の記号が無い・読み取り専用)は飲み込まず、メニューの Keyboard Shortcuts へ渡す(要件130 契約1 の 3)
+	{ key: keymapKey('editor.toggle-comment'), run: toggleCommentIfEditable },
 	{ key: 'Mod-ArrowLeft', run: cursorLineBoundaryLeft, shift: selectLineBoundaryLeft, preventDefault: true },
 	{ key: 'Mod-ArrowRight', run: cursorLineBoundaryRight, shift: selectLineBoundaryRight, preventDefault: true },
 	{ key: 'Mod-ArrowUp', run: cursorDocStart, shift: selectDocStart, preventDefault: true },

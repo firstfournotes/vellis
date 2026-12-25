@@ -12,6 +12,8 @@
  *   押すと、今の選ぶ動き(選ぶ・`onMarkRead(key)`・Copy が出る)の後に `onOpenRoot?.(key)` を 1 回(引数は key だけ)。押すたびに呼ぶ
  * - 行の中の最初のボタン(キーボードの入口)を押しても 1 回。サブエージェントの行(`agent-children-list-<key>` の中)を押すと親の行と同じ。
  *   `+N`(`agent-children-<key>`)と Copy(`agent-copy-<key>`)は今までどおり(行を押したことにしない)
+ *   → 要件122 で改めた(2026-12-21・仕様の変更に合わせる): `+N` は無くなり、行の頭の開閉の印(`agent-twisty-<key>`)が行を押したことにしない。
+ *   サブエージェントの行は `agent-subagents-<key>` の中の `subagent-row-<id>`(要件122 契約5・8)
  * - Vellis の組の行(`agent-open-<key>`)は今のまま `onFocusSession(session_id)` だけ。root の無い行(Other のカード)は今のまま既読だけ
  * - 外の行に `data-testid="agent-open-<key>"` を付けない
  * - 説明: root のある外の行の**最初のボタン**の `title` = `rootRowHint(<カードの名前>, openRootKeys.includes(key))`
@@ -33,7 +35,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
 
 import AgentsWindowView from './AgentsWindowView.svelte';
 import { rootRowHint } from '$lib/agents/agent-root';
-import type { AgentRow, AgentsSnapshot, ChildRow, MachineGroup, Origin, PlaceGroup, RemoteInfo, RootGroup, RowRoot } from '$lib/agents/snapshot';
+import type { AgentRow, AgentsSnapshot, MachineGroup, Origin, PlaceGroup, RemoteInfo, RootGroup, RowRoot, SubagentRow } from '$lib/agents/snapshot';
 
 const NOW = 1_796_700_000_000;
 
@@ -86,9 +88,26 @@ function snapshotOf(machines: MachineGroup[]): AgentsSnapshot {
 	};
 }
 
-const children: ChildRow[] = [
-	{ id: 'a9aeeda4f2c9349db', status: { kind: 'working' }, display: { symbol: '●', label: 'Working', detail: null }, title: 'Reply with ok', msg: null },
-	{ id: 'eu-west', status: { kind: 'idle' }, display: { symbol: '○', label: 'Idle', detail: null }, title: 'EU West', msg: null },
+// 要件122 で改めた(2026-12-21・区分=仕様の変更に合わせる。根拠=要件122 契約1・5・6・(j)): 子の行は 7501 の子の記録(`ChildRow`)から
+// `meta.json` のサブエージェント(`SubagentRow`)に変わった。2 つ目は止まっている?(動いている数に入らない)。
+const subagent = (id: string, description: string, over: Partial<SubagentRow> = {}): SubagentRow => ({
+	id,
+	state: 'running',
+	status: { kind: 'working', detail: null },
+	display: { symbol: '●', label: 'Working', detail: null },
+	team: null,
+	agent_type: 'general-purpose',
+	description,
+	model: 'Sonnet 5.5',
+	started_at_ms: NOW - 120_000,
+	finished_at_ms: null,
+	children: [],
+	more: 0,
+	...over,
+});
+const children: SubagentRow[] = [
+	subagent('a9aeeda4f2c9349db', 'Reply with ok'),
+	subagent('eu-west', 'EU West', { state: 'stalled', status: { kind: 'unknown', detail: null }, display: { symbol: '?', label: 'Unknown', detail: null } }),
 ];
 
 // --- This Mac ---------------------------------------------------------------
@@ -97,9 +116,9 @@ const NOTES = rr('/Users/me/notes', '~/notes');
 
 const VELLIS = row('terminal:1', { place: 'vellis', session_id: 1, label: 'main', root_name: 'product-vellis', tab_title: 'Terminal' }, PV, {
 	children,
-	active_children: 2,
+	active_children: 1,
 });
-const TMUX = row('pid:4102', { place: 'tmux', tty: 'ttys024', session: 'vellis-2' }, PV, { children, active_children: 2 });
+const TMUX = row('pid:4102', { place: 'tmux', tty: 'ttys024', session: 'vellis-2' }, PV, { children, active_children: 1 });
 const BACKGROUND = row('bg:nightly', { place: 'background', tty: null }, PV, { pid: null });
 const ITERM = row('pid:630', { place: 'app', name: 'iTerm', tty: 'ttys004' }, NOTES);
 const ELSEWHERE = row('pid:700', { place: 'other', tty: 'ttys009' }, NOTES);
@@ -220,16 +239,22 @@ describe('AC-103-2: what a press of a row does', () => {
 		expect(onOpenRoot).toHaveBeenCalledWith('pid:630');
 	});
 
-	it('a sub-agent line is its parent row; "+N" only folds and unfolds', async () => {
+	// 要件122 で改めた(2026-12-21・区分=仕様の変更に合わせる。根拠=要件122 契約5・8・(c)): 前の期待= `+N`(`agent-children-pid:4102`・`+2`)を
+	// 押すと子の一覧(`agent-children-list-pid:4102`)が開き(行を押したことにならない)、子の行を押すと親の行と同じ・もう一度 `+N` で閉じる。
+	// 後の期待= サブエージェントの行は押さなくても出ている。行の頭の開閉の印(`agent-twisty-pid:4102`)で畳む・開き、印は行を押したことにならない。
+	// サブエージェントの行(`subagent-row-<id>`)を押すと親の行と同じ(1 回)。畳むと行が消える。
+	it('a sub-agent line is its parent row; the open / folded mark only folds and unfolds', async () => {
 		const { onMarkRead, onOpenRoot } = renderView(everything());
-		const toggle = screen.getByTestId('agent-children-pid:4102');
-		expect(toggle.textContent?.trim()).toBe('+2');
+		expect(screen.queryByTestId('agent-children-pid:4102'), 'no "+N" any more').toBeNull();
+		const toggle = screen.getByTestId('agent-twisty-pid:4102');
 		await fireEvent.click(toggle);
-		expect(onOpenRoot, '+N is not a press of the row').not.toHaveBeenCalled();
+		expect(onOpenRoot, 'the mark is not a press of the row').not.toHaveBeenCalled();
 		expect(onMarkRead).not.toHaveBeenCalled();
+		expect(screen.queryByTestId('agent-subagents-pid:4102'), 'folded').toBeNull();
+		await fireEvent.click(toggle);
 
-		const list = screen.getByTestId('agent-children-list-pid:4102');
-		const child = list.querySelector('li');
+		const list = screen.getByTestId('agent-subagents-pid:4102');
+		const child = list.querySelector('[data-testid="subagent-row-a9aeeda4f2c9349db"]');
 		expect(child, 'the sub-agent lines are drawn').not.toBeNull();
 		await fireEvent.click(child as Element);
 		expect(onMarkRead).toHaveBeenCalledTimes(1);
@@ -238,7 +263,7 @@ describe('AC-103-2: what a press of a row does', () => {
 		expect(onOpenRoot).toHaveBeenCalledWith('pid:4102');
 
 		await fireEvent.click(toggle);
-		expect(screen.queryByTestId('agent-children-list-pid:4102')).toBeNull();
+		expect(screen.queryByTestId('agent-subagents-pid:4102')).toBeNull();
 		expect(onOpenRoot).toHaveBeenCalledTimes(1);
 	});
 
@@ -429,13 +454,18 @@ describe('AC-103-7: the words a row shows on hover say what a press does', () =>
 		expect(hint('pid:4102')).toBe('Show product-vellis');
 	});
 
-	it('the words sit on the main button of the row only: not on the row element, not on "+N", not on Copy', async () => {
+	// 要件122 で改めた(2026-12-21・区分=仕様の変更に合わせる。根拠=要件122 契約5): `+N`(`agent-children-*`)が無くなり、その代わりの
+	// 開閉の印(`agent-twisty-*`)とサブエージェントの行(`subagent-row-*`)にも説明が掛からないことを見る(前の期待= `+N` に掛からない)。
+	it('the words sit on the main button of the row only: not on the row element, not on the open / folded mark or a sub-agent line, not on Copy', async () => {
 		renderView(everything(), { openRootKeys: ['pid:630'] });
 		await fireEvent.click(rowEl('pid:4102'));
 		expect(rowEl('pid:4102').getAttribute('title'), 'the <li> itself carries no title').toBeNull();
-		expect(screen.getByTestId('agent-children-pid:4102').getAttribute('title') ?? '').not.toMatch(HINT);
+		expect(screen.getByTestId('agent-twisty-pid:4102').getAttribute('title') ?? '').not.toMatch(HINT);
 		expect(screen.getByTestId('agent-copy-pid:4102').getAttribute('title') ?? '').not.toMatch(HINT);
-		expect(screen.getByTestId('agent-children-terminal:1').getAttribute('title') ?? '').not.toMatch(HINT);
+		expect(screen.getByTestId('agent-twisty-terminal:1').getAttribute('title') ?? '').not.toMatch(HINT);
+		for (const line of Array.from(document.querySelectorAll('[data-testid^="subagent-row-"]'))) {
+			expect(line.getAttribute('title') ?? '').not.toMatch(HINT);
+		}
 
 		const view = screen.getByTestId('agents-window-view');
 		const carriers = Array.from(view.querySelectorAll('[title]')).filter((el) => HINT.test(el.getAttribute('title') ?? ''));

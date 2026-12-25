@@ -70,7 +70,7 @@ fn place_of(root: &str) -> Option<RootPlace> {
 
 /// How new a document window is: `main` is the oldest, then `vellis-<n>` by
 /// `n` as a number (labels are handed out in increasing order).
-fn newness(label: &str) -> (usize, &str) {
+pub(crate) fn newness(label: &str) -> (usize, &str) {
     match label.strip_prefix("vellis-") {
         Some(digits) => {
             let digits = digits.trim_start_matches('0');

@@ -1092,7 +1092,8 @@ fn ac94_19_all_machines_of_puts_this_mac_first_then_the_setting_order() {
     assert_eq!(all_machines_of(local.clone(), &[]), machines_of(local.clone()));
     let only_mac = machines_of(vec![]);
     assert_eq!(only_mac.len(), 1);
-    assert_eq!(only_mac[0], MachineGroup { name: THIS_MAC.into(), places: vec![], remote: None });
+    // 要件124 で整理(2026-12-21・期待を変えない整理): MachineGroup に窓の組の root(`window_roots`)の欄が増えた。窓の無い This Mac は空。
+    assert_eq!(only_mac[0], MachineGroup { name: THIS_MAC.into(), places: vec![], remote: None, window_roots: vec![] });
     let with_empty_local = all_machines_of(vec![], &[connecting]);
     assert_eq!(with_empty_local.len(), 2, "This Mac is there even with no rows (AC-94-14)");
 

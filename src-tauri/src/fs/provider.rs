@@ -62,8 +62,8 @@ pub trait FileProvider: Send + Sync {
     /// (要件#27: the `vellis-asset` protocol serves Range requests through this).
     ///
     /// Default implementation: `read_bytes` + slice, so a provider that can only
-    /// fetch whole files (`ssh.rs`) still answers partial reads correctly without
-    /// any change of its own. Providers that can seek should override this — the
+    /// fetch whole files still answers partial reads correctly without any
+    /// change of its own. Providers that can seek should override this — the
     /// default inherits whatever size cap `read_bytes` enforces, the override
     /// does not (see `LocalProvider::read_range`).
     ///

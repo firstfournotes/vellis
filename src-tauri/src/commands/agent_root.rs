@@ -27,7 +27,7 @@ use crate::terminal::session::TerminalManager;
 use crate::terminal::terminal_allowed;
 
 /// The Agents window only.
-fn agents_caller(window: &Window) -> Result<(), String> {
+pub(crate) fn agents_caller(window: &Window) -> Result<(), String> {
     let label = window.label();
     if is_agents_window(label) {
         Ok(())
@@ -48,7 +48,7 @@ fn caller(window: &Window) -> Result<String, String> {
 
 /// Bring the window `label` to the front (back from the Dock, onto the
 /// current Space). `false` when it is gone.
-fn bring_to_front(app: &AppHandle, label: &str) -> bool {
+pub(crate) fn bring_to_front(app: &AppHandle, label: &str) -> bool {
     let Some(window) = app.get_window(label) else {
         return false;
     };

@@ -25,9 +25,15 @@ import {
  *
  * A webdriver build on a real, unlocked screen. The terminal is the one of requirement #76 stage 2 (the same root,
  * throwaway home and tmux server as req76-stage2-gate.e2e.ts — run-gate-spec.sh req99 makes them with
- * req76-fixtures.sh). The spec prints links in a terminal tab (or runs a fake TUI that shows them), finds each
+ * req76-fixtures.sh). The spec prints links in a terminal (or runs a fake TUI that shows them), finds each
  * link's characters in the DOM rows and sends a REAL Command + click there (realinput, pinned to the pid of the
  * build under test; the pointer rests on the link first, as a person's does).
+ *
+ * 要件111 契約9: there is no tmux-less terminal tab any more. A terminal in this local root's window is a Terminal
+ * session: File ▸ New Session… (`menu_new_session`) opens the Sessions panel's kind menu, Terminal is chosen (契約7: no
+ * name asked), the page has Rust make a tmux session with the default name on the gate's THROWAWAY tmux server (the
+ * app's tmux client finds it through TMUX_TMPDIR) and opens it in a tmux tab, whose TerminalView (links, 要件76・99)
+ * attaches with `tmux_open`. The spec's own tmux is always `tmux -S <throwaway socket>`; the server is killed at the end.
  *
  * Nothing leaves the machine. For the whole run the page's IPC is wrapped at the fetch layer (gate-helpers):
  *  - `plugin:opener|open_url` is BLOCKED (its calls kept): no browser ever opens,
@@ -40,8 +46,9 @@ import {
  *   Q2 open-gh-99   (OSC 8 → https://github.com/firstfournotes/vellis-gate-99/pull/2)
  *   Q3 https://example.com/vellis-gate-99                             not a Git host
  *
- * `local` (VELLIS_GATE_VARIANT; run-gate-spec.sh req99 local): a plain shell in a terminal tab prints the three rows.
- *  - W0  File ▸ New Terminal Tab: a terminal tab with the shell's prompt
+ * `local` (VELLIS_GATE_VARIANT; run-gate-spec.sh req99 local): a plain shell in a Terminal session's tab prints the
+ * three rows.
+ *  - W0  File ▸ New Session… ▸ Terminal: a Terminal session's tab (`tmux_open` answered) with the shell's prompt
  *  - W1  Command + click on Q1: a NEW tab right after the terminal tab, in front, holding a Web tab
  *        (`[data-testid="web-tab"]`); `web_tab_create` was asked for with exactly Q1's URL; no `open_url`;
  *        the terminal tab is still there
@@ -49,8 +56,10 @@ import {
  *  - W3  Command + click on Q3: `open_url` exactly once with Q3's URL; no new tab; no `web_tab_create`
  *
  * `tui` (run-gate-spec.sh req99 tui): the fake TUI (alternate screen, mouse reporting `?1003h` `?1006h`, as Claude
- * Code; every byte it receives goes to a file) runs in a plain terminal tab (T0〜T3) and in a tab of the throwaway
- * tmux server (T0t〜T3t). The same three judgements as W1〜W3, and for each click: no button press / release
+ * Code; every byte it receives goes to a file) runs in a Terminal session's tab made by New Session… ▸ Terminal
+ * (T0〜T3) and in the tab of a session the spec made outside Vellis, opened from its row in the Sessions panel
+ * (T0t〜T3t) — both on the throwaway tmux server, which the spec starts first with its settings (<base>/tmux.conf),
+ * so both sessions run under the same server. The same three judgements as W1〜W3, and for each click: no button press / release
  * reached the TUI (契約3 の 2「ターミナルには押したことを送らない」). T0 / T0t also send one click WITHOUT Command
  * on Q1 as the control: it must reach the TUI as a press and a release and open nothing (it proves that the
  * instrument sees what is sent).
@@ -72,6 +81,10 @@ import {
  *  4. The helpers below are copies of req76-stage2-gate.e2e.ts's (realClick, calibrate, placeWindow, startTerminal,
  *     linkPoint, the front): that spec is left as it is, and a spec file cannot be imported (its `describe`s would
  *     run too).
+ *  5. (要件111 ステージ1, 2026-12-19) The File menu's tmux-less terminal tab (`terminal_spawn`) is gone
+ *     (契約9): W0 and T0 make a Terminal session with New Session… ▸ Terminal and judge the same links in its tmux tab.
+ *     T0t keeps a session made outside Vellis (opened from its row), so the two halves of `tui` still differ in how
+ *     the session came — not any more in whether tmux is between.
  *
  * Build and run (from the repository root):
  *   pnpm tauri build --debug --no-bundle -f webdriver,dev-features
@@ -119,9 +132,13 @@ const OPEN_URL = 'plugin:opener|open_url';
 const WEB_CREATE = 'web_tab_create';
 const WEB_NAVIGATE = 'web_tab_navigate';
 const BLOCK = [OPEN_URL, WEB_CREATE, WEB_NAVIGATE];
-const CAPTURE = ['terminal_spawn', 'tmux_open', OPEN_URL, WEB_CREATE, WEB_NAVIGATE];
-const NEW_TERMINAL_TAB_EVENT = 'menu_new_terminal_tab';
-const NEW_TMUX_SESSION_EVENT = 'menu_new_tmux_session';
+const CAPTURE = ['tmux_new_session', 'tmux_open', OPEN_URL, WEB_CREATE, WEB_NAVIGATE];
+/** File ▸ New Session… (src/lib/layout/tab-menu.ts MENU_NEW_SESSION_EVENT) and its kind (src/lib/tmux-panel.ts TMUX_LAUNCH_LABELS). */
+const NEW_SESSION_EVENT = 'menu_new_session';
+const TERMINAL_KIND = 'Terminal';
+/** The Sessions panel's kind menu and its items (src/components/SessionsPanel.svelte). */
+const LAUNCH_MENU = '.sessions-menu-launch[role="menu"]';
+const LAUNCH_ITEM = `${LAUNCH_MENU} button.sessions-menu-item[role="menuitem"]`;
 /** The prompt of the throwaway home's shell settings (req76-fixtures.sh). */
 const PROMPT = 'g76$';
 const EMPTY_TAB_TITLE = 'New Tab';
@@ -715,8 +732,94 @@ async function openedTerminalTab(before: TabInfo[], timeout: number): Promise<Ta
 	return (await waitFor(read, (v) => v !== null, timeout)).value;
 }
 
+// --- the throwaway tmux server and the Terminal sessions (要件111) ------------------------------------
+
+const tmuxSock = tmuxTmp ? path.join(tmuxTmp, `tmux-${process.getuid?.() ?? 0}`, 'default') : '';
+const tmuxBin = ['/opt/homebrew/bin/tmux', '/usr/local/bin/tmux'].find((p) => fs.existsSync(p)) ?? '';
+
+/** The app's tmux must reach the gate's throwaway server only (TMUX_TMPDIR under the base); else the gate stops. */
+function requireThrowawayTmux(gate: string): void {
+	if (!tmuxBin) environment(gate, 'tmux is not installed (/opt/homebrew/bin/tmux, /usr/local/bin/tmux): a terminal is a tmux session (要件111 契約9)');
+	if (!tmuxTmp || !base || !tmuxTmp.startsWith(base) || !tmuxSock.startsWith(base)) environment(gate, `TMUX_TMPDIR (${tmuxTmp}) is not the gate's throwaway folder; refusing to touch tmux`);
+}
+
+/** The gate's tmux: always `-S <throwaway socket>`, never TMUX from this process (as req76's). */
+function tmux(args: string[]): string {
+	if (!tmuxSock || !base || !tmuxSock.startsWith(base)) throw new Error(`refusing tmux: the socket ${tmuxSock} is not under the gate's base ${base}`);
+	return execFileSync(tmuxBin, ['-S', tmuxSock, ...args], {
+		encoding: 'utf8',
+		timeout: 15_000,
+		env: {
+			HOME: appHome,
+			PATH: '/usr/bin:/bin:/usr/sbin:/sbin',
+			LANG: 'en_US.UTF-8',
+			TERM: 'xterm-256color',
+			SHELL: os.userInfo().shell ?? '/bin/zsh',
+			TMUX_TMPDIR: tmuxTmp,
+		},
+	});
+}
+
+/** The throwaway server and every session on it (the spec's and the ones New Session… made) go at the end. */
+function killTmuxServer(): void {
+	try {
+		if (tmuxBin && tmuxSock && fs.existsSync(tmuxSock)) tmux(['kill-server']);
+	} catch (e) {
+		fact('teardown', 'tmux kill-server failed', { error: String(e) });
+	}
+}
+
+const launchMenuShown = () => browser.execute((sel) => document.querySelector(sel) !== null, LAUNCH_MENU);
+
+/**
+ * File ▸ New Session… (要件111 契約7): the Sessions panel (revealed when hidden) opens its kind menu. The panel opens it
+ * only once tmux answered its first read, so the event is sent again until the menu is up.
+ */
+async function openLaunchMenu(gate: string): Promise<void> {
+	const shown = await waitFor(
+		async () => {
+			if (await launchMenuShown()) return true;
+			await emitMenu(NEW_SESSION_EVENT);
+			await pause(700);
+			return launchMenuShown();
+		},
+		(v) => v,
+		20_000,
+		300,
+	);
+	must(gate, 'File ▸ New Session… opened the Sessions panel’s kind menu', shown.ok);
+}
+
+/** The kind menu goes without a choice (Escape, as a person's). */
+async function closeLaunchMenu(): Promise<void> {
+	await browser.execute(() => {
+		document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+	});
+}
+
+/**
+ * New Session… ▸ Terminal (要件111 契約7・9): Terminal is chosen in the kind menu; no name is asked — the page sends
+ * `tmux_new_session` with name '' and launch `shell`, Rust makes the session with the default name and the page opens
+ * its tmux tab (the caller waits for it: `startTerminal(…, 'tmux_open')`).
+ */
+async function newTerminalSession(gate: string): Promise<void> {
+	requireThrowawayTmux(gate);
+	await openLaunchMenu(gate);
+	const clicked = await browser.execute(
+		(sel, label) => {
+			const b = Array.from(document.querySelectorAll<HTMLButtonElement>(sel)).find((x) => (x.textContent ?? '').trim() === label);
+			if (!b || b.disabled) return false;
+			b.click();
+			return true;
+		},
+		LAUNCH_ITEM,
+		TERMINAL_KIND,
+	);
+	must(gate, `the kind menu’s ${TERMINAL_KIND} item was chosen`, clicked);
+}
+
 /** Open a terminal tab by `start` and wait for its prompt; the tab and the new session's id. */
-async function startTerminal(gate: string, start: () => Promise<void>, cmd: 'terminal_spawn' | 'tmux_open'): Promise<{ tab: TabInfo; sid: number }> {
+async function startTerminal(gate: string, start: () => Promise<void>, cmd: 'tmux_open'): Promise<{ tab: TabInfo; sid: number }> {
 	const before = await tabs();
 	const mark = (await captured()).length;
 	await start();
@@ -726,6 +829,8 @@ async function startTerminal(gate: string, start: () => Promise<void>, cmd: 'ter
 	must(gate, 'the tab holds a terminal (xterm.js)', xt.ok, { tab: opened });
 	const s = await waitFor(async () => sessionOf((await captured()).slice(mark), cmd), (v) => v.id !== null, 15_000);
 	must(gate, `${cmd} answered a session`, s.value.id !== null, { entry: s.value.entry });
+	const made = (await captured()).slice(mark).find((c) => c.cmd === 'tmux_new_session');
+	if (made) fact(gate, 'the session New Session… made (tmux_new_session)', { args: made.args, answer: made.body, ok: made.ok, tab: opened });
 	const r = await waitFor(() => renderer(opened!.id), (v) => v.domRows, 15_000);
 	if (!r.ok) environment(gate, 'the terminal is not drawn by the DOM renderer, so its text cannot be read', { renderer: r.value });
 	const p = await waitRows(opened!.id, hasPrompt, 20_000);
@@ -853,11 +958,12 @@ describe('Requirement #99 AC-99-7 — a Git host’s URL in a plain shell opens 
 
 	after(async function () {
 		if (!DEVICE || VARIANT !== 'local') return;
+		killTmuxServer();
 		await teardown();
 	});
 
-	it('W0: File ▸ New Terminal Tab opens a terminal tab with the shell’s prompt', async () => {
-		const t = await startTerminal('W0', () => emitMenu(NEW_TERMINAL_TAB_EVENT), 'terminal_spawn');
+	it('W0: File ▸ New Session… ▸ Terminal opens a Terminal session’s tab with the shell’s prompt', async () => {
+		const t = await startTerminal('W0', () => newTerminalSession('W0'), 'tmux_open');
 		term = { tab: t.tab, sid: t.sid };
 		judge('W0', 'the terminal tab is in front', frontTab(await tabs())?.id === t.tab.id, { tab: t.tab });
 	});
@@ -883,41 +989,23 @@ describe('Requirement #99 AC-99-7 — a Git host’s URL in a plain shell opens 
 });
 
 // =======================================================================================
-describe('Requirement #99 AC-99-7 — inside a TUI with mouse reporting (a fake Claude Code), in a terminal tab and a tmux tab', function () {
+describe('Requirement #99 AC-99-7 — inside a TUI with mouse reporting (a fake Claude Code), in a Terminal session’s tab and the tab of a session made outside Vellis', function () {
 	this.timeout(900_000);
 	let pid = 0;
 	const root = localRoot;
 	const tuiScript = base ? path.join(base, 'faketui99.py') : '';
-	const tmuxSock = tmuxTmp ? path.join(tmuxTmp, `tmux-${process.getuid?.() ?? 0}`, 'default') : '';
-	const tmuxBin = ['/opt/homebrew/bin/tmux', '/usr/local/bin/tmux'].find((p) => fs.existsSync(p)) ?? '';
-
-	/** The gate's tmux: always `-S <throwaway socket>`, never TMUX from this process (as req76's). */
-	function tmux(args: string[]): string {
-		if (!tmuxSock || !base || !tmuxSock.startsWith(base)) throw new Error(`refusing tmux: the socket ${tmuxSock} is not under the gate's base ${base}`);
-		return execFileSync(tmuxBin, ['-S', tmuxSock, ...args], {
-			encoding: 'utf8',
-			timeout: 15_000,
-			env: {
-				HOME: appHome,
-				PATH: '/usr/bin:/bin:/usr/sbin:/sbin',
-				LANG: 'en_US.UTF-8',
-				TERM: 'xterm-256color',
-				SHELL: os.userInfo().shell ?? '/bin/zsh',
-				TMUX_TMPDIR: tmuxTmp,
-			},
-		});
-	}
 
 	interface Tui {
-		name: 'plain' | 'tmux';
+		/** `session` = the Terminal session New Session… made; `tmux` = the session the spec made outside Vellis. */
+		name: 'session' | 'tmux';
 		tab: TabInfo;
 		sid: number;
 		/** Every byte the TUI received (its stdin), as it came. */
 		log: string;
 	}
-	let plain: Tui | null = null;
+	let viaSession: Tui | null = null;
 	let viaTmux: Tui | null = null;
-	const controlPassed: Record<Tui['name'], boolean> = { plain: false, tmux: false };
+	const controlPassed: Record<Tui['name'], boolean> = { session: false, tmux: false };
 
 	const logSize = (t: Tui) => (fs.existsSync(t.log) ? fs.statSync(t.log).size : 0);
 	/** The button presses / releases (neither motion=32 nor wheel=64) the TUI received after byte `from`. */
@@ -1003,48 +1091,54 @@ describe('Requirement #99 AC-99-7 — inside a TUI with mouse reporting (a fake 
 
 	after(async function () {
 		if (!DEVICE || VARIANT !== 'tui') return;
-		for (const t of [plain, viaTmux]) {
+		for (const t of [viaSession, viaTmux]) {
 			if (t) await invokeFromPage('terminal_write', { id: t.sid, data: [0x71] }).catch(() => undefined);
 		}
-		try {
-			if (tmuxBin && tmuxSock && fs.existsSync(tmuxSock)) tmux(['kill-server']);
-		} catch (e) {
-			fact('teardown', 'tmux kill-server failed', { error: String(e) });
-		}
+		killTmuxServer();
 		await teardown();
 	});
 
-	it('T0: in a terminal tab, the fake TUI turns mouse reporting on; a click without Command reaches it and opens nothing', async () => {
-		const t = await startTerminal('T0', () => emitMenu(NEW_TERMINAL_TAB_EVENT), 'terminal_spawn');
-		plain = await startTui('T0', 'plain', t.tab, t.sid);
-		await control('T0', plain);
+	it('T0: in a Terminal session’s tab (New Session… ▸ Terminal), the fake TUI turns mouse reporting on; a click without Command reaches it and opens nothing', async () => {
+		requireThrowawayTmux('T0');
+		// The spec starts the throwaway server first with its settings (and the session of T0t), so the session New
+		// Session… makes runs under the same server as T0t's.
+		tmux(['-f', path.join(base, 'tmux.conf'), 'new-session', '-d', '-s', TUI_TMUX_SESSION, '-x', '120', '-y', '32', '-c', root]);
+		const t = await startTerminal('T0', () => newTerminalSession('T0'), 'tmux_open');
+		viaSession = await startTui('T0', 'session', t.tab, t.sid);
+		await control('T0', viaSession);
 	});
 
 	it('T1: Command + click on the GitHub URL opens a Web tab, no browser, nothing sent to the TUI', async () => {
-		await gitHost('T1', plain, ROW.gh, URL_GH, URL_GH);
+		await gitHost('T1', viaSession, ROW.gh, URL_GH, URL_GH);
 	});
 
 	it('T2: Command + click on the OSC 8 hyperlink to GitHub opens a Web tab, no browser, nothing sent to the TUI', async () => {
-		await gitHost('T2', plain, ROW.osc8, OSC8_LABEL, URL_GH_OSC8);
+		await gitHost('T2', viaSession, ROW.osc8, OSC8_LABEL, URL_GH_OSC8);
 	});
 
 	it('T3: Command + click on https://example.com/… asks for the browser (open_url) as before, nothing sent to the TUI', async () => {
-		await otherSite('T3', plain);
+		await otherSite('T3', viaSession);
 	});
 
-	it('T0t: in a tmux tab, the fake TUI turns mouse reporting on through tmux; a click without Command reaches it', async () => {
-		if (!tmuxBin) environment('T0t', 'tmux is not installed (/opt/homebrew/bin/tmux, /usr/local/bin/tmux)');
-		if (!tmuxTmp || !tmuxTmp.startsWith(base)) environment('T0t', `TMUX_TMPDIR (${tmuxTmp}) is not the gate's throwaway folder; refusing to touch tmux`);
-		tmux(['-f', path.join(base, 'tmux.conf'), 'new-session', '-d', '-s', TUI_TMUX_SESSION, '-x', '120', '-y', '32', '-c', root]);
-		// The TMUX panel lists again only while its window is in front (req-95.md 契約4 の 5): bring the app to the front
-		// first, and wait for the row only as long as the app stays in front.
+	it('T0t: in the tab of a session made outside Vellis, the fake TUI turns mouse reporting on through tmux; a click without Command reaches it', async () => {
+		requireThrowawayTmux('T0t');
+		const sessions = (() => {
+			try {
+				return tmux(['list-sessions', '-F', '#{session_name}']).split('\n');
+			} catch {
+				return [];
+			}
+		})();
+		if (!sessions.includes(TUI_TMUX_SESSION)) {
+			tmux(['-f', path.join(base, 'tmux.conf'), 'new-session', '-d', '-s', TUI_TMUX_SESSION, '-x', '120', '-y', '32', '-c', root]);
+		}
+		// The Sessions panel reads again only while its window is in front (req-95.md 契約4 の 5): bring the app to the
+		// front first, and wait for the row only as long as the app stays in front.
 		if (!frontOk(pid)) await takeFront(pid, 5_000);
 		await ensureFront('T0t', pid);
-		await emitMenu(NEW_TMUX_SESSION_EVENT);
-		await pause(500);
-		await browser.execute(() => {
-			document.querySelector('[data-testid="tmux-name-input"]')?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-		});
+		// The Sessions panel: New Session… reveals it with its kind menu; the menu is not used (Escape).
+		await openLaunchMenu('T0t');
+		await closeLaunchMenu();
 		const began = Date.now();
 		let listed = false;
 		let lostFront = 0;
@@ -1053,18 +1147,21 @@ describe('Requirement #99 AC-99-7 — inside a TUI with mouse reporting (a fake 
 				lostFront++;
 				if (!(await takeFront(pid, 5_000))) break;
 			}
-			listed = await browser.execute((name) => Array.from(document.querySelectorAll<HTMLElement>('[data-testid^="tmux-row-"]')).some((r) => (r.textContent ?? '').includes(name)), TUI_TMUX_SESSION);
+			listed = await browser.execute(
+				(name) => Array.from(document.querySelectorAll<HTMLElement>('[data-testid^="tmux-row-"] .tmux-row-name')).some((e) => (e.textContent ?? '').trim() === name),
+				TUI_TMUX_SESSION,
+			);
 			if (listed) break;
 			await pause(500);
 		}
-		if (!listed && lostFront > 0) environment('T0t', 'the app lost the front while the TMUX panel’s row was waited for (the panel lists only while its window is in front)', { lost_front: lostFront, front: frontApp(pid) });
-		must('T0t', 'the TMUX panel lists the session', listed, { lost_front: lostFront });
+		if (!listed && lostFront > 0) environment('T0t', 'the app lost the front while the Sessions panel’s row was waited for (the panel reads only while its window is in front)', { lost_front: lostFront, front: frontApp(pid) });
+		must('T0t', 'the Sessions panel lists the session', listed, { lost_front: lostFront });
 		const t = await startTerminal(
 			'T0t',
 			async () => {
 				await browser.execute((name) => {
 					Array.from(document.querySelectorAll<HTMLElement>('[data-testid^="tmux-row-"]'))
-						.find((r) => (r.textContent ?? '').includes(name))
+						.find((r) => (r.querySelector('.tmux-row-name')?.textContent ?? '').trim() === name)
 						?.click();
 				}, TUI_TMUX_SESSION);
 			},

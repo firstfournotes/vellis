@@ -146,6 +146,18 @@ fn ac94_12_no_forbidden_strings_in_the_agents_code() {
             if usage_log_may_name {
                 continue;
             }
+            // 要件122 で改めた(2026-12-21・区分=仕様の変更に合わせる。根拠=要件122 契約1・起案時判断 (a)=要件94 契約12 の改め): サブエージェントの
+            // `meta.json` の決まった項目と jsonl の更新時刻を読む agents/subagents.rs は `~/.claude/projects` を名指してよい(`.claude` だけ。`.codex` と
+            // ほかの禁止の文字列は今までどおり。中身の固定は acceptance_req122.rs)。前の期待= usage_log.rs・usage_remote.rs だけ。
+            if rel == "agents/subagents.rs" && *needle == ".claude" {
+                continue;
+            }
+            // 要件122 ステージ2 で改めた(2026-12-21・区分=仕様の変更に合わせる。根拠=要件122 契約10・AC-122-11): ssh のリモートで同じ meta.json を
+            // 読む決まった形のコマンドを持つ agents/subagents_remote.rs も `.claude`(リモートの `$HOME/.claude/projects` だけ)を名指してよい
+            // (`.codex` とほかの禁止の文字列は今までどおり。中身の固定は acceptance_req122_stage2.rs)。前の期待= subagents.rs までだけ。
+            if rel == "agents/subagents_remote.rs" && *needle == ".claude" {
+                continue;
+            }
             assert!(!code.contains(needle), "{rel}: must not contain {needle:?} (契約12)");
         }
     }
@@ -164,9 +176,11 @@ fn ac94_12_no_network_and_no_reading_of_claude_code_files() {
             assert!(!code.contains("Command::new("), "{rel}: only claude_cli.rs (claude agents --json / login shell PATH) and relay.rs (the wrapped command) start processes");
         }
         // 要件104 で改めた(2026-12-13・追補a の A8): 記録の数字を読む agents/usage_log.rs も読む(読むのは projects / sessions の *.jsonl の数字だけ)。
-        let may_read_files = rel == "agents/window_state.rs" || rel == "agents/usage_log.rs";
+        // 要件122 で改めた(2026-12-21・区分=仕様の変更に合わせる。根拠=要件122 契約1・(a)): サブエージェントの meta.json を読む agents/subagents.rs も
+        // 読む(読むのは `agent-*.meta.json` だけ。jsonl を開かないことは acceptance_req122.rs が数える)。前の期待= window_state.rs・usage_log.rs だけ。
+        let may_read_files = rel == "agents/window_state.rs" || rel == "agents/usage_log.rs" || rel == "agents/subagents.rs";
         if !may_read_files {
-            assert!(!code.contains("read_to_string(") && !code.contains("fs::read("), "{rel}: only window_state.rs (agents-window.json) and usage_log.rs (the numbers of the session records, 要件104 A8) read a file");
+            assert!(!code.contains("read_to_string(") && !code.contains("fs::read("), "{rel}: only window_state.rs (agents-window.json), usage_log.rs (the numbers of the session records, 要件104 A8) and subagents.rs (the subagents' meta.json, 要件122) read a file");
         }
     }
     let cli = sources.iter().find(|(rel, _)| rel == "agents/claude_cli.rs").map(|(_, c)| c.as_str()).unwrap_or_default();

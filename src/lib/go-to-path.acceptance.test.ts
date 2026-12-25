@@ -906,10 +906,26 @@ describe('AC-60-20: 依存追加ゼロ・Tauri command 追加ゼロ・不変フ�
 			'retain_documents',
 			// 要件107 で改めた(2026-12-12 由谷承認 R1): ssh の接続先を見る command(retain_documents の直後。中身の固定は src-tauri/tests/acceptance_req107.rs)。
 			'terminal_ssh_status',
+			// 要件120 で改めた(2026-12-20・仕様の変更に合わせる。根拠= req-120.md 契約1・2・9): リモートのターミナルへの落とし込みの command 2 つ
+			// (terminal_ssh_status の直後にこの順。webdriver 版 103 / 既定 102 = + 2 drop commands(要件120)。中身の固定は src-tauri/tests/acceptance_req120_command.rs)。
+			'terminal_send_drop',
+			'terminal_send_local_drop',
+			// 要件121 で改めた(2026-12-20・仕様の変更に合わせる。根拠= req-121.md 契約3・5・6): リモートの窓の Explorer への落とし込みの
+			// command 8 つ(terminal_send_local_drop の直後にこの順。両方の一覧に 1 回ずつ。webdriver 版 111 / 既定 110 = + 8 upload commands(要件121))。
+			'explorer_upload_conflicts',
+			'explorer_upload_begin',
+			'explorer_upload_make_dir',
+			'explorer_upload_file_start',
+			'explorer_upload_chunk',
+			'explorer_upload_file_end',
+			'explorer_upload_abort',
+			'explorer_upload_finish',
 			'search_in_folder',
 			'search_in_folder_page',
 			'search_in_folder_reset',
 			'list_dir',
+			// 要件129 で改めた(2026-12-22・仕様の変更に合わせる。根拠= req-129.md 契約2 の 5): マシンに結びついた Dashboard のリモートのフォルダの一覧(list_dir の直後・両方の一覧に 1 回ずつ。中身の固定は src-tauri/tests/acceptance_req129.rs)。
+			'list_remote_folders',
 			'subscribe_dir',
 			'unsubscribe_dir',
 			'add_mark',
@@ -923,6 +939,8 @@ describe('AC-60-20: 依存追加ゼロ・Tauri command 追加ゼロ・不変フ�
 			'revert_to_snapshot',
 			'get_build_info',
 			'get_theme',
+			// 要件130 で改めた(2026-12-22・仕様の変更に合わせる。根拠= req-130.md 契約3 の 1): メニューのショートカットの一覧を返す command(get_theme の直後・両方の一覧に 1 回ずつ。中身の固定は src-tauri/tests/acceptance_req130.rs)。
+			'keyboard_shortcuts',
 			'list_history',
 			'list_recent_files',
 			'record_displayed_file',
@@ -1015,6 +1033,10 @@ describe('AC-60-20: 依存追加ゼロ・Tauri command 追加ゼロ・不変フ�
 			'usage_report',
 			// 要件110 で改めた(2026-12-14・仕様の変更に合わせる。根拠= req-110.md 契約1 (h)・契約3): Agents のパネル・Agents の窓の行を終わらせる command(main への取り込み〔2026-12-15〕で要件104 の 3 つの直後に。中身の固定は src-tauri/tests/acceptance_req110a.rs)。
 			'agents_end_session',
+			// 要件124 で改めた(2026-12-21・仕様の変更に合わせる。根拠= req-124.md 契約3 の 5): Agents の窓の Show Window の command(agents_end_session の直後・両方の一覧に 1 回ずつ。中身の固定は src-tauri/tests/acceptance_req124b.rs)。
+			'agents_show_root_window',
+			// 要件125 で改めた(2026-12-21・仕様の変更に合わせる。根拠= req-125.md 契約3 の 1): Agents の窓のマシンの見出しの New Window の command(agents_show_root_window の直後・両方の一覧に 1 回ずつ。中身の固定は src-tauri/tests/acceptance_req125.rs)。
+			'agents_new_window',
 		];
 		// webdriver ブランチはテストヘルパ1つだけ多い(lib.rs のコメントどおり)。
 		expect(blocks).toHaveLength(2);

@@ -18,12 +18,13 @@
  *   契約3 の成功の時点で 1 回呼び、f-2 の 1 のプレースホルダの経路でも 1 回呼び、f-2 の 2 の経路では呼ばない:
  *   - ImageViewer: `<img>` の `load` → 呼ぶ/`error`(壊れた・権限なし・ssh 切断=エラーの表示)→ 呼ばない
  *   - PdfViewer: 先頭の検査(`%PDF-`)が通って `load` が ready → 呼ぶ/検査に落ちた(壊れた PDF)→ 呼ばない/
- *     検査中(`Loading…`)→ まだ呼ばない/ssh のプレースホルダ → **出した時点で 1 回呼ぶ**(検査はしない)。
+ *     検査中(`Loading…`)→ まだ呼ばない/ssh も同じ(要件133 契約6 で改めた。前はプレースホルダを出した時点で 1 回)。
  *     ssh の URI が別の ssh の URI に変わればまた呼ぶ(「URI が変わった時点」)
  *   - VideoViewer: `<video>` の `loadedmetadata` → 呼ぶ/`error`(コーデック非対応=エラーの表示)→ 呼ばない/
- *     mkv・avi のプレースホルダ → **出した時点で 1 回呼ぶ** / ssh のプレースホルダ → **出した時点で 1 回呼ぶ**。
+ *     mkv・avi のプレースホルダ → **出した時点で 1 回呼ぶ** / ssh の mp4・mov・webm も `loadedmetadata`(要件133 契約11 で
+ *     改めた。前はプレースホルダを出した時点で 1 回)。
  *     プレースホルダから別の URI へ移れば、プレースホルダなら出した時点で・inline なら `loadedmetadata` で、また呼ぶ
- *   - AudioViewer: `<audio>` の `loadedmetadata` → 呼ぶ/`error` → 呼ばない/ssh のプレースホルダ → **出した時点で 1 回呼ぶ**。
+ *   - AudioViewer: `<audio>` の `loadedmetadata` → 呼ぶ/`error` → 呼ばない/ssh も同じ(要件133 契約11 で改めた)。
  *     別の ssh の URI に変わればまた呼ぶ
  * - AC-64-追f(e) `+page.svelte`(ソース走査): 5 つのビューアの全部に `onDisplayed=` を渡す・
  *   `$lib/recent-files` の `shouldRecordDisplayedOnce` と `recordDisplayedFile` を使う(command 名の文字列を
@@ -37,12 +38,10 @@
  * - 5 つのビューア(`ImageViewer` / `PdfViewer` / `VideoViewer` / `AudioViewer` / `ModelViewer`)の props に
  *   省略できる `onDisplayed?: () => void` を足す。呼ぶ時点(契約3・f-2 の 1):
  *   - ImageViewer: `<img class="image">` の `onload`(`loadFailed` の経路では呼ばない)
- *   - PdfViewer: `readableAsPdf` が真で `load = 'ready'` にした時点、**および `mode === 'remote'` のプレースホルダを
- *     出した時点**(`error`・`checking` では呼ばない)
- *   - VideoViewer: `<video class="video">` の `onloadedmetadata`、**および `mode` が `'remote'` /
+ *   - PdfViewer: `readableAsPdf` が真で `load = 'ready'` にした時点。ssh も同じ(要件133。`error`・`checking` では呼ばない)
+ *   - VideoViewer: `<video class="video">` の `onloadedmetadata`(ssh も同じ。要件133)、**および `mode` が
  *     `'unsupported-container'` のプレースホルダを出した時点**(`loadFailed` のエラーの表示では呼ばない)
- *   - AudioViewer: `<audio>` の `onloadedmetadata`、**および `mode === 'remote'` のプレースホルダを出した時点**
- *     (`loadFailed` では呼ばない)
+ *   - AudioViewer: `<audio>` の `onloadedmetadata`(ssh も同じ。要件133。`loadFailed` では呼ばない)
  *   - ModelViewer: `load = { kind: 'ready' }` の時点(→ ModelViewer.displayed.wiring.test.ts)
  *   「プレースホルダを出した時点」= そのビューアがその URI で作られた・URI が変わった時点(`uri`(または版数付き
  *   `src`)を読む effect の中で、mode がプレースホルダなら呼ぶ、が最短。`loadFailed` の枝と混ぜない)。
@@ -150,7 +149,7 @@ const MP4_REMOTE = {
 	uri: 'ssh://alice@host:22/remote/clip.mp4',
 	src: 'vellis-asset://ssh/alice@host:22/remote/clip.mp4',
 };
-/** 別の ssh の動画(mode が `remote` のまま URI だけ変わる=f-2 の 1「URI が変わった時点」)。 */
+/** 別の ssh の動画(URI だけ変わる=f-2 の 1「URI が変わった時点」)。 */
 const MP4_REMOTE_2 = {
 	uri: 'ssh://alice@host:22/remote/clip2.mp4',
 	src: 'vellis-asset://ssh/alice@host:22/remote/clip2.mp4',
@@ -163,7 +162,7 @@ const WAV_REMOTE = {
 	uri: 'ssh://alice@host:22/remote/take.wav',
 	src: 'vellis-asset://ssh/alice@host:22/remote/take.wav',
 };
-/** 別の ssh の音声(プレースホルダのまま URI が変わる)。 */
+/** 別の ssh の音声(URI だけ変わる)。 */
 const WAV_REMOTE_2 = {
 	uri: 'ssh://alice@host:22/remote/take2.wav',
 	src: 'vellis-asset://ssh/alice@host:22/remote/take2.wav',
@@ -201,11 +200,19 @@ async function flushTasks(): Promise<void> {
 	await tick();
 }
 
+/** リモートの `<video>` / `<audio>` が出るのを待ち、メタデータが読めたことにする(要件133 契約11)。 */
+async function remoteMetadata(selector: string, fileName: string): Promise<void> {
+	await waitFor(() => expect(document.querySelector(selector)?.getAttribute('src')).toContain(fileName));
+	await fireEvent(document.querySelector(selector) as HTMLMediaElement, new Event('loadedmetadata'));
+	await flushTasks();
+}
+
 /** PdfViewer の先頭 1KiB の検査に答える fetch(本文の先頭を `head` にする)。 */
 function stubPdfFetch(head: string): ReturnType<typeof vi.fn> {
 	const spy = vi.fn(async () => ({
 		ok: true,
 		status: 206,
+		headers: new Headers({ 'Content-Range': 'bytes 0-1023/2048' }), // 要件133 契約8: リモートは全体の大きさをここから読む
 		arrayBuffer: async () => bytesOf(head),
 	}));
 	vi.stubGlobal('fetch', spy);
@@ -338,16 +345,16 @@ describe('AC-64-追f(d) PdfViewer の onDisplayed(契約3= 先頭の検査が通
 		expect(onDisplayed).not.toHaveBeenCalled();
 	});
 
-	// f-1 では「ssh のプレースホルダでは検査もせず呼ばない(起案時判断 (b))」。f-2 の 1 で「出した時点で 1 回呼ぶ」に改めた。
-	it('ssh のプレースホルダを出した時点で 1 回呼ぶ(検査はしない)(f-2 の 1= 今までどおり載せる)', async () => {
+	// 要件133 で改めた(2026-12-24・仕様の変更に合わせる。根拠= req-133.md 契約6・「テストの変更」の表): ssh の PDF は手元と同じビューアで出すので、
+	// ここから 4 件は「プレースホルダを出した時点」でなく「先頭の検査が通って表示の準備ができた時点」で見る(前は f-2 の 1)。
+	it('ssh の PDF も、先頭の検査が通って表示の準備ができたとき 1 回呼ぶ', async () => {
 		const spy = stubPdfFetch('%PDF-1.7\n');
 		const onDisplayed = vi.fn();
 		render(PdfViewer, { props: { ...PDF_REMOTE, onDisplayed } });
-		await flushTasks();
 
-		expect(document.querySelector('.pdf-message')?.textContent).toContain('Remote (ssh) PDFs');
-		expect(document.querySelector('iframe.pdf-frame')).toBeNull();
-		expect(spy).not.toHaveBeenCalled();
+		await waitFor(() => expect(document.querySelector('iframe.pdf-frame')).not.toBeNull());
+		await flushTasks();
+		expect(spy).toHaveBeenCalledTimes(1);
 		expect(onDisplayed).toHaveBeenCalledTimes(1);
 
 		// 再描画だけでは増えない(呼ぶのは「出した時点」)。
@@ -355,20 +362,19 @@ describe('AC-64-追f(d) PdfViewer の onDisplayed(契約3= 先頭の検査が通
 		expect(onDisplayed).toHaveBeenCalledTimes(1);
 	});
 
-	it('ssh のプレースホルダのまま別の URI に変わると、また 1 回呼ぶ(f-2 の 1「URI が変わった時点」)', async () => {
+	it('ssh の PDF から別の ssh の PDF に変わると、その準備ができたときにまた 1 回呼ぶ', async () => {
 		stubPdfFetch('%PDF-1.7\n');
 		const onDisplayed = vi.fn();
 		const { rerender } = render(PdfViewer, { props: { ...PDF_REMOTE, onDisplayed } });
-		await flushTasks();
-		expect(onDisplayed).toHaveBeenCalledTimes(1);
+		await waitFor(() => expect(onDisplayed).toHaveBeenCalledTimes(1));
 
 		await rerender({ ...PDF_REMOTE_2, onDisplayed });
+		await waitFor(() => expect(document.querySelector('iframe.pdf-frame')?.getAttribute('src')).toContain('spec.pdf'));
 		await flushTasks();
-		expect(document.querySelector('.pdf-message')?.textContent).toContain('spec.pdf');
 		expect(onDisplayed).toHaveBeenCalledTimes(2);
 	});
 
-	it('壊れた PDF(エラーの表示)から ssh へ移ると、プレースホルダを出した時点で初めて呼ぶ(エラーの枝と区別する)', async () => {
+	it('壊れた PDF(エラーの表示)から ssh の PDF へ移ると、表示の準備ができて初めて呼ぶ(エラーの枝と区別する)', async () => {
 		stubPdfFetch('this is not a pdf at all');
 		const onDisplayed = vi.fn();
 		const { rerender } = render(PdfViewer, { props: { ...PDF, onDisplayed } });
@@ -378,17 +384,17 @@ describe('AC-64-追f(d) PdfViewer の onDisplayed(契約3= 先頭の検査が通
 		await flushTasks();
 		expect(onDisplayed).not.toHaveBeenCalled();
 
+		stubPdfFetch('%PDF-1.7\n');
 		await rerender({ ...PDF_REMOTE, onDisplayed });
+		await waitFor(() => expect(document.querySelector('iframe.pdf-frame')).not.toBeNull());
 		await flushTasks();
-		expect(document.querySelector('.pdf-message')?.textContent).toContain('Remote (ssh) PDFs');
 		expect(onDisplayed).toHaveBeenCalledTimes(1);
 	});
 
-	it('onDisplayed を省略しても ssh のプレースホルダで落ちない(省略できる callback)', async () => {
+	it('onDisplayed を省略しても ssh の PDF の表示で落ちない(省略できる callback)', async () => {
 		stubPdfFetch('%PDF-1.7\n');
 		render(PdfViewer, { props: { ...PDF_REMOTE } });
-		await flushTasks();
-		expect(document.querySelector('.pdf-message')?.textContent).toContain('Remote (ssh) PDFs');
+		await waitFor(() => expect(document.querySelector('iframe.pdf-frame')).not.toBeNull());
 	});
 });
 
@@ -450,18 +456,20 @@ describe('AC-64-追f(d) VideoViewer の onDisplayed(契約3= <video> の loadedm
 		expect(onDisplayed).toHaveBeenCalledTimes(1);
 	});
 
-	// f-1 では「ssh のプレースホルダでは呼ばない(起案時判断 (b))」。f-2 の 1 で「出した時点で 1 回呼ぶ」に改めた。
-	it('ssh のプレースホルダを出した時点で 1 回呼ぶ(f-2 の 1= 今までどおり載せる)', async () => {
+	// 要件133 で改めた(2026-12-24・仕様の変更に合わせる。根拠= req-133.md 契約11。下の 2 つも同じ): 前は「ssh のプレースホルダを
+	// 出した時点で 1 回呼ぶ」(f-2 の 1)。再生できるようになったので、手元の動画と同じ `loadedmetadata` の時点で呼ぶ。
+	it('ssh の動画も <video> の loadedmetadata で 1 回呼ぶ(置いただけでは呼ばない)', async () => {
 		const onDisplayed = vi.fn();
 		render(VideoViewer, { props: { ...MP4_REMOTE, onDisplayed } });
 		await flushTasks();
+		expect(onDisplayed).not.toHaveBeenCalled();
 
-		expect(document.querySelector('video')).toBeNull();
-		expect(document.querySelector('.video-message')?.textContent).toContain('Remote (ssh) videos');
+		await remoteMetadata('video.video', 'clip.mp4');
+		expect(document.querySelector('.video-message')).toBeNull();
 		expect(onDisplayed).toHaveBeenCalledTimes(1);
 	});
 
-	it('プレースホルダのまま別の URI に変わる(mkv → ssh)と、また 1 回呼ぶ(f-2 の 1「URI が変わった時点」)', async () => {
+	it('プレースホルダ(mkv)から ssh の動画に変わると、loadedmetadata でまた 1 回呼ぶ(f-2 の 1「URI が変わった時点」)', async () => {
 		const onDisplayed = vi.fn();
 		const { rerender } = render(VideoViewer, { props: { ...MKV, onDisplayed } });
 		await flushTasks();
@@ -469,21 +477,21 @@ describe('AC-64-追f(d) VideoViewer の onDisplayed(契約3= <video> の loadedm
 
 		await rerender({ ...MP4_REMOTE, onDisplayed });
 		await flushTasks();
-		expect(document.querySelector('.video-message')?.textContent).toContain('Remote (ssh) videos');
+		expect(onDisplayed).toHaveBeenCalledTimes(1);
+		await remoteMetadata('video.video', 'clip.mp4');
 		expect(onDisplayed).toHaveBeenCalledTimes(2);
 	});
 
 	// mode が変わらない URI の変更。`mode` は $derived なので、同じ値のままでは effect の再実行の
 	// きっかけにならない=実装は uri そのものを追う必要がある(+page は VideoViewer を {#key} で囲まない)。
-	it('ssh のプレースホルダのまま別の ssh の URI に変わる(mode は remote のまま)と、また 1 回呼ぶ(f-2 の 1「URI が変わった時点」)', async () => {
+	it('ssh の動画のまま別の ssh の URI に変わる(mode は同じ)と、また 1 回呼ぶ(f-2 の 1「URI が変わった時点」)', async () => {
 		const onDisplayed = vi.fn();
 		const { rerender } = render(VideoViewer, { props: { ...MP4_REMOTE, onDisplayed } });
-		await flushTasks();
+		await remoteMetadata('video.video', 'clip.mp4');
 		expect(onDisplayed).toHaveBeenCalledTimes(1);
 
 		await rerender({ ...MP4_REMOTE_2, onDisplayed });
-		await flushTasks();
-		expect(document.querySelector('.video-message')?.textContent).toContain('clip2.mp4');
+		await remoteMetadata('video.video', 'clip2.mp4');
 		expect(onDisplayed).toHaveBeenCalledTimes(2);
 	});
 
@@ -571,34 +579,35 @@ describe('AC-64-追f(d) AudioViewer の onDisplayed(契約3= <audio> の loadedm
 		expect(onDisplayed).not.toHaveBeenCalled();
 	});
 
-	// f-1 では「ssh のプレースホルダでは呼ばない(起案時判断 (b))」。f-2 の 1 で「出した時点で 1 回呼ぶ」に改めた。
-	it('ssh のプレースホルダを出した時点で 1 回呼ぶ(f-2 の 1= 今までどおり載せる)', async () => {
+	// 要件133 で改めた(2026-12-24・仕様の変更に合わせる。根拠= req-133.md 契約11。下の 3 つも同じ): 前は「ssh のプレースホルダを
+	// 出した時点で 1 回呼ぶ」(f-2 の 1)。再生できるようになったので、手元の音声と同じ `loadedmetadata` の時点で呼ぶ。
+	it('ssh の音声も <audio> の loadedmetadata で 1 回呼ぶ(置いただけでは呼ばない)', async () => {
 		const onDisplayed = vi.fn();
 		render(AudioViewer, { props: { ...WAV_REMOTE, onDisplayed } });
 		await flushTasks();
+		expect(onDisplayed).not.toHaveBeenCalled();
 
-		expect(document.querySelector('audio')).toBeNull();
-		expect(document.querySelector('.audio-message')?.textContent).toContain('Remote (ssh) audio');
+		await remoteMetadata('audio', 'take.wav');
+		expect(document.querySelector('.audio-message')).toBeNull();
 		expect(onDisplayed).toHaveBeenCalledTimes(1);
 
-		// 再描画だけでは増えない(呼ぶのは「出した時点」)。
+		// 再描画だけでは増えない。
 		await flushTasks();
 		expect(onDisplayed).toHaveBeenCalledTimes(1);
 	});
 
-	it('ssh のプレースホルダのまま別の URI に変わると、また 1 回呼ぶ(f-2 の 1「URI が変わった時点」。+page は AudioViewer を {#key} で囲まない)', async () => {
+	it('ssh の音声のまま別の URI に変わると、また 1 回呼ぶ(f-2 の 1「URI が変わった時点」。+page は AudioViewer を {#key} で囲まない)', async () => {
 		const onDisplayed = vi.fn();
 		const { rerender } = render(AudioViewer, { props: { ...WAV_REMOTE, onDisplayed } });
-		await flushTasks();
+		await remoteMetadata('audio', 'take.wav');
 		expect(onDisplayed).toHaveBeenCalledTimes(1);
 
 		await rerender({ ...WAV_REMOTE_2, onDisplayed });
-		await flushTasks();
-		expect(document.querySelector('.audio-message')?.textContent).toContain('take2.wav');
+		await remoteMetadata('audio', 'take2.wav');
 		expect(onDisplayed).toHaveBeenCalledTimes(2);
 	});
 
-	it('読み込みの失敗(loadFailed のエラーの表示)から ssh へ移ると、プレースホルダを出した時点で初めて呼ぶ(エラーの枝と区別する)', async () => {
+	it('読み込みの失敗(loadFailed のエラーの表示)から ssh へ移ると、loadedmetadata で初めて呼ぶ(エラーの表示は残らない)', async () => {
 		const onDisplayed = vi.fn();
 		const { rerender } = render(AudioViewer, { props: { ...WAV, onDisplayed } });
 		const audio = document.querySelector('audio') as HTMLAudioElement;
@@ -608,15 +617,15 @@ describe('AC-64-追f(d) AudioViewer の onDisplayed(契約3= <audio> の loadedm
 		expect(onDisplayed).not.toHaveBeenCalled();
 
 		await rerender({ ...WAV_REMOTE, onDisplayed });
-		await flushTasks();
-		expect(document.querySelector('.audio-message')?.textContent).toContain('Remote (ssh) audio');
+		await remoteMetadata('audio', 'take.wav');
+		expect(document.querySelector('.audio-message')).toBeNull();
 		expect(onDisplayed).toHaveBeenCalledTimes(1);
 	});
 
-	it('onDisplayed を省略しても ssh のプレースホルダで落ちない(省略できる callback)', async () => {
+	it('onDisplayed を省略しても ssh の音声で落ちない(省略できる callback)', async () => {
 		render(AudioViewer, { props: { ...WAV_REMOTE } });
-		await flushTasks();
-		expect(document.querySelector('.audio-message')?.textContent).toContain('Remote (ssh) audio');
+		await remoteMetadata('audio', 'take.wav');
+		expect(document.querySelector('.audio-message')).toBeNull();
 	});
 });
 

@@ -48,7 +48,8 @@ import {
 } from './tab-content';
 import { emptyWorkspace, newTerminalTab, openDocument, planMoveTabToNewWindow, tabsOf, terminalTabs, type Workspace } from './tabs';
 import { findTmuxTab, newTmuxTab, resetTmuxTab, tabOfTerminal, tmuxTabs } from './tmux-tabs';
-import { MENU_NEW_TMUX_SESSION_EVENT, buildTabMenu, type TabMenuItem } from './tab-menu';
+import * as tabMenu from './tab-menu';
+import { buildTabMenu, type TabMenuItem } from './tab-menu';
 import { parseWorkspaceSnapshot, serializeWorkspaceSnapshot } from './workspace-persist';
 import { CJK } from '$lib/cjk.testkit';
 
@@ -68,15 +69,19 @@ function withDoc(): { ws: Workspace; docTab: string } {
 describe('AC-95-9: 中身の種類 tmux の決めごと(契約7)', () => {
 	test('CONTENT_KINDS に tmux の行がある(document・empty・terminal・tmux・web)', () => {
 		// 要件102 ステージ1 周回2 で改めた(2026-12-10 由谷承認 4): claude-attach の行を足す(値は claude-attach-tab.req102.acceptance.test.ts)。
-		expect(Object.keys(CONTENT_KINDS).sort()).toEqual(['branches', 'claude-attach', 'document', 'empty', 'terminal', 'tmux', 'web']); // 要件96(2026-12-06 要件側更新の承認 3): branches
+		// 要件130 で改めた(2026-12-22・仕様の変更に合わせる。根拠= req-130.md 契約2 の 1・2): shortcuts の行を足す(値は shortcuts-tab.req130.acceptance.test.ts)。
+		expect(Object.keys(CONTENT_KINDS).sort()).toEqual(['branches', 'claude-attach', 'document', 'empty', 'shortcuts', 'terminal', 'tmux', 'web']); // 要件96(2026-12-06 要件側更新の承認 3): branches
 		const row = (CONTENT_KINDS as Record<string, ContentKindDefinition>).tmux;
 		expect(row.kind).toBe('tmux');
 		expect(kindOf(TMUX('vellis')).kind).toBe('tmux');
 	});
 
-	test('見出しは `tmux: <名前>`(英語)・説明は無い', () => {
-		expect(tmuxTabTitle('vellis')).toBe('tmux: vellis');
-		expect(contentTitle(TMUX('coo:2'))).toBe('tmux: coo:2');
+	// 要件111 で改めた(2026-12-18・仕様の変更に合わせる。根拠= req-111.md (j)・契約11・AC-111-11): セッションのタブの見出しは名前だけ。
+	//   前: tmuxTabTitle('vellis') = 'tmux: vellis'・contentTitle = 'tmux: coo:2'
+	//   後: tmuxTabTitle('vellis') = 'vellis'・contentTitle = 'coo:2'(説明が無いことは同じ)
+	test('見出しは名前だけ(英語の飾りを付けない)・説明は無い', () => {
+		expect(tmuxTabTitle('vellis')).toBe('vellis');
+		expect(contentTitle(TMUX('coo:2'))).toBe('coo:2');
 		expect(CJK.test(contentTitle(TMUX('x')))).toBe(false);
 		expect(contentTooltip(TMUX('vellis'))).toBeNull();
 	});
@@ -284,7 +289,11 @@ describe('AC-95-9: tmux のタブはほかの窓へ移せない・右クリッ�
 		expect(byId.close).toBe(true);
 	});
 
-	test('File ▸ New tmux Session のイベント名は menu.rs と同じ綴り', () => {
-		expect(MENU_NEW_TMUX_SESSION_EVENT).toBe('menu_new_tmux_session');
+	// 要件111 で改めた(2026-12-18・仕様の変更に合わせる。根拠= req-111.md 契約7・AC-111-6): File ▸ New tmux Session は無くなり New Session… に。
+	//   前: MENU_NEW_TMUX_SESSION_EVENT = 'menu_new_tmux_session'・後: その定数は無く、MENU_NEW_SESSION_EVENT = 'menu_new_session'
+	test('File ▸ New Session… のイベント名は menu.rs と同じ綴り(New tmux Session のイベントは無い)', () => {
+		const names = tabMenu as unknown as Record<string, unknown>;
+		expect(names.MENU_NEW_TMUX_SESSION_EVENT).toBeUndefined();
+		expect(names.MENU_NEW_SESSION_EVENT).toBe('menu_new_session');
 	});
 });

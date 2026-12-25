@@ -28,11 +28,19 @@ pub const AGENTS_WINDOW_COMMANDS: &[&str] = &[
     "agents_end_session",
     "agents_open_root",
     "agents_root_windows",
+    // requirements.md #124 契約3 の 5: Show Window of a root's heading.
+    "agents_show_root_window",
+    // requirements.md #125 契約3 の 1: New Window of a machine's heading.
+    "agents_new_window",
     "agents_open_usage",
     "usage_limits",
     // requirements.md #116 契約1・2: Rename Session… of the Agents window's rows.
     "tmux_rename_session",
 ];
+
+/// What only the Agents window may call (requirements.md #125 契約3 の 1:
+/// the document windows and the print windows are refused).
+pub const AGENTS_WINDOW_ONLY_COMMANDS: &[&str] = &["agents_new_window"];
 
 /// What the Usage window may call (requirements.md #104): its two usage
 /// commands and `get_theme` (the page's layout needs it to draw).
@@ -43,7 +51,8 @@ pub const COMMAND_NOT_ALLOWED_PREFIX: &str = "Command not available in this wind
 
 /// Whether the window `label` may call the app's command `command`. The
 /// Agents window: only [`AGENTS_WINDOW_COMMANDS`]. The Usage window: only
-/// [`USAGE_WINDOW_COMMANDS`]. Every other label: all.
+/// [`USAGE_WINDOW_COMMANDS`]. Every other label: all but
+/// [`AGENTS_WINDOW_ONLY_COMMANDS`].
 pub fn app_command_allowed(label: &str, command: &str) -> bool {
     if is_agents_window(label) {
         return AGENTS_WINDOW_COMMANDS.contains(&command);
@@ -51,7 +60,7 @@ pub fn app_command_allowed(label: &str, command: &str) -> bool {
     if is_usage_window(label) {
         return USAGE_WINDOW_COMMANDS.contains(&command);
     }
-    true
+    !AGENTS_WINDOW_ONLY_COMMANDS.contains(&command)
 }
 
 /// Wrap the generated handler: a command the calling webview may not call is

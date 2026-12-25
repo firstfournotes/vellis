@@ -172,22 +172,26 @@ const importsFrom = (src: string, names: string[], from: string) => {
 // ---------------------------------------------------------------------------
 
 describe('読み替え 3(契約2): File ▸ New Terminal Tab の受け口', () => {
-	test('store は newTerminalTab(): TabId を持ち、tabs の newTerminalTab を当てて今の文書を外す', () => {
+	// 要件111 ステージ2 で改めた(2026-12-20・区分 A=仕様の変更に合わせる。根拠= req-111.md 契約9・19・AC-111-8・15: 種類 terminal の
+	// タブを作る道はどの窓にも無い。呼び元の無くなった store の口を消す=判断の記録 ステージ1 の 21 の申し送り)。
+	//   前: store は newTerminalTab(): TabId を持ち、tabs の newTerminalTab を当てて今の文書を外す
+	//   後: store に newTerminalTab( が無く、tabs の newTerminalTab も import しない(tabs.ts の純関数はテストの素材として残してよい)
+	test('store に newTerminalTab( は無く、tabs の newTerminalTab も import しない(要件111 契約9・19)', () => {
 		const src = store();
-		expect(src).toMatch(/import\s*\{[^}]*\bnewTerminalTab\b[^}]*\}\s*from\s*['"]\$lib\/layout\/tabs['"]/);
-		const method = src.search(/\n\s*newTerminalTab\s*\(\s*\)\s*:\s*TabId\s*\{/);
-		expect(method, 'workspace.svelte.ts must declare newTerminalTab(): TabId').toBeGreaterThanOrEqual(0);
-		const body = balanced(src, src.indexOf('{', method + 1), '{', '}');
-		expect(body).toMatch(/newTerminalTab(In)?\(/);
-		expect(body).toMatch(/clearDocument\(|showActive\(/);
+		expect(src).not.toMatch(/import\s*\{[^}]*\bnewTerminalTab\b[^}]*\}\s*from\s*['"]\$lib\/layout\/tabs['"]/);
+		expect(src, 'workspace.svelte.ts must not declare newTerminalTab(…)').not.toMatch(/\n\s*newTerminalTab\s*\(/);
 	});
 
-	test('+page.svelte は MENU_NEW_TERMINAL_TAB_EVENT を $lib/layout/tab-menu から import して listen する', () => {
+	// 要件111 ステージ1 で改めた(2026-12-18・仕様の変更に合わせる。根拠= req-111.md (e)・契約7・9・AC-111-6・8): File ▸ New Terminal Tab
+	// (tmux を使わないターミナルを作る入口)は無くなり、File ▸ New Session… に替わった。
+	//   前: +page.svelte が MENU_NEW_TERMINAL_TAB_EVENT を import して listen し、受け口が workspace.newTerminalTab( を呼ぶ
+	//   後: +page.svelte は MENU_NEW_TERMINAL_TAB_EVENT を import も listen もせず、workspace.newTerminalTab( を呼ぶ所が無い
+	//       (New Session… の受け口は sessions-panel.page-wiring.req111.acceptance.test.ts)。store の newTerminalTab() は上のとおり残す
+	//       (ステージ2 で store の newTerminalTab() も消した=上のテスト)
+	test('+page.svelte は MENU_NEW_TERMINAL_TAB_EVENT を listen せず、workspace.newTerminalTab( を呼ばない(要件111)', () => {
 		const src = page();
-		importsFrom(src, ['MENU_NEW_TERMINAL_TAB_EVENT'], '$lib/layout/tab-menu');
-		const text = handlerText(src, listenArgs(src, 'MENU_NEW_TERMINAL_TAB_EVENT'));
-		expect(text).toContain('workspace.newTerminalTab(');
-		expect(text, 'root の無い窓(Dashboard)では何もしない').toMatch(/windowState\.root|rootPicker\.open/);
+		expect(src).not.toMatch(/\bMENU_NEW_TERMINAL_TAB_EVENT\b/);
+		expect(src).not.toMatch(/workspace\.newTerminalTab\(/);
 	});
 });
 

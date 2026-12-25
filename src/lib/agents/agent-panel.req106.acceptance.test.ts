@@ -336,10 +336,15 @@ describe('AC-106-3 / AC-106-7: 変えないもの(要件102 の関数・並び�
 		expect(sortAgentPanelRows(rows).map((r) => r.key)).toEqual(['in:waiting-new', 'wt:waiting', 'wt:working-new', 'in:working', 'wt:idle-new', 'in:idle-old']);
 	});
 
-	it('フロントが呼ぶパネルの command は今までの 4 つの名前だけ(足さない= 契約6 の 4)。agent-panel.ts は IPC を持たない純関数のまま', () => {
+	// 要件111 ステージ1 で改めた(区分 A・仕様の変更に合わせる。根拠= req-111.md 契約7・(e)・(f))。
+	// 前: フロントに出る agent_panel_* は agent_panel_list・agent_panel_new_session・agent_panel_open・agent_panel_set_shown の 4 つ。
+	// 後: agent_panel_new_session を除く 3 つ。Agents のパネルの「+」→ 名前の欄 → agent_panel_new_session の道がなくなり、作るのは
+	//     ページの createSession → tmux_new_session になった。Rust の command(agent_panel_new_session)は残る(フロントが呼ばないだけ)。
+	//     command を足さない(契約6 の 4)ことはそのまま見る。
+	it('フロントが呼ぶパネルの command は agent_panel_list・agent_panel_open・agent_panel_set_shown の 3 つだけ(足さない= 契約6 の 4。要件111 契約7 で agent_panel_new_session は呼ばない)。agent-panel.ts は IPC を持たない純関数のまま', () => {
 		const names = new Set<string>();
 		for (const [, src] of frontEndSources()) for (const m of src.matchAll(/['"`](agent_panel_[a-z_]+)['"`]/g)) names.add(m[1]!);
-		expect([...names].sort()).toEqual(['agent_panel_list', 'agent_panel_new_session', 'agent_panel_open', 'agent_panel_set_shown']);
+		expect([...names].sort()).toEqual(['agent_panel_list', 'agent_panel_open', 'agent_panel_set_shown']);
 		const panel = readFileSync(resolve(REPO_ROOT, 'src/lib/agents/agent-panel.ts'), 'utf8');
 		expect(panel).not.toMatch(/\binvoke\s*[<(]|\$lib\/ipc|@tauri-apps/);
 	});

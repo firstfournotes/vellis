@@ -51,7 +51,8 @@
 	(`onOpenLink`), only on Command + click. A relative path starts from the
 	folder the terminal started in (the start answer's `baseDir`), or in a
 	tmux tab from its pane's current folder, asked on each click
-	(`tmux_pane_path`); the root's path when neither is known. Open in
+	(`tmux_pane_path`); the root's path when neither is known. In a tab of a
+	session on another machine than the root's it is not opened (要件111). Open in
 	Terminal passes its folder (`folder`) to `terminal_spawn`; Rust checks it
 	is under the root.
 
@@ -68,13 +69,15 @@
 <script lang="ts">
 	import { onMount, tick } from 'svelte';
 	import { openUrl } from '@tauri-apps/plugin-opener';
-	import { openLinkInWebTab } from '$lib/external-link';
+	import { openLinkInWebTab, opensInBrowserByModifier } from '$lib/external-link';
+	import { isShortcut } from '$lib/shortcuts';
 	import { invoke } from '$lib/ipc';
 	import Icon from './Icon.svelte';
 	import { attachProgramStatus, ProgramStatusRecords } from '$lib/agents/program-status';
 	import { reportsProgramStatus } from '$lib/agents/agent-panel';
 	import { claudeAttachFailureMessage } from '$lib/layout/claude-attach-tabs';
 	import { tmuxWheelAction } from '$lib/tmux-panel';
+	import { sanitizeUntrustedMessage, sanitizeUntrustedText } from '$lib/untrusted-text';
 	import {
 		attachColorSchemeReport,
 		COLOR_SCHEME_DARK_REPORT,
@@ -101,6 +104,28 @@
 	import { terminalColorOverrides, terminalThemeMode } from '$lib/terminal-theme';
 	import { classifyOsc8Link, resolveTerminalLink, type TerminalLinkPlan } from '$lib/terminal-links';
 	import { parseUri, stripTrailingSlashes } from '$lib/go-to-path';
+	import { sshUriHost } from '$lib/layout/drop';
+	import { isImeKey } from '$lib/ime-key';
+	import type { SshHost } from '$lib/layout/ssh-title';
+	import {
+		DROP_NOTICE_MS,
+		DROP_SEND_COMMAND,
+		DROP_SEND_LOCAL_COMMAND,
+		dropRouteOptions,
+		droppedItems,
+		GATE_DROP_FLAG,
+		GATE_DROP_HOOK,
+		remoteDropHost,
+		remoteDropRoute,
+		sendDroppedFiles,
+		sendLocalPaths,
+		treeDropPlan,
+		type DropReport,
+		type DropTerminal,
+		type DropUi,
+		type RemoteDropHost
+	} from '$lib/terminal-remote-drop';
+	import { featureFlags } from '$lib/flags.svelte';
 	import type { ITheme, Terminal } from '@xterm/xterm';
 	import type { FitAddon } from '@xterm/addon-fit';
 	import type { SearchAddon } from '@xterm/addon-search';
@@ -135,6 +160,8 @@
 		tabTitle?: string;
 		/** The name of the window's root, sent with the OSC 7501 records (req 94 contract 3). */
 		rootName?: string;
+		/** 要件120 契約1 の ③: the tab's foreground ssh destination (要件107), where dropped files go. */
+		sshHost?: SshHost | null;
 	}
 
 	let {
@@ -151,7 +178,8 @@
 		folder,
 		onOpenLink,
 		tabTitle = 'Terminal',
-		rootName = ''
+		rootName = '',
+		sshHost = null
 	}: Props = $props();
 
 	/** What `terminal_spawn`, `tmux_open` and `claude_attach_open` answer (older answers lack the link fields). */
@@ -180,9 +208,9 @@
 	let exited = false;
 	/**
 	 * The link under the pointer, as xterm.js's hover / leave of the link provider and OSC 8 last told: `key` is
-	 * its text and range (what xterm.js compares links by), `open` opens it.
+	 * its text and range (what xterm.js compares links by), `text` its text (a URL or a path), `open` opens it.
 	 */
-	let hoveredLink: { key: string; open: (event: MouseEvent) => void } | null = null;
+	let hoveredLink: { key: string; text: string; open: (event: MouseEvent) => void } | null = null;
 	/** Starts the session once xterm.js is ready (set in onMount). */
 	let startSession: (() => Promise<void>) | null = null;
 	let ready = $state(false);
@@ -262,13 +290,19 @@
 
 	/**
 	 * Command + click on a path (契約13・AC-76-32): the plan goes to the parent.
-	 * A tmux tab asks its pane's current folder at each click ((s2-b)).
+	 * A tmux tab asks its pane's current folder at each click ((s2-b)); that
+	 * folder means nothing on another machine, so a tab kept from a root of
+	 * another machine says "not found" (要件111 契約9・19).
 	 */
 	async function openPathLink(target: { path: string; line?: number; column?: number }) {
 		const root = rootUri;
 		if (!root || !onOpenLink) return;
 		let baseDir = (tmux ? null : linkBase.baseDir) ?? rootPath(root);
 		const relative = !target.path.startsWith('/') && target.path !== '~' && !target.path.startsWith('~/');
+		if (tmux && relative && (tmux.host ?? null) !== sshUriHost(root)) {
+			onOpenLink({ kind: 'not-found' });
+			return;
+		}
 		if (tmux && relative && sessionId !== null) {
 			try {
 				const pane = await invoke<string | null>('tmux_pane_path', { id: sessionId });
@@ -280,12 +314,19 @@
 		onOpenLink?.(resolveTerminalLink(target, { rootUri: root, baseDir, home: linkBase.home }));
 	}
 
+	/** A Git host's page opens in a Web tab (要件99), or in the browser with Option held too (要件131 契約2 の 1). */
+	function openWebLink(url: string, event: MouseEvent) {
+		if (opensInBrowserByModifier(url, event) || !openLinkInWebTab(url)) {
+			openUrl(url).catch((err) => console.warn(`Failed to open ${url} in the browser:`, err));
+		}
+	}
+
 	function activateLink(link: TerminalLink, event: MouseEvent) {
 		if (!event.metaKey) return;
 		if (link.kind === 'path') {
 			void openPathLink({ path: link.path, line: link.line, column: link.column });
-		} else if (!openLinkInWebTab(link.text)) {
-			void openUrl(link.text).catch(() => {});
+		} else {
+			openWebLink(link.text, event);
 		}
 	}
 
@@ -313,7 +354,7 @@
 		if (!event.metaKey) return;
 		const target = classifyOsc8Link(uri, { localHostName: linkBase.hostName });
 		if (target.kind === 'browser') {
-			if (!openLinkInWebTab(target.url)) void openUrl(target.url).catch(() => {});
+			openWebLink(target.url, event);
 		} else if (target.kind === 'path') {
 			void openPathLink({ path: target.path, line: target.line, column: target.column });
 		}
@@ -351,8 +392,110 @@
 	 */
 	export function insertDroppedPaths(paths: readonly string[]): void {
 		if (!term || paths.length === 0) return;
-		pasteToTerminal(term, droppedPathsText(paths));
+		// 要件120 契約9・10: a remote terminal gets a local root's rows sent, an ssh root's rows of the
+		// same host pasted as they are, and nothing from another host. A local terminal: as above.
+		const plan = treeDropPlan(rootUri, dropHost(), paths);
+		if (plan.kind === 'paste') {
+			pasteToTerminal(term, droppedPathsText(plan.paths));
+			term.focus();
+		} else if (plan.kind === 'send-local') {
+			// A send-local plan has a host, so it has a route; none would be the strict one (③).
+			const route = remoteDropRoute(dropTerminal()) ?? 'ssh';
+			void sendLocalPaths(
+				plan.host,
+				plan.paths,
+				(target, list) => invoke<DropReport>(DROP_SEND_LOCAL_COMMAND, { host: target, paths: list }, dropRouteOptions(route)),
+				dropUiForSend()
+			);
+		} else {
+			showDropNotice(plan.message);
+		}
+	}
+
+	/** 要件120 契約1: where files dropped on this terminal go (the props now), or null for a local terminal. */
+	function dropHost(): RemoteDropHost | null {
+		return remoteDropHost(dropTerminal());
+	}
+
+	function dropTerminal(): DropTerminal {
+		return { kind: claudeAttach ? 'claude-attach' : tmux ? 'tmux' : 'terminal', rootUri, tmuxHost: tmux?.host, sshHost };
+	}
+
+	/**
+	 * 要件120: the later half of a drop (after the trusted-drop check): on a remote terminal the files'
+	 * contents (any OS) go to that host, with where the host came from, and the remote paths go in.
+	 * The items are read here, during the drop. False on a local terminal (nothing is done).
+	 */
+	function sendDroppedToRemote(transfer: { files: ArrayLike<File>; items?: ArrayLike<DataTransferItem> }): boolean {
+		const terminal = dropTerminal();
+		const remote = remoteDropHost(terminal);
+		const route = remoteDropRoute(terminal);
+		if (!remote || !route) return false;
+		const items = droppedItems(transfer);
+		void sendDroppedFiles(remote, items, (body) => invoke<DropReport>(DROP_SEND_COMMAND, body, dropRouteOptions(route)), dropUiForSend());
+		return true;
+	}
+
+	// 要件120 AC-120-9: the gate run's hook, only while the existing dev-build flag is on and the tab is in front.
+	$effect(() => {
+		if (!front || !featureFlags.isEnabled(GATE_DROP_FLAG)) return;
+		const w = window as unknown as Record<string, unknown>;
+		const hook = (files: File[]) => sendDroppedToRemote({ files });
+		w[GATE_DROP_HOOK] = hook;
+		return () => {
+			if (w[GATE_DROP_HOOK] === hook) delete w[GATE_DROP_HOOK];
+		};
+	});
+
+	/**
+	 * 要件120 契約6: the small line at the top right — a notice for a few seconds, else the progress of the
+	 * latest send still going (drops in a row each keep their own progress; the line clears when the last ends).
+	 */
+	let dropStatus = $state<string | null>(null);
+	let dropStatusTimer: ReturnType<typeof setTimeout> | null = null;
+	let dropNotice: string | null = null;
+	const dropSends = new Map<number, string>();
+	let nextDropSend = 0;
+	function refreshDropStatus() {
+		dropStatus = dropNotice ?? [...dropSends.values()].at(-1) ?? null;
+	}
+	function clearDropNotice() {
+		if (dropStatusTimer !== null) clearTimeout(dropStatusTimer);
+		dropStatusTimer = null;
+		dropNotice = null;
+	}
+	function showDropNotice(line: string) {
+		clearDropNotice();
+		dropNotice = line;
+		dropStatusTimer = setTimeout(() => {
+			dropStatusTimer = null;
+			dropNotice = null;
+			refreshDropStatus();
+		}, DROP_NOTICE_MS);
+		refreshDropStatus();
+	}
+	function paste(text: string) {
+		if (!term) return;
+		pasteToTerminal(term, text);
 		term.focus();
+	}
+	/** The UI of one send: its progress is its own; notices and pastes are shared. */
+	function dropUiForSend(): DropUi {
+		const id = nextDropSend++;
+		return {
+			progress: (text) => {
+				if (text === null) {
+					dropSends.delete(id);
+				} else {
+					dropSends.delete(id);
+					dropSends.set(id, text);
+					clearDropNotice();
+				}
+				refreshDropStatus();
+			},
+			notice: showDropNotice,
+			paste
+		};
 	}
 
 	function closeSearch() {
@@ -368,12 +511,15 @@
 	}
 
 	function onSearchKey(event: KeyboardEvent) {
-		if (event.isComposing) return;
-		if (event.key === 'Enter') {
+		// Issue #1034, #1084: the Escape that cancels a conversion and the Enter that confirms it are left to the IME.
+		if (isImeKey(event)) return;
+		const pressed = { key: event.key, shiftKey: event.shiftKey };
+		const previous = isShortcut(pressed, 'find.previous');
+		if (previous || isShortcut(pressed, 'find.next')) {
 			event.preventDefault();
-			if (event.shiftKey) findPrevious();
+			if (previous) findPrevious();
 			else findNext();
-		} else if (event.key === 'Escape') {
+		} else if (isShortcut({ key: event.key }, 'find.close')) {
 			event.preventDefault();
 			closeSearch();
 		}
@@ -487,7 +633,7 @@
 				linkHandler: {
 					activate: (event, uri) => activateOsc8(event, uri),
 					hover: (_event, uri, range) => {
-						hoveredLink = { key: terminalLinkKey(uri, range), open: (event) => activateOsc8(event, uri) };
+						hoveredLink = { key: terminalLinkKey(uri, range), text: uri, open: (event) => activateOsc8(event, uri) };
 					},
 					leave: () => (hoveredLink = null),
 					allowNonHttpProtocols: true
@@ -526,14 +672,12 @@
 				// Option + Command + 矢印は隣のグループへ(Issue #911)。window の keydown(capture)が受けるので、
 				// xterm.js には渡さない(シェルへ送らない)。
 				if (event.altKey && !event.shiftKey && !event.ctrlKey && /^Arrow(Left|Right|Up|Down)$/.test(event.key)) return false;
-				const plain = !event.shiftKey && !event.altKey && !event.ctrlKey;
-				const key = event.key.toLowerCase();
-				if (key === 'k' && plain) {
+				if (isShortcut(event, 'terminal.clear')) {
 					event.preventDefault();
 					t.clear();
 					return false;
 				}
-				if (key === 'f' && plain) {
+				if (isShortcut(event, 'terminal.find')) {
 					event.preventDefault();
 					void openSearch();
 					return false;
@@ -562,7 +706,7 @@
 								activateLink(link, event);
 							},
 							hover: () => {
-								hoveredLink = { key: terminalLinkKey(link.text, range), open: (event) => activateLink(link, event) };
+								hoveredLink = { key: terminalLinkKey(link.text, range), text: link.text, open: (event) => activateLink(link, event) };
 							},
 							leave: () => (hoveredLink = null)
 						};
@@ -582,17 +726,22 @@
 			// cell, so a press with no move to its cell first (the pointer came back
 			// without moving over the terminal, or the link was drawn under a resting
 			// pointer) found none and went to the program (Issue #978, the tmux tab).
+			// Without mouse reporting xterm.js handles the click by itself, except Command + Option + click on a
+			// Git host's link (要件131 契約2 の 1): it takes the same way, or xterm.js would also move the shell's
+			// cursor there with arrow keys (altClickMovesCursor).
 			const screen = t.element?.querySelector<HTMLElement>('.xterm-screen');
 			if (screen) {
 				let pressed: { key: string; openOnRelease: boolean } | null = null;
 				const onPress = (event: MouseEvent) => {
 					pressed = null;
-					if (!event.metaKey || (t.modes?.mouseTrackingMode ?? 'none') === 'none') return;
+					if (!event.metaKey) return;
+					const reported = (t.modes?.mouseTrackingMode ?? 'none') !== 'none';
+					if (!reported && !event.altKey) return;
 					// What xterm.js's link handling took for this press (it opens that link on the release).
 					const seen = hoveredLink?.key ?? null;
 					lookForLinkAt(screen, event);
 					const link = hoveredLink;
-					if (!link) return;
+					if (!link || (!reported && !opensInBrowserByModifier(link.text, event))) return;
 					// xterm.js opens it when it took the same link; otherwise the release here does.
 					pressed = { key: link.key, openOnRelease: link.key !== seen };
 					event.preventDefault();
@@ -691,6 +840,8 @@
 			const onDrop = (event: DragEvent) => {
 				const transfer = event.dataTransfer;
 				if (!event.isTrusted || !transfer || !Array.from(transfer.types).includes('Files')) return;
+				// 要件120: a remote terminal sends the files; the drag pasteboard is not read.
+				if (sendDroppedToRemote(transfer)) return;
 				const names = Array.from(transfer.files, (f) => f.name);
 				void invoke<string[]>('terminal_dropped_paths')
 					.then((paths) => {
@@ -890,7 +1041,7 @@
 					} else {
 						started = await invoke<TerminalStarted>('terminal_spawn', {
 							...size,
-							// Open in Terminal only; a New Terminal Tab sends no folder.
+							// Open in Terminal only.
 							...(folder ? { folder } : {})
 						});
 					}
@@ -921,12 +1072,14 @@
 						// 要件102 契約8 の 5: the background session is gone (or claude is missing). One line, and the parent
 						// empties the tab.
 						const line = claudeAttachFailureMessage(reason, background.name);
-						t.write(`${line}\r\n`);
+						// #1080: only what is shown is sanitized (after the first line was taken: it drops line breaks too).
+						t.write(`${sanitizeUntrustedText(line)}\r\n`);
 						onClaudeAttachFailed?.(line);
 					} else if (attach) {
 						// 契約8 の 2・3: the session is gone or tmux is missing. One line, and the parent empties the tab.
 						// 要件98: a remote tab the parent keeps (it could not connect or read) attaches again later.
-						t.write(`${reason}\r\n`);
+						// #1080: only what is shown is sanitized; the parent compares the raw message with the raw name.
+						t.write(`${sanitizeUntrustedMessage(reason)}\r\n`);
 						if (attach.host !== undefined) retryWhenFront = true;
 						onTmuxFailed?.(reason);
 					} else {
@@ -941,6 +1094,8 @@
 
 		return () => {
 			disposed = true;
+			clearDropNotice();
+			dropSends.clear();
 			for (const cleanup of cleanups) cleanup();
 			if (sessionId !== null) {
 				void invoke('terminal_kill', { id: sessionId }).catch(() => {});
@@ -1004,16 +1159,38 @@
 		<p class="terminal-failure">{failure}</p>
 	{/if}
 	<div class="terminal-host" bind:this={container}></div>
+	{#if dropStatus}
+		<div class="terminal-drop-status" role="status">{dropStatus}</div>
+	{/if}
 </div>
 
 <style>
 	.terminal-view {
+		position: relative;
 		flex: 1;
 		min-width: 0;
 		min-height: 0;
 		display: flex;
 		flex-direction: column;
 		background: var(--color-terminal-background);
+	}
+
+	.terminal-drop-status {
+		position: absolute;
+		top: var(--space-2);
+		right: var(--space-3);
+		z-index: 1;
+		max-width: 60%;
+		padding: 2px var(--space-2);
+		border: 1px solid var(--color-border);
+		border-radius: var(--radius-sm);
+		background: var(--color-bg-surface);
+		color: var(--color-text-secondary);
+		font: var(--text-sm) var(--font-ui);
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		pointer-events: none;
 	}
 
 	.terminal-host {

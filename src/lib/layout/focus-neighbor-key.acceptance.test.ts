@@ -248,7 +248,9 @@ describe('Issue #911: +page.svelte の配線(ソース走査・Control + Tab と
 
 	it('Control + Tab(契約7 の 4)の listener は capture の段のまま(同じ流儀の手本)', () => {
 		const src = page();
-		const at = src.indexOf("event.key !== 'Tab'");
+		// 要件130 で改めた(2026-12-22・期待を変えない整理。根拠= req-130.md 契約3 の 3): キーの照合が $lib/shortcuts の表に移るので、字面
+		// `event.key !== 'Tab'` ではなく、処理が呼ぶもの(前のタブ・次のタブを続けて呼ぶ所)から探す。
+		const at = src.search(/void workspace\.previousTab\(\);\s*else void workspace\.nextTab\(\);/);
 		expect(at).toBeGreaterThanOrEqual(0);
 		expect(src.slice(at, at + 500)).toMatch(/addEventListener\(\s*'keydown'\s*,\s*\w+\s*,\s*true\s*\)/);
 	});

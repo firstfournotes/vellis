@@ -19,6 +19,9 @@
 //! and pull in only `moov`, then read the sample ranges — not the file. Audio is
 //! a small fraction of a movie, and the samples of one track sit contiguously
 //! inside each chunk, so the reads are one per chunk rather than one per sample.
+//! Over ssh they are sent together and after every other read of the host, and
+//! how much there is to read can be asked about first (`limit`, requirements.md
+//! #133 契約14).
 //!
 //! The degradations are the vocabulary the waveform band speaks (契約⑤): a
 //! rejection carrying `no-audio`, `too-large` or `unsupported-codec` is a *fact
@@ -33,8 +36,11 @@ use crate::audio_extract::{
     wrap_wav, wrap_wav_float32, AudioCodec, ExtractionRefusal, SampleRange, MAX_READ_RUNS,
 };
 use crate::fs::provider::FileProvider;
+use crate::fs::registry::FileProviderRegistry;
 use crate::fs::uri::Uri;
 
+use super::asset::window_may_read;
+use super::asset_load::stoppable;
 use super::AppState;
 
 /// Bytes of a box header — enough for the 64-bit `largesize` form.
@@ -59,6 +65,20 @@ const NO_AUDIO: &str = "no-audio";
 const TOO_LARGE: &str = "too-large";
 const UNSUPPORTED_CODEC: &str = "unsupported-codec";
 const UNREADABLE: &str = "unreadable";
+
+/// How much of the audio is asked for at once (32 MiB), so that no more than
+/// this is in memory twice.
+const READ_BATCH_BYTES: u64 = 32 * 1024 * 1024;
+
+/// `needs-confirm:<bytes>` when more than `limit` bytes would be read: the page
+/// asks the user before it calls again without a limit (requirements.md #133
+/// 契約14). The same words are read in `src/lib/audio-waveform.ts`.
+pub(super) fn confirm_reading(bytes: u64, limit: Option<u64>) -> Result<(), String> {
+    match limit {
+        Some(limit) if bytes > limit => Err(format!("needs-confirm:{bytes}")),
+        _ => Ok(()),
+    }
+}
 
 /// The rejection reason the frontend is sent for a refused plan (追補i 契約2):
 /// `NoAudio` → `no-audio`, `TooLarge` → `too-large`.
@@ -92,86 +112,99 @@ pub fn audio_bytes_refusal(total: u64) -> Option<&'static str> {
 /// (so the decoded audio lines up with the movie sample for sample); PCM comes
 /// back as a WAV. The response is raw bytes — the frontend receives an
 /// `ArrayBuffer` and hands it to the decoder unchanged.
+///
+/// `load` is an id of the page's by which `AssetLoads::stop` ends the reading.
+/// More than `limit` bytes of audio (of the file, for a wav) are not read
+/// ([`confirm_reading`]).
 #[tauri::command]
 pub async fn extract_waveform_audio(
     uri: String,
+    load: Option<String>,
+    limit: Option<u64>,
+    window: tauri::Window<impl tauri::Runtime>,
     state: tauri::State<'_, AppState>,
 ) -> Result<tauri::ipc::Response, String> {
-    let parsed = Uri::parse(&uri).map_err(|_| UNREADABLE.to_string())?;
-    let provider = state
-        .fs_registry
-        .resolve(&parsed)
-        .map_err(|_| UNREADABLE.to_string())?;
-
-    // A wav comes here only for the spectrum band (requirement #91): its audio goes back as a 32 kHz 16-bit WAV.
-    // The waveform of a wav keeps its own command (`analyze_wav_waveform`), so nothing of the movie path changes.
-    if is_wav_path(&parsed) {
-        let bytes = super::wav_waveform::wav_spectrum_audio(provider.as_ref(), &parsed).await?;
-        return Ok(tauri::ipc::Response::new(bytes));
-    }
-
-    let moov = read_moov(provider.as_ref(), &parsed)
-        .await?
-        .ok_or_else(|| UNREADABLE.to_string())?;
-    // No plan means no audio track or a sample table too broken to point at one
-    // (`no-audio` — the two cannot be told apart from here, and "no audio" is
-    // the far more common of them), or an audio track whose tables are past a
-    // cap (`too-large`, 追補i: a long PCM movie is not one without audio).
-    let plan =
-        plan_audio_extraction(&moov).map_err(|refusal| refusal_reason(refusal).to_string())?;
-
-    if plan.codec == AudioCodec::Unsupported {
-        return Err(UNSUPPORTED_CODEC.to_string());
-    }
-
-    let audio = read_samples(provider.as_ref(), &parsed, &plan.ranges).await?;
-    let bytes = match plan.codec {
-        AudioCodec::Aac | AudioCodec::Alac => {
-            let sizes: Vec<usize> = plan.ranges.iter().map(|r| r.size as usize).collect();
-            let samples = slice_samples(&audio, &sizes).ok_or_else(|| UNREADABLE.to_string())?;
-            // QuickTime spells the sample description differently to MP4, and
-            // AudioToolbox will not open an `M4A ` file that uses QuickTime's
-            // spelling — so the description is restated before it is embedded
-            // (measured 2026-09-01; see `normalize_sound_description`). A movie
-            // whose description cannot be restated still gets its original one:
-            // ffmpeg-made files are readable either way.
-            let stsd = normalize_sound_description(&plan.stsd).unwrap_or_else(|| plan.stsd.clone());
-            let m4a = remux_m4a(&stsd, &samples, plan.timescale, &plan.stts)
-                .ok_or_else(|| UNREADABLE.to_string())?;
-            // Put the encoder priming back behind an edit list, so the waveform
-            // sits where the sound does. Failing that, the file still plays a
-            // few tens of milliseconds early — better than no waveform.
-            if plan.edit_start > 0 {
-                with_edit_list(&m4a, plan.edit_start).unwrap_or(m4a)
-            } else {
-                m4a
-            }
+    stoppable(&window, load.as_deref(), async {
+        let parsed = Uri::parse(&uri).map_err(|_| UNREADABLE.to_string())?;
+        if !window_may_read(&state, window.label(), &parsed).await {
+            return Err(UNREADABLE.to_string());
         }
-        AudioCodec::Pcm {
-            sample_rate,
-            channels,
-            bits_per_sample,
-            big_endian,
-            float,
-        } => {
-            if float {
-                // Classification only admits little-endian float32, so the
-                // samples are already in WAV's byte order.
-                wrap_wav_float32(&audio, channels, sample_rate)
-            } else {
-                let pcm = if big_endian {
-                    to_little_endian(&audio, bits_per_sample)
-                        .ok_or_else(|| UNREADABLE.to_string())?
+        let provider = state
+            .fs_registry
+            .resolve_after_others(&parsed)
+            .map_err(|_| UNREADABLE.to_string())?;
+
+        // A wav comes here only for the spectrum band (requirement #91): its audio goes back as a 32 kHz 16-bit WAV.
+        // The waveform of a wav keeps its own command (`analyze_wav_waveform`), so nothing of the movie path changes.
+        if is_wav_path(&parsed) {
+            let bytes = super::wav_waveform::wav_spectrum_audio(provider.as_ref(), &parsed, limit).await?;
+            return Ok(tauri::ipc::Response::new(bytes));
+        }
+
+        let moov = read_moov(provider.as_ref(), &parsed)
+            .await?
+            .ok_or_else(|| UNREADABLE.to_string())?;
+        // No plan means no audio track or a sample table too broken to point at one
+        // (`no-audio` — the two cannot be told apart from here, and "no audio" is
+        // the far more common of them), or an audio track whose tables are past a
+        // cap (`too-large`, 追補i: a long PCM movie is not one without audio).
+        let plan =
+            plan_audio_extraction(&moov).map_err(|refusal| refusal_reason(refusal).to_string())?;
+
+        if plan.codec == AudioCodec::Unsupported {
+            return Err(UNSUPPORTED_CODEC.to_string());
+        }
+
+        let audio = read_samples(&state.fs_registry, &parsed, &plan.ranges, limit).await?;
+        let bytes = match plan.codec {
+            AudioCodec::Aac | AudioCodec::Alac => {
+                let sizes: Vec<usize> = plan.ranges.iter().map(|r| r.size as usize).collect();
+                let samples = slice_samples(&audio, &sizes).ok_or_else(|| UNREADABLE.to_string())?;
+                // QuickTime spells the sample description differently to MP4, and
+                // AudioToolbox will not open an `M4A ` file that uses QuickTime's
+                // spelling — so the description is restated before it is embedded
+                // (measured 2026-09-01; see `normalize_sound_description`). A movie
+                // whose description cannot be restated still gets its original one:
+                // ffmpeg-made files are readable either way.
+                let stsd = normalize_sound_description(&plan.stsd).unwrap_or_else(|| plan.stsd.clone());
+                let m4a = remux_m4a(&stsd, &samples, plan.timescale, &plan.stts)
+                    .ok_or_else(|| UNREADABLE.to_string())?;
+                // Put the encoder priming back behind an edit list, so the waveform
+                // sits where the sound does. Failing that, the file still plays a
+                // few tens of milliseconds early — better than no waveform.
+                if plan.edit_start > 0 {
+                    with_edit_list(&m4a, plan.edit_start).unwrap_or(m4a)
                 } else {
-                    audio
-                };
-                wrap_wav(&pcm, channels, sample_rate, bits_per_sample)
+                    m4a
+                }
             }
-        }
-        AudioCodec::Unsupported => return Err(UNSUPPORTED_CODEC.to_string()),
-    };
+            AudioCodec::Pcm {
+                sample_rate,
+                channels,
+                bits_per_sample,
+                big_endian,
+                float,
+            } => {
+                if float {
+                    // Classification only admits little-endian float32, so the
+                    // samples are already in WAV's byte order.
+                    wrap_wav_float32(&audio, channels, sample_rate)
+                } else {
+                    let pcm = if big_endian {
+                        to_little_endian(&audio, bits_per_sample)
+                            .ok_or_else(|| UNREADABLE.to_string())?
+                    } else {
+                        audio
+                    };
+                    wrap_wav(&pcm, channels, sample_rate, bits_per_sample)
+                }
+            }
+            AudioCodec::Unsupported => return Err(UNSUPPORTED_CODEC.to_string()),
+        };
 
-    Ok(tauri::ipc::Response::new(bytes))
+        Ok(tauri::ipc::Response::new(bytes))
+    })
+    .await
 }
 
 /// Whether the file name ends in `.wav` (any case), the same test as the frontend's `waveformPlan`.
@@ -261,9 +294,10 @@ fn top_level_box(header: &[u8], remaining: u64) -> Option<([u8; 4], u64)> {
 /// are merged into runs and each run is read once — an hour of AAC is a few
 /// thousand reads rather than a few hundred thousand.
 async fn read_samples(
-    provider: &dyn FileProvider,
+    registry: &FileProviderRegistry,
     uri: &Uri,
     ranges: &[SampleRange],
+    limit: Option<u64>,
 ) -> Result<Vec<u8>, String> {
     let total: u64 = ranges.iter().map(|r| u64::from(r.size)).sum();
     if let Some(reason) = audio_bytes_refusal(total) {
@@ -276,22 +310,39 @@ async fn read_samples(
     if runs.len() > MAX_READ_RUNS {
         return Err(UNREADABLE.to_string());
     }
+    confirm_reading(total, limit)?;
 
     let mut audio = Vec::with_capacity(total as usize);
-    for (offset, len) in runs {
-        let chunk = provider
-            .read_range(uri, offset, len)
+    let mut rest = &runs[..];
+    while !rest.is_empty() {
+        let (batch, after) = rest.split_at(batch_len(rest));
+        rest = after;
+        let chunks = registry
+            .read_ranges_after_others(uri, batch)
             .await
             .map_err(|_| UNREADABLE.to_string())?;
-        // A short read means the table points past the end of the file: the
-        // movie is not laid out the way it says it is, and the samples after
-        // this point would be silently misaligned.
-        if chunk.len() as u64 != len {
-            return Err(UNREADABLE.to_string());
+        for (chunk, &(_, len)) in chunks.iter().zip(batch) {
+            // A short read means the table points past the end of the file: the
+            // movie is not laid out the way it says it is, and the samples after
+            // this point would be silently misaligned.
+            if chunk.len() as u64 != len {
+                return Err(UNREADABLE.to_string());
+            }
+            audio.extend_from_slice(chunk);
         }
-        audio.extend_from_slice(&chunk);
     }
     Ok(audio)
+}
+
+/// How many of `runs` are read together: up to [`READ_BATCH_BYTES`], and at
+/// least one.
+fn batch_len(runs: &[(u64, u64)]) -> usize {
+    let mut bytes = 0u64;
+    let fit = runs.iter().take_while(|(_, len)| {
+        bytes = bytes.saturating_add(*len);
+        bytes <= READ_BATCH_BYTES
+    });
+    fit.count().max(1)
 }
 
 /// Merge ranges that touch into `(offset, len)` reads.

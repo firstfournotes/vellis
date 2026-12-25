@@ -3,6 +3,8 @@
  * 判定。やり方は Window ▸ Move Tab to New Window(`$lib/layout/tab-state`)と同じ: 窓が今の状態をイベントで Rust に知らせ、
  * Rust(menu.rs の `listen_web_menu_state`)が前面の窓の報告だけで `set_enabled` する。
  *
+ * Open Repository in Browser・Open File in Browser(要件131 契約1)は、同じ URL を既定のブラウザで開く。灰色は on Web と同じ欄で決まる。
+ *
  * Print は既存の `set_print_available`(Web のタブが表なら文書が無い=灰色)で足りるので、この報告には入れない。
  */
 import { getCurrentWindow } from '@tauri-apps/api/window';
@@ -10,7 +12,9 @@ import { activeTab, type Workspace } from '$lib/layout/tabs';
 
 /** Rust → 前面の窓。menu.rs の同名の const と同じ綴り。 */
 export const MENU_OPEN_REPOSITORY_ON_WEB_EVENT = 'menu_open_repository_on_web';
+export const MENU_OPEN_REPOSITORY_IN_BROWSER_EVENT = 'menu_open_repository_in_browser';
 export const MENU_OPEN_FILE_ON_WEB_EVENT = 'menu_open_file_on_web';
+export const MENU_OPEN_FILE_IN_BROWSER_EVENT = 'menu_open_file_in_browser';
 export const MENU_OPEN_URL_EVENT = 'menu_open_url';
 /** 窓 → Rust。menu.rs の WEB_MENU_STATE_EVENT と同じ綴り。 */
 export const WEB_MENU_STATE_EVENT = 'web_menu_state';

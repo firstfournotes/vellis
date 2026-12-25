@@ -21,7 +21,7 @@
 //! - `Origin::BackgroundOutsideTmux { tty: Option<String> }`= どのペインからも付いていない、この Mac の Background の行(契約3)。
 //!   `place_kind()` は `PlaceKind::Background`(見出し `Background` のまま)。
 //!   **JSON は `{"place":"background","tty":…,"outside_tmux":true}`**。`Origin::Background { tty }` の JSON(`outside_tmux` のキーが無い)は変えない
-//!   (リモートの行=要件108 はこの形のまま。ステージ2 まで印を出さない)
+//!   (リモートの行=要件108 はこの形のまま。ステージ2 まで印を出さない。ステージ2 で ssh の root の窓の行に当てる= acceptance_req109b.rs)
 //!   (derive で同じ `place` の値を 2 つの列挙子に付けられなければ、`Origin` の `Serialize` を手で書く。JSON の形はこのテストが固定する)
 //! - `RowStatus::NoState`= 状態なし(契約2 の `agent view` の行)。JSON `{"kind":"no_state"}`。
 //!   `display()` は `StatusDisplay { symbol: "", label: "", detail: None }`。`rank()` は待ち(0)に数えず、Idle より上に並べない
@@ -84,7 +84,8 @@
 //! - `agent_panel_open`(手元の root): `PanelOpenPlan::Attach` は、この Vellis の claude-attach のタブで既につないでいればそのタブを表にし
 //!   (`.locate(`。今のまま)、無ければ `attach_background_in_tmux(` で作って `AgentPanelOpen::Tmux { session: <名前> }` を答える
 //!   (ページは tmux の行と同じ道でそのタブを開く)。手元では `AgentPanelOpen::Attach` を答えない。
-//!   ssh の root(`open_ssh_root_row`)は今のまま(`AgentPanelOpen::Attach` → `ssh -t <ホスト> claude attach <id>` のタブ。ステージ2 で変える)
+//!   ssh の root(`open_ssh_root_row`)は、ステージ1 では今のまま(`AgentPanelOpen::Attach` → `ssh -t <ホスト> claude attach <id>` のタブ)。
+//!   ステージ2 で変えた(リモートの tmux に作る。ac109_7 の後半を 2026-12-18 に改めた。振る舞いと配線= acceptance_req109b.rs)
 //! - `claude_attach_open` と中身の種類 `claude-attach` は残す(リモートの行と、前から開いている・復元されたタブのため)
 //!
 //! ### 5. code-review の指摘の直し(test-writer 2026-12-13・ステージ1 の仕上げ。テストは末尾の `cr1_`〜`cr4_`)
@@ -1572,8 +1573,15 @@ fn ac109_5_the_tmux_panel_still_lists_tmux_sessions_only() {
     // 契約5・起案時判断 (f): tmux のパネルは tmux のセッションの一覧だけ。Background のセッション・付いている先の読みには触れない。
     let list = fn_body(&code_of("src/commands/tmux.rs"), "tmux_list");
     let build = fn_body(&code_of("src/tmux/mod.rs"), "build_rows");
-    for (what, body) in [("tmux_list", &list), ("build_rows", &build)] {
-        for needle in ["attach_background_clients(", "list_pane_titles(", "TmuxBackground", "BackgroundOutsideTmux", "AgentsState", "ClaudeSession"] {
+    // 要件111 で改めた(2026-12-18・仕様の変更に合わせる。根拠= req-111.md 契約2・3・(b)): tmux のパネルは Sessions のパネルになり、
+    // tmux のセッションの行に、そのペインで動くエージェントの行(Agents の窓の一覧の行)を結ぶ。そのため `tmux_list` は Agents の窓の
+    // 一覧(`AgentsState`)を読んでよい。付いている先を自分で読むこと(`attach_background_clients(`・`list_pane_titles(`)と、行の作り
+    // (`build_rows`)が Background を知らないことは今のまま。前の期待= `tmux_list` の中にも `AgentsState` が無い。
+    for (what, body, needles) in [
+        ("tmux_list", &list, &["attach_background_clients(", "list_pane_titles(", "TmuxBackground", "BackgroundOutsideTmux", "ClaudeSession"][..]),
+        ("build_rows", &build, &["attach_background_clients(", "list_pane_titles(", "TmuxBackground", "BackgroundOutsideTmux", "AgentsState", "ClaudeSession"][..]),
+    ] {
+        for needle in needles {
             assert!(!body.contains(needle), "{what}: the tmux panel does not reach `{needle}`");
         }
     }
@@ -1603,22 +1611,33 @@ fn ac109_7_the_snapshot_ties_this_macs_rows_only_and_never_waits_for_tmux() {
         !snapshot.contains("list_pane_titles(") && !snapshot.contains("read_pane_titles("),
         "snapshot holds the lock: it never waits for tmux itself"
     );
-    // リモートの行(要件108)はこのステージでは変えない。
-    assert!(
-        !fn_body(&state, "apply_remote_result").contains("attach_background_clients("),
-        "a remote machine's rows are not tied in this stage (ステージ2)"
-    );
+    // Agents の窓のリモートのマシンの行(要件94)は結ばない(要件108 契約15。ステージ2 でも変えない=acceptance_req109b.rs の判断の記録 A)。
+    // reviewer 差し戻し 8(2026-12-19・期待を変えない整理: 針を広げた): `attach_background_clients_keyed(`・リモートの
+    // `tie_background_clients(` も拾う。
+    let apply = fn_body(&state, "apply_remote_result");
+    for needle in ["attach_background_clients", "tie_background_clients("] {
+        assert!(!apply.contains(needle), "the Agents window's rows of a remote machine are not tied (要件108 契約15): `{needle}`");
+    }
+    // 要件109 ステージ2 で改めた(2026-12-18・区分=仕様の変更に合わせる。根拠= req-109.md 契約8・起案時判断 (c)(d)):
+    // 前= 3 つのリモートのファイルのどれも `attach_background_clients(` に届かない・`open_ssh_root_row` は `AgentPanelOpen::Attach` を答える。
+    // 後= ssh の root の窓のパネルの読み(`src/agents/remote.rs`・`src/agent_panel/remote.rs`)は Background を結んでよい
+    //     (契約8 で契約1〜3 をリモートの行に当てる)。tmux のパネルの読み(`src/tmux/remote.rs`)は今までどおり結ばない(契約5)。
+    //     手元の作り方(`attach_background_in_tmux(`)と手元の tmux の読み(`list_pane_titles(`)には、どのリモートのファイルも届かない(今のまま)。
+    //     `open_ssh_root_row` は `attach` を答えず、リモートの tmux に作る(acceptance_req109b.rs が振る舞いと配線を見る)。
     for rel in ["src/agents/remote.rs", "src/agent_panel/remote.rs", "src/tmux/remote.rs"] {
         let code = code_of(rel);
         assert!(!code.is_empty(), "{rel} exists");
-        for needle in ["attach_background_clients(", "attach_background_in_tmux(", "list_pane_titles("] {
-            assert!(!code.contains(needle), "{rel}: the remote way does not reach `{needle}` in this stage");
+        for needle in ["attach_background_in_tmux(", "list_pane_titles("] {
+            assert!(!code.contains(needle), "{rel}: the remote way does not reach this Mac's `{needle}`");
         }
     }
-    // ssh の root の窓の Background の行の押下は、今までどおり `ssh -t <ホスト> claude attach <id>` のタブ。
+    assert!(
+        !code_of("src/tmux/remote.rs").contains("attach_background_clients("),
+        "the tmux panel's remote read does not tie background sessions (契約5)"
+    );
     let remote_open = fn_body(&code_of(PANEL_COMMANDS_FILE), "open_ssh_root_row");
-    assert!(remote_open.contains("AgentPanelOpen::Attach"), "an ssh root's window still answers `attach` for a Background row (要件108 契約12)");
-    assert!(!remote_open.contains("attach_background_in_tmux("), "… and makes no tmux session for it");
+    assert!(!remote_open.contains("AgentPanelOpen::Attach"), "an ssh root's window no longer answers `attach` for a Background row (契約8)");
+    assert!(!remote_open.contains("attach_background_in_tmux("), "… and never makes a session in this Mac's tmux for it");
 }
 
 // ---------------------------------------------------------------------------

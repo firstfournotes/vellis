@@ -29,17 +29,24 @@
 //! ([`ClaudeRenameHoldReason`]; #116 契約6). Nothing is tried again later,
 //! and the input is never cleared. Codex is not in the list and is left alone
 //! (契約4), neither typed into nor held.
+//!
+//! requirements.md #113 契約8: a session of an SSH machine is followed under
+//! the same conditions ([`follow_remote_claude_rename`]), judged here from
+//! what fixed commands read there; why a pane was held is not told.
 
 use std::collections::{BTreeMap, HashMap};
+use std::future::Future;
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
 
 use crate::agents::claude_cli::{ClaudeSession, SessionStatus};
 use crate::agents::process::holds_foreground_of;
+use crate::agents::remote::{parse_remote_output, RemoteFailure, REMOTE_COMMAND};
 use crate::agents::table::pane_up_the_parents;
 
-use super::{parse_pane_pids, send_line_args, strings, TmuxClient, PANE_PIDS_FORMAT};
+use super::remote::{parse_remote_look, remote_line_typed, remote_look_command, remote_type_line_command};
+use super::{parse_pane_pids, send_line_args, strings, tmux_literal_arg, unescape_tmux_name, TmuxClient, PANE_PIDS_FORMAT};
 
 /// The input's mark at the start of Claude Code's prompt line.
 const PROMPT_MARK: char = '\u{276f}';
@@ -247,6 +254,11 @@ fn hold_by_input(screen: &str) -> Option<ClaudeRenameHoldReason> {
 /// `#{pane_in_mode} #{synchronize-panes} #{pane_tty}` of a pane, for 条件5・6・7.
 const PANE_MODE_TTY_FORMAT: &str = "#{pane_in_mode} #{synchronize-panes} #{pane_tty}";
 
+/// 条件5・6 by tmux's `#{pane_in_mode}` and `#{synchronize-panes}`.
+pub(crate) fn pane_takes_keys(in_mode: &str, synchronized: &str) -> bool {
+    in_mode == "0" && synchronized == "0"
+}
+
 /// 条件5・6・7 for the pane `pane_id` and the Claude Codes tied to it: the
 /// pane is not in copy-mode, its window does not have synchronize-panes on,
 /// and one of them holds its terminal's foreground. What cannot be read
@@ -261,16 +273,23 @@ fn pane_ready_for_keys(client: &TmuxClient, pane_id: &str, sessions: &[&ClaudeSe
     };
     let mut fields = out.trim().splitn(3, ' ');
     let (Some(in_mode), Some(synchronized), Some(tty)) = (fields.next(), fields.next(), fields.next()) else { return false };
-    in_mode == "0" && synchronized == "0" && sessions.iter().filter_map(|s| s.pid).any(|pid| holds_foreground_of(pid, tty))
+    pane_takes_keys(in_mode, synchronized) && sessions.iter().filter_map(|s| s.pid).any(|pid| holds_foreground_of(pid, tty))
 }
 
-/// tmux reads an argument that ends in `;` as the end of a command and drops
-/// the `;`; `\;` keeps it.
-fn literal_arg(text: &str) -> String {
-    match text.strip_suffix(';') {
-        Some(head) => format!("{head}\\;"),
-        None => text.to_string(),
+/// 条件1: each listed Claude Code tied to the pane it runs in (its own pid or
+/// the first parent that is one of `panes`), by what `panes` holds for it.
+fn tie_to_panes<'a, K: Ord>(
+    sessions: &'a [ClaudeSession],
+    parent_of: &dyn Fn(i32) -> Option<i32>,
+    panes: &'a HashMap<i32, K>,
+) -> BTreeMap<&'a K, Vec<&'a ClaudeSession>> {
+    let mut tied: BTreeMap<&K, Vec<&ClaudeSession>> = BTreeMap::new();
+    for session in sessions {
+        if let Some((_, pane)) = session.pid.and_then(|pid| pane_up_the_parents(pid, parent_of, panes)) {
+            tied.entry(pane).or_default().push(session);
+        }
     }
+    tied
 }
 
 /// Call once, after the tmux session `from` was renamed to `to` (the name it
@@ -300,16 +319,7 @@ pub fn follow_claude_rename_report(client: &TmuxClient, from: &str, to: &str, in
             return report;
         }
     };
-    // 条件1: each listed Claude Code tied to the pane it runs in (its own pid
-    // or the first parent that is one of the session's panes), by pane id.
-    let mut tied: BTreeMap<&str, Vec<&ClaudeSession>> = BTreeMap::new();
-    for session in input.sessions {
-        if let Some((_, pane_id)) = session.pid.and_then(|pid| pane_up_the_parents(pid, input.parent_of, &panes)) {
-            tied.entry(pane_id.as_str()).or_default().push(session);
-        }
-    }
-
-    for (pane_id, sessions) in tied {
+    for (pane_id, sessions) in tie_to_panes(input.sessions, input.parent_of, &panes) {
         match type_into_pane(client, pane_id, &sessions, from, to) {
             None => report.typed.push(pane_id.to_string()),
             Some(reason) => report.held.push(ClaudeRenameHeld { pane: pane_id.to_string(), reason }),
@@ -337,7 +347,7 @@ fn type_into_pane(client: &TmuxClient, pane_id: &str, sessions: &[&ClaudeSession
     if let Some(reason) = hold_by_input(&screen) {
         return Some(reason);
     }
-    match client.run_all(&send_line_args(pane_id, &literal_arg(&rename_line(to)))) {
+    match client.run_all(&send_line_args(pane_id, &tmux_literal_arg(&rename_line(to)))) {
         Ok(()) => {
             // Sent once; whether Claude Code took the name shows in the
             // next agents list. Nothing is sent again.
@@ -354,6 +364,74 @@ fn type_into_pane(client: &TmuxClient, pane_id: &str, sessions: &[&ClaudeSession
 /// [`follow_claude_rename_report`], giving the panes typed into.
 pub fn follow_claude_rename(client: &TmuxClient, from: &str, to: &str, input: &ClaudeRenameInput<'_>) -> Vec<String> {
     follow_claude_rename_report(client, from, to, input).typed
+}
+
+/// requirements.md #113 契約8: [`follow_claude_rename`] on the SSH machine
+/// `host`, for its session `session_id` (`$N`) just renamed from `from` to
+/// `to`. `run` runs one fixed command there and gives its standard output.
+///
+/// The Agents window's command tells the Claude Codes, the processes and the
+/// panes (条件1・2); one more looks at the panes of the session left (条件3・
+/// 5〜7); then one per pane looks again right before it types (the time
+/// between is a connection's). What cannot be read types nothing; nothing is
+/// tried again. Gives the panes typed into.
+pub async fn follow_remote_claude_rename<F, Fut>(host: &str, session_id: &str, from: &str, to: &str, run: F) -> Vec<String>
+where
+    F: Fn(String) -> Fut,
+    Fut: Future<Output = Result<String, RemoteFailure>>,
+{
+    let mut typed = Vec::new();
+    if from == to {
+        return typed;
+    }
+    let read = match run(REMOTE_COMMAND.to_string()).await.and_then(|stdout| parse_remote_output(&stdout)) {
+        Ok(read) => read,
+        Err(e) => {
+            tracing::warn!("tmux: could not list the Claude Code on {} after a rename: {:?}", host, e);
+            return typed;
+        }
+    };
+    let parents: HashMap<i32, i32> = read.ps.iter().map(|entry| (entry.pid, entry.ppid)).collect();
+    let pane_pids: HashMap<i32, i32> = read.tmux_panes.keys().map(|&pid| (pid, pid)).collect();
+    let mut tied = tie_to_panes(&read.sessions, &|pid| parents.get(&pid).copied(), &pane_pids);
+    tied.retain(|_, sessions| hold_by_status(sessions).is_none());
+    if tied.is_empty() {
+        return typed;
+    }
+    let panes: Vec<i32> = tied.keys().map(|&&pid| pid).collect();
+    let agents: Vec<i32> = tied.values().flatten().filter_map(|s| s.pid).collect();
+    let Ok(command) = remote_look_command(session_id, &panes, &agents) else { return typed };
+    let look = match run(command).await {
+        Ok(stdout) => match parse_remote_look(&stdout) {
+            Some(look) => look,
+            None => {
+                tracing::warn!("tmux: could not read the look at the panes of {} on {}: it is not whole", to, host);
+                return typed;
+            }
+        },
+        Err(e) => {
+            tracing::warn!("tmux: could not look at the panes of {} on {}: {:?}", to, host, e);
+            return typed;
+        }
+    };
+    for pane in &look.panes {
+        let Some(sessions) = tied.get(&pane.pid) else { continue };
+        let Some((sum, screen)) = &pane.screen else { continue };
+        let in_front = sessions.iter().filter_map(|s| s.pid).any(|pid| look.holds_foreground_of(pid, &pane.tty));
+        if !pane.takes_keys || !in_front || hold_by_input(screen).is_some() {
+            continue;
+        }
+        let Ok(command) = remote_type_line_command(&pane.id, sum, to, &tmux_literal_arg(&rename_line(to))) else { continue };
+        match run(command).await {
+            Ok(stdout) if remote_line_typed(&stdout) => {
+                tracing::info!("tmux: typed /rename into pane {} on {} ({} -> {})", pane.id, host, from, to);
+                typed.push(pane.id.clone());
+            }
+            Ok(_) => tracing::info!("tmux: pane {} on {} changed before /rename was typed", pane.id, host),
+            Err(e) => tracing::warn!("tmux: could not type /rename into pane {} on {}: {:?}", pane.id, host, e),
+        }
+    }
+    typed
 }
 
 /// Issue #1073 判断 6: how often the panes typed into are looked at while
@@ -408,7 +486,7 @@ const PANE_ID_TITLE_FORMAT: &str = "#{pane_id}\t#{pane_title}";
 /// be read).
 fn pane_titles(client: &TmuxClient) -> HashMap<String, String> {
     let parse = |out: &str| -> HashMap<String, String> {
-        out.lines().filter_map(|line| line.split_once('\t')).map(|(id, title)| (id.to_string(), title.to_string())).collect()
+        out.lines().filter_map(|line| line.split_once('\t')).map(|(id, title)| (id.to_string(), unescape_tmux_name(title))).collect()
     };
     client.list_or_empty(&["list-panes", "-a", "-F", PANE_ID_TITLE_FORMAT], parse).unwrap_or_else(|e| {
         tracing::warn!("tmux: could not read the pane titles: {}", e);
@@ -416,12 +494,13 @@ fn pane_titles(client: &TmuxClient) -> HashMap<String, String> {
     })
 }
 
-/// Issue #1073 判断 10・12: whether the pane title `title` (tmux's
-/// `#{pane_title}` as it is) holds the name `name` anywhere: the title with
-/// its control characters taken out contains `name` as a part (case counts,
-/// as in tmux's names; Claude Code's marks, white space or symbols may stand
-/// around it). The whole title is looked at, not the one cut for the panel,
-/// so a long name is not lost. An empty `name` is never shown.
+/// Issue #1073 判断 10・12: whether the pane title `title` (as given: tmux's
+/// answer already read back by [`unescape_tmux_name`]) holds the name `name`
+/// anywhere: the title with its control characters taken out contains `name`
+/// as a part (case counts, as in tmux's names; Claude Code's marks, white
+/// space or symbols may stand around it). The whole title is looked at, not
+/// the one cut for the panel, so a long name is not lost. An empty `name` is
+/// never shown.
 ///
 /// It is a match of a part, nothing more: a title that holds a longer name
 /// of which `name` is a part (`✳ work-2` for `work`) holds `name` too, and a
@@ -448,7 +527,7 @@ pub fn title_shows_new_name(title: &str, from: &str, to: &str) -> bool {
 /// The title of the pane `pane_id` now; `None` when it cannot be read.
 fn pane_title(client: &TmuxClient, pane_id: &str) -> Option<String> {
     let out = client.run(&strings(&["display-message", "-p", "-t", pane_id, "#{pane_title}"])).ok()?;
-    Some(out.strip_suffix('\n').unwrap_or(&out).to_string())
+    Some(unescape_tmux_name(out.strip_suffix('\n').unwrap_or(&out)))
 }
 
 /// requirements.md #113 判断 17: [`follow_claude_rename_report`] on a

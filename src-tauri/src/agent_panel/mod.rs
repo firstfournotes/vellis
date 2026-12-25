@@ -556,6 +556,24 @@ impl AgentLaunchKind {
     }
 }
 
+/// requirements.md #113 契約2: the tmux session name taken from the
+/// background session `id`'s `name` in `sessions`, cleaned as a new
+/// session's name (before numbering); `None` when it has no name, or none
+/// that survives the cleaning. Shared by this Mac's
+/// [`attach_background_in_tmux`] and an ssh root's machine
+/// (`remote::remote_background_attach_name`, requirements.md #109 ステージ2).
+pub(crate) fn background_session_tmux_name(id: &str, sessions: &[ClaudeSession]) -> Option<String> {
+    sessions
+        .iter()
+        .find(|s| s.is_background() && s.id.as_deref() == Some(id))
+        .and_then(|s| s.name.as_deref())
+        // requirements.md #113 判断 18: tmux reads `;` and `\` in an
+        // argument and `#` as a format; only for a name taken from a
+        // background session, they become `-` first.
+        .map(|name| name.replace([';', '\\', '#'], "-"))
+        .and_then(|name| sanitize_tmux_session_name(&name))
+}
+
 /// requirements.md #109 契約4: attach the background session `id` inside a
 /// new tmux session of `root`. The id must pass [`claude_attach_check`]
 /// against `sessions` (its shape, and a background session of the list);
@@ -569,15 +587,7 @@ impl AgentLaunchKind {
 /// [`create_agent_session`]'s.
 pub fn attach_background_in_tmux(client: &TmuxClient, root: &Path, id: &str, sessions: &[ClaudeSession]) -> Result<(String, String), String> {
     claude_attach_check(id, Some(sessions))?;
-    let base = sessions
-        .iter()
-        .find(|s| s.is_background() && s.id.as_deref() == Some(id))
-        .and_then(|s| s.name.as_deref())
-        // requirements.md #113 判断 18: tmux reads `;` and `\` in an
-        // argument and `#` as a format; only for a name taken from a
-        // background session, they become `-` first.
-        .map(|name| name.replace([';', '\\', '#'], "-"))
-        .and_then(|name| sanitize_tmux_session_name(&name))
+    let base = background_session_tmux_name(id, sessions)
         .unwrap_or_else(|| root.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default());
     let names = client.list_sessions()?;
     let taken: Vec<&str> = names.iter().map(|s| s.name.as_str()).collect();

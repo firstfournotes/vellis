@@ -59,6 +59,9 @@
 //!   構造体のリテラルがコンパイルできないため。確かめていることは変えていない)。`ac108_9_l1_the_press_looks_the_key_up_in_the_range_only`
 //!   は「`remote_row_of` が `remote_panel_rows(` で範囲に絞る」を固定していたので、広げた範囲の関数でもよい形に書き換えた(由谷
 //!   2026-12-13 の指示=変わると決まった振る舞いを固定したテストは書き換えて記録する)
+//! - 要件111 で改めた(2026-12-19): 押したときの引き方(`remote_row_of`)は一覧の範囲ではなく、そのマシンの読みのすべての行
+//!   (`remote_panel_row(`)。`i1022_4_remote_row_of_looks_the_key_up_in_the_widened_range` を
+//!   `i1022_4_remote_row_of_looks_the_key_up_in_every_row_of_the_machine` に書き換えた(区分・根拠・前後はそのテストの頭)
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read;
@@ -761,16 +764,22 @@ fn i1022_3_list_ssh_root_lists_the_widened_range_with_its_worktrees() {
     assert!(flat.contains(".worktrees"), "the answer's worktrees come from the read's (`read.worktrees`)");
 }
 
-/// 4: 押したときの引き方は、一覧と同じ広げた範囲(控えでも読み直しでも)。
+/// 4: 押したときの引き方。
+///
+/// 要件111 で改めた(2026-12-19・区分=仕様の変更に合わせる。根拠= req-111.md 契約2 の 3・14(Sessions のパネルの tmux のセッションの行は、
+/// そのマシンの読みのすべてのエージェントを子の行に持ち、子の行は押して開ける)と、手元の `agent_panel_open` が `local_rows(` で引くこと
+/// (acceptance_req111.rs `ac111_5_a_row_shown_by_show_all_can_be_opened_and_ended`)。オーケストレーターの指示 P1)。
+/// 前の期待= 「`remote_row_of` は `remote_panel_rows_and_worktrees(`(一覧の範囲)で引き、マシンのすべての行からは引かない」。
+/// 後の期待= 「`remote_row_of` はそのマシンの読みのすべての行から、そのマシンの key だけを `remote_panel_row(` で引く。範囲の関数
+/// (`remote_panel_rows(`・`remote_panel_rows_and_worktrees(`)では絞らない」。振る舞いは acceptance_req111c.rs の `p1_*`。
+/// 一覧(`list_ssh_root`)が広げた範囲で行を出すこと(i1022_3)と、Agents の窓が渡す key が引けること(上の i1022_4)は変えない。
 #[test]
-fn i1022_4_remote_row_of_looks_the_key_up_in_the_widened_range() {
+fn i1022_4_remote_row_of_looks_the_key_up_in_every_row_of_the_machine() {
     let code = panel_commands_code();
     let body = fn_body(&code, "remote_row_of");
-    assert!(body.contains("remote_panel_rows_and_worktrees("), "remote_row_of looks the key up with remote_panel_rows_and_worktrees");
-    assert!(!body.contains("remote_panel_rows("), "remote_row_of no longer looks it up in the cwd range only");
-    let flat = squash(&body);
-    for direct in [".rows.iter()", ".rows.into_iter()", "rows.iter().find("] {
-        assert!(!flat.contains(direct), "remote_row_of never looks a key up in every row of the machine (`{direct}`)");
+    assert!(body.contains("remote_panel_row("), "remote_row_of looks the key up with remote_panel_row (every row of the machine's read)");
+    for range in ["remote_panel_rows(", "remote_panel_rows_and_worktrees("] {
+        assert!(!body.contains(range), "remote_row_of no longer narrows the rows to the panel's range (`{range}`)");
     }
 }
 

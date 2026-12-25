@@ -504,7 +504,7 @@
 						}
 					/>
 				{/await}
-				<!-- videoSrc がある=動画(要件#28)。プレースホルダになる mkv/avi・ssh もこの経路(出し分けは VideoViewer の中) -->
+				<!-- videoSrc がある=動画(要件#28)。プレースホルダになる mkv/avi もこの経路(出し分けは VideoViewer の中) -->
 			{:else if view.videoSrc !== null}
 				<!--
 					要件#40 追補1(Q31): 素材パネルは動画ペインの**下**に敷く横帯。内側の `.video-main` は VideoViewer を
@@ -521,20 +521,22 @@
 							onPositionChange={focused ? video.onPositionChange : undefined}
 							onDurationChange={focused ? video.onDurationChange : undefined}
 							onDisplayed={displayed(doc.uri)}
+							active={shown}
 						/>
 					</div>
 					{#if focused}
 						{@render provenancePanel?.()}
 					{/if}
 				</div>
-				<!-- audioSrc がある=音声(要件#50)。プレースホルダになる ssh もこの経路(出し分けは AudioViewer の中) -->
+				<!-- audioSrc がある=音声(要件#50) -->
 			{:else if view.audioSrc !== null}
 				<AudioViewer
 					uri={doc.uri}
 					src={imageSrcWithVersion(view.audioSrc, versionOf(doc.uri))}
 					onDisplayed={displayed(doc.uri)}
+					active={shown}
 				/>
-				<!-- pdfSrc がある=PDF(要件#29)。プレースホルダになる ssh もこの経路(出し分けは PdfViewer の中) -->
+				<!-- pdfSrc がある=PDF(要件#29)。ssh もこの経路(待ち・失敗・大きさの扱いの違いは PdfViewer の中) -->
 			{:else if view.pdfSrc !== null}
 				<PdfViewer
 					uri={doc.uri}

@@ -115,8 +115,8 @@ import {
 
 // 要件95 段階1(2026-12-05): 登録簿に tmux(右・既定で表示)が増えたが、このテストは要件92 の 4 行の配置の振る舞いを固定しているので除いて導く。tmux の既定の配置は panel-registry.req95.acceptance.test.ts が見る。
 // 要件102 ステージ1(2026-12-10 由谷承認 1): 登録簿に agents(右・既定で表示・tmux の前)が増えたので、tmux と同じく除いて導く。agents の既定の配置は panel-registry.req102.acceptance.test.ts が見る。
-const REGISTRY_DEV = panelRegistry(() => true).filter((r) => r.id !== 'tmux' && r.id !== 'agents'); // 4 行
-const REGISTRY_RELEASE = panelRegistry(() => false).filter((r) => r.id !== 'tmux' && r.id !== 'agents'); // 3 行(marks 無し)
+const REGISTRY_DEV = panelRegistry(() => true).filter((r) => r.id !== 'sessions'); // 要件111(B・期待は同じ): 要件92 の行だけを見る。前= tmux・agents を除く // 4 行
+const REGISTRY_RELEASE = panelRegistry(() => false).filter((r) => r.id !== 'sessions'); // 要件111(B・期待は同じ): 要件92 の行だけを見る。前= tmux・agents を除く // 3 行(marks 無し)
 const SIDES: Side[] = ['left', 'right'];
 
 function clone<T>(v: T): T {
@@ -484,7 +484,8 @@ type Op = (layout: SideLayout) => SideLayout;
 
 // 要件95 段階1(2026-12-05 由谷承認 1): 登録簿の id の列そのものなので tmux を足す(上のフィクスチャ REGISTRY_* は要件92 の 4 行の振る舞いを見るので除いたまま)。
 // 要件102 ステージ1(2026-12-10 由谷承認 1): 登録簿の id の列なので agents を tmux の前に足す。
-const IDS_DEV: PanelId[] = ['explorer', 'recent-files', 'find-in-folder', 'marks', 'agents', 'tmux'];
+// 要件111 ステージ1(2026-12-18・仕様の変更に合わせる。根拠= req-111.md 契約1): 登録簿の id の列なので agents・tmux を sessions 1 つに。前= …marks, agents, tmux・後= …marks, sessions。
+const IDS_DEV: PanelId[] = ['explorer', 'recent-files', 'find-in-folder', 'marks', 'sessions'];
 /** フィクスチャ REGISTRY_DEV が持つ id(tmux を除いた 4 つ)。REGISTRY_DEV から作った配置に対する操作はこちらで回す。 */
 const IDS_FIXTURE: PanelId[] = REGISTRY_DEV.map((r) => r.id);
 

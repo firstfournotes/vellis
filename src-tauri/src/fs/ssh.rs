@@ -17,7 +17,8 @@
 //!     * Unknown host → trust-on-first-use (TOFU): accept, learn the key,
 //!       and emit a warn-level log entry. This matches OpenSSH's default
 //!       `StrictHostKeyChecking=accept-new` behaviour.
-//! - SFTP-backed `list` / `stat` / `read_bytes`.
+//! - SFTP-backed `list` / `stat` / `read_bytes`; reading parts of a file is
+//!   in `super::ssh_read` (要件133).
 //! - Keep one SSH + SFTP connection per `user@host:port` in a
 //!   `ConnectionPool` (`super::ssh_pool`). Before a kept connection is handed
 //!   out its SSH transport is checked, and a closed one (sleep, network
@@ -45,8 +46,7 @@
 //!
 //! Out of scope (tracked in follow-ups)
 //! -----------------------------------
-//! - Idle timeout for pooled connections, and concurrent transfers on one
-//!   host.
+//! - Idle timeout for pooled connections.
 //! - Passphrase prompt for encrypted IdentityFile keys.
 //! - `IdentityAgent` ssh_config directive.
 //! - `StrictHostKeyChecking=yes|ask` honouring (we default to TOFU).
@@ -62,17 +62,19 @@ use async_trait::async_trait;
 use russh::client::{Config as ClientConfig, Handle, Handler};
 use russh::keys::agent::client::AgentClient;
 use russh::keys::{HashAlg, PrivateKey, PrivateKeyWithHashAlg, PublicKey};
-use russh_sftp::client::SftpSession;
+use russh_sftp::client::{RawSftpSession, SftpSession};
 use russh_sftp::protocol::{FileAttributes, FileType, OpenFlags};
 use tokio::io::AsyncReadExt;
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, OnceCell};
 use tracing::warn;
 
 use crate::errors::FsError;
 
 use super::entry::{Entry, FileKind, LinkInfo};
 use super::provider::{FileProvider, WatchEvent, WatchEventKind, WatchHandle};
+use super::read_cache::ReadCache;
 use super::ssh_pool::{ConnectionPool, OpError, PooledConnection};
+use super::ssh_read::{in_time, BlocksUnderWay, InFlight, ReadOrder, REQUEST_TIMEOUT};
 use super::uri::{Authority, Uri};
 
 /// Monotonic id assigned to every SshProvider watch handle for diagnostics.
@@ -99,6 +101,10 @@ pub const POLL_INTERVAL_MAX: Duration = Duration::from_secs(60);
 /// for a slow link and short enough not to leave a root, a document or an
 /// image waiting on a host that will never answer.
 pub const SSH_CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
+
+/// How often a read under way looks whether its connection has closed
+/// (`Session::closed`).
+const CLOSED_CHECK_INTERVAL: Duration = Duration::from_millis(200);
 
 /// Server-key handler that consults `~/.ssh/known_hosts`.
 ///
@@ -190,11 +196,17 @@ impl Handler for KnownHostsVerifier {
 ///
 /// The `russh::client::Handle` is held so that the underlying TCP connection
 /// does not get dropped while the `SftpSession` is in use.
-struct Session {
+pub(super) struct Session {
     /// The underlying SSH connection. Dropping ends the SFTP channel.
     handle: Handle<KnownHostsVerifier>,
     /// SFTP session reused for every operation on this authority.
     sftp: SftpSession,
+    /// A second sftp channel on the same connection, for reading parts of
+    /// files (要件133 契約4). Opened by the first such read; `None` inside
+    /// when the host refused it.
+    ranges: OnceCell<Option<Arc<RawSftpSession>>>,
+    /// What the reads of parts of files may have under way together.
+    in_flight: Arc<InFlight>,
 }
 
 /// The pool's liveness check: the SSH transport's background task has ended
@@ -202,6 +214,61 @@ struct Session {
 impl PooledConnection for Session {
     fn is_closed(&self) -> bool {
         self.handle.is_closed()
+    }
+}
+
+impl Session {
+    /// The SFTP session, for the write modules (`ssh_write` / `ssh_drop`,
+    /// 要件120 契約4) that run their operations through
+    /// [`SshProvider::run_sftp`].
+    pub(super) fn sftp(&self) -> &SftpSession {
+        &self.sftp
+    }
+
+    /// The channel for reading parts of files, opened on first use. `None`
+    /// when the host allows no second channel (`MaxSessions 1`), which is asked
+    /// once per connection.
+    pub(super) async fn range_channel(&self) -> Result<Option<Arc<RawSftpSession>>, OpError> {
+        self.ranges.get_or_try_init(|| self.open_range_channel()).await.cloned()
+    }
+
+    /// The limit and the order the reads of parts of files share (`ssh_read`).
+    pub(super) fn in_flight(&self) -> Arc<InFlight> {
+        self.in_flight.clone()
+    }
+
+    async fn open_range_channel(&self) -> Result<Option<Arc<RawSftpSession>>, OpError> {
+        let lost = |e| OpError::Disconnected(ssh_to_fs(e));
+        let channel = match self.handle.channel_open_session().await {
+            Ok(channel) => channel,
+            Err(russh::Error::ChannelOpenFailure(_)) => {
+                // The files are then read on the first channel, and whatever
+                // else uses it waits behind them. russh-sftp's own limit (10
+                // seconds unless set) has to be past `REQUEST_TIMEOUT`, or it
+                // would end those requests first.
+                self.sftp.set_timeout(REQUEST_TIMEOUT.as_secs() + 1).await;
+                return Ok(None);
+            }
+            Err(e) => return Err(lost(e)),
+        };
+        channel.request_subsystem(true, "sftp").await.map_err(lost)?;
+        let sftp = RawSftpSession::new(channel.into_stream());
+        // `in_time` is the limit of every request on this channel.
+        sftp.set_timeout(u64::MAX).await;
+        in_time(sftp.init()).await.map_err(classify_sftp_error)?;
+        Ok(Some(Arc::new(sftp)))
+    }
+
+    /// Resolves once the connection has closed. russh-sftp leaves the requests
+    /// already sent waiting when that happens, so a read watches this too.
+    pub(super) async fn closed(&self) -> OpError {
+        while !self.handle.is_closed() {
+            tokio::time::sleep(CLOSED_CHECK_INTERVAL).await;
+        }
+        OpError::Disconnected(FsError::Io(std::io::Error::new(
+            std::io::ErrorKind::ConnectionAborted,
+            "ssh: the connection was lost while the file was read",
+        )))
     }
 }
 
@@ -213,6 +280,12 @@ pub struct SshProvider {
     /// How long opening a connection may take before it is given up
     /// (要件#27 追補b 契約3). Handed to the poll watchers too.
     connect_timeout: Duration,
+    /// What `ssh_read` has read lately (要件133 契約3).
+    pub(super) read_cache: Arc<ReadCache>,
+    /// What `ssh_read` is transferring now.
+    pub(super) under_way: Arc<BlocksUnderWay>,
+    /// Whether the reads of `ssh_read` through this provider go first (要件133 契約14).
+    pub(super) order: ReadOrder,
 }
 
 impl SshProvider {
@@ -228,6 +301,41 @@ impl SshProvider {
         Self {
             pool: Arc::new(ConnectionPool::new()),
             connect_timeout: timeout,
+            read_cache: Arc::new(ReadCache::new()),
+            under_way: Arc::new(BlocksUnderWay::new()),
+            order: ReadOrder::First,
+        }
+    }
+
+    /// The folder sftp starts in on `uri`'s host — the login user's home
+    /// (requirements.md #129 契約2 の 3: where the remote folder sheet starts
+    /// when the machine's home is not known). Over the host's shared
+    /// connection, as `list` reads; nothing else is read.
+    pub async fn home(&self, uri: &Uri) -> Result<String, FsError> {
+        let authority = uri
+            .authority
+            .as_ref()
+            .ok_or_else(|| FsError::NotFound(uri.raw.clone()))?;
+        let key = authority.to_string();
+        let home = self
+            .pool
+            .run(&key, || Self::open(authority, self.connect_timeout), |session| async move {
+                session.sftp.canonicalize(".").await.map_err(classify_sftp_error)
+            })
+            .await?;
+        Ok(home)
+    }
+
+    /// The same provider (the same pool, so the same connections) for a
+    /// write module that has to reach the host again later on its own — the
+    /// clean-up of an upload after its connection was lost (要件121).
+    pub(super) fn shared(&self) -> SshProvider {
+        Self {
+            pool: Arc::clone(&self.pool),
+            connect_timeout: self.connect_timeout,
+            read_cache: Arc::clone(&self.read_cache),
+            under_way: Arc::clone(&self.under_way),
+            order: self.order,
         }
     }
 
@@ -260,7 +368,7 @@ impl SshProvider {
             .await
             .map_err(sftp_to_fs)?;
 
-        Ok(Session { handle, sftp })
+        Ok(Session { handle, sftp, ranges: OnceCell::new(), in_flight: Arc::new(InFlight::new()) })
     }
 
     /// Open an authenticated SSH connection to `authority` (no channel yet):
@@ -344,6 +452,31 @@ impl SshProvider {
         Ok(handle)
     }
 
+    /// Run `op` on the pooled SFTP session for `authority` — the same pool,
+    /// known_hosts check and authentication as the reads, and the same
+    /// once-only retry on a disconnection (see `ConnectionPool::run`). For the
+    /// write modules (`ssh_write` / `ssh_drop`, 要件120 契約4); this module
+    /// itself never writes over SFTP.
+    pub(super) async fn run_sftp<T, Op, OpFut>(&self, authority: &Authority, op: Op) -> Result<T, FsError>
+    where
+        Op: Fn(Arc<Session>) -> OpFut,
+        OpFut: Future<Output = Result<T, OpError>>,
+    {
+        self.run_sftp_op(authority, op).await.map_err(FsError::from)
+    }
+
+    /// [`Self::run_sftp`], keeping whether the failure was the connection
+    /// (`OpError::Disconnected`: it could not be opened, or was lost again
+    /// after one reopen) or the operation.
+    pub(super) async fn run_sftp_op<T, Op, OpFut>(&self, authority: &Authority, op: Op) -> Result<T, OpError>
+    where
+        Op: Fn(Arc<Session>) -> OpFut,
+        OpFut: Future<Output = Result<T, OpError>>,
+    {
+        let key = authority.to_string();
+        self.pool.run(&key, || Self::open(authority, self.connect_timeout), op).await
+    }
+
     /// Convert an SFTP `FileAttributes` + name into an `Entry`.
     fn attrs_to_entry(
         &self,
@@ -358,11 +491,7 @@ impl SshProvider {
         };
         let entry_path = parent_uri.path.join(name);
         let entry_uri = parent_uri.with_path(&entry_path);
-        let modified = attrs
-            .modified()
-            .ok()
-            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-            .map(|d| d.as_millis() as i64);
+        let modified = modified_millis(attrs);
         let size = match kind {
             FileKind::File => attrs.size,
             _ => None,
@@ -383,7 +512,7 @@ impl SshProvider {
     /// none is kept, a lookup fails, or `path` is not a folder — the caller
     /// then returns the original error. No connection is opened here, so a
     /// host that is unreachable does not wait out another connect timeout.
-    async fn folder_behind(&self, key: &str, path: &str) -> Option<FolderBehind> {
+    pub(super) async fn folder_behind(&self, key: &str, path: &str) -> Option<FolderBehind> {
         let session = self.pool.cached(key).await?;
         let followed = session.sftp.metadata(path).await.ok()?;
         if !followed.is_dir() {
@@ -610,11 +739,7 @@ impl FileProvider for SshProvider {
             };
             let entry_path = uri.path.join(&name);
             let entry_uri = uri.with_path(&entry_path);
-            let modified = attrs
-                .modified()
-                .ok()
-                .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-                .map(|d| d.as_millis() as i64);
+            let modified = modified_millis(&attrs);
             let size = if kind == FileKind::File { attrs.size } else { None };
             // The listing's attributes are lstat-like, so a link shows up as
             // Symlink whatever it points at. Mark it without extra round trips:
@@ -701,6 +826,12 @@ impl FileProvider for SshProvider {
             Some(behind) => folder_read_error(&uri.raw, &behind),
             None => failed,
         })
+    }
+
+    /// Only the range is transferred, and not even that when it was read
+    /// before and the file is the same (要件133 契約1〜3; see `ssh_read`).
+    async fn read_range(&self, uri: &Uri, start: u64, max_len: u64) -> Result<Vec<u8>, FsError> {
+        self.read_range_reporting(uri, start, max_len, &|_| {}).await
     }
 
     /// Poll the remote path at once and then every `POLL_INTERVAL` (longer
@@ -872,6 +1003,12 @@ async fn poll_loop(
             _ = tokio::time::sleep(delay) => {}
         }
     }
+}
+
+/// The modification time in milliseconds since the epoch, as `Entry` has it.
+pub(super) fn modified_millis(attrs: &FileAttributes) -> Option<i64> {
+    let modified = attrs.modified().ok()?;
+    Some(modified.duration_since(UNIX_EPOCH).ok()?.as_millis() as i64)
 }
 
 fn path_to_string(path: &PathBuf) -> Result<String, FsError> {
@@ -1111,6 +1248,9 @@ fn sftp_to_fs(e: russh_sftp::client::error::Error) -> FsError {
             StatusCode::PermissionDenied => FsError::PermissionDenied(status.error_message.clone()),
             _ => FsError::Io(std::io::Error::other(status.error_message.clone())),
         },
+        russh_sftp::client::error::Error::Timeout => {
+            FsError::Io(std::io::Error::new(std::io::ErrorKind::TimedOut, e.to_string()))
+        }
         _ => FsError::Io(std::io::Error::other(e.to_string())),
     }
 }

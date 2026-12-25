@@ -13,6 +13,9 @@
 	items and functions: Open, Open and Detach Others, Copy Folder Path, Rename Session…, End Session…).
 	Req 116: Rename Session… turns the row's name into an input (the tmux panel's `tmux_rename_session`), and a
 	rename of this window that left a Claude Code with its old name says why on the row for a few seconds.
+	Req 122: under each row, its subagents (Rust's tree, in Rust's order), always shown; the open / folded mark at the
+	head of a row with subagents folds them (kept per row until the window closes, never written anywhere). A press of a
+	subagent line is a press of its parent row.
 -->
 <script lang="ts">
 	import { onMount, untrack } from 'svelte';
@@ -42,10 +45,11 @@
 		type RowStatus,
 		type SessionUsage,
 		type SshHostList,
-		type StatusDisplay
+		type StatusDisplay,
+		type SubagentRow
 	} from '$lib/agents/snapshot';
 	import { statusColorToken } from '$lib/agents/status-color';
-	import { AGENTS_PANEL_NOTICE_MS, agentKindLabel } from '$lib/agents/agent-panel';
+	import { AGENTS_PANEL_NOTICE_MS, agentKindLabel, subagentLabel } from '$lib/agents/agent-panel';
 	import { endAgentRow } from '$lib/agents/agent-end';
 	import { agentRowFolderPath, agentRowMenuItems, placeRowMenu, type AgentRowMenuItem } from '$lib/agents/agent-row-menu';
 	import { rootRowHint, type RootWindowName } from '$lib/agents/agent-root';
@@ -60,6 +64,8 @@
 		type CollapsedRoot
 	} from '$lib/agents/collapsed-roots';
 	import { limitsView, type UsageLimits } from '$lib/agents/usage-bars';
+	import { NO_AGENTS_LABEL, rootHeadingActions, type RootHeadingAction } from '$lib/agents/root-actions';
+	import { machineHeadingActions, newWindowLabel, type MachineHeadingAction } from '$lib/agents/machine-actions';
 	import MachinesSheet from './MachinesSheet.svelte';
 	import UsageBand from './UsageBand.svelte';
 
@@ -91,6 +97,10 @@
 		 * Req 110 (h): `detachOthers` is the row menu's Open and Detach Others (the window shows the row detaching the others).
 		 */
 		onOpenRoot?: (key: string, detachOthers?: boolean) => void;
+		/** Req 124 contract 3: Show Window of a root's heading (the machine's name and the root's path; Rust picks the window). */
+		onShowRootWindow?: (machine: string, root: string) => void;
+		/** Req 125 contract 1: New Window of a machine's heading (the machine's name only; Rust decides the root). */
+		onNewWindow?: (machine: string) => void;
 		/** Req 103: the keys of the rows whose root already has a Vellis window (a press brings it forward). */
 		openRootKeys?: readonly string[];
 		/** Req 106: per key of openRootKeys, the name of the window a press brings forward (Rust's answer). Without one, the card's name. */
@@ -122,6 +132,8 @@
 		storage = null,
 		openMachinesSignal = 0,
 		onOpenRoot,
+		onShowRootWindow,
+		onNewWindow,
 		openRootKeys = [],
 		rootWindowNames = [],
 		onSessionEnded,
@@ -145,7 +157,8 @@
 	let showExample = $state(false);
 	let sheetOpen = $state(false);
 	let selectedKey = $state<string | null>(null);
-	let openChildren = $state<Record<string, boolean>>({});
+	/** Req 122 contract 5: the folded rows and subagent lines (open by default), until the window closes. */
+	let foldedSubagents = $state<Record<string, boolean>>({});
 	/** Contract 16 (t7): the folded roots, read once when the view is made. */
 	let collapsed = $state.raw<CollapsedRoot[]>(untrack(() => loadCollapsedRoots(storage)));
 
@@ -229,6 +242,86 @@
 		menuPlace = placeRowMenu({ x: menu.x, y: menu.y }, { width: box.width, height: box.height }, window);
 	});
 
+	/** Req 124 contract 3 no 2: the open menu of a root's heading (its actions, the machine, the root, where it was asked for). */
+	type RootMenu = { actions: RootHeadingAction[]; machine: string; root: string; x: number; y: number };
+	let rootMenu = $state<RootMenu | null>(null);
+	let rootMenuEl: HTMLDivElement | undefined = $state();
+	let rootMenuPlace = $state<{ left: number; top: number } | null>(null);
+
+	$effect(() => {
+		const menu = rootMenu;
+		const el = rootMenuEl;
+		if (!menu || !el) return;
+		const box = el.getBoundingClientRect();
+		rootMenuPlace = placeRowMenu({ x: menu.x, y: menu.y }, { width: box.width, height: box.height }, window);
+	});
+
+	/** An action of a root's heading (its button or its menu item). Nothing folds or opens. */
+	function runRootAction(action: RootHeadingAction, machine: string, root: string) {
+		switch (action.action) {
+			case 'show-window':
+				onShowRootWindow?.(machine, root);
+				break;
+		}
+	}
+
+	/** A right-click on a root's heading: its menu, only for a heading with actions (it never folds). */
+	function openRootMenu(event: MouseEvent, group: RootGroup, machine: MachineGroup) {
+		const actions = rootHeadingActions(group);
+		if (actions.length === 0 || group.path === null) return;
+		event.preventDefault();
+		event.stopPropagation();
+		rowMenu = null;
+		machineMenu = null;
+		rootMenuPlace = null;
+		rootMenu = { actions, machine: machine.name, root: group.path, x: event.clientX, y: event.clientY };
+	}
+
+	function chooseRootItem(action: RootHeadingAction, menu: RootMenu) {
+		rootMenu = null;
+		runRootAction(action, menu.machine, menu.root);
+	}
+
+	/** Req 125 contract 1 no 2: the open menu of a machine's heading (its actions, the machine, where it was asked for). */
+	type MachineMenu = { actions: MachineHeadingAction[]; machine: string; x: number; y: number };
+	let machineMenu = $state<MachineMenu | null>(null);
+	let machineMenuEl: HTMLDivElement | undefined = $state();
+	let machineMenuPlace = $state<{ left: number; top: number } | null>(null);
+
+	$effect(() => {
+		const menu = machineMenu;
+		const el = machineMenuEl;
+		if (!menu || !el) return;
+		const box = el.getBoundingClientRect();
+		machineMenuPlace = placeRowMenu({ x: menu.x, y: menu.y }, { width: box.width, height: box.height }, window);
+	});
+
+	/** An action of a machine's heading (its button or its menu item). Nothing folds or opens here. */
+	function runMachineAction(action: MachineHeadingAction, machine: string) {
+		switch (action.action) {
+			case 'new-window':
+				onNewWindow?.(machine);
+				break;
+		}
+	}
+
+	/** A right-click on a machine's heading (its name, mark and note too): its menu. */
+	function openMachineMenu(event: MouseEvent, machine: MachineGroup) {
+		const actions = machineHeadingActions(machine);
+		if (actions.length === 0) return;
+		event.preventDefault();
+		event.stopPropagation();
+		rowMenu = null;
+		rootMenu = null;
+		machineMenuPlace = null;
+		machineMenu = { actions, machine: machine.name, x: event.clientX, y: event.clientY };
+	}
+
+	function chooseMachineItem(action: MachineHeadingAction, menu: MachineMenu) {
+		machineMenu = null;
+		runMachineAction(action, menu.machine);
+	}
+
 	/** The one line of an End Session… that Rust refused or that failed. It goes after AGENTS_PANEL_NOTICE_MS. */
 	let endNotice = $state<string | null>(null);
 	let endNoticeTimer: ReturnType<typeof setTimeout> | null = null;
@@ -270,6 +363,8 @@
 	function openRowMenu(event: MouseEvent, row: AgentRow, group: RootGroup, machine: MachineGroup) {
 		event.preventDefault();
 		event.stopPropagation();
+		rootMenu = null;
+		machineMenu = null;
 		menuPlace = null;
 		rowMenu = { row, group, remote: machine.remote != null, x: event.clientX, y: event.clientY };
 	}
@@ -306,13 +401,18 @@
 	function onWindowPointerDown(event: PointerEvent) {
 		const target = event.target as Node | null;
 		rename.closeIfOutside(target);
+		if (rootMenu && !(target && rootMenuEl?.contains(target))) rootMenu = null;
+		if (machineMenu && !(target && machineMenuEl?.contains(target))) machineMenu = null;
 		if (!rowMenu) return;
 		if (target && menuEl?.contains(target)) return;
 		rowMenu = null;
 	}
 
 	function onWindowKey(event: KeyboardEvent) {
-		if (rowMenu && event.key === 'Escape') rowMenu = null;
+		if (event.key !== 'Escape') return;
+		if (rowMenu) rowMenu = null;
+		if (rootMenu) rootMenu = null;
+		if (machineMenu) machineMenu = null;
 	}
 
 	/**
@@ -325,9 +425,31 @@
 		return rootRowHint(windowNames.get(row.key) ?? group.name, true);
 	}
 
-	function toggleChildren(key: string, event: MouseEvent) {
+	/** Req 122: the fold of a row (its key) or of a subagent line (the row's key and the subagent's id). */
+	function subagentFoldKey(rowKey: string, id?: string): string {
+		return id === undefined ? `row:${rowKey}` : `sub:${rowKey}:${id}`;
+	}
+
+	/** The open / folded mark only folds and opens: it is not a press of the row. */
+	function toggleFold(foldKey: string, event: Event) {
 		event.stopPropagation();
-		openChildren[key] = !openChildren[key];
+		foldedSubagents[foldKey] = !foldedSubagents[foldKey];
+	}
+
+	function onFoldKey(foldKey: string, event: KeyboardEvent) {
+		if (event.key !== 'Enter' && event.key !== ' ') return;
+		event.preventDefault();
+		toggleFold(foldKey, event);
+	}
+
+	/** The subagent lines a tree shows (the number below the 3rd level is not counted). */
+	function subagentLines(subs: readonly SubagentRow[]): number {
+		return subs.reduce((n, s) => n + 1 + subagentLines(s.children), 0);
+	}
+
+	/** Running: since it started. Finished: the time it took. `null` when the start is not known (not drawn). */
+	function subagentElapsed(s: SubagentRow): string | null {
+		return s.started_at_ms === null ? null : formatAge(s.started_at_ms, s.finished_at_ms ?? now);
 	}
 
 	function copyText(text: string) {
@@ -369,6 +491,11 @@
 		{:else}
 			<span class="agent-name" data-testid="agent-name-{row.key}">{row.name}</span>
 		{/if}
+		{#if row.children.length > 0 && foldedSubagents[subagentFoldKey(row.key)]}
+			<span class="agent-subagent-count" data-testid="agent-subagent-count-{row.key}"
+				>· {subagentLabel(subagentLines(row.children))}</span
+			>
+		{/if}
 		<!-- 要件102 契約5 の 5: the kind is marked on the Codex rows only (the Claude Code rows stay as they were). -->
 		{#if row.kind === 'codex'}<span class="agent-kind" data-testid="agent-kind-{row.key}">{agentKindLabel(row.kind)}</span>{/if}
 		<span class="agent-age" data-testid="agent-age-{row.key}">{formatAge(row.changed_at_ms, now)}</span>
@@ -392,26 +519,60 @@
 	{/if}
 {/snippet}
 
-{#snippet rowExtras(row: AgentRow)}
-	{#if row.active_children > 0}
-		<button
-			type="button"
-			class="agent-children-toggle"
-			data-testid="agent-children-{row.key}"
-			aria-expanded={!!openChildren[row.key]}
-			onclick={(event) => toggleChildren(row.key, event)}>+{row.active_children}</button
+<!-- Req 122 contract 5: the open / folded mark at the head of a row or line with subagents; the others keep its width. -->
+{#snippet twisty(foldKey: string, testId: string, has: boolean)}
+	{#if has}
+		{@const open = !foldedSubagents[foldKey]}
+		<span
+			class="twisty"
+			role="button"
+			tabindex="0"
+			data-testid={testId}
+			aria-expanded={open}
+			aria-label={open ? 'Hide subagents' : 'Show subagents'}
+			onclick={(event) => toggleFold(foldKey, event)}
+			onkeydown={(event) => onFoldKey(foldKey, event)}><span class="twisty-chevron" aria-hidden="true"></span></span
 		>
-		{#if openChildren[row.key]}
-			<ul class="agent-children" data-testid="agent-children-list-{row.key}">
-				{#each row.children as child (child.id)}
-					<li class="agent-child">
-						<span class="agent-status">{@render statusBody(child.status, child.display)}</span>
-						{#if child.title}<span class="agent-name">{child.title}</span>{/if}
-						{#if child.msg}<span class="agent-msg">{child.msg}</span>{/if}
-					</li>
-				{/each}
-			</ul>
-		{/if}
+	{:else}
+		<span class="twisty" data-testid={testId.replace('-twisty-', '-twisty-space-')} aria-hidden="true"></span>
+	{/if}
+{/snippet}
+
+<!-- Req 122 contracts 5・6: one subagent line each (its children in the list after it), drawn as Rust made the tree. -->
+{#snippet subagentTree(row: AgentRow, subs: readonly SubagentRow[])}
+	{#each subs as s (s.id)}
+		{@const foldKey = subagentFoldKey(row.key, s.id)}
+		{@const elapsed = subagentElapsed(s)}
+		<li class="subagent-item">
+			<div class="subagent-row" data-testid="subagent-row-{s.id}" data-state={s.state}>
+				{@render twisty(foldKey, `subagent-twisty-${s.id}`, s.children.length > 0)}
+				<span class="subagent-status" data-testid="subagent-status-{s.id}" style:color="var({statusColorToken(s.status)})"
+					>{s.display.symbol}</span
+				>
+				{#if s.team}<span class="subagent-team" data-testid="subagent-team-{s.id}">{s.team}</span>{/if}
+				{#if s.agent_type}<span class="subagent-type" data-testid="subagent-type-{s.id}">{s.agent_type}</span>{/if}
+				{#if s.description}<span class="subagent-desc" data-testid="subagent-desc-{s.id}">{s.description}</span>{/if}
+				{#if s.model}<span class="subagent-model" data-testid="subagent-model-{s.id}">{s.model}</span>{/if}
+				{#if elapsed !== null}<span class="subagent-elapsed" data-testid="subagent-elapsed-{s.id}">{elapsed}</span>{/if}
+				{#if s.more > 0}<span class="subagent-more" data-testid="subagent-more-{s.id}">+{s.more}</span>{/if}
+			</div>
+			{#if s.children.length > 0 && !foldedSubagents[foldKey]}
+				<ul class="subagent-children" data-testid="subagent-children-{s.id}">
+					{@render subagentTree(row, s.children)}
+				</ul>
+			{/if}
+		</li>
+	{/each}
+{/snippet}
+
+<!-- A press of a subagent line is a press of the row: it bubbles to the row's <li>, or (a Vellis row) is `onPress`. -->
+{#snippet rowSubagents(row: AgentRow, onPress?: () => void)}
+	{#if row.children.length > 0 && !foldedSubagents[subagentFoldKey(row.key)]}
+		<!-- svelte-ignore a11y_click_events_have_key_events -->
+		<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+		<ul class="agent-subagents" data-testid="agent-subagents-{row.key}" onclick={onPress}>
+			{@render subagentTree(row, row.children)}
+		</ul>
 	{/if}
 {/snippet}
 
@@ -481,7 +642,8 @@
 				data-machine={machine.name}
 				data-remote={machine.remote ? 'true' : 'false'}
 			>
-				<div class="agents-machine-heading">
+				<!-- Req 125 contract 1 no 2: a right-click anywhere on the heading opens its menu (a press does nothing). -->
+				<div class="agents-machine-heading" role="group" oncontextmenu={(event) => openMachineMenu(event, machine)}>
 					<h2 class="agents-machine-name" data-testid="agents-machine-name">{machine.name}</h2>
 					{#if machine.remote}
 						<span class="agents-machine-ssh" data-testid="agents-machine-ssh">{SSH_BADGE}</span>
@@ -489,6 +651,20 @@
 					{#if note}
 						<span class="agents-machine-note" data-testid="agents-machine-note">({note})</span>
 					{/if}
+					<!-- Req 125 contract 1 no 1・3: to the right of the name and the note; it can be pressed in every state. -->
+					{#each machineHeadingActions(machine) as action (action.action)}
+						<button
+							type="button"
+							class="agents-machine-action"
+							data-testid="agents-machine-{action.action}"
+							aria-label={newWindowLabel(machine)}
+							title={action.label}
+							onclick={() => runMachineAction(action, machine.name)}
+							><svg viewBox="0 0 24 24" aria-hidden="true"
+								><rect x="3" y="4.5" width="18" height="15" rx="2.5" /><path d="M3 9h18M6.5 6.8h.1M9 6.8h.1" /></svg
+							></button
+						>
+					{/each}
 				</div>
 				{#if reason}
 					<p class="agents-machine-reason" data-testid="agents-machine-reason">{reason}</p>
@@ -508,6 +684,7 @@
 								aria-expanded={!folded}
 								title={group.display_path ?? undefined}
 								onclick={() => toggleRoot(machine.name, group)}
+								oncontextmenu={(event) => openRootMenu(event, group, machine)}
 							>
 								<span class="agents-root-chevron" data-testid="agents-root-chevron" aria-hidden="true"></span>
 								<span class="agents-root-title" data-testid="agents-root-title"
@@ -526,8 +703,26 @@
 									<span class="agents-root-hint" data-testid="agents-root-hint">{group.parent_hint}</span>
 								{/if}
 							</button>
+							<!-- Req 124 contract 3 no 1: to the right of the heading, outside its button (a press never folds). -->
+							{#if group.path !== null}
+								{@const root = group.path}
+								{#each rootHeadingActions(group) as action (action.action)}
+									<button
+										type="button"
+										class="agents-root-action"
+										data-testid="agents-root-{action.action}"
+										aria-label={action.label}
+										title={action.label}
+										onclick={() => runRootAction(action, machine.name, root)}
+										><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6" /></svg></button
+									>
+								{/each}
+							{/if}
 						</h3>
-						{#if !folded}
+						{#if !folded && group.rows.length === 0 && group.has_window}
+							<!-- Req 124 contract 2 no 1: a root with a window and no agents; the line does nothing. -->
+							<p class="agents-root-empty" data-testid="agents-root-empty">{NO_AGENTS_LABEL}</p>
+						{:else if !folded}
 							<ul class="agents-rows">
 								{#each group.rows as row (row.key)}
 									{#if row.origin.place === 'vellis'}
@@ -537,6 +732,7 @@
 											data-testid="agent-row-{row.key}"
 											oncontextmenu={(event) => openRowMenu(event, row, group, machine)}
 										>
+											{@render twisty(subagentFoldKey(row.key), `agent-twisty-${row.key}`, row.children.length > 0)}
 											<button
 												type="button"
 												class="agent-main"
@@ -545,7 +741,7 @@
 											>
 												{@render rowBody(row)}
 											</button>
-											{@render rowExtras(row)}
+											{@render rowSubagents(row, () => onFocusSession(sessionId))}
 										</li>
 									{:else}
 										{@const editing = rename.renaming?.key === row.key}
@@ -562,6 +758,7 @@
 											onclick={editing ? undefined : () => selectRow(row, group)}
 											oncontextmenu={(event) => openRowMenu(event, row, group, machine)}
 										>
+											{@render twisty(subagentFoldKey(row.key), `agent-twisty-${row.key}`, row.children.length > 0)}
 											{#if editing}
 												<!-- Req 116 contract 1: while its name is an input the row is not a button and does not open. -->
 												<div class="agent-main agent-main-renaming">
@@ -577,7 +774,7 @@
 													{@render rowBody(row)}
 												</button>
 											{/if}
-											{@render rowExtras(row)}
+											{@render rowSubagents(row)}
 											{#if editing && rename.error}
 												<p class="agent-rename-line agent-rename-error" data-testid="agent-rename-error-{row.key}" role="alert">
 													{rename.error}
@@ -623,6 +820,42 @@
 				{/if}
 			</div>
 		{/if}
+	{/if}
+
+	{#if rootMenu}
+		{@const menu = rootMenu}
+		<div
+			class="agents-row-menu"
+			role="menu"
+			data-testid="agents-root-menu"
+			bind:this={rootMenuEl}
+			style:left="{rootMenuPlace?.left ?? menu.x}px"
+			style:top="{rootMenuPlace?.top ?? menu.y}px"
+		>
+			{#each menu.actions as action (action.action)}
+				<button type="button" class="agents-row-menu-item" role="menuitem" onclick={() => chooseRootItem(action, menu)}
+					>{action.label}</button
+				>
+			{/each}
+		</div>
+	{/if}
+
+	{#if machineMenu}
+		{@const menu = machineMenu}
+		<div
+			class="agents-row-menu"
+			role="menu"
+			data-testid="agents-machine-menu"
+			bind:this={machineMenuEl}
+			style:left="{machineMenuPlace?.left ?? menu.x}px"
+			style:top="{machineMenuPlace?.top ?? menu.y}px"
+		>
+			{#each menu.actions as action (action.action)}
+				<button type="button" class="agents-row-menu-item" role="menuitem" onclick={() => chooseMachineItem(action, menu)}
+					>{action.label}</button
+				>
+			{/each}
+		</div>
 	{/if}
 
 	{#if rowMenu}
@@ -689,8 +922,7 @@
 	}
 
 	.agents-pin,
-	.agents-button,
-	.agent-children-toggle {
+	.agents-button {
 		font: inherit;
 		font-size: var(--text-xs);
 		padding: 1px var(--space-2);
@@ -709,7 +941,7 @@
 
 	.agents-pin:focus-visible,
 	.agents-button:focus-visible,
-	.agent-children-toggle:focus-visible,
+	.twisty:focus-visible,
 	.agent-main:focus-visible {
 		outline: 2px solid var(--color-focus-ring);
 		outline-offset: 1px;
@@ -839,6 +1071,21 @@
 		color: var(--color-text-muted);
 	}
 
+	/* Req 125 contract 1 no 1: New Window, an icon to the right of the machine's name and note. */
+	.agents-machine-action {
+		display: inline-flex;
+		flex-shrink: 0;
+		align-items: center;
+		justify-content: center;
+		align-self: center;
+		padding: var(--space-1) var(--space-2);
+		border: 0;
+		border-radius: var(--radius-sm);
+		background: none;
+		color: var(--color-text-secondary);
+		cursor: pointer;
+	}
+
 	.agents-machine-reason {
 		margin: var(--space-1) var(--space-3) 0;
 		font-size: var(--text-xs);
@@ -859,8 +1106,60 @@
 	}
 
 	.agents-root-heading-wrap {
+		display: flex;
+		align-items: stretch;
 		margin: 0;
 		font: inherit;
+		background: var(--color-accent-soft);
+	}
+
+	.agents-root-heading-wrap > .agents-root-heading {
+		flex: 1 1 auto;
+		min-width: 0;
+	}
+
+	/* Req 124 contract 3 no 1: Show Window, an icon on the band to the right of the heading (its icon, hover and focus are shared with req 125's New Window). */
+	.agents-root-action {
+		display: inline-flex;
+		flex-shrink: 0;
+		align-items: center;
+		justify-content: center;
+		padding: 0 var(--space-2);
+		border: 0;
+		background: none;
+		color: var(--color-text-secondary);
+		cursor: pointer;
+	}
+
+	.agents-root-action svg,
+	.agents-machine-action svg {
+		width: 14px;
+		height: 14px;
+		fill: none;
+		stroke: currentcolor;
+		stroke-width: 2;
+		stroke-linecap: round;
+		stroke-linejoin: round;
+	}
+
+	.agents-root-action:hover,
+	.agents-machine-action:hover {
+		color: var(--color-text-primary);
+		background-image: linear-gradient(var(--color-bg-hover), var(--color-bg-hover));
+	}
+
+	.agents-root-action:focus-visible,
+	.agents-machine-action:focus-visible {
+		outline: 2px solid var(--color-focus-ring);
+		outline-offset: -2px;
+	}
+
+	/* Req 124 contract 2 no 1: the faded line of a group with a window and no agents. */
+	.agents-root-empty {
+		margin: 0;
+		padding: var(--space-1) var(--space-3);
+		border-top: 1px solid var(--color-border-strong);
+		color: var(--color-text-muted);
 	}
 
 	/* The band: the whole button folds / opens the card (its children do not stop the click). */
@@ -1098,17 +1397,105 @@
 		font-variant-numeric: tabular-nums;
 	}
 
-	.agent-children {
-		flex-basis: 100%;
+	/* Req 122: the open / folded mark (the root's chevron, smaller); a row without subagents keeps its width. */
+	.twisty {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		align-self: center;
+		flex-shrink: 0;
+		width: 12px;
+		height: 12px;
+		border-radius: var(--radius-sm);
+	}
+
+	.twisty[role='button'] {
+		cursor: pointer;
+	}
+
+	.twisty-chevron {
+		display: inline-block;
+		width: 5px;
+		height: 5px;
+		border: 0 solid currentcolor;
+		border-top-width: 1.5px;
+		border-right-width: 1.5px;
+		color: var(--color-text-muted);
+		transform: rotate(45deg);
+		transition: transform var(--duration-fast) var(--ease-out);
+	}
+
+	.twisty[aria-expanded='true'] .twisty-chevron {
+		transform: rotate(135deg);
+	}
+
+	.agent-subagent-count {
+		flex-shrink: 0;
+		font-size: var(--text-xs);
+		color: var(--color-text-muted);
+	}
+
+	/* Req 122 contract 5: the subagent lines, small and indented under the row; a level deeper further right. */
+	.agent-subagents,
+	.subagent-children {
+		/* A flex item (the row wraps it onto its own line) would not shrink below its widest line: let the
+		   description shrink instead, so the model and the time stay inside the card. */
+		min-width: 0;
 		margin: 0;
 		padding: 0 0 0 var(--space-4);
 		list-style: none;
 	}
 
-	.agent-child {
-		display: flex;
-		gap: var(--space-2);
-		padding: 2px 0;
+	.agent-subagents {
+		flex-basis: 100%;
 		font-size: var(--text-xs);
+	}
+
+	.subagent-row {
+		display: flex;
+		align-items: baseline;
+		gap: var(--space-2);
+		min-width: 0;
+		padding: 1px 0;
+		cursor: pointer;
+	}
+
+	/* Contract 4: a finished one is faded. */
+	.subagent-row[data-state='finished'] {
+		opacity: 0.55;
+	}
+
+	.subagent-status {
+		flex-shrink: 0;
+	}
+
+	.subagent-team,
+	.subagent-type {
+		flex-shrink: 0;
+		white-space: nowrap;
+		color: var(--color-text-secondary);
+	}
+
+	.subagent-type {
+		font-weight: 500;
+	}
+
+	/* Contract 6: the description is one line, cut with an ellipsis. */
+	.subagent-desc {
+		flex: 1 1 auto;
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		color: var(--color-text-secondary);
+	}
+
+	.subagent-model,
+	.subagent-elapsed,
+	.subagent-more {
+		flex-shrink: 0;
+		white-space: nowrap;
+		color: var(--color-text-muted);
+		font-variant-numeric: tabular-nums;
 	}
 </style>

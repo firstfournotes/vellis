@@ -129,7 +129,9 @@ describe('(ag) タブの右クリック: Maximize Group が Split Down の直後
 			tabMenu.MENU_PREVIOUS_TAB_EVENT,
 			tabMenu.MENU_NEXT_TAB_EVENT,
 			tabMenu.MENU_MOVE_TAB_TO_NEW_WINDOW_EVENT,
-			tabMenu.MENU_NEW_TERMINAL_TAB_EVENT,
+			// 要件111 ステージ1 で改めた(2026-12-18・仕様の変更に合わせる。根拠= req-111.md 契約7・9・AC-111-6): File ▸ New Terminal Tab は
+			// New Session… に替わった。前= tabMenu.MENU_NEW_TERMINAL_TAB_EVENT・後= tabMenu.MENU_NEW_SESSION_EVENT(どれとも別の綴りであることは同じ)。
+			(tabMenu as unknown as Record<string, string>).MENU_NEW_SESSION_EVENT,
 			tabMenu.MENU_SPLIT_RIGHT_EVENT,
 			tabMenu.MENU_SPLIT_DOWN_EVENT,
 			tabMenu.MENU_FOCUS_GROUP_EVENT,

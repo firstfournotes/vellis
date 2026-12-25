@@ -65,6 +65,64 @@ pub fn ssh_destination(argv: &[String]) -> Option<SshHost> {
     None
 }
 
+/// The options of ssh that change where it connects or as whom (requirements.md
+/// #120 契約1 ③): `-p`, `-l`, `-J`, `-F`, `-i`, `-S` (a ControlMaster socket
+/// may lead to another host) and every `-o`.
+const OPTIONS_CHANGING_CONNECTION: &[u8] = b"FiJlopS";
+
+/// Whether ssh's arguments (`argv[0]` included, not looked at) change where it
+/// connects beyond what its destination says (requirements.md #120 契約1 ③):
+/// one of [`OPTIONS_CHANGING_CONNECTION`] (separate or glued value, grouped
+/// flags), before the destination or right after it (OpenSSH reads options
+/// again after the destination, up to the first word of the command), or an
+/// `ssh://` destination with a port. The command after the destination and
+/// anything after `--` are not options.
+pub fn ssh_destination_unclear(argv: &[String]) -> bool {
+    let mut words = argv.iter().skip(1);
+    let mut after_destination = false;
+    while let Some(word) = words.next() {
+        if word == "--" {
+            return !after_destination && words.next().is_some_and(|w| uri_has_port(w));
+        }
+        let Some(flags) = word.strip_prefix('-').filter(|f| !f.is_empty()) else {
+            if after_destination {
+                // The command begins.
+                return false;
+            }
+            if uri_has_port(word) {
+                return true;
+            }
+            after_destination = true;
+            continue;
+        };
+        for (i, flag) in flags.bytes().enumerate() {
+            if OPTIONS_CHANGING_CONNECTION.contains(&flag) {
+                return true;
+            }
+            if OPTIONS_WITH_VALUE.contains(&flag) {
+                if i + 1 == flags.len() && words.next().is_none() {
+                    return false;
+                }
+                break;
+            }
+        }
+    }
+    false
+}
+
+/// Whether `destination` is `ssh://[user@]host:port[/…]` (a port written).
+fn uri_has_port(destination: &str) -> bool {
+    let Some(rest) = destination.strip_prefix("ssh://") else {
+        return false;
+    };
+    let authority = rest.split('/').next().unwrap_or("");
+    let host = authority.rsplit_once('@').map_or(authority, |(_, host)| host);
+    match host.strip_prefix('[') {
+        Some(bracketed) => bracketed.split_once(']').is_some_and(|(_, after)| after.starts_with(':')),
+        None => host.contains(':'),
+    }
+}
+
 /// `[user@]host` or `ssh://[user@]host[:port][/…]` → host and user. The user
 /// is before the last `@`; an empty user is no user. In the URI form the port
 /// is dropped, and an IPv6 address keeps its brackets.

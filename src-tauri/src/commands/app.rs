@@ -6,6 +6,7 @@ use tauri::{Manager, Window};
 use crate::exclude::filter_tree_entries;
 use crate::fs::entry::Entry;
 use crate::fs::uri::Uri;
+use crate::window::manager::DashboardMachine;
 use crate::watch::hub::WindowId;
 
 use super::AppState;
@@ -37,6 +38,11 @@ pub struct InitWindowResponse {
     /// The URL of the Web tab to open first (requirements.md #93 契約9 の 3 —
     /// Move Tab to New Window on a Web tab).  `null` for every other window.
     pub web_url: Option<String>,
+    /// The machine the window's Dashboard is bound to (requirements.md #129
+    /// 契約1): the page shows `on <host>` and its Select Folder… picks a
+    /// folder on that machine. `null` for every other window, and once the
+    /// window has opened a root.
+    pub dashboard_machine: Option<DashboardMachine>,
 }
 
 /// Called once when a window mounts. Returns root URI, directory entries, and
@@ -65,6 +71,7 @@ pub async fn init_window(
     // `--changed` implies the sidebar is open.
     let show_marks = win_state.initial_args.show_marks || show_changed;
     let needs_root_selection = win_state.initial_args.needs_root_selection();
+    let dashboard_machine = wm.dashboard_machine(&label);
     // Req 103 contract 2 no 6: not opened until the root is listed below; a failure on the
     // way leaves the note, and the window is not the window of that root.
     if let Some(win_state_mut) = wm.get_mut(&label) {
@@ -114,6 +121,8 @@ pub async fn init_window(
         win_state_mut.clear_root_failed();
     }
     drop(wm);
+    // requirements.md #124 契約1 の 7: the Agents window lists this root now.
+    crate::agents::windows_changed(window.app_handle());
 
     // Remember the folder this window opened with (requirements.md #3).
     // Skipped when no path/root was given: the fallback root is merely the
@@ -189,6 +198,7 @@ pub async fn init_window(
         show_changed,
         expanded_dirs,
         web_url,
+        dashboard_machine,
     })
 }
 
@@ -211,6 +221,8 @@ mod tests {
             expanded_dirs: vec![],
             // requirements.md #93 契約9 の 3 の欄の追加に伴う追記のみ(アサーション不変)。
             web_url: None,
+            // requirements.md #129 契約1 の欄の追加に伴う追記のみ(アサーション不変)。
+            dashboard_machine: None,
         };
         let json = serde_json::to_string(&resp).unwrap();
         assert!(json.contains("win-1"));

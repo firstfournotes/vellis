@@ -90,6 +90,16 @@
 //! - 本物の tmux(3.8)で、止めたサーバーのクライアントは TERM で終わること・その後も出力のパイプが握られたままなことは、試験用のソケットで
 //!   手で確かめた(2026-12-08)
 //! - 30 の中継の走査は `cat` と決めず、「`list-panes` の行でその出力がパイプで次に渡る」を見る(`pgrep -P` と `3>&-` は字のとおり)
+//!
+//! ## 要件109 ステージ2 で改めた期待(test-writer 2026-12-18。区分=仕様の変更に合わせる。根拠= req-109.md 契約8・起案時判断 (c)(d)・AC-109-6)
+//! リモートの tmux の節の書式が `'#{pane_pid} #{session_name}'`(空白)から `vellis_lib::agents::remote::REMOTE_PANES_FORMAT`
+//! (`#{pane_pid}\t#{session_name}\t#{pane_current_path}\t#{pane_title}`=実物の TAB。ペインのタイトルで Background に付いているかを見るため)に
+//! 変わる。変えたのは、リモートの節の行の形と書式の名前だけ。読んだ結果(pid → セッション名の表)・印・見張り・`cut`・`head` の期待は同じ。
+//! - 12・14: 手で書いた節の行を TAB の形に(期待の表は同じ)
+//! - 15: `REMOTE_COMMAND` の `list-panes` の書式 `'{PANE_SESSIONS_FORMAT}'` → `'{REMOTE_PANES_FORMAT}'`(ほかの断言は同じ)
+//! - 16 (a)・23: 偽の tmux が答える行を TAB の形に。16 (a) の引数の確かめを `REMOTE_PANES_FORMAT` に(期待の表は同じ)
+//! - 26: 偽の tmux の行を `<pid>\t<名前>` の形に(切られた行の頭 `4242 ` → `4242\t`。どちらも 5 バイトで、切る長さ・行数・表の期待は同じ)
+//! この Mac の `PANE_SESSIONS_FORMAT`・`parse_pane_sessions`・`list_pane_sessions`(1・2・17)は変えない(手元の読みは変わらない)
 
 use std::collections::{HashMap, HashSet};
 use std::io::Read;
@@ -104,6 +114,8 @@ use vellis_lib::agents::remote::{
     REMOTE_COMMAND, REMOTE_MARK_END, REMOTE_MARK_PS_END, REMOTE_MARK_SEARCHED, REMOTE_MARK_TIMED_OUT, REMOTE_MARK_TMUX_BEGIN,
     REMOTE_MARK_TMUX_END,
 };
+// 要件109 ステージ2(2026-12-18): リモートの節の書式(実物の TAB。pid・セッション名・ペインのフォルダ・タイトル)。
+use vellis_lib::agents::remote::REMOTE_PANES_FORMAT;
 // reviewer の指摘の直し(P1・P2)で足す定数。無い間はここでコンパイルが止まる(赤の源)。
 use vellis_lib::agents::remote::{
     REMOTE_TMUX_MAX_LINES, REMOTE_TMUX_MAX_LINE_BYTES, REMOTE_TMUX_WATCHDOG_ENV, REMOTE_TMUX_WATCHDOG_SECS,
@@ -486,12 +498,16 @@ fn issue963_remote_tmux_marks() {
 fn issue963_remote_output_with_a_tmux_section_names_the_tmux_rows() {
     let base = fixture("remote-output-macos.txt");
     // 6600(claude)← 6500(-zsh = pane of "alis")← 6421(tmux)
-    let text = insert_before_end(&base, &tmux_section("6500 alis\n7777 other one\n7778 __VELLIS_REMOTE_END__"));
+    // 要件109 ステージ2: 節の行は REMOTE_PANES_FORMAT の形(実物の TAB)。
+    let text = insert_before_end(
+        &base,
+        &tmux_section("6500\talis\t/home/someone\t\n7777\tother one\t/tmp\ta title\n7778\t__VELLIS_REMOTE_END__\t/tmp\tt"),
+    );
     let read = parse_remote_output(&text).unwrap_or_else(|e| panic!("must parse: {e:?}"));
     assert_eq!(
         read.tmux_panes,
         panes(&[(6500, "alis"), (7777, "other one"), (7778, "__VELLIS_REMOTE_END__")]),
-        "the section's lines, split at the first space"
+        "the section's lines: the pid and the session's name (要件109 ステージ2: split at the TABs)"
     );
     let plain = parse_remote_output(&base).unwrap();
     assert_eq!(read.sessions, plain.sessions, "the sessions are read as before");
@@ -545,8 +561,8 @@ fn issue963_a_broken_tmux_section_does_not_make_the_run_unreadable() {
         assert_eq!(by_pid(&rows, 6600).origin, tmux(None), "{what}: the tmux row shows as before");
     }
 
-    // Unreadable lines inside a good section are dropped, the rest kept.
-    let text = insert_before_end(&base, &tmux_section("garbage\n\n6500 alis\nx1 y"));
+    // Unreadable lines inside a good section are dropped, the rest kept (要件109 ステージ2: the lines are by TABs).
+    let text = insert_before_end(&base, &tmux_section("garbage\n\n6500\talis\t/home/someone\tt\nx1\ty\t/\tt"));
     let read = parse_remote_output(&text).unwrap();
     assert_eq!(read.tmux_panes, panes(&[(6500, "alis")]));
     // An empty section (tmux printed nothing: no server, no tmux).
@@ -560,7 +576,8 @@ fn issue963_a_broken_tmux_section_does_not_make_the_run_unreadable() {
 // 4. REMOTE_COMMAND の走査と実行(sshd 無し)
 // ---------------------------------------------------------------------------
 
-/// 15. `REMOTE_COMMAND` は ps の節の後・終わりの印の前に、印で挟んだ `tmux -u list-panes -a -F '#{pane_pid} #{session_name}'` を持つ。
+/// 15. `REMOTE_COMMAND` は ps の節の後・終わりの印の前に、印で挟んだ `tmux -u list-panes -a -F '<REMOTE_PANES_FORMAT>'` を持つ
+///     (要件109 ステージ2 で `'#{pane_pid} #{session_name}'` から改めた)。
 ///     tmux が無くても失敗にしない(標準エラーを捨てる)。既定のソケット(`-L` / `-S` を付けない)。
 #[test]
 fn issue963_remote_command_lists_tmux_panes_between_marks() {
@@ -579,7 +596,7 @@ fn issue963_remote_command_lists_tmux_panes_between_marks() {
     assert!(line.contains("tmux"), "{line}");
     assert!(line.contains(" -u"), "UTF-8 whatever the remote locale (#933): {line}");
     assert!(line.contains(" -a"), "every session's panes: {line}");
-    assert!(line.contains(&format!("'{PANE_SESSIONS_FORMAT}'")), "the format, quoted: {line}");
+    assert!(line.contains(&format!("'{REMOTE_PANES_FORMAT}'")), "the format, quoted: {line}");
     assert!(line.contains("2>/dev/null"), "a missing tmux / no server says nothing: {line}");
     assert!(!line.contains(" -L") && !line.contains(" -S"), "the default server: {line}");
     assert!(!no_ws(line).contains("&&exit") && !no_ws(line).contains("||exit"), "a failing tmux does not end the command: {line}");
@@ -677,7 +694,8 @@ fn issue963_the_remote_command_reads_tmux_panes_and_survives_without_tmux() {
     std::fs::write(
         home.join(".local/bin/tmux"),
         format!(
-            "#!/bin/sh\nprintf '%s\\n' \"$@\" > '{}'\nfor a in \"$@\"; do\n  if [ \"$a\" = list-panes ]; then printf '4242 coo pane\\n4243 二つ目\\n'; exit 0; fi\ndone\nexit 1\n",
+            // 要件109 ステージ2: REMOTE_PANES_FORMAT の形(実物の TAB)で答える。
+            "#!/bin/sh\nprintf '%s\\n' \"$@\" > '{}'\nfor a in \"$@\"; do\n  if [ \"$a\" = list-panes ]; then printf '4242\\tcoo pane\\t/w\\tt1\\n4243\\t二つ目\\t/w\\t\\n'; exit 0; fi\ndone\nexit 1\n",
             args_file.display()
         ),
     )
@@ -695,7 +713,7 @@ fn issue963_the_remote_command_reads_tmux_panes_and_survives_without_tmux() {
                 .lines()
                 .map(str::to_string)
                 .collect();
-            for want in ["-u", "list-panes", "-a", "-F", PANE_SESSIONS_FORMAT] {
+            for want in ["-u", "list-panes", "-a", "-F", REMOTE_PANES_FORMAT] {
                 assert!(args.iter().any(|a| a == want), "tmux got {want}: {args:?}");
             }
             assert!(!args.iter().any(|a| a == "-L" || a == "-S"), "the default server: {args:?}");
@@ -1157,7 +1175,8 @@ fn issue963_a_tmux_that_answers_does_not_wait_for_its_watchdog() {
     let home = dir.path();
     install_fake_tmux(
         home,
-        "#!/bin/sh\nfor a in \"$@\"; do\n  if [ \"$a\" = list-panes ]; then printf '4242 coo pane\\n4243 two\\n'; exit 0; fi\ndone\nexit 1\n",
+        // 要件109 ステージ2: REMOTE_PANES_FORMAT の形(実物の TAB)で答える。
+        "#!/bin/sh\nfor a in \"$@\"; do\n  if [ \"$a\" = list-panes ]; then printf '4242\\tcoo pane\\t/w\\tt\\n4243\\ttwo\\t/w\\tt\\n'; exit 0; fi\ndone\nexit 1\n",
     );
     let run = run_remote_command_within(home, &[(REMOTE_TMUX_WATCHDOG_ENV, "8")], Duration::from_secs(25));
     assert!(run.finished_on_its_own, "a normal run finishes");
@@ -1257,9 +1276,10 @@ fn issue963_the_remote_command_cuts_and_caps_what_tmux_prints() {
     let home = dir.path();
     let total = 3000usize;
     assert!(total > REMOTE_TMUX_MAX_LINES, "the fake prints more lines than the cap");
-    let mut answer = format!("4242 {}\n", "x".repeat(3000));
+    // 要件109 ステージ2: 行は REMOTE_PANES_FORMAT の形(`<pid>\t<名前>…`)。ここでは pid と名前だけ(フォルダとタイトルは cut で切れた形)。
+    let mut answer = format!("4242\t{}\n", "x".repeat(3000));
     for n in 2..=total {
-        answer.push_str(&format!("{} s{n}\n", 10_000 + n));
+        answer.push_str(&format!("{}\ts{n}\n", 10_000 + n));
     }
     let answer_file = home.join("panes.txt");
     std::fs::write(&answer_file, &answer).unwrap();
@@ -1281,16 +1301,16 @@ fn issue963_the_remote_command_cuts_and_caps_what_tmux_prints() {
     let longest = lines.iter().map(|line| line.len()).max().unwrap_or(0);
     assert!(longest <= REMOTE_TMUX_MAX_LINE_BYTES, "a tmux line of {longest} bytes came through; the limit is {REMOTE_TMUX_MAX_LINE_BYTES}");
     assert_eq!(lines.len(), REMOTE_TMUX_MAX_LINES, "the fake printed {total} lines; the first {REMOTE_TMUX_MAX_LINES} come through");
-    let head = "4242 ";
+    let head = "4242\t";
     assert_eq!(
         lines[0],
         format!("{head}{}", "x".repeat(REMOTE_TMUX_MAX_LINE_BYTES - head.len())),
         "the long line is cut at {REMOTE_TMUX_MAX_LINE_BYTES} bytes; its pid and the start of the name stay"
     );
-    assert_eq!(lines[1], "10002 s2", "the lines come in tmux's order");
+    assert_eq!(lines[1], "10002\ts2", "the lines come in tmux's order");
     assert_eq!(
         lines[REMOTE_TMUX_MAX_LINES - 1],
-        format!("{} s{}", 10_000 + REMOTE_TMUX_MAX_LINES, REMOTE_TMUX_MAX_LINES),
+        format!("{}\ts{}", 10_000 + REMOTE_TMUX_MAX_LINES, REMOTE_TMUX_MAX_LINES),
         "the last line kept is tmux's line {REMOTE_TMUX_MAX_LINES}"
     );
 

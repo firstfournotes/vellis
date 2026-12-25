@@ -77,6 +77,8 @@ pub async fn set_root(
     // — `subscribe_directory` takes its own lock on the coordinator and
     // must not be awaited while we hold the manager mutex.
     drop(wm);
+    // requirements.md #124 契約1 の 7: the Agents window lists the new root now.
+    crate::agents::windows_changed(window.app_handle());
 
     // The root is confirmed at this point — remember it so the user can
     // reopen it later (requirements.md #3).  Best-effort: a failed write

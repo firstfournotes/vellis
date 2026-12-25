@@ -22,10 +22,13 @@ import {
  * Issue #970 (the colours of the terminal alone: View ▸ Appearance ▸ Terminal ▸ Same as App / Light / Dark) —
  * AC-970-7, the device gate against the live webview of a webdriver build on a real, unlocked screen.
  *
- * The user's condition (Issue #970): Claude Code runs in a tmux tab, so every colour judgement is made on a plain
- * terminal tab AND on a tmux tab (a session of a THROWAWAY tmux server: TMUX_TMPDIR under the gate's short base, the
- * spec's `tmux -S <that socket>`; never the user's server). No tmux installed → the tmux `it` fails with the reason
- * (an `environment` row), never a skip: the verdict is red.
+ * The user's condition (Issue #970): Claude Code runs in a tmux tab, so every colour judgement is made on two tmux
+ * tabs (要件111 契約9: there is no tmux-less terminal tab any more — every terminal is a session in tmux): the tab of a
+ * Terminal session made by File ▸ New Session… ▸ Terminal (契約7: no name asked, the default name; its TerminalView
+ * attaches with `tmux_open`) AND the tab of a session made outside Vellis, opened from its row in the Sessions panel.
+ * Both live on a THROWAWAY tmux server (TMUX_TMPDIR under the gate's short base — the app's tmux client makes its
+ * sessions there too —, the spec's `tmux -S <that socket>`; never the user's server). No tmux installed → the gate
+ * fails with the reason (an `environment` row), never a skip: the verdict is red.
  *
  * The menu is the real one: View ▸ Appearance ▸ Light / Dark (the app's mode) and View ▸ Appearance ▸ Terminal ▸ …
  * are pressed by AX (scripts/gate-device/submenu.swift, pid-pinned, `press <pid> View Appearance [Terminal] <item>`)
@@ -48,10 +51,12 @@ import {
  * `main` (run-gate-spec.sh issue970 main; one JSON line per judgement in `$VELLIS_GATE_SHOTS/issue970-report.jsonl`):
  *   T0  View ▸ Appearance holds a `Terminal` submenu right after System; its items are Same as App, Light, Dark;
  *       at the start only Same as App is checked (settings.json has no `appearance.terminalTheme`)
- *   T1  a document tab (notes.md) and a terminal tab (File ▸ New Terminal Tab's event to this window); the terminal's
- *       session started (`terminal_spawn` answered an id)
- *   T2  a tmux tab: a session on the throwaway tmux server, opened from the TMUX panel's row (`tmux_open` answered;
- *       the app's tmux client is attached to that server)
+ *   T1  a document tab (notes.md) and a Terminal session's tab: File ▸ New Session…'s event to this window opens the
+ *       Sessions panel's kind menu, Terminal is chosen → `tmux_new_session` with no name (`''`) and `shell`, its answer
+ *       names the session; the tab in front is titled with that name only (契約11); `tmux_open` answered an id; the
+ *       app's tmux client is attached to that session on the throwaway server
+ *   T2  a tmux tab of a session made outside Vellis: a session on the throwaway tmux server, opened from its row in the
+ *       Sessions panel (`tmux_open` answered; the app's tmux client is attached to that server)
  *   T3  app Light (View ▸ Appearance ▸ Light by AX) + Terminal ▸ Same as App: both terminals light (they follow the app)
  *   T4  Terminal ▸ Dark (AX) with the app Light: both terminals dark (xterm.js and the ground; the ground equals the
  *       theme's dark terminal background); the document's ground, the body and the tab strip stay light; only Dark
@@ -61,14 +66,16 @@ import {
  *       document, the body and the tab strip dark; only Light checked; settings.json "light", the rest kept
  *   T6  Terminal ▸ Same as App (AX) with the app Dark: both terminals dark; then app Light (AX): both light; only Same
  *       as App checked; settings.json "app", the rest kept
- *   T7  every window: Terminal ▸ Dark (AX); File ▸ Duplicate Window (AX); in the second window a terminal tab →
- *       dark from the start; Terminal ▸ Light (AX) → the terminals of BOTH windows light; Terminal ▸ Dark (AX) → both
+ *   T7  every window: Terminal ▸ Dark (AX); File ▸ Duplicate Window (AX); in the second window a Terminal session's
+ *       tab (New Session… ▸ Terminal there) → dark from the start; Terminal ▸ Light (AX) → the terminals of BOTH windows light; Terminal ▸ Dark (AX) → both
  *       dark (the second window is left open)
  *   T8  the state left for `restart`: the app Light, Terminal ▸ Dark checked only, settings.json "dark"
  * `restart` (the same VELLIS_GATE_HOME, a new app):
  *   R1  at launch, before anything is pressed: only Terminal ▸ Dark is checked; settings.json "dark", the rest kept
- *   R2  a terminal tab and a tmux tab, opened after the launch: both dark without any menu press; then app Light (AX):
- *       the terminals stay dark, the document / body / tab strip light
+ *   R2  a Terminal session's tab (New Session… ▸ Terminal) and a tmux tab of a session made outside Vellis, opened
+ *       after the launch: both dark without any menu press; then app Light (AX): the terminals stay dark, the document /
+ *       body / tab strip light. (The run's tmux server is new: a tab of the main run restored under the same session
+ *       name is the one brought to the front — the tab is found by its title, the session's name.)
  * Both: the user's real ~/.config/vellis/settings.json is not written (its size and mtime, or its absence, are the
  * same at the end); the app's settings.json is under the throwaway home (checked first: the gate refuses otherwise).
  * The last `it` fails when any judgement failed, any gate was stopped by the environment or never judged, so the wdio
@@ -114,8 +121,12 @@ const TERMINAL_SUBMENU = 'Terminal';
 const TERMINAL_ITEMS = ['Same as App', 'Light', 'Dark'] as const;
 type TerminalChoice = 'app' | 'light' | 'dark';
 const LABEL_OF: Record<TerminalChoice, (typeof TERMINAL_ITEMS)[number]> = { app: 'Same as App', light: 'Light', dark: 'Dark' };
-const NEW_TERMINAL_TAB_EVENT = 'menu_new_terminal_tab';
-const NEW_TMUX_SESSION_EVENT = 'menu_new_tmux_session';
+/** File ▸ New Session… (src/lib/layout/tab-menu.ts MENU_NEW_SESSION_EVENT) and its kind (src/lib/tmux-panel.ts TMUX_LAUNCH_LABELS). */
+const NEW_SESSION_EVENT = 'menu_new_session';
+const TERMINAL_KIND = 'Terminal';
+/** The Sessions panel's kind menu and its items (src/components/SessionsPanel.svelte). */
+const LAUNCH_MENU = '.sessions-menu-launch[role="menu"]';
+const LAUNCH_ITEM = `${LAUNCH_MENU} button.sessions-menu-item[role="menuitem"]`;
 const DUPLICATE_WINDOW_EVENT = 'menu_duplicate_window';
 const EMPTY_TAB_TITLE = 'New Tab';
 const DOC = 'notes.md';
@@ -394,8 +405,8 @@ function sessionOf(list: CapturedIpc[], cmd: string): { id: number | null; entry
 	return { id: typeof body?.id === 'number' ? body.id : null, entry };
 }
 
-/** Open a terminal by `start`; the tab holding it, once its session answered (`cmd`) and xterm.js is in the panel. */
-async function startTerminal(gate: string, start: () => Promise<void>, cmd: 'terminal_spawn' | 'tmux_open'): Promise<TabInfo> {
+/** Open a tmux tab by `start`; the tab holding it, once its session answered (`cmd`) and xterm.js is in the panel. */
+async function startTerminal(gate: string, start: () => Promise<void>, cmd: 'tmux_open'): Promise<TabInfo> {
 	const before = await tabs();
 	const mark = (await readCapturedIpc()).length;
 	await start();
@@ -514,7 +525,9 @@ async function pixelFact(gate: string, name: string, rect: { x: number; y: numbe
 }
 
 interface Terminals {
+	/** The tab of a Terminal session made by New Session… ▸ Terminal (要件111 契約7). */
 	plain: TabInfo | null;
+	/** The tab of a session made outside Vellis, opened from its row in the Sessions panel. */
 	tmux: TabInfo | null;
 	doc: TabInfo | null;
 }
@@ -530,7 +543,7 @@ async function waitTerminalShade(tab: TabInfo, want: 'light' | 'dark', timeout =
  * `exact`: the theme's terminal ground the terminals must show (themes/default.json), or null.
  */
 async function judgeWindow(gate: string, label: string, t: Terminals, want: 'light' | 'dark', chrome: 'light' | 'dark' | null, exact: string | null): Promise<void> {
-	for (const [kind, tab] of [['terminal tab', t.plain], ['tmux tab', t.tmux]] as const) {
+	for (const [kind, tab] of [['Terminal session tab', t.plain], ['tmux tab', t.tmux]] as const) {
 		if (!tab) {
 			fact(gate, `${label}: no ${kind} to judge (see its gate)`, {});
 			continue;
@@ -628,35 +641,116 @@ function tmuxSessions(): string[] {
 	}
 }
 
-/** A tmux tab: a session on the throwaway server, opened from the TMUX panel's row (as req76 L11). */
-async function openTmuxTab(gate: string, pid: number): Promise<TabInfo> {
-	if (!tmuxBin) environment(gate, 'tmux is not installed (/opt/homebrew/bin/tmux, /usr/local/bin/tmux): the tmux tab of the user’s condition cannot be judged');
+/** The app's tmux must reach the gate's throwaway server only (TMUX_TMPDIR under the base); else the gate stops. */
+function requireThrowawayTmux(gate: string): void {
+	if (!tmuxBin) environment(gate, 'tmux is not installed (/opt/homebrew/bin/tmux, /usr/local/bin/tmux): the tmux tabs of the user’s condition cannot be judged');
 	if (!tmuxTmp || !base || !tmuxTmp.startsWith(base)) environment(gate, `TMUX_TMPDIR (${tmuxTmp}) is not the gate's throwaway folder under ${base}; refusing to touch tmux`);
+}
+
+/** The app's tmux clients on the throwaway server, by session name (a judgement's `extra` carries the error). */
+function tmuxClients(): { clients: string[]; error: string | null } {
+	try {
+		return { clients: tmux(['list-clients', '-F', '#{session_name}']).split('\n').filter(Boolean), error: null };
+	} catch (e) {
+		return { clients: [], error: String(e) };
+	}
+}
+
+const launchMenuShown = () => browser.execute((sel) => document.querySelector(sel) !== null, LAUNCH_MENU);
+
+/**
+ * File ▸ New Session… to THIS window (要件111 契約7): the Sessions panel (revealed when hidden) opens its kind menu. The
+ * panel opens it only once tmux answered its first read, so the event is sent again until the menu is up.
+ */
+async function openLaunchMenu(gate: string): Promise<void> {
+	const shown = await waitFor(
+		async () => {
+			if (await launchMenuShown()) return true;
+			await emitHere(NEW_SESSION_EVENT);
+			await pause(700);
+			return launchMenuShown();
+		},
+		(v) => v,
+		20_000,
+		300,
+	);
+	must(gate, 'File ▸ New Session… opened the Sessions panel’s kind menu', shown.ok, {});
+}
+
+/**
+ * A Terminal session's tab (要件111 契約7・9 — the only way to a terminal in a local root's window): New Session… ▸
+ * Terminal. The page asks Rust for a session with no name (`tmux_new_session` name '' and launch `shell`; Rust gives it
+ * the default name on the throwaway server) and opens it in a tmux tab, which attaches with `tmux_open`. The tab = the
+ * one in front titled with the session's name only (契約11): a new tab, the empty tab replaced, or — after a restart —
+ * the restored tab of a session of that name.
+ */
+async function startSessionTab(gate: string): Promise<{ tab: TabInfo; name: string }> {
+	requireThrowawayTmux(gate);
+	const mark = (await readCapturedIpc()).length;
+	await openLaunchMenu(gate);
+	const items = await browser.execute((sel) => Array.from(document.querySelectorAll<HTMLButtonElement>(sel)).map((b) => ({ label: (b.textContent ?? '').trim(), disabled: b.disabled })), LAUNCH_ITEM);
+	fact(gate, 'the kind menu of New Session…', { items });
+	const clicked = await browser.execute(
+		(sel, label) => {
+			const b = Array.from(document.querySelectorAll<HTMLButtonElement>(sel)).find((x) => (x.textContent ?? '').trim() === label);
+			if (!b || b.disabled) return false;
+			b.click();
+			return true;
+		},
+		LAUNCH_ITEM,
+		TERMINAL_KIND,
+	);
+	must(gate, `the kind menu’s ${TERMINAL_KIND} item was chosen`, clicked, { items });
+	const made = await waitFor(async () => (await readCapturedIpc()).slice(mark).find((c) => c.cmd === 'tmux_new_session') ?? null, (c) => c !== null, 20_000);
+	const answer = made.value?.body as { name?: unknown } | null | undefined;
+	const name = typeof answer?.name === 'string' ? answer.name : '';
+	must(gate, 'tmux_new_session answered a session (its name)', made.value?.ok === true && name !== '', { entry: made.value });
+	const args = made.value?.args as { name?: unknown; launch?: unknown } | null | undefined;
+	judge(gate, 'New Session… ▸ Terminal asked no name and made a shell-only session (tmux_new_session name "" and launch "shell")', args?.name === '' && args?.launch === 'shell', { args });
+	const front = await waitFor(async () => frontTab(await tabs()), (t) => t !== null && t.title === name, 15_000);
+	must(gate, `the tab in front is titled with the session’s name only (${name})`, front.ok, { front: front.value, name });
+	const tab = front.value!;
+	const xt = await waitFor(() => holdsTerminal(tab.id), (v) => v, 15_000);
+	must(gate, 'the tab holds an xterm.js terminal', xt.ok, { tab });
+	const s = await waitFor(async () => sessionOf((await readCapturedIpc()).slice(mark), 'tmux_open'), (v) => v.id !== null, 15_000);
+	must(gate, 'tmux_open answered a session', s.value.id !== null, { entry: s.value.entry });
+	const c = await waitFor(async () => tmuxClients(), (v) => v.clients.includes(name), 10_000);
+	judge(gate, `the app’s tmux client is attached to ${name} on the throwaway server`, c.ok, c.value);
+	return { tab: (await tabs()).find((t) => t.id === tab.id) ?? tab, name };
+}
+
+/** A tmux tab of a session made outside Vellis: a session on the throwaway server, opened from its row in the Sessions panel (as req76 L11). */
+async function openTmuxTab(gate: string, pid: number): Promise<TabInfo> {
+	requireThrowawayTmux(gate);
 	// Each run's base (and so its socket) is new: until new-session starts the throwaway server, `list-sessions`
 	// fails with "error connecting to …/default". No server yet = no session yet.
 	if (!tmuxSessions().includes(TMUX_SESSION)) {
 		tmux(['-f', path.join(base, 'tmux.conf'), 'new-session', '-d', '-s', TMUX_SESSION, '-x', '120', '-y', '32', '-c', root]);
 	}
 	fact(gate, 'a session on the throwaway tmux server', { sessions: tmux(['list-sessions', '-F', '#{session_name}\t#{session_path}']) });
-	await emitHere(NEW_TMUX_SESSION_EVENT);
-	await pause(500);
+	// The Sessions panel: New Session… reveals it with its kind menu; the menu is not used (Escape).
+	await openLaunchMenu(gate);
 	await browser.execute(() => {
-		document.querySelector('[data-testid="tmux-name-input"]')?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+		document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
 	});
-	const rowListed = () => browser.execute((name) => Array.from(document.querySelectorAll<HTMLElement>('[data-testid^="tmux-row-"]')).some((r) => (r.textContent ?? '').includes(name)), TMUX_SESSION);
+	const rowListed = () =>
+		browser.execute(
+			(name) => Array.from(document.querySelectorAll<HTMLElement>('[data-testid^="tmux-row-"] .tmux-row-name')).some((e) => (e.textContent ?? '').trim() === name),
+			TMUX_SESSION,
+		);
 	let row = await waitFor(rowListed, (v) => v, 15_000);
 	if (!row.ok) {
-		// The TMUX panel lists while its window is in front (req-95.md 契約4 の 5): raise the app under test (by pid).
-		fact(gate, 'the TMUX panel did not list the session yet; raising the app under test (its own window, by pid)', { raise: ax(['raise', String(pid), '0']) });
+		// The Sessions panel reads while its window is in front (req-95.md 契約4 の 5): raise the app under test (by pid).
+		fact(gate, 'the Sessions panel did not list the session yet; raising the app under test (its own window, by pid)', { raise: ax(['raise', String(pid), '0']) });
 		row = await waitFor(rowListed, (v) => v, 20_000);
 	}
-	if (!row.ok) environment(gate, 'the TMUX panel never listed the throwaway session', {});
+	if (!row.ok) environment(gate, 'the Sessions panel never listed the throwaway session', {});
 	const tab = await startTerminal(
 		gate,
 		async () => {
 			await browser.execute((name) => {
 				Array.from(document.querySelectorAll<HTMLElement>('[data-testid^="tmux-row-"]'))
-					.find((r) => (r.textContent ?? '').includes(name))
+					.find((r) => (r.querySelector('.tmux-row-name')?.textContent ?? '').trim() === name)
 					?.click();
 			}, TMUX_SESSION);
 		},
@@ -683,7 +777,7 @@ async function openDocument(gate: string): Promise<TabInfo> {
 }
 
 // =======================================================================================
-describe('Issue #970 AC-970-7 — View ▸ Appearance ▸ Terminal on a terminal tab and a tmux tab (real menu, AX)', function () {
+describe('Issue #970 AC-970-7 — View ▸ Appearance ▸ Terminal on a Terminal session’s tab and a tmux tab (real menu, AX)', function () {
 	this.timeout(900_000);
 	let pid = 0;
 	let seed: Json = {};
@@ -713,7 +807,7 @@ describe('Issue #970 AC-970-7 — View ▸ Appearance ▸ Terminal on a terminal
 		if (screenLocked()) environment('setup', 'the screen is locked (CGSSessionScreenIsLocked): AX does not reach the menu');
 		await waitForAppMounted();
 		await installGateRecorder();
-		await setIpcCapture(['terminal_spawn', 'tmux_open']);
+		await setIpcCapture(['tmux_new_session', 'tmux_open']);
 		pid = appPid();
 		mainHandle = await browser.getWindowHandle();
 		fact('setup', 'the app under test', { pid, handle: mainHandle, settings: readSettings().text });
@@ -743,9 +837,9 @@ describe('Issue #970 AC-970-7 — View ▸ Appearance ▸ Terminal on a terminal
 			await judgeSettings('R1', seed, 'dark');
 		});
 
-		it('R2a: a document and a terminal tab opened after the restart are dark without any press', async () => {
+		it('R2a: a document and a Terminal session’s tab opened after the restart are dark without any press', async () => {
 			t.doc = await openDocument('R2a');
-			t.plain = await startTerminal('R2a', () => emitHere(NEW_TERMINAL_TAB_EVENT), 'terminal_spawn');
+			t.plain = (await startSessionTab('R2a')).tab;
 			fact('R2a', 'the app’s mode after the restart (localStorage vellis.theme)', { chrome: await readChrome() });
 			await judgeWindow('R2a', 'after the restart', { ...t, tmux: null }, 'dark', null, grounds.dark);
 		});
@@ -773,13 +867,14 @@ describe('Issue #970 AC-970-7 — View ▸ Appearance ▸ Terminal on a terminal
 			fact('T0', 'settings.json at the start', { text: s.text, hasKey: !!s.parsed && TERMINAL_KEY in s.parsed });
 		});
 
-		it('T1: a document tab and a terminal tab', async () => {
+		it('T1: a document tab and a Terminal session’s tab (New Session… ▸ Terminal)', async () => {
 			t.doc = await openDocument('T1');
-			t.plain = await startTerminal('T1', () => emitHere(NEW_TERMINAL_TAB_EVENT), 'terminal_spawn');
-			judge('T1', 'the terminal tab is titled Terminal', t.plain.title === 'Terminal', { tab: t.plain });
+			const made = await startSessionTab('T1');
+			t.plain = made.tab;
+			judge('T1', `the Terminal session’s tab is titled with the session’s name only (${made.name}; not Terminal, not tmux: <name>)`, t.plain.title === made.name && made.name !== 'Terminal' && !made.name.startsWith('tmux: '), { tab: t.plain, name: made.name });
 		});
 
-		it('T2: a tmux tab (the user’s condition: Claude Code runs in tmux)', async () => {
+		it('T2: a tmux tab of a session made outside Vellis (the user’s condition: Claude Code runs in tmux)', async () => {
 			t.tmux = await openTmuxTab('T2', pid);
 			judge('T2', 'the tmux tab holds an xterm.js terminal', await holdsTerminal(t.tmux.id), { tab: t.tmux });
 		});
@@ -846,9 +941,9 @@ describe('Issue #970 AC-970-7 — View ▸ Appearance ▸ Terminal on a terminal
 			await browser.switchToWindow(second);
 			await waitForAppMounted();
 			await installGateRecorder();
-			await setIpcCapture(['terminal_spawn', 'tmux_open']);
+			await setIpcCapture(['tmux_new_session', 'tmux_open']);
 			const win2: Terminals = { plain: null, tmux: null, doc: null };
-			win2.plain = await startTerminal('T7', () => emitHere(NEW_TERMINAL_TAB_EVENT), 'terminal_spawn');
+			win2.plain = (await startSessionTab('T7')).tab;
 			await judgeWindow('T7', 'window 2 opened under Terminal Dark', win2, 'dark', null, grounds.dark);
 			pressTerminal('T7', pid, 'light');
 			await judgeWindow('T7', 'window 2 after Terminal Light', win2, 'light', null, grounds.light);

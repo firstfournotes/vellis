@@ -11,7 +11,7 @@ use crate::agents::claude_cli::{find_in_path, is_executable_file};
 use crate::agents::process::{place_of, Place, ProcessFacts, TerminalShell};
 use crate::agents::program_status::{root_record, BlockedKind, ProgramStatusRecord, RecordState};
 use crate::agents::table::{
-    display, effective_status, from_records, msg_for, sanitize_untrusted_text, shorten_home, shorten_msg,
+    display, from_records, msg_for, sanitize_untrusted_text, shorten_home, shorten_msg,
     status_from_record, vellis_origin, AgentRow, Origin, RowStatus, TerminalRecords, NAME_MAX_CHARS,
 };
 
@@ -285,10 +285,7 @@ fn vellis_row(
     let records = terminal.map(|t| codex_records(&t.records)).unwrap_or_default();
     let read = terminal.is_some_and(|t| t.read);
     let from = from_records(&records, read);
-    let status = from
-        .status
-        .map(|s| effective_status(s, from.active_children))
-        .unwrap_or(RowStatus::Unknown(None));
+    let status = from.status.unwrap_or(RowStatus::Unknown(None));
     let mut out = row(
         format!("terminal:{session_id}"),
         vellis_origin(session_id, label, terminal),
@@ -299,8 +296,6 @@ fn vellis_row(
         from.changed_at_ms.unwrap_or(now_ms),
     );
     out.msg = msg_for(&out.status, from.msg);
-    out.children = from.children;
-    out.active_children = from.active_children;
     out
 }
 

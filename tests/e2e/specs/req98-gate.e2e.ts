@@ -4,8 +4,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {
 	assertIpcInterceptionWorks,
-	emitMenu,
-	explorerHasRow,
 	installGateRecorder,
 	readCapturedIpc,
 	report,
@@ -13,12 +11,18 @@ import {
 	setIpcCapture,
 	shot,
 	waitForAppMounted,
-	type CapturedIpc,
 } from '../gate-helpers';
 
 /**
  * 要件98 ステージ1 AC-98-6 (docs/requirements/req-98.md 契約1・3・7): the Dashboard's tmux section on a real device,
  * driven against the live webview of a webdriver build (`scripts/gate-device/run-gate-spec.sh req98`).
+ *
+ * 要件129 で改めた(2026-12-22・仕様の変更に合わせる=機能を削った。根拠= docs/requirements/req-129.md 契約3 の 1): the Dashboard's
+ * tmux section is gone. Before: G1 judged the section (between Recent Folders and Recently Modified, TMUX, This Mac, the
+ * root groups) and G2〜G4 pressed its rows and group headings. After: G1 judges, with the same throwaway sessions running,
+ * that the launch Dashboard has no tmux section, no `This Mac`, no tmux rows, Recent Folders followed by Recently Modified,
+ * and that the page asks no `tmux_list` / `tmux_open` / `tmux_reveal` over two refresh periods (2 s × 3); G2〜G4 are
+ * gone (nothing to press). The lines below describe the gate before 要件129 (kept for the history of the fixtures).
  *
  * What is judged (one JSON line per judgement in `$VELLIS_GATE_OUT/req98-report.jsonl`; `pass` true / false, a line
  * without `pass` is a fact):
@@ -98,7 +102,8 @@ const tmuxTabTitle = (session: string) => `tmux: ${session}`;
 /** Go ▸ Dashboard's event ($lib/dashboard MENU_DASHBOARD_EVENT) and File ▸ New Tab's ($lib/new-tab MENU_NEW_TAB_EVENT). */
 const MENU_DASHBOARD_EVENT = 'menu_dashboard';
 const MENU_NEW_TAB_EVENT = 'menu_new_tab';
-const CAPTURE = ['set_root', 'tmux_reveal', 'tmux_open', 'open_document'];
+// 要件129 で改めた: tmux_list も捕まえる(呼ばれないことを見る)。
+const CAPTURE = ['set_root', 'tmux_list', 'tmux_reveal', 'tmux_open', 'open_document'];
 
 // --- judgement ---------------------------------------------------------------------------------
 
@@ -295,53 +300,9 @@ async function readSection(): Promise<SectionView> {
 }
 const listedSessions = (v: SectionView) => v.groups.flatMap((g) => g.sessions);
 
-/** Press the Dashboard's tmux row of `session` (a click in the page; no real input). */
-async function pressRow(session: string): Promise<boolean> {
-	return browser.execute(
-		(sectionSel, name) => {
-			const row = Array.from(document.querySelectorAll<HTMLElement>(`${sectionSel} .tmux-session-row`)).find((r) => r.dataset.session === name);
-			if (!row) return false;
-			row.click();
-			return true;
-		},
-		TMUX_SECTION,
-		session,
-	);
-}
-/** Press the heading of the group whose root is `rootUri` (a click in the page). */
-async function pressGroupHeading(rootUri: string): Promise<boolean> {
-	return browser.execute(
-		(sectionSel, root) => {
-			const h = Array.from(document.querySelectorAll<HTMLElement>(`${sectionSel} .tmux-group-heading`)).find((e) => e.title === root);
-			if (!h) return false;
-			h.click();
-			return true;
-		},
-		TMUX_SECTION,
-		rootUri,
-	);
-}
-
-async function captured(): Promise<CapturedIpc[]> {
-	return readCapturedIpc();
-}
-const argOf = (c: CapturedIpc, key: string): unknown => (c.args && typeof c.args === 'object' ? (c.args as Record<string, unknown>)[key] : undefined);
-const brief = (list: CapturedIpc[]) => list.map((c) => ({ seq: c.seq, cmd: c.cmd, uri: argOf(c, 'uri'), session: argOf(c, 'session'), ok: c.ok, body: c.cmd === 'tmux_open' ? undefined : c.body }));
-
-/** Open the Dashboard by Go ▸ Dashboard's event and wait until it lists `session`'s row. */
-async function showDashboard(gate: string, session: string): Promise<void> {
-	await emitMenu(MENU_DASHBOARD_EVENT);
-	const open = await waitFor(dashboardOpen, (v) => v, 10_000);
-	must(gate, 'Go ▸ Dashboard’s event (menu_dashboard) shows the Dashboard in this window', open.ok);
-	const listed = await waitFor(readSection, (v) => listedSessions(v).includes(session), 20_000);
-	must(gate, `the Dashboard’s tmux section lists ${session} again`, listed.ok, { section: listed.value });
-}
-
 // =======================================================================================
-describe('要件98 ステージ1 AC-98-6 gate: the Dashboard’s tmux section, root groups, and a press that opens the root and a tmux tab', function () {
+describe('要件98 ステージ1 AC-98-6 gate, after 要件129: the Dashboard has no tmux section', function () {
 	this.timeout(300_000);
-	let g1ok = false;
-	let tmuxTab: TabInfo | null = null;
 
 	before(async function () {
 		if (!DEVICE) this.skip();
@@ -379,166 +340,44 @@ describe('要件98 ステージ1 AC-98-6 gate: the Dashboard’s tmux section, r
 		report(REPORT, { gate: 'teardown', variant: VARIANT, fails });
 	});
 
-	it('G1: the launch Dashboard’s tmux section sits between Recent Folders and Recently Modified; This Mac → alpha・beta・the folder under no root', async () => {
+	// 要件129 で改めた(2026-12-22・根拠= req-129.md 契約3 の 1): 前= G1〜G4(区画・組・行の押し方)・後= 区画が無いことだけ。
+	it('G1 (要件129): the launch Dashboard has no tmux section and asks tmux nothing, with the throwaway sessions running', async () => {
 		const open = await waitFor(dashboardOpen, (v) => v, 30_000);
 		must('G1', 'the argument-less launch shows the Dashboard', open.ok);
-		// The first read, or a later one (the 2-second refresh): all four sessions listed.
-		const r = await waitFor(readSection, (v) => SESSIONS.every((s) => listedSessions(v).includes(s)), 20_000);
-		const v = r.value;
-		await shot('req98-g1-dashboard').catch(() => undefined);
-		fact('G1', 'the tmux section as read', { section: v, waited_ok: r.ok });
-		must('G1', 'section.dashboard-tmux is on the Dashboard', v.present, { section: v });
-		judge('G1', 'it comes after Recent Folders and before Recently Modified (契約1)', v.recentPresent && v.modifiedPresent && v.afterRecent && v.beforeModified, {
-			recent: v.recentPresent,
-			modified: v.modifiedPresent,
-			afterRecent: v.afterRecent,
-			beforeModified: v.beforeModified,
-		});
-		judge('G1', 'its heading is TMUX (the word tmux, shown in upper case)', v.headingText.toLowerCase() === 'tmux' && (v.headingInner === 'TMUX' || v.headingTransform === 'uppercase'), {
-			text: v.headingText,
-			innerText: v.headingInner,
-			textTransform: v.headingTransform,
-		});
-		judge('G1', 'the machine heading is This Mac (the only one in stage 1) and every group comes after it', v.machines.length === 1 && v.machines[0] === THIS_MAC && v.groups.length > 0 && v.groups.every((g) => g.afterMachine), {
-			machines: v.machines,
-			groups: v.groups.map((g) => ({ root: g.root, afterMachine: g.afterMachine })),
-		});
-		must('G1', 'all four throwaway sessions are listed', r.ok, { listed: listedSessions(v), notes: v.notes });
-
-		const alpha = v.groups.filter((g) => g.root === fileUri(ALPHA));
-		const beta = v.groups.filter((g) => g.root === fileUri(BETA));
-		const loose = v.groups.filter((g) => realOfUri(g.root) === fs.realpathSync(LOOSE));
-		const sorted = (xs: string[]) => [...xs].sort();
-		judge('G1', 'alpha’s group (the Recent Folder’s URI) holds the session made in alpha AND the one made in alpha/sub (契約3: the deepest known root)', alpha.length === 1 && JSON.stringify(sorted(alpha[0]!.sessions)) === JSON.stringify(sorted([S_ALPHA, S_ALPHA_SUB])) && alpha[0]!.name === 'alpha', {
-			alpha,
-			expected_root: fileUri(ALPHA),
-		});
-		judge('G1', 'beta’s group holds the session made in beta only', beta.length === 1 && JSON.stringify(beta[0]!.sessions) === JSON.stringify([S_BETA]) && beta[0]!.name === 'beta', { beta, expected_root: fileUri(BETA) });
-		judge('G1', 'the session in a folder under no root is a group of its own whose root is that folder (契約3)', loose.length === 1 && JSON.stringify(loose[0]!.sessions) === JSON.stringify([S_LOOSE]) && loose[0]!.name === 'work', {
-			loose,
-			expected_folder: LOOSE,
-		});
-		const all = listedSessions(v);
-		judge('G1', 'exactly three groups, and each session is listed once', v.groups.length === 3 && SESSIONS.every((s) => all.filter((x) => x === s).length === 1) && all.length === SESSIONS.length, {
-			groups: v.groups.map((g) => ({ root: g.root, sessions: g.sessions })),
-		});
-		fact('G1', 'the group order (newest activity first, 契約4; judged by AC-98-2, recorded here)', { order: v.groups.map((g) => g.name) });
-		g1ok = true;
-	});
-
-	it('G2: a press on alpha/sub’s row opens alpha as the root and attaches a `tmux: <name>` tab (契約7 の 2)', async () => {
-		if (!g1ok) throw new Error('G1 did not list the sessions');
-		const before = await tabs();
-		const mark = (await captured()).length;
-		must('G2', 'the row of vellis-gate-98-alpha-sub is pressed (in alpha’s group)', await pressRow(S_ALPHA_SUB));
-		const closed = await waitFor(dashboardOpen, (v) => !v, 15_000);
-		judge('G2', 'the Dashboard closes', closed.ok);
-		const title = tmuxTabTitle(S_ALPHA_SUB);
-		const t = await waitFor(tabs, (list) => list.some((x) => x.title === title), 15_000);
-		const ipc = await waitFor(
-			async () => (await captured()).slice(mark),
-			(list) => list.some((c) => c.cmd === 'tmux_open' && c.body !== null),
-			20_000,
+		// Three of the old 2-second refresh periods: a section that came late would be there by now.
+		await pause(6_000);
+		const v = await readSection();
+		const page = await browser.execute(
+			(dash) => {
+				const d = document.querySelector<HTMLElement>(dash);
+				const text = (d?.innerText ?? '').replace(/\s+/g, ' ');
+				return {
+					thisMac: text.includes('This Mac'),
+					tmuxWord: /\btmux\b/i.test(text),
+					addMachine: text.includes('Add SSH Machine'),
+					rows: document.querySelectorAll(`${dash} .tmux-session-row`).length,
+				};
+			},
+			DASH,
 		);
-		const after = ipc.value;
-		const roots = after.filter((c) => c.cmd === 'set_root');
-		fact('G2', 'the IPC after the press', { ipc: brief(after) });
-		judge('G2', 'the window’s root becomes alpha: one set_root with alpha’s URI, answered', roots.length === 1 && argOf(roots[0]!, 'uri') === fileUri(ALPHA) && roots[0]!.ok, {
-			set_root: brief(roots),
-			expected: fileUri(ALPHA),
-		});
-		const made = t.value.filter((x) => x.title === title);
-		tmuxTab = made[0] ?? null;
-		// The tab may reuse an empty front tab's id (要件95: an empty tab is replaced), so the id is not judged.
-		const replacedEmptyTab = made.length === 1 && before.some((x) => x.id === made[0]!.id);
-		judge(
-			'G2',
-			`exactly one tab titled “${title}” after the press, and no tab had that title before`,
-			made.length === 1 && !before.some((x) => x.title === title),
-			{ before, after: t.value, replacedEmptyTab },
+		await shot('req98-g1-dashboard-without-tmux').catch(() => undefined);
+		fact('G1', 'the Dashboard as read', { section: v, page });
+		judge('G1', 'no section.dashboard-tmux (要件129 契約3 の 1)', !v.present, { section: v });
+		judge('G1', 'no This Mac, no tmux rows, no word tmux, no Add SSH Machine… on the Dashboard', !page.thisMac && page.rows === 0 && !page.tmuxWord && !page.addMachine, page);
+		const order = await browser.execute(
+			(recentSel, modifiedSel) => {
+				const recent = document.querySelector(recentSel);
+				const modified = document.querySelector(modifiedSel);
+				return { recent: !!recent, modified: !!modified, recentFirst: !!recent && !!modified && (recent.compareDocumentPosition(modified) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0 };
+			},
+			RECENT_SECTION,
+			MODIFIED_SECTION,
 		);
-		const front = await waitFor(tabs, (list) => frontTab(list)?.title === title, 10_000);
-		judge('G2', 'that tab is in front', front.ok, { front: frontTab(front.value) });
-		const opens = after.filter((c) => c.cmd === 'tmux_open');
-		const firstRoot = roots[0]?.seq ?? Number.POSITIVE_INFINITY;
-		judge('G2', 'tmux_open attaches vellis-gate-98-alpha-sub after set_root, and answers', opens.length >= 1 && opens.every((c) => argOf(c, 'session') === S_ALPHA_SUB) && opens[0]!.ok && opens[0]!.seq > firstRoot, {
-			tmux_open: brief(opens),
-		});
-		const clients = await waitFor(async () => clientsOf(S_ALPHA_SUB), (c) => c.length >= 1, 20_000);
-		judge('G2', 'the throwaway server has a client on vellis-gate-98-alpha-sub (tmux list-clients -t)', clients.ok, { clients: clients.value });
-		fact('G2', 'tmux_reveal before set_root (nothing held the session yet)', { tmux_reveal: brief(after.filter((c) => c.cmd === 'tmux_reveal' && c.seq < firstRoot)) });
-		const tree = await waitFor(() => explorerHasRow(fileUri(path.join(ALPHA, 'notes.md'))), (v) => v, 10_000);
-		fact('G2', 'the Explorer lists alpha/notes.md (the root is alpha)', { listed: tree.value });
-		await shot('req98-g2-tmux-tab').catch(() => undefined);
-	});
-
-	it('G3: the same row again (the session is open in this window): no new tab, the Dashboard closes, the tmux tab comes to the front (契約7 の 1)', async () => {
-		if (!tmuxTab) throw new Error('G2 made no tmux tab');
-		const tabId = tmuxTab.id;
-		// Another tab in front first, so "comes to the front" means something.
-		await emitMenu(MENU_NEW_TAB_EVENT);
-		const other = await waitFor(tabs, (list) => {
-			const f = frontTab(list);
-			return !!f && f.id !== tabId;
-		}, 10_000);
-		if (!other.ok) environment('G3', 'File ▸ New Tab’s event did not put another tab in front of the tmux tab', { tabs: other.value });
-		await showDashboard('G3', S_ALPHA_SUB);
-		const before = await tabs();
-		const clientsBefore = clientsOf(S_ALPHA_SUB);
-		const mark = (await captured()).length;
-		must('G3', 'the row of vellis-gate-98-alpha-sub is pressed again', await pressRow(S_ALPHA_SUB));
-		const closed = await waitFor(dashboardOpen, (v) => !v, 15_000);
-		judge('G3', 'the Dashboard closes', closed.ok);
-		const front = await waitFor(tabs, (list) => frontTab(list)?.id === tabId, 10_000);
-		judge('G3', 'the tmux tab made by G2 is in front', front.ok, { front: frontTab(front.value), tmux_tab: tabId });
-		await pause(2_500); // anything late (a second tab, a second attach) would show by now
-		const after = await tabs();
-		const sameTabs = after.length === before.length && before.every((b) => after.some((a) => a.id === b.id));
-		judge('G3', 'no tab is made (the same tabs as before the press)', sameTabs && tmuxTabs(after).filter((x) => x.title === tmuxTabTitle(S_ALPHA_SUB)).length === 1, { before, after });
-		const ipc = (await captured()).slice(mark);
-		fact('G3', 'the IPC after the press', { ipc: brief(ipc) });
-		judge('G3', 'no set_root and no tmux_open (the root stays, nothing is attached again)', !ipc.some((c) => c.cmd === 'set_root' || c.cmd === 'tmux_open'), { ipc: brief(ipc) });
-		const clientsAfter = clientsOf(S_ALPHA_SUB);
-		judge('G3', 'no new client on the session', clientsAfter.length >= 1 && clientsAfter.length <= clientsBefore.length, { before: clientsBefore, after: clientsAfter });
-		await shot('req98-g3-revealed').catch(() => undefined);
-	});
-
-	it('G4: beta’s group heading opens beta as the root and makes no tmux tab (契約7 の 3)', async () => {
-		if (!g1ok) throw new Error('G1 did not list the sessions');
-		await showDashboard('G4', S_BETA);
-		const heading = await waitFor(readSection, (v) => v.groups.some((g) => g.root === fileUri(BETA)), 10_000);
-		must('G4', 'beta’s group heading is on the Dashboard', heading.ok, { groups: heading.value.groups.map((g) => g.root) });
-		const before = await tabs();
-		const mark = (await captured()).length;
-		must('G4', 'beta’s group heading is pressed', await pressGroupHeading(fileUri(BETA)));
-		const closed = await waitFor(dashboardOpen, (v) => !v, 15_000);
-		judge('G4', 'the Dashboard closes', closed.ok);
-		const ipcWait = await waitFor(
-			async () => (await captured()).slice(mark),
-			(list) => list.some((c) => c.cmd === 'set_root' && c.body !== null),
-			15_000,
-		);
-		await pause(2_500);
-		const ipc = (await captured()).slice(mark);
-		fact('G4', 'the IPC after the press', { ipc: brief(ipc), waited_ok: ipcWait.ok });
-		const roots = ipc.filter((c) => c.cmd === 'set_root');
-		judge('G4', 'the window’s root becomes beta: one set_root with beta’s URI, answered', roots.length === 1 && argOf(roots[0]!, 'uri') === fileUri(BETA) && roots[0]!.ok, {
-			set_root: brief(roots),
-			expected: fileUri(BETA),
-		});
-		const after = await tabs();
-		const tmuxBefore = new Set(tmuxTabs(before).map((t) => t.id));
-		const tmuxAfter = tmuxTabs(after);
-		// "The tmux tabs do not increase": every tmux tab now was there before (whether the root switch keeps them is
-		// 要件92's and is only recorded).
-		judge('G4', 'no tmux tab is made: no tmux_open, and every tmux tab now was there before the press', !ipc.some((c) => c.cmd === 'tmux_open') && tmuxAfter.every((t) => tmuxBefore.has(t.id)), {
-			before: tmuxTabs(before),
-			after: tmuxAfter,
-		});
-		fact('G4', 'the tmux tabs kept across the root switch', { kept: tmuxAfter.length, before: tmuxBefore.size });
-		const tree = await waitFor(() => explorerHasRow(fileUri(path.join(BETA, 'b1.md'))), (v) => v, 10_000);
-		fact('G4', 'the Explorer lists beta/b1.md (the root is beta)', { listed: tree.value });
-		await shot('req98-g4-beta').catch(() => undefined);
+		judge('G1', 'Recent Folders and Recently Modified are still there, in that order', order.recent && order.modified && order.recentFirst, order);
+		const asked = (await readCapturedIpc()).filter((c) => ['tmux_list', 'tmux_open', 'tmux_reveal'].includes(c.cmd));
+		judge('G1', 'the page asked no tmux_list / tmux_open / tmux_reveal', asked.length === 0, { asked: asked.map((c) => ({ seq: c.seq, cmd: c.cmd })) });
+		const stillThere = tmux(['list-sessions', '-F', '#{session_name}']).split('\n').filter(Boolean);
+		fact('G1', 'the throwaway sessions are still running (so a section would have had rows)', { sessions: stillThere, expected: SESSIONS });
 	});
 
 	it('verdict: every judgement passed', function () {

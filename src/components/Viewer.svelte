@@ -1,17 +1,17 @@
 <script lang="ts">
 	import { onMount, tick, untrack } from 'svelte';
-	import { invoke } from '$lib/ipc';
 	import { listen } from '$lib/events';
 	import { openUrl } from '@tauri-apps/plugin-opener';
 	import { isExternal } from '$lib/uri';
-	import { openLinkInWebTab } from '$lib/external-link';
+	import { openLinkInWebTab, opensInBrowserByModifier } from '$lib/external-link';
 	import { sha256 } from '$lib/annotation';
+	import { isShortcut } from '$lib/shortcuts';
 	import { mountMermaid } from '$lib/mermaid-mounter';
 	import { planSelectionCopy } from '$lib/copy-selection';
 	import { canEnterEdit } from '$lib/document-edit';
 	import { detectFileType } from '$lib/file-type';
-	import { openFileFailedMessage } from '$lib/open-document';
-	import { openInNewWindowFailedMessage } from '$lib/open-in-new-window';
+	import { planBodyLinkClick } from '$lib/body-link-click';
+	import { openBodyLinkTarget } from '$lib/body-link-open';
 	import { DEFAULT_ZOOM } from '$lib/zoom';
 	import { holdScrollForPrint } from '$lib/print-scroll';
 	import { attachAlertVisibility, hasConcealedAlert, revealAlertsAround } from '$lib/alert-dom';
@@ -28,6 +28,7 @@
 		type MatchRange,
 	} from '$lib/find-in-document';
 	import { FIND_SURFACE_BASE_CSS, rewriteSurfaceCss, surfaceBaseCss } from '$lib/find-surface-style';
+	import { isImeKey } from '$lib/ime-key';
 	import { MENU_FIND_REPLACE_EVENT } from '../editor/cm-replace';
 	import FindBar from './FindBar.svelte';
 	import EditorDiffView from './EditorDiffView.svelte';
@@ -1046,8 +1047,9 @@
 		const owner = bodyEl?.ownerDocument;
 		if (!owner) return;
 		const onKeyDown = (e: KeyboardEvent) => {
-			if (e.key !== 'Escape') return;
-			if (e.isComposing || findComposing) return;
+			if (!isShortcut({ key: e.key }, 'find.close')) return;
+			// Issue #1034: also the Escape that cancels a conversion (keyCode 229 after compositionend).
+			if (isImeKey(e) || findComposing) return;
 			e.preventDefault();
 			e.stopImmediatePropagation();
 			closeFind();
@@ -1171,10 +1173,12 @@
 		if (!href) return;
 
 		// External links (http/https/mailto/tel) are delegated to the OS, except the Git hosts' pages, which open in a
-		// Web tab (要件99 契約1・2 の 2).
+		// Web tab (要件99 契約1・2 の 2) unless Command + Option is held (要件131 契約2 の 1).
 		if (isExternal(href)) {
 			e.preventDefault();
-			if (!openLinkInWebTab(href)) openUrl(href);
+			if (opensInBrowserByModifier(href, e) || !openLinkInWebTab(href)) {
+				openUrl(href).catch((err) => console.warn(`Failed to open ${href} in the browser:`, err));
+			}
 			return;
 		}
 
@@ -1191,30 +1195,14 @@
 			return;
 		}
 
-		// Internal links (data-vellis-link): .md files navigate within Viewer.
+		// Internal links (data-vellis-link): Issue #401 — md 以外(画像・HTML・pdf・動画・音声・3D・テキスト)も開く。
+		// binary・file / ssh 以外のスキームは何もしない。Shift = 新しい窓・Command = 新しいタブ・無印 = 今のタブを置き換える
+		// (要件92 契約8 の 1・追補b 契約 2)。失敗は alert・表示中の文書は前のまま(要件#71 契約2・4)。
 		if (target.hasAttribute('data-vellis-link')) {
 			e.preventDefault();
-			if (/\.(md|markdown|mdx)$/i.test(href)) {
-				if (e.shiftKey) {
-					try {
-						await invoke('new_window', { path: href, root: windowState.root });
-					} catch (err) {
-						// 要件#71 契約4
-						alert(openInNewWindowFailedMessage(err));
-					}
-				} else {
-					try {
-						const doc = await invoke<DocumentPayload>('open_document', { uri: href });
-						// 要件92 契約8 の 1: 今のタブを置き換える(未保存なら置き換えず新しいタブ)。
-						// 追補b 契約 2: Command + クリックは新しいタブ(Shift は上で新しい窓=Shift が勝つ)。
-						workspace.openDocument(doc, e.metaKey ? 'new-tab' : 'replace');
-					} catch (err) {
-						// 要件#71 契約2: 知らせて、表示中の文書は前のまま。
-						alert(openFileFailedMessage(err));
-					}
-				}
-			}
-			// Non-md files (PDF, etc.) are noop in Phase 1.
+			const plan = planBodyLinkClick(href, document.uri, { shift: e.shiftKey, meta: e.metaKey });
+			const doc = await openBodyLinkTarget(plan);
+			if (doc && plan.kind === 'open') workspace.openDocument(doc, plan.how === 'new-tab' ? 'new-tab' : 'replace');
 		}
 	}
 </script>

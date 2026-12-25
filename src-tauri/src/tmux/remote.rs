@@ -1,5 +1,6 @@
-//! The tmux sessions of the SSH machines on the Dashboard (requirements.md
-//! #98 契約12〜17).
+//! The tmux sessions of the SSH machines (requirements.md #98 契約12〜17;
+//! the Dashboard's section was taken out by #129 契約3: the panel of an ssh
+//! root's window and the Agents window list them).
 //!
 //! The machines are the ones of `agents.remoteHosts` (要件94: one list, read
 //! by `settings.rs`). On each, one fixed command ([`REMOTE_TMUX_COMMAND`])
@@ -8,25 +9,29 @@
 //! prints `list-sessions` and `list-panes -a` (要件95's formats) between
 //! marks. The host name and the settings never go into the command. Its
 //! output is untrusted: too long, too many lines, a missing mark or one bad
-//! line throws the whole run away as "unreadable" (契約17).
+//! line throws the whole run away as "unreadable" (契約17); only a session
+//! whose name is too long is left out alone (#1146).
 //!
 //! The attach runs on this Mac: the login shell of a terminal tab runs
 //! `ssh -t <host> <tmux> attach-session -t '<ID>'` ([`remote_attach_args`]),
 //! so `~/.ssh/config` applies as it does in Terminal (契約14).
 //!
-//! Everything here is pure; the commands that run it are in
-//! `commands/tmux.rs`.
+//! Everything here is pure ([`rename_remote_session`] is given the connection
+//! as a function); the commands that run it are in `commands/tmux.rs`.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::future::Future;
 use std::path::{Component, Path};
 
 use super::{
-    clean_pane_title, escape_tmux_format, folder_name_of, is_tmux_session_id, newest_first, path_from_home_as_written,
-    push_grouped, sanitize_tmux_session_name, session_row, shell_quote, sort_groups, TmuxLaunch, TmuxPaneInfo,
-    TmuxRootGroup, TmuxSessionInfo, TmuxSessionRow, TMUX_EMPTY_NAME_MESSAGE,
+    claude_launch_line, claude_name_env, escape_tmux_format, escape_tmux_name, front_folder, is_tmux_pane_id, is_tmux_session_id, newest_first, sanitize_tmux_session_name,
+    session_exists_message, session_gone_message, session_row, shell_quote, tmux_literal_arg, unescape_tmux_name, TmuxLaunch, TmuxPaneInfo,
+    TmuxSessionInfo, TmuxSessionRow, TMUX_EMPTY_NAME_MESSAGE,
 };
 use crate::agents::remote::{clean, login_path_prelude, mark_value, tmux_watchdog, phase_with_reason, remote_failure_message, RemoteFailure};
+use crate::agents::process::short_tty;
 use crate::agents::table::RemotePhase;
+use super::claude_rename::pane_takes_keys;
 use crate::fs::ssh_config::is_valid_host_target;
 use crate::terminal::{decoded_absolute_path, ssh_shell_args, SshTerminalLaunch};
 
@@ -53,6 +58,21 @@ done
     };
 }
 pub(crate) use find_remote_tmux;
+
+/// How a fixed command of this module starts (the listing has more to set up
+/// and writes its own): the watchdog's seconds, `vl_tmux`, and its mark.
+macro_rules! remote_tmux_preamble {
+    () => {
+        concat!(
+            r#"vl_twd="${VELLIS_TMUX_WATCHDOG_SECS:-2}"
+"#,
+            login_path_prelude!(),
+            find_remote_tmux!(),
+            r#"printf '__VELLIS_TMUX_PATH__ %s\n' "$vl_tmux"
+"#
+        )
+    };
+}
 
 /// The command run on a machine to list its tmux sessions, in the user's
 /// login shell (POSIX sh syntax that zsh and bash read the same way). It
@@ -154,7 +174,8 @@ pub const REMOTE_TMUX_MAX_SESSIONS: usize = 256;
 pub const REMOTE_TMUX_MAX_PANES: usize = 1024;
 /// The machine's notice when it has no tmux (`REMOTE_TMUX_NOT_INSTALLED_MESSAGE` in TS).
 pub const REMOTE_TMUX_NOT_INSTALLED_MESSAGE: &str = "tmux is not installed on this machine.";
-/// The longest session name read (tmux itself has no limit; a name this long is not a listing).
+/// The longest session name read (tmux itself has no limit; a session with a
+/// longer one is left out of the listing, #1146).
 const SESSION_NAME_MAX_BYTES: usize = 256;
 
 // ---------------------------------------------------------------------------
@@ -173,13 +194,28 @@ pub struct RemoteTmuxRead {
 }
 
 /// A session name as tmux makes them: not empty, no `:` or `.` (tmux reads
-/// them as the window and pane separators), no control characters, at most
-/// 256 bytes. White space and any other letters pass (tmux allows them; the
-/// rule for Vellis' own new names, `sanitize_tmux_session_name`, is another).
+/// them as the window and pane separators), no control characters. White
+/// space and any other letters pass (tmux allows them; the rule for Vellis'
+/// own new names, `sanitize_tmux_session_name`, is another).
+fn is_tmux_name_of_any_length(name: &str) -> bool {
+    !name.is_empty() && !name.chars().any(|c| c == ':' || c == '.' || c.is_control())
+}
+
+/// A session name Vellis lists: one as tmux makes them
+/// ([`is_tmux_name_of_any_length`]), at most 256 bytes.
 pub fn is_tmux_session_name(name: &str) -> bool {
-    !name.is_empty()
-        && name.len() <= SESSION_NAME_MAX_BYTES
-        && !name.chars().any(|c| c == ':' || c == '.' || c.is_control())
+    name.len() <= SESSION_NAME_MAX_BYTES && is_tmux_name_of_any_length(name)
+}
+
+/// Issue #1154: a new session's `name` (cleaned by `sanitize_tmux_session_name`,
+/// so only its length can fail) is one the listing shows, counted as tmux
+/// lists it.
+pub(crate) fn check_new_session_name(name: &str) -> Result<(), String> {
+    if is_tmux_session_name(&escape_tmux_name(name)) {
+        Ok(())
+    } else {
+        Err(format!("Session name is too long (max {SESSION_NAME_MAX_BYTES} bytes)."))
+    }
 }
 
 fn unreadable(reason: impl Into<String>) -> RemoteFailure {
@@ -219,22 +255,24 @@ fn is_any_mark(line: &str) -> bool {
     MARKS.iter().chain([&REMOTE_TMUX_MARK_TIMED_OUT]).any(|mark| mark_value(line, mark).is_some())
 }
 
-/// One line of `list-sessions -F LIST_SESSIONS_FORMAT`, strictly.
-fn session_line(line: &str) -> Option<TmuxSessionInfo> {
+/// One line of `list-sessions -F LIST_SESSIONS_FORMAT`, strictly, and whether
+/// the session is listed (`false`: only its name is too long, #1146).
+fn session_line(line: &str) -> Option<(TmuxSessionInfo, bool)> {
     let fields: Vec<&str> = line.split('\t').collect();
     let [id, name, path, attached, activity] = fields.as_slice() else {
         return None;
     };
-    if !is_tmux_session_id(id) || !is_tmux_session_name(name) || !is_listed_path(path) {
+    if !is_tmux_session_id(id) || !is_tmux_name_of_any_length(name) || !is_listed_path(path) {
         return None;
     }
-    Some(TmuxSessionInfo {
+    let session = TmuxSessionInfo {
         id: id.to_string(),
-        name: name.to_string(),
+        name: unescape_tmux_name(name),
         path: path.into(),
         attached: attached.parse().ok()?,
         activity: activity.parse().ok()?,
-    })
+    };
+    Some((session, is_tmux_session_name(name)))
 }
 
 fn flag(s: &str) -> Option<bool> {
@@ -258,7 +296,7 @@ fn pane_line(line: &str) -> Option<TmuxPaneInfo> {
     Some(TmuxPaneInfo {
         session_id: id.to_string(),
         current_path: path.into(),
-        title: title.to_string(),
+        title: unescape_tmux_name(title),
         active: flag(window_active)? && flag(pane_active)?,
     })
 }
@@ -272,6 +310,10 @@ fn pane_line(line: &str) -> Option<TmuxPaneInfo> {
 /// that is not absolute → `Unreadable` (the whole run). The cut-off mark
 /// ([`REMOTE_TMUX_MARK_TIMED_OUT`], 契約13) after the panes' section →
 /// `Unreadable("tmux did not answer within <N> s.")`.
+///
+/// #1146: a session whose only fault is a name over 256 bytes is left out
+/// with its panes, and the rest is read. Its lines are checked and counted
+/// as the others are; when no other session is left → `Unreadable`.
 pub fn parse_remote_tmux_output(stdout: &str) -> Result<RemoteTmuxRead, RemoteFailure> {
     if stdout.len() > REMOTE_TMUX_OUTPUT_MAX_BYTES {
         return Err(unreadable(format!("The output is larger than {REMOTE_TMUX_OUTPUT_MAX_BYTES} bytes.")));
@@ -281,6 +323,8 @@ pub fn parse_remote_tmux_output(stdout: &str) -> Result<RemoteTmuxRead, RemoteFa
         return Err(unreadable("The output has no start mark."));
     }
     let mut read = RemoteTmuxRead { tmux_path: None, home: None, sessions: Vec::new(), panes: Vec::new() };
+    // The ids of the sessions whose name is too long (#1146).
+    let mut too_long: HashSet<String> = HashSet::new();
     // The index in MARKS of the next mark expected.
     let mut next = 1usize;
     for line in lines {
@@ -308,6 +352,12 @@ pub fn parse_remote_tmux_output(stdout: &str) -> Result<RemoteTmuxRead, RemoteFa
             }
             next += 1;
             if next == MARKS.len() {
+                // Taken out only here, so that they count toward the limits.
+                read.sessions.retain(|s| !too_long.contains(&s.id));
+                read.panes.retain(|p| !too_long.contains(&p.session_id));
+                if read.sessions.is_empty() && !too_long.is_empty() {
+                    return Err(unreadable("A session line cannot be read."));
+                }
                 return Ok(read);
             }
             continue;
@@ -324,9 +374,12 @@ pub fn parse_remote_tmux_output(stdout: &str) -> Result<RemoteTmuxRead, RemoteFa
         match MARKS[next] {
             // Inside the sessions' section.
             REMOTE_TMUX_MARK_SESSIONS_END => {
-                let session = session_line(line).ok_or_else(|| unreadable("A session line cannot be read."))?;
+                let (session, listed) = session_line(line).ok_or_else(|| unreadable("A session line cannot be read."))?;
                 if read.sessions.len() == REMOTE_TMUX_MAX_SESSIONS {
                     return Err(unreadable(format!("There are more than {REMOTE_TMUX_MAX_SESSIONS} sessions.")));
+                }
+                if !listed {
+                    too_long.insert(session.id.clone());
                 }
                 read.sessions.push(session);
             }
@@ -367,22 +420,8 @@ pub fn remote_tmux_phase_of(host: &str, failure: &RemoteFailure) -> RemotePhase 
 }
 
 // ---------------------------------------------------------------------------
-// Groups (契約12: the rule of 契約3, on the remote's paths as written)
+// Paths of the rows (the panel's and the Agents window's)
 // ---------------------------------------------------------------------------
-
-/// The known roots of `host` among the page's URIs: `ssh://<authority>/…`
-/// whose authority is `host` as written, as (URI as given, path from its
-/// `/`). No percent decoding; the order is kept; a URI without a path is
-/// dropped.
-pub fn remote_known_roots(host: &str, uris: &[String]) -> Vec<(String, String)> {
-    uris.iter()
-        .filter_map(|uri| {
-            let rest = uri.strip_prefix("ssh://")?;
-            let slash = rest.find('/')?;
-            (&rest[..slash] == host).then(|| (uri.clone(), rest[slash..].to_string()))
-        })
-        .collect()
-}
 
 /// The Vellis tabs attached to each session of `read` by its id, from the
 /// count kept by name (`session_row` counts by id; a remote's tabs are kept
@@ -395,26 +434,14 @@ fn has_parent_dir(path: &Path) -> bool {
     path.components().any(|c| matches!(c, Component::ParentDir))
 }
 
-/// The index of the deepest known root that is `work` or its ancestor,
-/// compared component by component as written (a remote's links cannot be
-/// followed from here); the first of the same depth. `..` on either side is
-/// never matched.
-fn remote_root_index(work: &Path, known: &[(String, String)]) -> Option<usize> {
-    if has_parent_dir(work) {
-        return None;
+/// A path as written (links not followed): `~` / `~/…` when it is under
+/// `home` as written, else absolute.
+fn path_from_home_as_written(path: &Path, home: &Path) -> String {
+    match path.strip_prefix(home) {
+        Ok(rel) if rel.as_os_str().is_empty() => "~".to_string(),
+        Ok(rel) => format!("~/{}", rel.display()),
+        Err(_) => path.display().to_string(),
     }
-    let mut best: Option<(usize, usize)> = None;
-    for (index, (_, root)) in known.iter().enumerate() {
-        let root = Path::new(root);
-        if has_parent_dir(root) || !work.starts_with(root) {
-            continue;
-        }
-        let depth = root.components().count();
-        if best.is_none_or(|(_, deepest)| depth > deepest) {
-            best = Some((index, depth));
-        }
-    }
-    best.map(|(index, _)| index)
 }
 
 /// A remote path from the machine's home (`~`, `~/…`); absolute outside it
@@ -424,46 +451,6 @@ fn remote_heading_path(path: &Path, home: Option<&str>) -> String {
         Some(home) => path_from_home_as_written(path, Path::new(home)),
         None => path.display().to_string(),
     }
-}
-
-/// 要件98 契約12: the sessions of `host` grouped by root, by the rule of
-/// stage 1 (`build_dashboard_groups`) on the remote's paths as written. The
-/// root is the deepest known root (`remote_known_roots`), else
-/// `ssh://<host><working folder>`. `vellis_clients` counts the Vellis tabs
-/// attached to each session by name.
-pub fn build_remote_dashboard_groups(
-    host: &str,
-    read: &RemoteTmuxRead,
-    known: &[(String, String)],
-    now: i64,
-    vellis_clients: &HashMap<String, u32>,
-) -> Vec<TmuxRootGroup> {
-    let by_id = clients_by_id(read, vellis_clients);
-    let home = read.home.as_deref();
-    let mut groups: Vec<TmuxRootGroup> = Vec::new();
-    for s in &read.sessions {
-        let own: Vec<&TmuxPaneInfo> = read.panes.iter().filter(|p| p.session_id == s.id).collect();
-        let active = own.iter().find(|p| p.active);
-        let work: &Path = match active {
-            Some(p) if !p.current_path.as_os_str().is_empty() => &p.current_path,
-            _ if s.path.as_os_str().is_empty() => Path::new("/"),
-            _ => &s.path,
-        };
-        let (root_uri, root_path) = match remote_root_index(work, known) {
-            Some(index) => (known[index].0.clone(), Path::new(&known[index].1)),
-            None => (format!("ssh://{host}{}", work.display()), work),
-        };
-        let folder = match work.strip_prefix(root_path) {
-            Ok(rel) if rel.as_os_str().is_empty() => ".".to_string(),
-            Ok(rel) => rel.display().to_string(),
-            Err(_) => remote_heading_path(work, home),
-        };
-        let title = active.or_else(|| own.first()).and_then(|p| clean_pane_title(&p.title));
-        let row = session_row(s, title, folder, now, &by_id);
-        push_grouped(&mut groups, root_uri, folder_name_of(root_path), remote_heading_path(root_path, home), row);
-    }
-    sort_groups(&mut groups);
-    groups
 }
 
 // ---------------------------------------------------------------------------
@@ -558,6 +545,26 @@ pub fn remote_root_path(root_path: &str, home: Option<&str>) -> Option<String> {
     Some(format!("{home}{rest}"))
 }
 
+/// The name of the last folder of an ssh root's path on its machine (`~`
+/// read with `home`): what the "+" of its panels names a session after, and
+/// a session made for a background session with no name (requirements.md
+/// #109 ステージ2).
+pub fn remote_root_folder_name(root_path: &str, home: Option<&str>) -> String {
+    let path = remote_root_path(root_path, home).unwrap_or_else(|| root_path.to_string());
+    Path::new(&path).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
+}
+
+/// 要件111 契約9・19: the current folder of the active pane (the active pane
+/// of the active window) of the session `session_id` (`$N`) in a machine's
+/// read — the base of a relative path link in a tab attached to it. `None`
+/// when the session or its active pane is not listed.
+pub fn remote_pane_path(read: &RemoteTmuxRead, session_id: &str) -> Option<String> {
+    read.panes
+        .iter()
+        .find(|pane| pane.active && pane.session_id == session_id)
+        .map(|pane| pane.current_path.to_string_lossy().into_owned())
+}
+
 /// `path` is `root` or under it, component by component as written (a
 /// remote's links cannot be followed from here). `..` on either side is
 /// never under.
@@ -594,12 +601,8 @@ pub fn build_remote_rows(
             if !show_all && !under(&s.path) && !own.iter().any(|p| under(&p.current_path)) {
                 return None;
             }
-            let front = own.iter().find(|p| p.active).or_else(|| own.first());
-            let title = front.and_then(|p| clean_pane_title(&p.title));
-            let folder_path: &Path = match front {
-                Some(p) if !p.current_path.as_os_str().is_empty() => &p.current_path,
-                _ => &s.path,
-            };
+            let front = own.iter().find(|p| p.active).or_else(|| own.first()).copied();
+            let folder_path = front_folder(s, front);
             let folder = match root {
                 Some(root) if remote_path_within(root, folder_path) => match folder_path.strip_prefix(root) {
                     Ok(rel) if rel.as_os_str().is_empty() => ".".to_string(),
@@ -609,7 +612,7 @@ pub fn build_remote_rows(
                 _ if has_parent_dir(folder_path) => folder_path.display().to_string(),
                 _ => remote_heading_path(folder_path, home),
             };
-            Some(session_row(s, title, folder, now, &by_id))
+            Some(session_row(s, front, folder, now, &by_id))
         })
         .collect();
     rows.sort_by(newest_first);
@@ -617,7 +620,7 @@ pub fn build_remote_rows(
 }
 
 /// 要件108 契約1・4・16: a host the panel of a window may attach to — one of
-/// `agents.remoteHosts` as written (the Dashboard's, [`remote_tmux_host_check`]),
+/// `agents.remoteHosts` as written ([`remote_tmux_host_check`]),
 /// or the host of the calling window's own ssh root as written (no
 /// registration needed). A host `ssh` would read as an option never passes.
 pub fn remote_tmux_host_allowed(host: &str, registered: &[String], window_root_host: Option<&str>) -> Result<(), String> {
@@ -635,25 +638,68 @@ pub fn remote_tmux_host_allowed(host: &str, registered: &[String], window_root_h
 pub const REMOTE_TMUX_MARK_SESSION: &str = "__VELLIS_TMUX_SESSION__";
 /// The last line of a run of the commands below.
 pub const REMOTE_TMUX_MARK_DONE: &str = "__VELLIS_TMUX_DONE__";
+/// requirements.md #109 ステージ2 (code-review 1 回目の指摘2): after
+/// `__VELLIS_TMUX_SESSION__ <id>` and before the end mark, only when a new
+/// session with a word to type was made but the watchdog cut its `send-keys`
+/// (the word, or Enter). No value.
+pub const REMOTE_TMUX_MARK_NOT_TYPED: &str = "__VELLIS_TMUX_NOT_TYPED__";
+/// requirements.md #111 契約8・19: after the tmux mark and before the end
+/// mark, only when the new session's folder is not a folder on that machine
+/// (nothing was made; tmux's `-c` would fall back to the home). No value.
+pub const REMOTE_TMUX_MARK_NO_FOLDER: &str = "__VELLIS_TMUX_NO_FOLDER__";
 
 /// The fixed part of [`remote_new_session_command`], after the lines that set
-/// `vl_name`, `vl_cwd` and `vl_launch` (single-quoted by Rust; `vl_cwd` is the
-/// folder with each `#` as `##`, see [`remote_new_session_command`]). It finds tmux
-/// as [`REMOTE_TMUX_COMMAND`] does, runs `new-session -d -P -F
+/// `vl_name`, `vl_cwd`, `vl_launch` and `vl_folder` (single-quoted by Rust;
+/// `vl_folder` is the folder as written, `vl_cwd` the same with each `#` as
+/// `##`, see [`remote_new_session_command`]). It finds tmux as
+/// [`REMOTE_TMUX_COMMAND`] does; when `vl_folder` is not a folder there, it
+/// prints [`REMOTE_TMUX_MARK_NO_FOLDER`] and never calls tmux. Else it runs `new-session -d -P -F
 /// '#{session_id}' -s "$vl_name" -c "$vl_cwd"` under the tmux watchdog and
-/// prints the id. With a launch word it waits, a few seconds at most, for the
+/// prints the id. requirements.md #113 契約8: when the word is exactly
+/// `claude` and `tmux -V` (under the watchdog too) answers 3.2 or later (the
+/// reading of `tmux_takes_client_features`), the session gets `-e
+/// VELLIS_CLAUDE_NAME=<name>` and the word becomes the fixed line of
+/// [`TmuxLaunch::launch_line`]; otherwise both stay as they are
+/// (`new_session_launch` on this Mac). With a launch word it waits, a few seconds at most, for the
 /// new pane to show something that stays the same (the shell's prompt — the
 /// same idea as `TmuxClient::create_session`), then types the word literally
-/// (`send-keys -l`) and Enter.
+/// (`send-keys -l`) and Enter. When the watchdog cut either `send-keys`, the
+/// word may not have been typed: [`REMOTE_TMUX_MARK_NOT_TYPED`] follows the
+/// id (requirements.md #109 ステージ2, code-review 1 回目の指摘2).
 const REMOTE_TMUX_NEW_SESSION_BODY: &str = concat!(
-    r#"vl_twd="${VELLIS_TMUX_WATCHDOG_SECS:-2}"
+    remote_tmux_preamble!(),
+    r#"if [ -n "$vl_tmux" ] && [ ! -d "$vl_folder" ]; then
+  echo __VELLIS_TMUX_NO_FOLDER__
+elif [ -n "$vl_tmux" ]; then
+  set --
+  if [ "$vl_launch" = claude ]; then
 "#,
-    login_path_prelude!(),
-    find_remote_tmux!(),
-    r#"printf '__VELLIS_TMUX_PATH__ %s\n' "$vl_tmux"
-if [ -n "$vl_tmux" ]; then
+    tmux_watchdog!("vl_out", "-V"),
+    r#"    [ "$vl_ttail" != 0 ] || vl_out=""
+    vl_ver=${vl_out#* }
+    vl_ver=${vl_ver%% *}
+    vl_ver=${vl_ver#next-}
+    vl_major=${vl_ver%%.*}
+    vl_minor=${vl_ver#"$vl_major"}
+    vl_minor=${vl_minor#.}
+    vl_minor=${vl_minor%%.*}
+    vl_minor=${vl_minor%[!0-9]}
+    case "$vl_major:$vl_minor" in
+      *[!0-9:]*|:*|*:) ;;
+      *)
+        if [ "$vl_major" -gt 3 ] || { [ "$vl_major" -eq 3 ] && [ "$vl_minor" -ge 2 ]; }; then
+          set -- -e ""#,
+    claude_name_env!(),
+    r#"=$vl_name"
+          vl_launch='"#,
+    claude_launch_line!(),
+    r#"'
+        fi
+        ;;
+    esac
+  fi
 "#,
-    tmux_watchdog!("vl_id", "new-session -d -P -F '#{session_id}' -s \"$vl_name\" -c \"$vl_cwd\""),
+    tmux_watchdog!("vl_id", "new-session -d -P -F '#{session_id}' \"$@\" -s \"$vl_name\" -c \"$vl_cwd\""),
     r#"  case "$vl_id" in
     '$'*[!0-9]*|'$') vl_id="" ;;
     '$'[0-9]*) ;;
@@ -692,8 +738,14 @@ if [ -n "$vl_tmux" ]; then
     done
 "#,
     tmux_watchdog!("vl_out", "send-keys -t \"$vl_id\" -l \"$vl_launch\""),
+    r#"    vl_typed=""
+    if [ "$vl_ttail" != 0 ]; then
+"#,
     tmux_watchdog!("vl_out", "send-keys -t \"$vl_id\" Enter"),
-    r#"  fi
+    r#"      [ "$vl_ttail" = 0 ] || vl_typed=1
+    fi
+    [ -n "$vl_typed" ] || echo __VELLIS_TMUX_NOT_TYPED__
+  fi
 fi
 echo __VELLIS_TMUX_DONE__
 "#
@@ -703,16 +755,40 @@ echo __VELLIS_TMUX_DONE__
 /// sets `vl_target` (single-quoted by Rust): `kill-session -t "$vl_target"`
 /// under the tmux watchdog.
 const REMOTE_TMUX_KILL_SESSION_BODY: &str = concat!(
-    r#"vl_twd="${VELLIS_TMUX_WATCHDOG_SECS:-2}"
-"#,
-    login_path_prelude!(),
-    find_remote_tmux!(),
-    r#"printf '__VELLIS_TMUX_PATH__ %s\n' "$vl_tmux"
-if [ -n "$vl_tmux" ]; then
+    remote_tmux_preamble!(),
+    r#"if [ -n "$vl_tmux" ]; then
 "#,
     tmux_watchdog!("vl_out", "kill-session -t \"$vl_target\""),
     r#"  if [ "$vl_ttail" = 0 ]; then
     printf '__VELLIS_TMUX_TIMED_OUT__ %s\n' "$vl_twd"
+  fi
+fi
+echo __VELLIS_TMUX_DONE__
+"#
+);
+
+/// Printed by [`remote_rename_session_command`] when `rename-session` ended
+/// with exit code 0 (else tmux refused: the name was taken or the session
+/// ended meanwhile).
+const REMOTE_TMUX_MARK_RENAMED: &str = "__VELLIS_TMUX_RENAMED__";
+
+/// The fixed part of [`remote_rename_session_command`], after the lines that
+/// set `vl_target` and `vl_name` (single-quoted by Rust): `rename-session -t
+/// "$vl_target" "$vl_name"` under the tmux watchdog, its exit code read.
+const REMOTE_TMUX_RENAME_SESSION_BODY: &str = concat!(
+    remote_tmux_preamble!(),
+    r#"if [ -n "$vl_tmux" ]; then
+"#,
+    tmux_watchdog!(
+        @run "vl_out",
+        r#"( ( "$vl_tmux" -u rename-session -t "$vl_target" "$vl_name" 2>/dev/null </dev/null; printf '\n__VL_RN__ %s' "$?" ) | cat ) 3>&- &"#
+    ),
+    r#"  if [ "$vl_ttail" = 0 ]; then
+    printf '__VELLIS_TMUX_TIMED_OUT__ %s\n' "$vl_twd"
+  else
+    case "$vl_out" in
+      *"__VL_RN__ 0") echo __VELLIS_TMUX_RENAMED__ ;;
+    esac
   fi
 fi
 echo __VELLIS_TMUX_DONE__
@@ -724,20 +800,28 @@ echo __VELLIS_TMUX_DONE__
 /// command). The name is cleaned as a new session's (`sanitize_tmux_session_name`;
 /// nothing left → Err) and, like the path, single-quoted. The path's `#` go as
 /// `##` first ([`escape_tmux_format`]; Issue #1045: tmux expands `-c` as a
-/// format); the only things
-/// started are [`TmuxLaunch`]'s words (`claude`, `codex`; nothing for the
-/// shell). Its output: [`parse_remote_tmux_run`].
+/// format), and as written for the check that it is a folder there (要件111
+/// 契約8・19); the only things started are [`TmuxLaunch`]'s words (`claude`, `codex`; nothing for the
+/// shell). Where the machine's tmux can, the body names Claude Code after the
+/// session (要件113 契約8). Its output: [`parse_remote_tmux_run`].
 pub fn remote_new_session_command(name: &str, path: &str, launch: TmuxLaunch) -> Result<String, String> {
+    new_session_command_typing(name, path, launch.command_line().unwrap_or(""))
+}
+
+/// [`remote_new_session_command`] typing `word` (checked by the caller; an
+/// empty word types nothing) into the new session's shell. requirements.md
+/// #109 ステージ2 types `claude attach <id>` this way.
+pub(crate) fn new_session_command_typing(name: &str, path: &str, word: &str) -> Result<String, String> {
     let name = sanitize_tmux_session_name(name).ok_or_else(|| TMUX_EMPTY_NAME_MESSAGE.to_string())?;
     if path.is_empty() {
         return Err("This window has no folder.".to_string());
     }
-    let word = launch.command_line().unwrap_or("");
     Ok(format!(
-        "vl_name={}\nvl_cwd={}\nvl_launch={}\n{REMOTE_TMUX_NEW_SESSION_BODY}",
-        shell_quote(&name),
-        shell_quote(&escape_tmux_format(path)),
-        shell_quote(word)
+        "vl_name={}\nvl_cwd={}\nvl_launch={}\nvl_folder={}\n{REMOTE_TMUX_NEW_SESSION_BODY}",
+        shell_quote(&tmux_literal_arg(&name)),
+        shell_quote(&tmux_literal_arg(&escape_tmux_format(path))),
+        shell_quote(word),
+        shell_quote(path)
     ))
 }
 
@@ -751,6 +835,80 @@ pub fn remote_kill_session_command(session_id: &str) -> Result<String, String> {
     Ok(format!("vl_target={}\n{REMOTE_TMUX_KILL_SESSION_BODY}", shell_quote(session_id)))
 }
 
+/// Whether a line of `stdout` is `mark`.
+fn has_mark_line(stdout: &str, mark: &str) -> bool {
+    stdout.lines().any(|line| line.trim_end() == mark)
+}
+
+/// requirements.md #113 契約8: the command that renames the session
+/// `session_id` (`$N` only; anything else → Err) to `name`, cleaned like a new
+/// session's name (nothing left → Err), on the window's machine. A `;` at the
+/// end goes as tmux takes it ([`tmux_literal_arg`]).
+pub fn remote_rename_session_command(session_id: &str, name: &str) -> Result<String, String> {
+    let name = sanitize_tmux_session_name(name).ok_or_else(|| TMUX_EMPTY_NAME_MESSAGE.to_string())?;
+    if !is_tmux_session_id(session_id) {
+        return Err("Not a tmux session id.".to_string());
+    }
+    Ok(format!("vl_target={}\nvl_name={}\n{REMOTE_TMUX_RENAME_SESSION_BODY}", shell_quote(session_id), shell_quote(&tmux_literal_arg(&name))))
+}
+
+/// What [`rename_remote_session`] did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemoteRenamed {
+    /// The name the session now has (cleaned).
+    pub name: String,
+    /// The session renamed (`$N`); `None` when the name cleans to the one it
+    /// has: nothing was run on the machine.
+    pub session_id: Option<String>,
+}
+
+/// requirements.md #113 契約8: `TmuxClient::rename_session_by_name` on `host`:
+/// rename the listed session named exactly `session` to `requested` cleaned.
+/// `run` runs one fixed command on the machine and gives its standard output:
+/// the listing (the id, and whether the name is taken), then the rename. What
+/// tmux refuses after the listing is an error too.
+pub async fn rename_remote_session<F, Fut>(host: &str, session: &str, requested: &str, run: F) -> Result<RemoteRenamed, String>
+where
+    F: Fn(String) -> Fut,
+    Fut: Future<Output = Result<String, RemoteFailure>>,
+{
+    let name = sanitize_tmux_session_name(requested).ok_or_else(|| TMUX_EMPTY_NAME_MESSAGE.to_string())?;
+    if name == session {
+        return Ok(RemoteRenamed { name, session_id: None });
+    }
+    let listed = run(REMOTE_TMUX_COMMAND.to_string()).await.and_then(|stdout| parse_remote_tmux_output(&stdout));
+    let read = require_remote_tmux(host, listed)?;
+    let id = remote_session_id(&read, session)?;
+    if read.sessions.iter().any(|s| s.name == name) {
+        return Err(session_exists_message(&name));
+    }
+    let answer = run(remote_rename_session_command(&id, &name)?).await;
+    let renamed = answer.as_ref().is_ok_and(|out| has_mark_line(out, REMOTE_TMUX_MARK_RENAMED));
+    remote_tmux_run_session(host, answer)?;
+    if !renamed {
+        return Err(format!(
+            "Could not rename tmux session {session} on {}. It may have ended, or the name may have been taken.",
+            clean(host, 80)
+        ));
+    }
+    Ok(RemoteRenamed { name, session_id: Some(id) })
+}
+
+/// A machine's listing for making, ending or renaming a session there; no
+/// tmux there, or a failure, as its one line.
+pub(crate) fn require_remote_tmux(host: &str, read: Result<RemoteTmuxRead, RemoteFailure>) -> Result<RemoteTmuxRead, String> {
+    let read = read.map_err(|failure| remote_tmux_failure_message(host, &failure))?;
+    if read.tmux_path.is_none() {
+        return Err(REMOTE_TMUX_NOT_INSTALLED_MESSAGE.to_string());
+    }
+    Ok(read)
+}
+
+/// The id of the session named exactly `session` in a machine's listing.
+pub(crate) fn remote_session_id(read: &RemoteTmuxRead, session: &str) -> Result<String, String> {
+    read.sessions.iter().find(|s| s.name == session).map(|s| s.id.clone()).ok_or_else(|| session_gone_message(session))
+}
+
 /// One run of [`remote_new_session_command`] or [`remote_kill_session_command`], read.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RemoteTmuxRun {
@@ -758,6 +916,45 @@ pub enum RemoteTmuxRun {
     NoTmux,
     /// tmux ran; the new session's id (a new session's run), if tmux made one.
     Done { session: Option<String> },
+    /// requirements.md #109 ステージ2: the session `session` (`$N`) was made,
+    /// but its word could not be typed ([`REMOTE_TMUX_MARK_NOT_TYPED`]).
+    NotTyped { session: String },
+    /// requirements.md #111 契約8・19: the new session's folder is not a
+    /// folder there; nothing was made ([`REMOTE_TMUX_MARK_NO_FOLDER`]).
+    NoFolder,
+}
+
+/// The one line when a new session's `folder` (as Rust gave it to the
+/// command) is not a folder on its machine: the words of this Mac's.
+pub(crate) fn remote_folder_not_found_message(folder: &str) -> String {
+    format!("Folder not found: {folder}.")
+}
+
+/// One run of [`remote_new_session_command`] in `folder` on `host`, read:
+/// the new session's id, if tmux made one. A folder that is not there as its
+/// one line (要件111 契約8・19); the rest as [`remote_tmux_run_session`].
+pub fn remote_new_session_answer(host: &str, folder: &str, stdout: Result<String, RemoteFailure>) -> Result<Option<String>, String> {
+    match &stdout {
+        Ok(out) if parse_remote_tmux_run(out) == Ok(RemoteTmuxRun::NoFolder) => Err(remote_folder_not_found_message(folder)),
+        _ => remote_tmux_run_session(host, stdout),
+    }
+}
+
+/// One run on `host` of [`remote_kill_session_command`] or
+/// [`remote_rename_session_command`], or of a new session's whose folder is there (its stdout, or the failure to run it),
+/// read: the new session's id, if tmux made one. No tmux there, or a
+/// failure, as its one line.
+pub(crate) fn remote_tmux_run_session(host: &str, stdout: Result<String, RemoteFailure>) -> Result<Option<String>, String> {
+    match stdout.and_then(|stdout| parse_remote_tmux_run(&stdout)) {
+        Ok(RemoteTmuxRun::NoTmux) => Err(REMOTE_TMUX_NOT_INSTALLED_MESSAGE.to_string()),
+        Ok(RemoteTmuxRun::Done { session }) => Ok(session),
+        // 要件108's "+" as before: the session was made, so it is opened (its
+        // word may be typed by hand there).
+        Ok(RemoteTmuxRun::NotTyped { session }) => Ok(Some(session)),
+        // Only a new session's run says so: `remote_new_session_answer` reads it first.
+        Ok(RemoteTmuxRun::NoFolder) => Err(remote_tmux_failure_message(host, &unreadable("The output has a mark of another command."))),
+        Err(failure) => Err(remote_tmux_failure_message(host, &failure)),
+    }
 }
 
 /// Read one run of [`remote_new_session_command`] or
@@ -765,13 +962,18 @@ pub enum RemoteTmuxRun {
 /// empty without tmux), then (a new session's) the
 /// id, then the end mark. Over [`REMOTE_TMUX_OUTPUT_MAX_BYTES`] or without
 /// its marks → `Unreadable`; the watchdog's cut-off mark → `Unreadable("tmux
-/// did not answer within <N> s.")`.
+/// did not answer within <N> s.")`. [`REMOTE_TMUX_MARK_NOT_TYPED`] after the
+/// tmux mark, with a session made → `NotTyped` (before the tmux mark it is
+/// the rc files' output and does not count); [`REMOTE_TMUX_MARK_NO_FOLDER`]
+/// there → `NoFolder`.
 pub fn parse_remote_tmux_run(stdout: &str) -> Result<RemoteTmuxRun, RemoteFailure> {
     if stdout.len() > REMOTE_TMUX_OUTPUT_MAX_BYTES {
         return Err(unreadable(format!("The output is larger than {REMOTE_TMUX_OUTPUT_MAX_BYTES} bytes.")));
     }
     let mut tmux: Option<&str> = None;
     let mut session: Option<String> = None;
+    let mut not_typed = false;
+    let mut no_folder = false;
     for line in stdout.lines().map(str::trim_end) {
         if tmux.is_none() {
             tmux = mark_value(line, REMOTE_TMUX_MARK_PATH);
@@ -782,12 +984,205 @@ pub fn parse_remote_tmux_run(stdout: &str) -> Result<RemoteTmuxRun, RemoteFailur
         }
         if let Some(value) = mark_value(line, REMOTE_TMUX_MARK_SESSION) {
             session = is_tmux_session_id(value).then(|| value.to_string());
+        } else if mark_value(line, REMOTE_TMUX_MARK_NOT_TYPED).is_some() {
+            not_typed = true;
+        } else if mark_value(line, REMOTE_TMUX_MARK_NO_FOLDER).is_some() {
+            no_folder = true;
         } else if mark_value(line, REMOTE_TMUX_MARK_DONE).is_some() {
-            return Ok(match tmux {
-                Some("") => RemoteTmuxRun::NoTmux,
-                _ => RemoteTmuxRun::Done { session },
+            return Ok(match (tmux, session) {
+                (Some(""), _) => RemoteTmuxRun::NoTmux,
+                _ if no_folder => RemoteTmuxRun::NoFolder,
+                (_, Some(session)) if not_typed => RemoteTmuxRun::NotTyped { session },
+                (_, session) => RemoteTmuxRun::Done { session },
             });
         }
     }
     Err(unreadable(if tmux.is_none() { "The output has no tmux mark." } else { "The output has no end mark." }))
+}
+
+// ---------------------------------------------------------------------------
+// Typing /rename into the Claude Codes of a renamed session
+// (requirements.md #113 契約8; the judgement is `claude_rename.rs`')
+// ---------------------------------------------------------------------------
+
+/// The fixed part of [`remote_look_command`], after the lines that set
+/// `vl_target`, `vl_pids` and `vl_agents`. It prints, each line with a letter
+/// in front so that nothing on a screen can stand for a mark: `f <pid> <pgid>
+/// <tpgid> <tty>` of the agents (`ps` of the login shell's `PATH`: macOS and
+/// Linux alike), then for each pane of the session whose pid is in `vl_pids`,
+/// `p <pid> <pane> <in a mode> <synchronize-panes> <tty>` and, when its screen
+/// could be read, `c <the cksum of the screen>` and the screen as `s <line>`s.
+const REMOTE_TMUX_LOOK_BODY: &str = concat!(
+    remote_tmux_preamble!(),
+    r#"if [ -n "$vl_tmux" ]; then
+  ( PATH="$vl_path"; export PATH; ps -o pid=,pgid=,tpgid=,tty= -p "$vl_agents" 2>/dev/null </dev/null ) | LC_ALL=C sed 's/^/f /'
+"#,
+    tmux_watchdog!(
+        "vl_panes",
+        "list-panes -s -t \"$vl_target\" -F '#{pane_pid} #{pane_id} #{pane_in_mode} #{synchronize-panes} #{pane_tty}'"
+    ),
+    r#"  [ "$vl_ttail" != 0 ] || vl_panes=""
+  printf '%s\n' "$vl_panes" | while read -r vl_a vl_pane vl_c; do
+    case " $vl_pids " in *" $vl_a "*) ;; *) continue ;; esac
+    printf 'p %s %s %s\n' "$vl_a" "$vl_pane" "$vl_c"
+"#,
+    tmux_watchdog!("vl_out", "capture-pane -e -p -t \"$vl_pane\""),
+    r#"    [ "$vl_ttail" != 0 ] || continue
+    printf 'c %s\n' "$(printf '%s\n' "$vl_out" | cksum)"
+    printf '%s\n' "$vl_out" | LC_ALL=C sed 's/^/s /'
+  done
+fi
+echo __VELLIS_TMUX_DONE__
+"#
+);
+
+/// The command that looks at the panes of the session `session_id` (`$N`
+/// only) whose processes are `pane_pids`, and at the processes `agent_pids`
+/// in them. Its output: [`parse_remote_look`].
+pub(crate) fn remote_look_command(session_id: &str, pane_pids: &[i32], agent_pids: &[i32]) -> Result<String, String> {
+    if !is_tmux_session_id(session_id) {
+        return Err("Not a tmux session id.".to_string());
+    }
+    let joined = |pids: &[i32], sep: &str| shell_quote(&pids.iter().map(i32::to_string).collect::<Vec<_>>().join(sep));
+    Ok(format!(
+        "vl_target={}\nvl_pids={}\nvl_agents={}\n{REMOTE_TMUX_LOOK_BODY}",
+        shell_quote(session_id),
+        joined(pane_pids, " "),
+        joined(agent_pids, ",")
+    ))
+}
+
+/// A pane as one run of [`remote_look_command`] saw it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct RemotePaneLook {
+    pub pid: i32,
+    pub id: String,
+    /// Neither in a mode (copy-mode) nor in a window with synchronize-panes on.
+    pub takes_keys: bool,
+    pub tty: String,
+    /// The screen's cksum and the screen (`capture-pane -e`); `None` when it
+    /// could not be read.
+    pub screen: Option<(String, String)>,
+}
+
+/// One run of [`remote_look_command`], read.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct RemoteLook {
+    pub panes: Vec<RemotePaneLook>,
+    /// The terminal each agent holds the foreground of, by pid (as `ps`
+    /// writes it: `ttys003`, `pts/3`).
+    foreground: HashMap<i32, String>,
+}
+
+impl RemoteLook {
+    /// `process::holds_foreground_of` for a process of the machine.
+    pub fn holds_foreground_of(&self, pid: i32, tty: &str) -> bool {
+        self.foreground.get(&pid).is_some_and(|held| held == short_tty(tty))
+    }
+}
+
+/// Read one run of [`remote_look_command`]; `None` when it is not whole. A
+/// pane or process line of another shape is skipped.
+pub(crate) fn parse_remote_look(stdout: &str) -> Option<RemoteLook> {
+    let mut look = RemoteLook::default();
+    let mut lines = stdout.lines().skip_while(|line| mark_value(line.trim_end(), REMOTE_TMUX_MARK_PATH).is_none());
+    lines.next()?;
+    // Whether the last pane line was read: the screen after it is its.
+    let mut pane_read = false;
+    for line in lines {
+        if line.trim_end() == REMOTE_TMUX_MARK_DONE {
+            return Some(look);
+        }
+        let (kind, rest) = line.split_once(' ').unwrap_or((line, ""));
+        let words: Vec<&str> = rest.split_whitespace().collect();
+        match (kind, words.as_slice()) {
+            ("f", [pid, pgid, tpgid, tty]) if pgid == tpgid => {
+                if let Ok(pid) = pid.parse() {
+                    look.foreground.insert(pid, tty.to_string());
+                }
+            }
+            ("p", words) => {
+                let pane = match words {
+                    [pid, id, in_mode, synchronized, tty] if is_tmux_pane_id(id) => pid.parse().ok().map(|pid| RemotePaneLook {
+                        pid,
+                        id: id.to_string(),
+                        takes_keys: pane_takes_keys(in_mode, synchronized),
+                        tty: tty.to_string(),
+                        screen: None,
+                    }),
+                    _ => None,
+                };
+                pane_read = pane.is_some();
+                look.panes.extend(pane);
+            }
+            ("c", _) if pane_read => {
+                if let Some(pane) = look.panes.last_mut() {
+                    pane.screen = Some((rest.trim().to_string(), String::new()));
+                }
+            }
+            ("s", _) if pane_read => {
+                if let Some((_, screen)) = look.panes.last_mut().and_then(|pane| pane.screen.as_mut()) {
+                    screen.push_str(rest);
+                    screen.push('\n');
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Printed by [`remote_type_line_command`] when the line and Enter were typed.
+const REMOTE_TMUX_MARK_TYPED: &str = "__VELLIS_TMUX_TYPED__";
+
+/// The fixed part of [`remote_type_line_command`], after the lines that set
+/// `vl_pane`, `vl_sum`, `vl_line`, `vl_name` and `vl_shown`. Just before
+/// typing it looks again: only when the pane is there, in no mode, with
+/// synchronize-panes off, its session still has the name typed (`vl_shown`: as
+/// tmux writes one with a `\`; a later rename has a follow of its own), and its
+/// screen is the one judged (its cksum), the line is typed literally, then
+/// Enter.
+const REMOTE_TMUX_TYPE_LINE_BODY: &str = concat!(
+    remote_tmux_preamble!(),
+    r#"if [ -n "$vl_tmux" ]; then
+"#,
+    tmux_watchdog!("vl_mode", "display-message -p -t \"$vl_pane\" '#{pane_in_mode} #{synchronize-panes} #{session_name}'"),
+    r#"  [ "$vl_ttail" != 0 ] || vl_mode=""
+  case "$vl_mode" in "0 0 $vl_name"|"0 0 $vl_shown") ;; *) vl_mode="" ;; esac
+"#,
+    tmux_watchdog!("vl_out", "capture-pane -e -p -t \"$vl_pane\""),
+    r#"  if [ "$vl_ttail" != 0 ] && [ -n "$vl_mode" ] && [ "$(printf '%s\n' "$vl_out" | cksum)" = "$vl_sum" ]; then
+"#,
+    tmux_watchdog!("vl_out", "send-keys -t \"$vl_pane\" -l \"$vl_line\""),
+    r#"    if [ "$vl_ttail" != 0 ]; then
+"#,
+    tmux_watchdog!("vl_out", "send-keys -t \"$vl_pane\" Enter"),
+    r#"      [ "$vl_ttail" = 0 ] || echo __VELLIS_TMUX_TYPED__
+    fi
+  fi
+fi
+echo __VELLIS_TMUX_DONE__
+"#
+);
+
+/// The command that types `line` (as tmux takes it: `tmux_literal_arg`) and Enter
+/// into the pane `pane_id` (`%N` only), if its session is still named `name`
+/// and its screen still has the cksum `sum` of the look. Its output: [`remote_line_typed`].
+pub(crate) fn remote_type_line_command(pane_id: &str, sum: &str, name: &str, line: &str) -> Result<String, String> {
+    if !is_tmux_pane_id(pane_id) {
+        return Err("Not a tmux pane id.".to_string());
+    }
+    Ok(format!(
+        "vl_pane={}\nvl_sum={}\nvl_line={}\nvl_name={}\nvl_shown={}\n{REMOTE_TMUX_TYPE_LINE_BODY}",
+        shell_quote(pane_id),
+        shell_quote(sum),
+        shell_quote(line),
+        shell_quote(name),
+        shell_quote(&name.replace('\\', "\\\\"))
+    ))
+}
+
+/// Whether one run of [`remote_type_line_command`] typed its line.
+pub(crate) fn remote_line_typed(stdout: &str) -> bool {
+    has_mark_line(stdout, REMOTE_TMUX_MARK_TYPED)
 }

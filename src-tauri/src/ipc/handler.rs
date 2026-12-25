@@ -375,6 +375,8 @@ pub(crate) async fn handle_switch_root(
 
     // Drop the lock before emitting and before awaiting the coordinator.
     drop(wm);
+    // requirements.md #124 契約1 の 7: the Agents window lists the new root now.
+    crate::agents::windows_changed(app);
 
     let coordinator = state.coordinator.clone();
     let new_watch = match coordinator

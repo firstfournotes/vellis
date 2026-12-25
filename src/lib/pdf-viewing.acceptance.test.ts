@@ -24,7 +24,7 @@
  *    - `pdfViewMode(uri: string): PdfViewMode`
  *      `type PdfViewMode = 'inline' | 'remote'`
  *      ローカル(file スキーム)=`'inline'`(アプリ内インライン表示)・ssh リモート=
- *      `'remote'`(プレースホルダ+導線なし=契約⑤・初版ローカル限定。判別は URI スキーム
+ *      `'inline'`(要件133 契約6 で改めた。前は `'remote'`=プレースホルダ+導線なし=契約⑤・初版ローカル限定。判別は URI スキーム
  *      のみで、パスの中身では分岐しない=要件#28 ⑥と同型・backlog #60 の O(n²) を
  *      顕在化させない)
  *    - `planOpenPdfExternally(uri: string): { command: 'open_path'; path: string } | null`
@@ -163,15 +163,16 @@ describe('detectFileType — pdf を pdf と判定する(要件#29)', () => {
 // pdfViewMode — インライン可否の一点判定(要件#29 契約⑤=初版ローカル限定)
 // ---------------------------------------------------------------------------
 
-describe('pdfViewMode — ローカル=inline・ssh=remote(要件#29 契約⑤)', () => {
+// 要件133 で改めた(2026-12-24・仕様の変更に合わせる。根拠= req-133.md 契約6・AC-133-5): ssh も表示の側。前は `remote`(要件#29 契約⑤)
+describe('pdfViewMode — ローカルも ssh も inline(要件#29 契約⑤ → 要件133 契約6)', () => {
 	test('ローカルの pdf はインライン表示(inline)', () => {
 		expect(pdfViewMode(PDF)).toBe('inline');
 		expect(pdfViewMode('file:///tmp/spec.pdf')).toBe('inline');
 	});
 
-	test('ssh リモートは remote(契約⑤=対象外・プレースホルダ+導線なし)', () => {
-		expect(pdfViewMode(SSH_PDF)).toBe('remote');
-		expect(pdfViewMode('ssh://host/remote/spec.pdf')).toBe('remote');
+	test('ssh リモートも手元と同じビューアで表示する(要件133 契約6)', () => {
+		expect(pdfViewMode(SSH_PDF)).toBe('inline');
+		expect(pdfViewMode('ssh://host/remote/spec.pdf')).toBe('inline');
 	});
 
 	test('リモート判別は URI スキームのみ(パス中の "ssh" では分岐しない)', () => {

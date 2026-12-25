@@ -513,6 +513,14 @@ pub(crate) fn first_nonempty_line(text: &str) -> Option<String> {
         .map(str::to_string)
 }
 
+/// The line when `claude rm <id>` (on `host`; `None`: This Mac) was stopped
+/// at its time limit: it may have removed part of the session (requirements.md
+/// #110 の判断 11).
+pub(crate) fn claude_rm_timed_out_message(id: &str, host: Option<&str>) -> String {
+    let on = host.map(|host| format!(" on {host}")).unwrap_or_default();
+    format!("`{CLAUDE_EXECUTABLE} rm {id}` did not finish in time{on}; the session may be partly removed.")
+}
+
 /// requirements.md #110 契約4・7: run `program rm <id>` (no shell, stdin
 /// closed so a question is never waited for, stopped with its process group
 /// past `timeout`). An id of another shape starts nothing. `Err` is one line:
@@ -525,7 +533,7 @@ pub fn run_claude_rm(program: &Path, id: &str, path_env: Option<&str>, timeout: 
     let finished = run_with_timeout(program, &args, path_env, None, timeout).map_err(|e| match e {
         RunError::NotFound => CLAUDE_NOT_FOUND_MESSAGE.to_string(),
         RunError::TimedOut => {
-            format!("`{CLAUDE_EXECUTABLE} rm {id}` did not finish in time; the session may be partly removed.")
+            claude_rm_timed_out_message(id, None)
         }
         RunError::Spawn(message) => first_nonempty_line(&message).unwrap_or(message),
     })?;

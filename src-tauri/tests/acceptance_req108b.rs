@@ -137,6 +137,8 @@
 //!   (古さを見ない `kept` は使わない。名前を残すなら commands からは呼ばない)。控えが古い・無い・key/id が無い → 1 回読み直す(今のまま)
 //! - L1(要件102 契約11 の 2 と同じ): ssh の root で、root の外(範囲の外)の行の key は押しても `nothing`。`remote_row_of` は控えでも
 //!   読み直しでも `remote_panel_rows(` で範囲に絞ってから key を引く(`read.rows` から直に引かない)。引けなければ `AgentPanelOpen::Nothing`
+//!   → 要件111 で改めた(2026-12-19): 押したときはそのマシンの読みのすべての行から `remote_panel_row(` で引く(L1 の 2 件を書き換えた。
+//!   区分・根拠・前後はそれぞれのテストの頭)
 //!
 //! ## implementer への契約の追記(直しの周 2・test-writer 2026-12-13。/code-review 2 回目の指摘1・3。指摘2 は直さない=契約11 の範囲のまま)
 //! ```rust
@@ -171,7 +173,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use vellis_lib::agent_panel::remote::{
-    remote_agent_pane_pid, remote_attach_key, remote_claude_attach_args, remote_open_plan, remote_panel_read, remote_panel_rows, remote_read_fresh,
+    remote_agent_pane_pid, remote_attach_key, remote_claude_attach_args, remote_open_plan, remote_panel_read, remote_panel_row, remote_panel_rows, remote_read_fresh,
     remote_root_display, remote_select_pane_command, RemotePanelOpenPlan, RemotePanelRead, RemotePanelReads, REMOTE_PANEL_READ_FRESH_MS,
 };
 use vellis_lib::agent_panel::{
@@ -1236,6 +1238,13 @@ fn ac108_16_no_command_is_added() {
         // 要件104 で改めた(2026-12-13・docs/requirements/req-104.md「要件側更新の承認」3): 帯の棒から Usage の窓を開く command。要件108 が足したものではない
         // (同じ要件104 の usage_limits・usage_report は名前に agent・claude・remote・ssh を含まないので、この集合の外)
         "agents_open_usage",
+        // 要件124 で改めた(2026-12-21・仕様の変更に合わせる。根拠= req-124.md 契約3 の 4・5): Agents の窓の組の Show Window の command。要件108 が足したものではない
+        "agents_show_root_window",
+        // 要件125 で改めた(2026-12-21・仕様の変更に合わせる。根拠= req-125.md 契約3 の 1): Agents の窓のマシンの見出しの New Window の command。要件108 が足したものではない
+        "agents_new_window",
+        // 要件129 で改めた(2026-12-22・仕様の変更に合わせる。根拠= req-129.md 契約2 の 5): マシンに結びついた Dashboard のリモートのフォルダの一覧の
+        // command(名前に remote を含む)。要件108 が足したものではない
+        "list_remote_folders",
     ]
     .into_iter()
     .collect();
@@ -1253,15 +1262,29 @@ fn ac108_16_no_command_is_added() {
 // 直しの周(2026-12-13): reviewer の L1・/code-review の指摘2・4
 // ===========================================================================
 
-/// L1(要件102 契約11 の 2 と同じ): ssh の root で、root の外の行の key を押しても何もしない。押したときの引き方
-/// (= `remote_row_of` の `remote_panel_rows(&read.rows, root_path, home).find(key)`)は、範囲の外の行を引かない。範囲で絞らなければ
-/// `remote_open_plan` は何かを開く行であることも確かめる(絞りが効いていることの証し)。
+/// L1 → 要件111 で改めた(2026-12-19・区分=仕様の変更に合わせる。根拠= req-111.md 契約2 の 3・14〔Sessions のパネルの tmux の
+/// セッションの行は、そのマシンの読みのすべてのエージェントを子の行に持ち、子の行は押して開ける〕と、手元の `agent_panel_open` が
+/// この Mac のすべての行〔`local_rows(`〕で引くこと。オーケストレーターの指示 P1)。
+/// 前の名前= `ac108_9_l1_a_key_outside_the_root_is_not_found_by_a_press`。前の期待= 「root の外の行の key は押しても何もしない
+/// (範囲 `remote_panel_rows` で引く)」。後の期待= 「押したときはそのマシンの読みのすべての行から key で引く(`remote_panel_row`):
+/// root の外の行も、root の下の行も引けて、引けた行は `remote_open_plan` で開く先がある。ほかのホストの key・手元の key・パスは引けない。
+/// 読みと違うホストを渡しても引けない」。`remote_panel_rows`(一覧の範囲)そのものの期待は ac108_8 が今のまま固定している。
 #[test]
-fn ac108_9_l1_a_key_outside_the_root_is_not_found_by_a_press() {
+fn ac108_9_l1_a_key_outside_the_root_is_found_by_a_press_on_the_same_machine() {
     let (rows, sessions, ps_entries, panes) = remote_fixture();
     let facts = facts_from_ps(&ps_entries);
     let parent_of = |pid: i32| facts.get(&pid).map(|f| f.parent);
-    let lookup = |key: &str| remote_panel_rows(&rows, "/home/alice/notes", Some(HOME)).into_iter().find(|r| r.key == key);
+    let read = RemotePanelRead {
+        rows: rows.clone(),
+        sessions: sessions.clone(),
+        parents: facts.iter().map(|(pid, f)| (*pid, f.parent)).collect(),
+        tmux_panes: panes.clone(),
+        home: Some(HOME.to_string()),
+        claude: "/usr/local/bin/claude".to_string(),
+        path: None,
+        worktrees: Default::default(),
+    };
+    let lookup = |key: &str| remote_panel_row(&read, "mini", key);
 
     let outside: Vec<&AgentRow> = rows
         .iter()
@@ -1269,36 +1292,37 @@ fn ac108_9_l1_a_key_outside_the_root_is_not_found_by_a_press() {
         .collect();
     assert_eq!(outside.len(), 2, "fixture: ~/notes-other (pid 820, tmux の外) and /srv/elsewhere (Background e0e0e0e0): {:?}", keys(&rows));
     for row in outside {
-        let pane = row.pid.and_then(|pid| remote_agent_pane_pid(pid, &parent_of, &panes));
         assert!(
-            remote_open_plan(row, &sessions, pane).is_some(),
-            "fixture: {} would open something if it were looked up without the range",
+            remote_panel_rows(&rows, "/home/alice/notes", Some(HOME)).iter().all(|r| r.key != row.key),
+            "fixture: {} is outside the root's range (the list leaves it out)",
             row.key
         );
-        assert_eq!(lookup(&row.key), None, "{}: outside the root, a press finds no row (→ nothing)", row.key);
+        let found = lookup(&row.key);
+        assert_eq!(found.as_ref(), Some(row), "{}: outside the root, a press on the same machine finds the row", row.key);
+        let pane = row.pid.and_then(|pid| remote_agent_pane_pid(pid, &parent_of, &panes));
+        assert!(remote_open_plan(found.as_ref().unwrap(), &sessions, pane).is_some(), "{}: … and it opens something", row.key);
     }
-    for row in remote_panel_rows(&rows, "/home/alice/notes", Some(HOME)) {
-        assert_eq!(lookup(&row.key).as_ref(), Some(&row), "{}: a row under the root is found as before", row.key);
+    for row in &rows {
+        assert_eq!(lookup(&row.key).as_ref(), Some(row), "{}: every row of the machine's read is found, unchanged", row.key);
+        assert_eq!(remote_panel_row(&read, "build", &row.key), None, "{}: asked for another host, the row is not found", row.key);
     }
     for key in ["remote:other:pid:700", "pid:700", "", "/home/alice/notes"] {
         assert_eq!(lookup(key), None, "{key:?}: another host's key, a local key or a path finds nothing");
     }
 }
 
-/// L1(走査): 押したときの行の引き方は、控えでも読み直しでも範囲(`remote_panel_rows(`)を通る。引けなければ `nothing`。
+/// L1(走査)→ 要件111 で改めた(2026-12-19・区分=仕様の変更に合わせる。根拠= 上と同じ)。
+/// 前の名前= `ac108_9_l1_the_press_looks_the_key_up_in_the_range_only`。前の期待= 「`remote_row_of` は範囲(`remote_panel_rows(` か
+/// `remote_panel_rows_and_worktrees(`)を通して引き、マシンのすべての行からは引かない」。後の期待= 「`remote_row_of` は控えでも
+/// 読み直しでも `remote_panel_row(`(そのマシンの読みのすべての行・そのマシンの key だけ)で引き、範囲の関数では絞らない」。
+/// 「押したときは `remote_row_of` で引き、引けなければ `AgentPanelOpen::Nothing`」は今のまま。
 #[test]
-fn ac108_9_l1_the_press_looks_the_key_up_in_the_range_only() {
+fn ac108_9_l1_the_press_looks_the_key_up_in_every_row_of_the_machine() {
     let code = panel_commands_code();
     let body = fn_body(&code, "remote_row_of");
-    // Issue #1022(2026-12-13 書き換え): 範囲は cwd の範囲(`remote_panel_rows(`)か、外の worktree の行を足した
-    // `remote_panel_rows_and_worktrees(`(acceptance_issue1022.rs が後者を求める)。どちらでも範囲の外の key は引かない。
-    assert!(
-        body.contains("remote_panel_rows(") || body.contains("remote_panel_rows_and_worktrees("),
-        "remote_row_of looks the key up among the rows of the panel's range"
-    );
-    let flat = squash(&body);
-    for direct in [".rows.iter()", ".rows.into_iter()", "read.rows.iter", "rows.iter().find("] {
-        assert!(!flat.contains(direct), "remote_row_of never looks a key up in every row of the machine (`{direct}`)");
+    assert!(body.contains("remote_panel_row("), "remote_row_of looks the key up with remote_panel_row (every row of the machine's read)");
+    for range in ["remote_panel_rows(", "remote_panel_rows_and_worktrees("] {
+        assert!(!body.contains(range), "remote_row_of no longer narrows the rows to the panel's range (`{range}`)");
     }
     let open = squash(&fn_body(&code, "open_ssh_root_row"));
     let at = open.find("remote_row_of(").expect("a press of an ssh root looks its row up with remote_row_of");

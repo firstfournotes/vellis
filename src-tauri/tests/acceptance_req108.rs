@@ -60,6 +60,7 @@
 //! - `tmux_open`・`tmux_reveal`: `host` は `remote_tmux_host_allowed(`(登録した一覧は `read_remote_hosts(`・窓の root のホストは
 //!   `ssh_root_target(`)で確かめる。`check_registered_host(` を通らない(通ると登録していない窓のホストで開けない・付け直せない)
 //! - `tmux_rename_session` は ssh の root を今のまま `TMUX_REMOTE_ROOT_MESSAGE` で断る(要件108 (d) に入っていない)
+//!   → 要件113 ステージ2(req-113.md 契約8・AC-113-7)で断らなくなった(2026-12-23)。接続先で改名する形は acceptance_req113s2b.rs
 //! - `run_fixed_command` の `command` は `&str` に広げる(組み立てた文字列を回すため。コンパイルで分かるので走査しない)
 //!
 //! ## 判断の記録(test-writer 2026-12-12)
@@ -267,6 +268,8 @@ fn first_call_reaching(code: &str, extra: &[&str], body: &str, needle: &str, dep
     None
 }
 
+// 要件129: 使っていた ac108_1(Dashboard の roots の後)の assert を外したので今は使わない(ほかの試験が使うときのために残す)。
+#[allow(dead_code)]
 fn has_word(text: &str, word: &str) -> bool {
     idents(text).iter().any(|w| w == word)
 }
@@ -711,26 +714,25 @@ fn ac108_1_tmux_list_answers_the_panel_listing() {
     let ret = squash(&after[..after.find('{').expect("tmux_list has a body")]);
     assert_eq!(ret, "->Result<TmuxPanelListing,String>", "tmux_list returns TmuxPanelListing");
     let params = squash(&command_params(&code, "tmux_list"));
-    assert!(params.contains("show_all:bool") && params.contains("roots:Option<Vec<String>>") && params.contains("host:Option<String>"), "the arguments stay: {params}");
+    // 要件129 で改めた(2026-12-22・仕様の変更に合わせる=機能を削った。根拠= req-129.md 契約3 の 1・3): Dashboard の区画が送っていた
+    // `roots`・`host` を外した。前= show_all・roots・host の 3 つが残る・後= show_all だけ(パスも root もページから受けないのは今のまま)。
+    assert!(params.contains("show_all:bool"), "show_all stays: {params}");
+    assert!(!params.contains("roots:") && !params.contains("host:"), "the Dashboard's roots and host are gone (要件129): {params}");
     assert!(!params.contains("path:") && !params.contains("root:"), "the page sends no path or root (契約1・16): {params}");
 }
 
-/// 契約2・10: ssh の root の読みは Dashboard の `roots` を読んだ後(Dashboard は窓の root にかかわらず This Mac)で、
-/// この Mac の tmux を探す前(この Mac に tmux が無くてもリモートを読む)。
+/// 契約2・10: ssh の root の読みは、この Mac の tmux を探す前(この Mac に tmux が無くてもリモートを読む)。
+/// 要件129 で改めた(2026-12-22・仕様の変更に合わせる=機能を削った。根拠= req-129.md 契約3 の 1・3): 前= Dashboard の `roots` を
+/// `dashboard_known_roots(` で読んだ後で、`known`/`roots` を見てから ssh の root を読む・後= Dashboard の `roots` は無いので、その 2 つの
+/// assert を外し、「この Mac の tmux を探す前」だけを残す(テストの名前も合わせた)。
 #[test]
-fn ac108_1_the_ssh_root_read_comes_after_the_dashboards_roots_and_before_this_macs_tmux() {
+fn ac108_1_the_ssh_root_read_comes_before_this_macs_tmux() {
     let code = commands_tmux_code();
     let remote = remote_rs_code();
     let body = fn_body(&code, "tmux_list");
     let (read_at, via) = first_call_reaching(&code, &[&remote], &body, "build_remote_rows(", 3)
         .expect("tmux_list reads the window's ssh host (a call reaching build_remote_rows)");
-    let known_at = body.find("dashboard_known_roots(").expect("tmux_list still reads the Dashboard's roots");
-    assert!(known_at < read_at, "the Dashboard's roots are read before the ssh root's read (`{via}`)");
-    let between = &body[known_at + "dashboard_known_roots(".len()..read_at];
-    assert!(
-        has_word(between, "known") || has_word(between, "roots"),
-        "the ssh root's read (`{via}`) is taken only without the Dashboard's roots (looks at `known`/`roots` first): {between}"
-    );
+    assert!(!body.contains("dashboard_known_roots("), "the Dashboard's roots are gone (要件129)");
     let client_at = body.find("client(&window").expect("tmux_list still finds this Mac's tmux for a local root");
     assert!(read_at < client_at, "the ssh root's read (`{via}`) comes before this Mac's tmux is looked for");
 }
@@ -878,6 +880,14 @@ fn ac108_3_new_session_command_refuses_a_name_that_cleans_to_nothing() {
     }
 }
 
+/// 接続先に在る作業のフォルダ(一時フォルダの下の `rest`)。要件111 契約8・19 の後、作るコマンドは無いフォルダを断るので、
+/// 動かして見るテストは本当に在るフォルダを渡す(期待は変えていない)。
+fn existing_folder(base: &Path, rest: &str) -> String {
+    let folder = base.join(rest);
+    std::fs::create_dir_all(&folder).unwrap();
+    folder.to_str().unwrap().to_string()
+}
+
 /// 契約5・16: `'`・`;`・`$()`・`` ` ``・空白・改行を含む名前やパスでも、リモートのシェルが読んだ後に tmux が受けるのは 1 語ずつ。
 /// ほかには何も動かない(`touch` の跡が残らない)。tmux はログインシェルの PATH で見つける。作った ID を出す。
 #[test]
@@ -887,16 +897,19 @@ fn ac108_3_new_session_command_run_by_sh_gives_tmux_the_name_and_the_path_as_one
         return;
     }
     let cases: [(&str, &str); 7] = [
-        ("it's", "/home/me/it's here"),
-        ("a;touch${IFS}pwned1", "/home/me/a;touch pwned2"),
-        ("$(touch${IFS}pwned3)", "/home/me/$(touch pwned4)"),
-        ("`touch${IFS}pwned5`", "/home/me/`touch pwned6`"),
-        ("x'$(touch${IFS}pwned7)'", "/home/me/x'$(touch pwned8)'"),
-        ("\";touch${IFS}pwned9;\"", "/home/me/line\nbreak"),
-        ("メモ", "/home/me/space dir/メモ"),
+        ("it's", "it's here"),
+        ("a;touch${IFS}pwned1", "a;touch pwned2"),
+        ("$(touch${IFS}pwned3)", "$(touch pwned4)"),
+        ("`touch${IFS}pwned5`", "`touch pwned6`"),
+        ("x'$(touch${IFS}pwned7)'", "x'$(touch pwned8)'"),
+        ("\";touch${IFS}pwned9;\"", "line\nbreak"),
+        ("メモ", "space dir/メモ"),
     ];
+    let folders = tempfile::tempdir().unwrap();
     let mut problems: Vec<String> = Vec::new();
-    for (raw, path) in cases {
+    for (raw, rest) in cases {
+        let path = existing_folder(folders.path(), rest);
+        let path = path.as_str();
         let clean = sanitize_tmux_session_name(raw).expect("fixture: the name keeps something");
         let cmd: String = match remote_new_session_command(raw, path, TmuxLaunch::Shell) {
             Ok(cmd) => cmd,
@@ -946,7 +959,9 @@ fn ac108_3_only_the_three_launch_words_start_anything() {
         return;
     }
     let words = |run: &ShRun| -> BTreeSet<String> { run.calls.iter().flatten().cloned().collect() };
-    let shell = run_on_fake_remote(&remote_new_session_command("work", "/home/me/notes", TmuxLaunch::Shell).unwrap());
+    let folders = tempfile::tempdir().unwrap();
+    let notes = existing_folder(folders.path(), "notes");
+    let shell = run_on_fake_remote(&remote_new_session_command("work", &notes, TmuxLaunch::Shell).unwrap());
     let shell_words = words(&shell);
     assert!(!shell_words.contains("claude") && !shell_words.contains("codex"), "a shell session starts nothing: {:?}", shell.calls);
     assert!(
@@ -955,11 +970,11 @@ fn ac108_3_only_the_three_launch_words_start_anything() {
         shell.calls
     );
 
-    let claude = run_on_fake_remote(&remote_new_session_command("work", "/home/me/notes", TmuxLaunch::Claude).unwrap());
+    let claude = run_on_fake_remote(&remote_new_session_command("work", &notes, TmuxLaunch::Claude).unwrap());
     assert!(words(&claude).contains("claude"), "Claude Code starts with the word `claude`: {:?}", claude.calls);
     assert!(!words(&claude).contains("codex"), "{:?}", claude.calls);
 
-    let codex = run_on_fake_remote(&remote_new_session_command("work", "/home/me/notes", TmuxLaunch::Codex).unwrap());
+    let codex = run_on_fake_remote(&remote_new_session_command("work", &notes, TmuxLaunch::Codex).unwrap());
     assert!(words(&codex).contains("codex"), "Codex starts with the word `codex`: {:?}", codex.calls);
     assert!(!words(&codex).contains("claude"), "{:?}", codex.calls);
 
@@ -1042,14 +1057,28 @@ fn ac108_3_tmux_new_session_and_kill_session_run_the_fixed_commands_on_the_windo
     assert!(!kill_text.contains("check_registered_host("), "the window's own host needs no registration");
 }
 
-/// 契約: Rename Session… は要件108 (d) に入っていない。ssh の root では今のまま断る。
+/// 要件113 ステージ2 で改めた(2026-12-23・仕様の変更に合わせる=後回しにしていた機能を足した。根拠= req-113.md 契約8・AC-113-7、
+/// req-116.md (g))。
+/// 前: `ac108_3_renaming_stays_refused_for_an_ssh_root`= ssh の root では `TMUX_REMOTE_ROOT_MESSAGE` で断る。
+/// 後: 断らず、窓の root のホスト(`ssh_root_target(`)で決まった形のコマンドを回して改名する。ホストの登録は要らず、ページから host を
+/// 受けないこと(契約16)は、作る・終わらせると同じ。
 #[test]
-fn ac108_3_renaming_stays_refused_for_an_ssh_root() {
+fn ac108_3_renaming_runs_on_the_machine_of_an_ssh_root() {
     let code = commands_tmux_code();
+    let remote = remote_rs_code();
     assert!(
-        fn_body(&code, "tmux_rename_session").contains("TMUX_REMOTE_ROOT_MESSAGE"),
-        "tmux_rename_session still refuses an ssh root with TMUX_REMOTE_ROOT_MESSAGE"
+        !fn_body(&code, "tmux_rename_session").contains("TMUX_REMOTE_ROOT_MESSAGE"),
+        "tmux_rename_session no longer refuses an ssh root"
     );
+    let text = expanded_body(&code, &[&remote], "tmux_rename_session", 3, &[]);
+    for needle in ["ssh_root_target(", "run_fixed_command("] {
+        assert!(text.contains(needle), "tmux_rename_session on an ssh root reaches `{needle}`");
+    }
+    assert!(!text.contains("check_registered_host("), "the window's own host needs no registration");
+    let params = squash(&command_params(&code, "tmux_rename_session"));
+    for forbidden in ["host:", "path:", "id:", "remote:"] {
+        assert!(!params.contains(forbidden), "the page sends the two names only (契約16): {params}");
+    }
 }
 
 // ===========================================================================
@@ -1077,18 +1106,18 @@ fn ac108_6_reattaching_a_remote_tab_of_an_ssh_root_window_needs_no_registration(
 // ===========================================================================
 
 /// 契約10: Dashboard の SSH のマシン(`host`)は今のまま登録したものだけ・この Mac の組(`roots`)も今のまま。
+/// 要件129 で改めた(2026-12-22・仕様の変更に合わせる=機能を削った。根拠= req-129.md 契約3 の 1・3): Dashboard の区画を外したので、
+/// 前= `tmux_list` が `list_remote(`(登録したマシンを `check_registered_host(` で確かめ `build_remote_dashboard_groups(` で組にする)を
+/// 窓の root より先に決め、`build_dashboard_groups(` でこの Mac の組を作る・後= その道が無く(`list_remote(`・`build_dashboard_groups(`・
+/// `build_remote_dashboard_groups(` に届かない)、窓の root を読んでパネルの行を作る道(`window_root(`・`build_rows(`)は今のまま。
 #[test]
-fn ac108_7_the_dashboards_machine_listing_and_roots_are_unchanged() {
+fn ac108_7_the_panels_way_stays_and_the_dashboards_way_is_gone() {
     let code = commands_tmux_code();
     let body = fn_body(&code, "tmux_list");
-    let host_at = body.find("list_remote(").expect("tmux_list still answers the Dashboard's machine with list_remote");
-    let root_at = body.find("window_root(").expect("tmux_list still reads the window's root");
-    assert!(host_at < root_at, "the Dashboard's machine is decided before the window's root (whatever the root is)");
-    let list_remote = fn_body(&code, "list_remote");
-    assert!(list_remote.contains("check_registered_host("), "the Dashboard's machines are still the registered ones (要件98 契約17)");
-    assert!(list_remote.contains("build_remote_dashboard_groups("), "and still grouped by root for the Dashboard");
-    assert!(!list_remote.contains("build_remote_rows("), "the Dashboard's machine has no panel rows");
-    assert!(body.contains("build_dashboard_groups("), "the Dashboard's This Mac groups are unchanged");
+    for gone in ["list_remote(", "build_dashboard_groups(", "build_remote_dashboard_groups(", "dashboard_known_roots("] {
+        assert!(!body.contains(gone), "tmux_list no longer answers the Dashboard (要件129): {gone}");
+    }
+    assert!(body.contains("window_root("), "tmux_list still reads the window's root");
     assert!(body.contains("build_rows("), "a local root's panel rows are unchanged");
 }
 

@@ -178,7 +178,8 @@ const invoke = vi.fn(async (cmd: string, args?: Record<string, unknown>) => {
 vi.mock('$lib/ipc', () => ({ invoke: (cmd: string, args?: Record<string, unknown>) => invoke(cmd, args) }));
 
 import TerminalView from './TerminalView.svelte';
-import TmuxPanel from './TmuxPanel.svelte';
+// 要件111 で改めた(B): TmuxPanel.svelte は SessionsPanel.svelte に替わった(契約1)。
+import SessionsPanel from './SessionsPanel.svelte';
 import WebTabView from './WebTabView.svelte';
 import AgentsWindowView from './agents/AgentsWindowView.svelte';
 import type { AgentsSnapshot, SshHostList } from '$lib/agents/snapshot';
@@ -284,16 +285,13 @@ describe('AC1: ターミナルの検索の欄(Find in terminal)は autocapitaliz
 // AC2 — TmuxPanel の 2 欄
 // ---------------------------------------------------------------------------
 
-describe('AC2: TMUX パネルの名前の欄(tmux-name-input)と名前の変更の欄(tmux-rename-input)は autocapitalize="off"・autocorrect="off"(spellcheck="false"・autocomplete="off" も)', () => {
+// 要件111 ステージ1 第2周a で改めた(2026-12-18・仕様の変更に合わせる。根拠= req-111.md (f)・契約1・7):
+//   前: TmuxPanel の 2 欄(新しいセッションの名前の欄 tmux-name-input と名前の変更の欄 tmux-rename-input)
+//   後: 新しいセッションは名前を聞かずに作るので名前の欄は無い((f))。名前の変更の欄は Sessions のパネル(SessionsPanel.svelte)の
+//       tmux のセッションの行にあり、期待(autocapitalize="off" など)は同じ(B)
+describe('AC2: Sessions のパネルの tmux のセッションの行の名前の変更の欄(tmux-rename-input)は autocapitalize="off"・autocorrect="off"(spellcheck="false"・autocomplete="off" も)', () => {
 	function mountPanel() {
-		return render(TmuxPanel, { props: { rootUri: 'file:///Users/x/repo', active: true, onOpen: vi.fn() } });
-	}
-
-	async function openNameField(): Promise<Element | null> {
-		mountPanel();
-		await waitFor(() => expect(screen.getByTestId(`tmux-row-${TMUX_ROW.id}`)).toBeTruthy());
-		await fireEvent.click(screen.getByTestId('tmux-new'));
-		return screen.findByTestId('tmux-name-input');
+		return render(SessionsPanel, { props: { rootUri: 'file:///Users/x/repo', active: true, onOpenTmux: vi.fn() } });
 	}
 
 	async function openRenameField(): Promise<Element | null> {
@@ -309,7 +307,6 @@ describe('AC2: TMUX パネルの名前の欄(tmux-name-input)と名前の変更�
 		return waitFor(() => within(screen.getByTestId(`tmux-row-${TMUX_ROW.id}`)).getByTestId('tmux-rename-input'));
 	}
 
-	fieldCases('新しいセッションの名前の欄(tmux-name-input)', 'text', openNameField);
 	fieldCases('セッションの名前の変更の欄(tmux-rename-input)', 'text', openRenameField);
 });
 

@@ -9,6 +9,7 @@
  *   音の高さを保つ `preservesPitch` を true に明示する(契約4・起案時判断 (e))
  * - 速度はビューアの部品が持つだけで、設定ファイルにも localStorage にも書かない(契約5)
  */
+import { shortcutKeys } from '$lib/shortcuts';
 
 /** 選べる速度(契約1)。遅い順。 */
 export const PLAYBACK_SPEEDS: readonly number[] = Object.freeze([0.5, 0.75, 1, 1.25, 1.5, 1.75, 2]);
@@ -17,7 +18,7 @@ export const PLAYBACK_SPEEDS: readonly number[] = Object.freeze([0.5, 0.75, 1, 1
 export const DEFAULT_PLAYBACK_SPEED = 1;
 
 /** 速度のキーの字面(契約3)。速度のボタンの title と、ショートカットの一覧(要件105 契約4)が同じ字面を使う。 */
-export const PLAYBACK_SPEED_KEYS = 'Shift + . / Shift + ,';
+export const PLAYBACK_SPEED_KEYS = `${shortcutKeys('media.faster')} / ${shortcutKeys('media.slower')}`;
 
 /** 速度のボタンの title(契約2)。速度のキーはプレーヤーの aria-label ではなくここで知らせる(契約3)。 */
 export const PLAYBACK_SPEED_TITLE = `Playback Speed (${PLAYBACK_SPEED_KEYS})`;
@@ -50,6 +51,7 @@ export function playbackSpeedKeyAction(event: {
 	altKey: boolean;
 }): 1 | -1 | null {
 	if (event.metaKey || event.ctrlKey || event.altKey) return null;
+	// 表の Shift + . / Shift + , が打つ字で見る(キーの配列によって event.key が字のほうになるため)。
 	if (event.key === '>') return 1;
 	if (event.key === '<') return -1;
 	return null;

@@ -109,11 +109,9 @@ use std::collections::{BTreeSet, HashMap};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::str::FromStr;
 use std::time::{Duration, Instant};
 
 use clap::Parser;
-use muda::accelerator::Accelerator;
 
 use vellis_lib::agent_panel::codex::{
     codex_rows, find_codex, is_codex_session_process, parse_relayed_status, CodexRowsInput, CODEX_APP, CODEX_EXECUTABLE,
@@ -131,10 +129,6 @@ use vellis_lib::agents::table::{
 use vellis_lib::agents::usage::UsageState;
 use vellis_lib::agents::{AgentsState, POLL_INTERVAL_HIDDEN, POLL_INTERVAL_SHOWN};
 use vellis_lib::cli::Cli;
-use vellis_lib::menu::{
-    panel_default_shown, panel_item_id, panel_menu_label, panel_of_item_id, MENU_NEW_AGENT_SESSION_EVENT, NEW_AGENT_SESSION_ACCELERATOR,
-    NEW_AGENT_SESSION_ITEM_ID, NEW_TERMINAL_TAB_ACCELERATOR, NEW_TMUX_SESSION_ACCELERATOR, PANEL_IDS,
-};
 use vellis_lib::tmux::{
     is_tmux_pane_id, pane_for_tty, pane_pipe_args, parse_pane_ttys, pipe_pane_args, should_attach_relay, tmux_clean_env, TmuxClient,
     TmuxPaneTty, PANE_TTYS_FORMAT, TMUX_FALLBACK_PATHS,
@@ -619,140 +613,35 @@ fn by_key<'a>(rows: &'a [AgentRow], key: &str) -> &'a AgentRow {
 // AC-102-1 パネルの表(Rust 側=PANEL_IDS と View ▸ Panels)
 // ---------------------------------------------------------------------------
 
-#[test]
-fn ac102_1_panel_ids_gain_agents_before_tmux_and_it_is_shown_by_default_as_agents() {
-    assert_eq!(PANEL_IDS, ["explorer", "recent-files", "find-in-folder", "marks", "agents", "tmux"]);
-    assert_eq!(panel_menu_label("agents"), Some("Agents"));
-    assert!(panel_default_shown("agents"), "shown by default (契約1 の 1)");
-    assert_eq!(panel_item_id("agents"), "panel:agents");
-    assert_eq!(panel_of_item_id("panel:agents"), Some("agents"));
-    // ほかの行は変わらない
-    assert_eq!(panel_menu_label("tmux"), Some("tmux"));
-    assert!(panel_default_shown("tmux"));
-    assert_eq!(panel_menu_label("marks"), Some("Marks"));
-    assert!(!panel_default_shown("marks"));
-    assert_eq!(panel_menu_label("find-in-folder"), Some("Search"));
-    assert_eq!(panel_of_item_id("panel:agent"), None);
-    assert_eq!(panel_menu_label("Agents"), None, "the id is lower case");
-}
-
-#[test]
-fn ac102_1_view_panels_submenu_holds_agents_after_search_and_before_tmux() {
-    let code = menu_rs_code();
-    let panels = submenu_call_with_label(&code, "Panels").expect("menu.rs must build a \"Panels\" submenu");
-    assert_eq!(
-        submenu_item_idents(panels),
-        [
-            "panel_explorer_item",
-            "panel_recent_files_item",
-            "panel_search_item",
-            "panel_agents_item",
-            "panel_tmux_item",
-            "panels_sep",
-            "reset_panel_layout_item"
-        ],
-        "Panels: Agents between Search and tmux (Marks is still inserted at 3 when the flag is on → Search, Marks, Agents, tmux)"
-    );
-    assert!(
-        squash(&code).contains(&squash("let panel_agents_item = panel_item(app, \"agents\")")),
-        "menu.rs must bind `let panel_agents_item = panel_item(app, \"agents\")?;` (the one helper that makes the panel checks)"
-    );
-    assert!(code.contains("panels_menu.insert(&panel_item(app, \"marks\")?, 3)"), "the Marks insert index stays 3 (table order: marks, agents, tmux)");
-}
-
-#[test]
-fn ac102_1_ts_panel_table_has_the_agents_row_between_marks_and_tmux() {
-    let ts = read_repo_or_empty("src/lib/layout/panel-registry.ts");
-    let squashed = squash(&ts);
-    assert!(
-        squashed.contains(&squash("{ id: 'agents', title: 'AGENTS', defaultSide: 'right', defaultVisible: true }")),
-        "panel-registry.ts must carry the agents row (AGENTS / right / shown by default / no flag)"
-    );
-    let marks = squashed.find("id:'marks'").expect("marks row");
-    let agents = squashed.find("id:'agents'").expect("agents row");
-    let tmux = squashed.find("id:'tmux'").expect("tmux row");
-    assert!(marks < agents && agents < tmux, "table order: marks, agents, tmux");
-    for panel in PANEL_IDS {
-        assert!(ts.contains(&format!("'{panel}'")), "panel-registry.ts must know '{panel}' (the same ids as Rust)");
-    }
-}
+// 要件111 ステージ1 第2周a で消した(2026-12-18・仕様の変更に合わせる。根拠= req-111.md (a)・契約1): Agents のパネルは Sessions のパネル
+// 1 つになり、PANEL_IDS・View ▸ Panels・登録簿から agents の行が無くなった。前= ac102_1 の 3 件(PANEL_IDS の agents・Panels の
+// panel_agents_item・登録簿の agents の行)・後= acceptance_req111b.rs の ac111_1_*(sessions 1 つ・tmux と agents は無い)。
 
 // ---------------------------------------------------------------------------
 // AC-102-2 File ▸ New Agent Session…(契約2)
 // ---------------------------------------------------------------------------
 
-#[test]
-fn ac102_2_constants_are_fixed_and_match_the_ts_side() {
-    assert_eq!(NEW_AGENT_SESSION_ITEM_ID, "new-agent-session");
-    assert_eq!(MENU_NEW_AGENT_SESSION_EVENT, "menu_new_agent_session");
-    assert_eq!(NEW_AGENT_SESSION_ACCELERATOR, "Ctrl+Shift+A");
-    let code = menu_rs_code();
-    for (name, value) in [
-        ("NEW_AGENT_SESSION_ITEM_ID", "new-agent-session"),
-        ("MENU_NEW_AGENT_SESSION_EVENT", "menu_new_agent_session"),
-        ("NEW_AGENT_SESSION_ACCELERATOR", "Ctrl+Shift+A"),
-    ] {
-        assert_eq!(str_const(&code, name), Some(value), "menu.rs must declare `pub const {name}: &str = \"{value}\"`");
-    }
-    let ts = read_repo_or_empty("src/lib/layout/tab-menu.ts");
-    assert_eq!(ts_string_const(&ts, "MENU_NEW_AGENT_SESSION_EVENT"), MENU_NEW_AGENT_SESSION_EVENT);
-}
+// 要件111 ステージ1 第2周a で消した(2026-12-18・仕様の変更に合わせる。根拠= req-111.md (e)・契約7・AC-111-6): File ▸ New Agent Session…
+// (Control + Shift + A)は New Session… に替わった。前= ac102_2 の 4 件(定数・ショートカット・項目・lib.rs の振り分け)・
+// 後= acceptance_req111b.rs の ac111_6_*(NEW_SESSION_* と New Agent Session… が無いこと。Window ▸ Agents の Shift + Command + A は不変)。
 
 #[test]
-fn ac102_2_accelerator_parses_is_unique_and_differs_from_the_neighbours_and_window_agents() {
-    let acc = Accelerator::from_str(NEW_AGENT_SESSION_ACCELERATOR)
-        .unwrap_or_else(|e| panic!("'{NEW_AGENT_SESSION_ACCELERATOR}' must parse: {e:?}"));
-    assert_ne!(acc, Accelerator::from_str(NEW_TMUX_SESSION_ACCELERATOR).unwrap());
-    assert_ne!(acc, Accelerator::from_str(NEW_TERMINAL_TAB_ACCELERATOR).unwrap());
-    assert_ne!(acc, Accelerator::from_str("CmdOrCtrl+Shift+A").unwrap(), "Shift + Command + A stays Window ▸ Agents");
-    let code = menu_rs_code();
-    let same = string_literals(&code)
-        .into_iter()
-        .filter(|s| s.contains('+'))
-        .filter_map(|s| Accelerator::from_str(&s).ok())
-        .filter(|a| *a == acc)
-        .count();
-    assert_eq!(same, 1, "Control + Shift + A is registered exactly once in menu.rs");
-}
-
-#[test]
-fn ac102_2_menu_item_carries_the_english_label_and_the_constants() {
-    let code = menu_rs_code();
-    let call = item_call_using(&code, "MenuItem", "NEW_AGENT_SESSION_ITEM_ID")
-        .expect("menu.rs must build MenuItem::with_id(… NEW_AGENT_SESSION_ITEM_ID …)");
-    assert!(call.starts_with("MenuItem::with_id("), "a plain MenuItem: {call}");
-    assert_eq!(first_string_literal(call), Some("New Agent Session…"));
-    assert!(squash(call).contains(",true,"), "enabled: {call}");
-    assert_eq!(last_argument(call), "Some(NEW_AGENT_SESSION_ACCELERATOR)", "the accelerator is the constant: {call}");
-    assert_eq!(item_binding(&code, "MenuItem", "NEW_AGENT_SESSION_ITEM_ID"), "new_agent_session_item");
-    assert_eq!(string_literals(&code).iter().filter(|s| s.as_str() == "New Agent Session…").count(), 1, "one label literal");
-}
-
-#[test]
-fn ac102_2_file_menu_places_new_agent_session_right_after_new_tmux_session() {
+fn ac102_2_file_menu_has_no_new_agent_session_any_more() {
+    // 要件111 ステージ1 で改めた(2026-12-18・仕様の変更に合わせる。根拠= req-111.md (e)・契約7・AC-111-6): New Agent Session… と
+    // New tmux Session は New Session… 1 つになった。前= New Agent Session… が New tmux Session の直後・File は 22 項目・
+    // 後= New Agent Session… と New tmux Session はどのメニューにも無く、File は 20 項目(並びの固定は acceptance_req111b.rs)。
     let code = menu_rs_code();
     let file = submenu_call_with_label(&code, "File").expect("menu.rs must build a \"File\" submenu");
     let idents = submenu_item_idents(file);
-    let tmux = idents.iter().position(|i| *i == "new_tmux_session_item").expect("File holds New tmux Session");
-    assert_eq!(idents.get(tmux + 1), Some(&"new_agent_session_item"), "New Agent Session… right after New tmux Session: {idents:?}");
-    assert_eq!(idents.iter().filter(|i| **i == "new_agent_session_item").count(), 1);
-    assert_eq!(idents.len(), 22, "File: 20 entries + New Agent Session… + SSH Machines… (要件98 ステージ2): {idents:?}");
+    assert!(!idents.contains(&"new_agent_session_item") && !idents.contains(&"new_tmux_session_item"), "no New Agent Session… / New tmux Session: {idents:?}");
+    // 要件131 で改めた(2026-12-23・仕様の変更に合わせる。根拠= docs/requirements/req-131.md 契約1 の 1・2): Open Repository in Browser と Open File in Browser が入る。要件111 の 20 と合わせて 22。
+    assert_eq!(idents.len(), 22, "File: 20 entries (要件111) + the two in Browser items (要件131): {idents:?}");
     for label in ["View", "Window", "Edit", "Go", "Format"] {
         if let Some(call) = submenu_call_with_label(&code, label) {
             assert!(!submenu_item_idents(call).contains(&"new_agent_session_item"), "{label} must not hold new_agent_session_item");
         }
     }
-}
-
-#[test]
-fn ac102_2_lib_rs_dispatches_the_item_to_the_focused_window() {
-    let lib = lib_rs_code();
-    let block = on_menu_event_block(&lib);
-    let body = menu_arm_body(block, "menu::NEW_AGENT_SESSION_ITEM_ID");
-    assert!(
-        squash(body).contains(&squash("menu::handle_menu_open_click(app_handle, menu::MENU_NEW_AGENT_SESSION_EVENT)")),
-        "the arm emits MENU_NEW_AGENT_SESSION_EVENT to the focused window (the window shows its Agents panel and opens the kind menu): {body}"
-    );
+    assert!(!code.contains("new_agent_session_item") && !code.contains("New Agent Session"), "menu.rs no longer builds New Agent Session…");
 }
 
 // ---------------------------------------------------------------------------
@@ -1653,21 +1542,64 @@ fn ac102_15_capabilities_csp_and_entitlements_are_unchanged() {
 
 #[test]
 fn ac102_15_the_tmux_panel_of_req95_keeps_its_launch_menu_and_its_row() {
+    // 要件111 ステージ1 第2周a で改めた(2026-12-18・仕様の変更に合わせる。根拠= req-111.md (a)(e)(f)・契約1・7・18):
+    //   前: ① TMUX_LAUNCH_LABELS = { shell: 'Shell', claude: 'Claude Code', codex: 'Codex' }(tmux のパネルの ▾)
+    //       ② TmuxPanel.svelte が TMUX_LAUNCH_LABELS を使い、`tmux_new_session` を `{ name: nameValue, launch }` で送る
+    //       ③ 登録簿に tmux の行 `{ id: 'tmux', title: 'TMUX', … }`
+    //   後: ① shell の語は `Terminal`(Claude Code / Codex / Terminal の 3 つ=契約7・18)
+    //       ② Sessions のパネル(SessionsPanel.svelte)が TMUX_LAUNCH_LABELS で 3 種類のメニューを出し、TmuxPanel.svelte は無い。
+    //          作るのはページの createSession で、名前を聞かずに `{ name: '', launch }` を送る((f))
+    //       ③ 登録簿は sessions の行で、tmux の行は無い
     let ts = read_repo_or_empty("src/lib/tmux-panel.ts");
     assert!(
-        squash(&ts).contains(&squash("TMUX_LAUNCH_LABELS: Record<TmuxLaunch, string> = { shell: 'Shell', claude: 'Claude Code', codex: 'Codex' }")),
-        "the ▾ of the tmux panel keeps Shell / Claude Code / Codex (判断 (n))"
+        squash(&ts).contains(&squash("TMUX_LAUNCH_LABELS: Record<TmuxLaunch, string> = { shell: 'Terminal', claude: 'Claude Code', codex: 'Codex' }")),
+        "the kinds of a new session are Claude Code / Codex / Terminal (要件111 契約7・18)"
     );
-    let panel = read_repo_or_empty("src/components/TmuxPanel.svelte");
-    assert!(panel.contains("TMUX_LAUNCH_LABELS"), "TmuxPanel.svelte still offers the launch menu");
+    assert!(read_repo_or_empty("src/components/TmuxPanel.svelte").is_empty(), "TmuxPanel.svelte is gone (要件111 契約1)");
+    let panel = read_repo_or_empty("src/components/SessionsPanel.svelte");
+    assert!(panel.contains("TMUX_LAUNCH_LABELS"), "SessionsPanel.svelte offers the launch menu");
+    assert!(!panel.contains("tmux_new_session"), "the panel does not make sessions itself (the page's createSession does)");
+    let page = read_repo_or_empty("src/routes/+page.svelte");
     assert!(
-        squash(&panel).contains(&squash("invoke<{ id: string; name: string }>('tmux_new_session', { name: nameValue, launch })")),
-        "TmuxPanel.svelte still creates sessions with tmux_new_session(name, launch)"
+        squash(&page).contains(&squash("'tmux_new_session', { name: '', launch")),
+        "the page makes sessions with tmux_new_session and an empty name (Rust's default name, 要件111 (f))"
     );
     let registry = read_repo_or_empty("src/lib/layout/panel-registry.ts");
-    assert!(squash(&registry).contains(&squash("{ id: 'tmux', title: 'TMUX', defaultSide: 'right', defaultVisible: true }")), "the tmux row is unchanged");
+    assert!(squash(&registry).contains(&squash("{ id: 'sessions', title: 'SESSIONS', defaultSide: 'right', defaultVisible: true }")), "the sessions row");
+    assert!(!squash(&registry).contains("id:'tmux'"), "no tmux row");
     let tmux_cmds = code_of("src/commands/tmux.rs");
-    assert!(!tmux_cmds.contains("agent_panel") && !tmux_cmds.contains("AgentsState"), "the tmux panel's commands know nothing of the Agents panel");
+    // 要件111 で改めた(2026-12-18・仕様の変更に合わせる。根拠= req-111.md 契約2・3・(b): tmux_list は Agents の窓の最後の一覧
+    // 〔AgentsState〕の手元の行〔agent_panel::local_rows〕と、リモートの読み〔agent_panel::remote::RemotePanelReads〕を読んで、
+    // tmux の行に結ぶ)。
+    //   前: commands/tmux.rs に `agent_panel` と `AgentsState` の文字が無いこと(Agents のパネルを何も知らない)。
+    //   後: `agent_panel::` の名前は `local_rows`・`remote::RemotePanelReads` の 2 つだけ(まとめた use・別名は不可)。
+    //       `local_rows(` を呼ぶのは tmux_list の中の 1 か所だけ。`AgentsState` は下の `agents::` の名前の集合に足す。
+    //       Agents のパネルのほかの部品(panel_rows など)は今までどおり使わない。
+    let mut agent_panel_paths = BTreeSet::new();
+    for (at, _) in tmux_cmds.match_indices("agent_panel::") {
+        let before = tmux_cmds[..at].chars().next_back();
+        if before.is_some_and(|c| c.is_alphanumeric() || c == '_') {
+            continue;
+        }
+        let rest = &tmux_cmds[at + "agent_panel::".len()..];
+        let end = rest.find(|c: char| !(c.is_alphanumeric() || c == '_' || c == ':')).unwrap_or(rest.len());
+        let path = rest[..end].trim_end_matches(':');
+        agent_panel_paths.insert(if path.is_empty() { rest.chars().next().map(String::from).unwrap_or_default() } else { path.to_string() });
+    }
+    assert_eq!(
+        agent_panel_paths,
+        set(&["local_rows", "remote::RemotePanelReads"]),
+        "the tmux panel's commands touch the Agents panel only through these names (要件111 契約2・3・(b))"
+    );
+    assert!(
+        tmux_cmds.match_indices("crate::agent_panel").all(|(at, _)| tmux_cmds[at + "crate::agent_panel".len()..].starts_with("::")),
+        "no `use crate::agent_panel;` / alias that would hide other names"
+    );
+    assert_eq!(tmux_cmds.matches("local_rows(").count(), 1, "the Agents panel's local rows are read in one place");
+    assert!(
+        fn_body(&tmux_cmds, "tmux_list").contains("local_rows("),
+        "that one place is tmux_list (要件111 契約2・3)"
+    );
     // 要件113 で改めた期待(2026-12-14・仕様の変更に合わせる。根拠= req-113.md 契約3・判断の記録: Rename Session…〔tmux_rename_session〕は
     // 改名のあとに `claude agents --json` の一覧を読み、Claude Code の名前を追従させる)。
     //   前: commands/tmux.rs に `agent_panel` と `AgentsState` の文字が無いことだけを見ていた(agents:: のほかの名前は見ていなかった)。
@@ -1696,7 +1628,10 @@ fn ac102_15_the_tmux_panel_of_req95_keeps_its_launch_menu_and_its_row() {
         // 要件116 で改めた(2026-12-16・仕様の変更に合わせる。根拠= req-116.md 契約1・2): tmux_rename_session を Agents の窓にも開くため、
         // `rename_session_allowed` が Agents の窓のラベルの見方 `is_agents_window` を使う。前=下の 6 つ・後= `is_agents_window` を足した 7 つ。
         // 要件116 判断の記録 13 で改めた(2026-12-16・仕様の変更に合わせる): 改名のあと Agents のポーリングを起こす `wake_agents_poller` を足した。前=7 つ・後=8 つ。
+        // 要件111 で改めた(2026-12-18・仕様の変更に合わせる。根拠= req-111.md 契約2・3・(b)): tmux_list が Agents の窓の最後の一覧を
+        // 読むため `AgentsState` を足した。前=8 つ・後=9 つ。
         set(&[
+            "AgentsState",
             "is_agents_window",
             "process::ppid_of",
             "read_claude_sessions_now",

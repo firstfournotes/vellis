@@ -27,6 +27,8 @@
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, PoisonError};
 
+use tokio::sync::OnceCell;
+
 use crate::errors::{FsError, VellisError};
 use crate::fs::provider::FileProvider;
 use crate::fs::uri::{Authority, Uri};
@@ -269,12 +271,23 @@ fn preflight_response() -> http::Response<Vec<u8>> {
         .expect("failed to build preflight response")
 }
 
-/// Map a read failure to the status code it has always produced.
-fn read_error_response(err: FsError) -> http::Response<Vec<u8>> {
-    match err {
-        FsError::NotFound(_) => error_response(404, "not found"),
-        FsError::FileTooLarge(_) => error_response(413, "file too large"),
-        _ => error_response(500, "read error"),
+/// A file that could not be served: the status code and text it has always
+/// been answered with, and what went wrong (`asset_load` says it to the page).
+pub(super) struct AssetFailure {
+    pub(super) status: u16,
+    message: &'static str,
+    pub(super) error: FsError,
+}
+
+impl AssetFailure {
+    /// `other` is the text for anything but a missing or an oversized file.
+    fn new(error: FsError, other: &'static str) -> AssetFailure {
+        let (status, message) = match error {
+            FsError::NotFound(_) => (404, "not found"),
+            FsError::FileTooLarge(_) => (413, "file too large"),
+            _ => (500, other),
+        };
+        AssetFailure { status, message, error }
     }
 }
 
@@ -447,29 +460,96 @@ pub async fn handle_asset(
     state: &AppState,
     req: http::Request<Vec<u8>>,
 ) -> http::Response<Vec<u8>> {
+    match serve_asset(state, req, ReadAs::Plain).await {
+        Ok(response) => response,
+        Err(failure) => error_response(failure.status, failure.message),
+    }
+}
+
+/// Told as a whole file is read: how many more bytes have arrived, and the
+/// size of the file.
+pub(super) type OnBytes<'a> = &'a (dyn Fn(u64, u64) + Send + Sync);
+
+/// Who a file is read for.
+pub(super) enum ReadAs<'a> {
+    Plain,
+    /// A page that follows a request without a `Range`.
+    Watched(OnBytes<'a>),
+    /// A player. This keeps the `stat` of its remote file: the first request
+    /// that is given it fills it in.
+    Played(&'a OnceCell<FileStat>),
+    /// A waveform: over ssh the other reads go first (要件133 契約14).
+    Analyzed,
+}
+
+/// The size and the modification time of a file, as `stat` gave them. The size
+/// is `None` for anything that is not a regular file.
+pub(super) type FileStat = (Option<u64>, Option<i64>);
+
+/// A file being served.
+struct ServedFile<'a> {
+    provider: &'a dyn FileProvider,
+    uri: &'a Uri,
+    /// Set for a remote file whose `stat` is remembered over several requests:
+    /// reading from it does not ask the remote for it again.
+    #[cfg(feature = "provider-ssh")]
+    known: Option<(Arc<crate::fs::ssh::SshProvider>, FileStat)>,
+}
+
+impl ServedFile<'_> {
+    async fn read_range(&self, start: u64, max_len: u64) -> Result<Vec<u8>, FsError> {
+        #[cfg(feature = "provider-ssh")]
+        if let Some((ssh, stat)) = &self.known {
+            return ssh.read_known_range(self.uri, *stat, start, max_len).await;
+        }
+        self.provider.read_range(self.uri, start, max_len).await
+    }
+}
+
+/// [`handle_asset`], with a file that could not be read left to the caller to
+/// answer.
+pub(super) async fn serve_asset(
+    state: &AppState,
+    req: http::Request<Vec<u8>>,
+    read_as: ReadAs<'_>,
+) -> Result<http::Response<Vec<u8>>, AssetFailure> {
     if req.method() == http::Method::OPTIONS {
-        return preflight_response();
+        return Ok(preflight_response());
     }
 
     let url = req.uri().to_string();
 
     let inner_uri = match parse_asset_uri(&url) {
         Ok(u) => u,
-        Err(_) => return error_response(400, "invalid asset uri"),
+        Err(_) => return Ok(error_response(400, "invalid asset uri")),
     };
 
-    let provider = match state.fs_registry.resolve(&inner_uri) {
+    let resolved = match read_as {
+        ReadAs::Analyzed => state.fs_registry.resolve_after_others(&inner_uri),
+        _ => state.fs_registry.resolve(&inner_uri),
+    };
+    let provider = match resolved {
         Ok(p) => p,
-        Err(_) => return error_response(404, "unsupported scheme"),
+        Err(_) => return Ok(error_response(404, "unsupported scheme")),
     };
 
     // `size` is `None` for anything that is not a regular file (a directory,
     // say). There is no total to range against, so the request falls through to
     // a whole-file read, which fails exactly as it did before ranges existed.
-    let (total, modified) = match provider.stat(&inner_uri).await {
-        Ok(entry) => (entry.size, entry.modified),
-        Err(FsError::NotFound(_)) => return error_response(404, "not found"),
-        Err(_) => return error_response(500, "stat error"),
+    let ask = || async { provider.stat(&inner_uri).await.map(|entry| (entry.size, entry.modified)) };
+    let stat = match read_as {
+        ReadAs::Played(known) => known.get_or_try_init(ask).await.copied(),
+        _ => ask().await,
+    };
+    let (total, modified) = stat.map_err(|e| AssetFailure::new(e, "stat error"))?;
+    let file = ServedFile {
+        provider: provider.as_ref(),
+        uri: &inner_uri,
+        #[cfg(feature = "provider-ssh")]
+        known: match (&read_as, inner_uri.scheme.as_str()) {
+            (ReadAs::Played(_), "ssh") => state.fs_registry.ssh().map(|ssh| (ssh, (total, modified))),
+            _ => None,
+        },
     };
 
     let mime_raw = mime_guess::from_path(inner_uri.path_str())
@@ -479,7 +559,7 @@ pub async fn handle_asset(
 
     let patch = match total {
         Some(total) if mime.starts_with("video/") => {
-            moov_patch(provider.as_ref(), &inner_uri, total, modified).await
+            moov_patch(&file, total, modified).await
         }
         _ => None,
     };
@@ -504,22 +584,44 @@ pub async fn handle_asset(
             end - start + 1,
             Some(format!("bytes {}-{}/{}", start, end, total)),
         ),
-        (RangeResolution::Unsatisfiable, Some(total)) => return unsatisfiable_response(total),
+        (RangeResolution::Unsatisfiable, Some(total)) => return Ok(unsatisfiable_response(total)),
         // Whole file. `u64::MAX` only stands in for an unknown size; the read
         // stops at EOF either way.
         _ => (0, total.unwrap_or(u64::MAX), None),
     };
 
-    let read = match &patch {
-        Some(patch) => read_patched(provider.as_ref(), &inner_uri, patch, start, max_len).await,
-        None => provider.read_range(&inner_uri, start, max_len).await,
+    let read = match (&patch, read_as, total) {
+        (Some(patch), ..) => read_patched(&file, patch, start, max_len).await,
+        (None, ReadAs::Watched(on_bytes), Some(total)) if range_header.is_none() => {
+            read_whole_reporting(state, provider.as_ref(), &inner_uri, total, on_bytes).await
+        }
+        _ => file.read_range(start, max_len).await,
     };
-    let bytes = match read {
-        Ok(b) => b,
-        Err(e) => return read_error_response(e),
-    };
+    let bytes = read.map_err(|e| AssetFailure::new(e, "read error"))?;
 
-    body_response(mime, bytes, content_range)
+    Ok(body_response(mime, bytes, content_range))
+}
+
+/// A whole file of `total` bytes. Over ssh `on_bytes` follows the transfer; a
+/// local file is there at once.
+async fn read_whole_reporting(
+    state: &AppState,
+    provider: &dyn FileProvider,
+    uri: &Uri,
+    total: u64,
+    on_bytes: OnBytes<'_>,
+) -> Result<Vec<u8>, FsError> {
+    #[cfg(feature = "provider-ssh")]
+    if uri.scheme == "ssh" {
+        if let Some(ssh) = state.fs_registry.ssh() {
+            return ssh.read_range_reporting(uri, 0, total, &|more| on_bytes(more, total)).await;
+        }
+    }
+    #[cfg(not(feature = "provider-ssh"))]
+    let _ = state;
+    let bytes = provider.read_range(uri, 0, total).await?;
+    on_bytes(bytes.len() as u64, total);
+    Ok(bytes)
 }
 
 // ---------------------------------------------------------------------------
@@ -558,7 +660,7 @@ type PatchCache = VecDeque<(PatchKey, Option<Arc<MoovPatch>>)>;
 
 static MOOV_PATCHES: Mutex<PatchCache> = Mutex::new(VecDeque::new());
 
-/// The rewritten `moov` to serve `uri` (a movie of `total` bytes) with, or
+/// The rewritten `moov` to serve `file` (a movie of `total` bytes) with, or
 /// `None` to serve the file as it is.
 ///
 /// Issue #591: x265's default open-GOP output lists its CRAs as full sync
@@ -576,20 +678,19 @@ static MOOV_PATCHES: Mutex<PatchCache> = Mutex::new(VecDeque::new());
 /// The decision is remembered when the provider reports a modification time;
 /// a read that fails is not, and the file is served as it is this time.
 async fn moov_patch(
-    provider: &dyn FileProvider,
-    uri: &Uri,
+    file: &ServedFile<'_>,
     total: u64,
     modified: Option<i64>,
 ) -> Option<Arc<MoovPatch>> {
     let key = modified.map(|modified| PatchKey {
-        uri: uri.raw.clone(),
+        uri: file.uri.raw.clone(),
         size: total,
         modified,
     });
     if let Some(remembered) = key.as_ref().and_then(remembered_patch) {
         return remembered;
     }
-    let patch = find_moov_patch(provider, uri, total)
+    let patch = find_moov_patch(file, total)
         .await
         .ok()?
         .map(Arc::new);
@@ -611,8 +712,7 @@ async fn moov_patch(
 ///
 /// `Err` only for a read that failed.
 async fn find_moov_patch(
-    provider: &dyn FileProvider,
-    uri: &Uri,
+    file: &ServedFile<'_>,
     total: u64,
 ) -> Result<Option<MoovPatch>, FsError> {
     let mut pos: u64 = 0;
@@ -622,7 +722,7 @@ async fn find_moov_patch(
         if pos >= total {
             break;
         }
-        let header = provider.read_range(uri, pos, BOX_HEADER_LEN).await?;
+        let header = file.read_range(pos, BOX_HEADER_LEN).await?;
         let Some((kind, size)) = top_level_box(&header, total - pos) else {
             return Ok(None);
         };
@@ -653,7 +753,7 @@ async fn find_moov_patch(
     if len > MAX_MOOV_BYTES {
         return Ok(None);
     }
-    let original = provider.read_range(uri, offset, len).await?;
+    let original = file.read_range(offset, len).await?;
     Ok(
         rewrite_moov_for_open_gop(&original, position).map(|moov| MoovPatch {
             offset,
@@ -666,8 +766,7 @@ async fn find_moov_patch(
 /// Bytes `[start, start + len)` of the rewritten file: the original's bytes
 /// around the rewritten `moov`.
 async fn read_patched(
-    provider: &dyn FileProvider,
-    uri: &Uri,
+    file: &ServedFile<'_>,
     patch: &MoovPatch,
     start: u64,
     len: u64,
@@ -676,7 +775,7 @@ async fn read_patched(
     for piece in patch.pieces(start, len) {
         match piece {
             Piece::Original { offset, len } => {
-                out.extend(provider.read_range(uri, offset, len).await?)
+                out.extend(file.read_range(offset, len).await?)
             }
             Piece::Moov { start, len } => out.extend_from_slice(&patch.moov[start..start + len]),
         }
@@ -745,19 +844,38 @@ pub async fn handle_asset_for_window(
     label: &str,
     req: http::Request<Vec<u8>>,
 ) -> http::Response<Vec<u8>> {
-    if let Ok(target) = parse_asset_uri(&req.uri().to_string()) {
-        if target.scheme == "ssh" {
-            let allowed = allowed_ssh_authorities(state, label).await;
-            let reachable = target
-                .authority
-                .as_ref()
-                .is_some_and(|authority| allowed.contains(authority));
-            if !reachable {
-                return error_response(403, "ssh host not open in this window");
-            }
-        }
+    match refusal_for_window(state, label, &req).await {
+        Some(refused) => refused,
+        None => handle_asset(state, req).await,
     }
-    handle_asset(state, req).await
+}
+
+/// What the page is told about an ssh host the window does not have open.
+pub(super) const HOST_NOT_OPEN: &str = "ssh host not open in this window";
+
+/// The `403` for a request the window `label` may not make (see
+/// [`handle_asset_for_window`]); `None` when it may.
+pub(super) async fn refusal_for_window(
+    state: &AppState,
+    label: &str,
+    req: &http::Request<Vec<u8>>,
+) -> Option<http::Response<Vec<u8>>> {
+    let target = parse_asset_uri(&req.uri().to_string()).ok()?;
+    (!window_may_read(state, label, &target).await).then(|| error_response(403, HOST_NOT_OPEN))
+}
+
+/// Whether the window `label` may read `uri`: anything but ssh, and over ssh
+/// only a host it has open (`allowed_ssh_authorities`). Decided without
+/// connecting. The commands that read a movie or a sound for the page ask it
+/// too (要件133 契約10).
+pub(super) async fn window_may_read(state: &AppState, label: &str, uri: &Uri) -> bool {
+    if uri.scheme != "ssh" {
+        return true;
+    }
+    match &uri.authority {
+        Some(authority) => allowed_ssh_authorities(state, label).await.contains(authority),
+        None => false,
+    }
 }
 
 /// The ssh authorities the window `label` may load assets from
@@ -770,7 +888,7 @@ pub async fn handle_asset_for_window(
 /// - A label the window manager does not know has none.
 ///
 /// The lock is released when this returns.
-async fn allowed_ssh_authorities(state: &AppState, label: &str) -> Vec<Authority> {
+pub(super) async fn allowed_ssh_authorities(state: &AppState, label: &str) -> Vec<Authority> {
     let manager = state.window_manager.lock().await;
     let window_label = if is_print_window(label) {
         match manager.print_owner(label) {

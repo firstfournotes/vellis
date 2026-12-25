@@ -18,8 +18,19 @@ import {
 } from '../gate-helpers';
 
 /**
- * 要件108 ステージ1 AC-108-11 (docs/requirements/req-108.md): the TMUX panel of a window whose root is on an SSH machine,
- * on a real device, driven against the live webview of a webdriver build (`scripts/gate-device/run-gate-spec.sh req108s1`).
+ * 要件108 ステージ1 AC-108-11 (docs/requirements/req-108.md): the tmux sessions in the panel of a window whose root is on
+ * an SSH machine, on a real device, driven against the live webview of a webdriver build
+ * (`scripts/gate-device/run-gate-spec.sh req108s1`).
+ *
+ * 要件111 で書き換え (docs/requirements/req-111.md 契約1・7・11・14、AC-111-1・6・11・12): the TMUX panel and the Agents
+ * panel became one panel `sessions` (SESSIONS; src/components/SessionsPanel.svelte), which in an ssh root's window lists
+ * that machine's tmux sessions (要件108 carried over). The File menu's three New items became one: File ▸
+ * New Session… (`menu_new_session`) and the panel's “+” open the kind menu Claude Code / Codex / Terminal (the “▾” is
+ * gone), and a choice makes the session WITHOUT asking a name (the name field is gone): the page sends
+ * `tmux_new_session { name: '', launch }` and Rust names it with the default name (the root's folder name, then `-2`,
+ * `-3`…). A session's tab is titled with the name alone (it was `tmux: <name>`; a machine's tab keeps the tooltip
+ * `tmux: <name> on <host>`). The row menu has Copy Folder Path too (Open / Open and Detach Others / Copy Folder Path /
+ * Rename Session… / End Session…).
  * The machine is the disposable sshd on 127.0.0.1 (scripts/e2e-sshd.sh, alias `vellis-e2e`); the app runs in that sshd's
  * fake home with the root `ssh://vellis-e2e<home>/w/proj108` as its argument. The machine is NOT in agents.remoteHosts
  * (契約1: the window's own root is enough).
@@ -38,30 +49,38 @@ import {
  *       again: a read that does not need the window in front); it has no Show all checkbox (`tmux-show-all` is not in
  *       the DOM); the store is still {"showAll":true} (the ssh window does not write it); `tmux_list { showAll: true }` asked straight from the page answers the three
  *       under the root only (Rust's ssh root way does not look at show_all). The store is put back as it was at the end of G1
- *  - G2 (契約4) a press on the row of vellis-gate-108-root opens exactly one tab `tmux: vellis-gate-108-root` in front,
- *       `tmux_open` asks for it with host vellis-e2e; the attach is real: the SSH side's server gets a client on that
- *       session, the login shell ran `ssh -t vellis-e2e '<tmux>' -u attach-session -t '<ID>'` (the logging wrapper), This
- *       Mac's server got no client. Another tab in front, the same row again: no new tab, that tab in front, no tmux_open,
- *       no new client
- *  - G3 (契約5・16) a) “+”, a name, Enter: `tmux_new_session` answers that name; the SSH side has that session and its
- *       `#{session_path}` is the root's path; a tab `tmux: <name>` is in front with a client on it; the row is listed within
- *       the refresh interval of the answer (the refresh right after making it); once the tab is attached, the row carries
- *       the opened mark “here” within 10 s (the next 5-second read).
- *       b) ▾ ▸ Claude Code, a name, Enter: the session is made in the root and the fake `claude` (the SSH side's
- *       `$HOME/.local/bin/claude`, first on a login sh's PATH) is started there once, in the root's folder, with no
- *       argument.
- *       c) “+” with a name holding `'`, `;`, `$(…)` and backquotes (each would make a file under the base if run by a
- *       shell): `tmux_new_session` answers the name as typed, the SSH side gains exactly one session, named exactly that,
- *       in the root; none of the files exists
- *  - G4 (契約6・(d)) right-click the row of the session made in G3 a): the menu has Open / Open and Detach Others /
- *       Rename Session… (greyed) / End Session…; End Session… asks once (`plugin:dialog|message`, answered “End Session”
- *       in the page: no sheet on the screen); `tmux_kill_session` is asked with `{ session, remote: true }` and answers;
- *       the session is gone from the SSH side and from the panel; the other sessions stay
+ *  - G2 (契約4・要件111 契約11) a press on the row of vellis-gate-108-root opens exactly one tab `vellis-gate-108-root` (the
+ *       name alone; its tooltip `tmux: vellis-gate-108-root on vellis-e2e`) in front, `tmux_open` asks for it with host
+ *       vellis-e2e; the attach is real: the SSH side's server gets a client on that session, the login shell ran
+ *       `ssh -t vellis-e2e '<tmux>' -u attach-session -t '<ID>'` (the logging wrapper), This Mac's server got no client.
+ *       Another tab in front, the same row again: no new tab, that tab in front, no tmux_open, no new client
+ *  - G3 (契約5・16・要件111 契約7・17) a) “+” ▸ Terminal: the kind menu is Claude Code / Codex / Terminal (in this order),
+ *       no name is asked (no text field comes in the panel), `tmux_new_session` is asked with `{ name: '', launch: shell }`
+ *       (no `agent_panel_new_session`) and answers the default name (the root's folder name among the SSH side's
+ *       sessions); the SSH side has that session and its `#{session_path}` is the root's path; a tab `<name>` (its
+ *       tooltip `tmux: <name> on vellis-e2e`) is in front with a client on it; the row is listed within the refresh
+ *       interval of the answer (the refresh right after making it); once the tab is attached, the row carries the opened
+ *       mark “here” within 10 s (the next 5-second read).
+ *       b) “+” ▸ Claude Code: the same with `launch: claude` (the next default name, `-2`), and the fake `claude` (the SSH
+ *       side's `$HOME/.local/bin/claude`, first on a login sh's PATH) is started there once, in the root's folder, with no
+ *       argument (the panel's reads of the machine run `claude agents --json` too: those are not starts, kept as facts).
+ *       c) 要件111 で書き換え (the name field is gone, so no name is typed in the panel any more; Rename Session… is greyed
+ *       in an ssh root's window): the one way left for a name from the Web, `tmux_new_session` invoked from the page with
+ *       a name holding `'`, `;`, `$(…)` and backquotes (each would make a file under the base if run by a shell):
+ *       it answers the name as given, the SSH side gains exactly one session, named exactly that, in the root; none of
+ *       the files exists
+ *  - G4 (契約6・(d)・要件111 契約14) right-click the row of the session made in G3 a): the menu has Open / Open and Detach
+ *       Others / Copy Folder Path / Rename Session… (greyed) / End Session…; End Session… asks once
+ *       (`plugin:dialog|message`, answered “End Session” in the page: no sheet on the screen); `tmux_kill_session` is
+ *       asked with `{ session, remote: true }` and answers; the session is gone from the SSH side and from the panel; the
+ *       other sessions stay
  *  - G6 (契約4 / AC-108-6) the reload (`location.reload()`; the page is new, Rust and the tabs stay): the tab
- *       `tmux: vellis-gate-108-root` is back in front and attaches again: a new `ssh -t … attach-session -t '<the same
+ *       `vellis-gate-108-root` is back in front and attaches again: a new `ssh -t … attach-session -t '<the same
  *       ID>'` line, a client on that session, its row carries “here” within 10 s; the panel lists the sessions again. (Run before G5: G5 stops the sshd.)
- *  - G5 (契約8) the sshd is stopped (scripts/e2e-sshd.sh stop): the panel shows one line (the reason the listing answers
- *       with `remoteFailure.kind === 'cant_connect'`) instead of rows, no row is left, “+” and ▾ are greyed
+ *  - G5 (契約8) the sshd is stopped (scripts/e2e-sshd.sh stop): the panel shows exactly one line (the reason the listing
+ *       answers with `remoteFailure.kind === 'cant_connect'`, or the one `agent_panel_list` answers: the merged panel
+ *       reads both and shows the machine's failure once) instead of rows, no row is left, “+” is greyed and File ▸ New
+ *       Session…'s event opens no kind menu (要件111 で書き換え: it was “+” and ▾ greyed)
  *  - the last `it` fails when any judgement failed, so the wdio exit status is the verdict
  *
  * Throwaway things (scripts/gate-device/req108s1-fixtures.sh and scripts/e2e-sshd.sh, made by run-gate-spec.sh req108s1;
@@ -144,27 +163,44 @@ const S_ROOT = 'vellis-gate-108-root';
 const S_OTHER = 'vellis-gate-108-other';
 const S_PANE = 'vellis-gate-108-pane';
 const S_LOCAL = 'vellis-gate-108-local';
-const S_NEW = 'vellis-gate-108-new';
-const S_CLAUDE = 'vellis-gate-108-claude';
 
-// The panel's DOM (src/components/TmuxPanel.svelte) and the words of the product.
-const PANEL = '.tmux-panel';
-/** $lib/layout/tab-menu MENU_NEW_TMUX_SESSION_EVENT: reveals the TMUX panel (and opens its name field). */
-const MENU_NEW_TMUX_SESSION_EVENT = 'menu_new_tmux_session';
-/** $lib/layout/side-layout-menu MENU_TOGGLE_PANEL_EVENT (View ▸ Panels ▸ tmux; payload = the panel's id). */
+// The panel's DOM (src/components/SessionsPanel.svelte in the Sidebar's slot `panel-sessions`) and the words of the product.
+const PANEL = '[data-testid="panel-sessions"] .sessions-panel';
+/** The panel's tmux session rows (a `button.session-row`; a `div` while renamed). */
+const TMUX_ROW = '.sessions-list .session-row[data-testid^="tmux-row-"]';
+/**
+ * $lib/layout/tab-menu MENU_NEW_SESSION_EVENT (File ▸ New Session…; 要件111 契約7 — the one New item of the File menu): reveals
+ * the Sessions panel and opens its kind menu once the panel has read the machine.
+ */
+const MENU_NEW_SESSION_EVENT = 'menu_new_session';
+/** $lib/layout/side-layout-menu MENU_TOGGLE_PANEL_EVENT (View ▸ Panels ▸ Sessions; payload = the panel's id). */
 const MENU_TOGGLE_PANEL_EVENT = 'menu_toggle_panel';
+const SESSIONS_PANEL_ID = 'sessions';
 /** $lib/new-tab MENU_NEW_TAB_EVENT. */
 const MENU_NEW_TAB_EVENT = 'menu_new_tab';
 /** $lib/tmux-panel TMUX_REMOTE_REFRESH_INTERVAL_MS / TMUX_LAUNCH_LABELS / END_SESSION_*. */
 const TMUX_REMOTE_REFRESH_INTERVAL_MS = 5000;
-const CLAUDE_CODE_LABEL = 'Claude Code';
+/** 要件111 契約7: the kind menu of “+” and File ▸ New Session…, in this order (TMUX_LAUNCH_LABELS). */
+const LAUNCH_LABELS = { claude: 'Claude Code', codex: 'Codex', shell: 'Terminal' } as const;
+const LAUNCH_MENU = [LAUNCH_LABELS.claude, LAUNCH_LABELS.codex, LAUNCH_LABELS.shell];
 const END_SESSION_TITLE = 'End tmux Session?';
 const END_SESSION_BUTTON = 'End Session';
 const END_SESSION_CANCEL = 'Cancel';
-const ROW_MENU = ['Open', 'Open and Detach Others', 'Rename Session…', 'End Session…'];
-/** $lib/layout/tab-content tmuxTabTitle. */
-const tmuxTabTitle = (session: string) => `tmux: ${session}`;
-const CAPTURE = ['tmux_list', 'tmux_open', 'tmux_reveal', 'tmux_new_session', 'tmux_kill_session', 'set_root'];
+/** 要件111 契約14 (+ 要件116's place for Rename Session…): a tmux session's row menu. */
+const ROW_MENU = ['Open', 'Open and Detach Others', 'Copy Folder Path', 'Rename Session…', 'End Session…'];
+/** $lib/layout/tab-content tmuxTabTitle (要件111 契約11 (j)): a session's tab is titled with the name alone. */
+const sessionTabTitle = (session: string) => session;
+/** $lib/layout/tab-content TMUX_KIND.tooltip: a machine's session tab keeps this tooltip (not its title). */
+const remoteTabTooltip = (session: string) => `tmux: ${session} on ${X.alias}`;
+/**
+ * Rust default_tmux_session_name (要件111 (f)): the root's folder name, or the first of `-2`, `-3`… that no session of the
+ * machine has. The gate's folder names are plain (no `.`, `:` or control characters to clean).
+ */
+function defaultSessionName(folder: string, existing: string[]): string {
+	if (!existing.includes(folder)) return folder;
+	for (let n = 2; ; n++) if (!existing.includes(`${folder}-${n}`)) return `${folder}-${n}`;
+}
+const CAPTURE = ['tmux_list', 'agent_panel_list', 'tmux_open', 'tmux_reveal', 'tmux_new_session', 'agent_panel_new_session', 'tmux_kill_session', 'set_root'];
 
 const pause = (ms: number) => browser.pause(ms);
 const sorted = (xs: string[]) => [...xs].sort();
@@ -258,8 +294,10 @@ function linesOf(file: string): string[] {
 }
 /** The lines the `ssh` wrapper of the login shell logged (one per `ssh` the app's terminals ran). */
 const sshLog = () => linesOf(X.ssh_log);
-/** The lines the fake `claude` wrote (time \t PWD \t arguments), one per start. */
+/** The lines the fake `claude` wrote (time \t PWD \t arguments), one per run. */
 const claudeLog = () => linesOf(X.claude_log);
+/** The arguments of the machine's agents read (`agent_panel_list` of the Sessions panel; src-tauri agents/remote.rs). */
+const READ_ARGS = ['agents --json', '--version'];
 
 /** The wrapper logs "$*": `-t`, the host, and the remote command as one word: '<tmux>' -u attach-session -t '<ID>'. */
 function isAttachLine(line: string, id: string): boolean {
@@ -296,6 +334,8 @@ async function waitFor<T>(read: () => Promise<T>, ok: (v: T) => boolean, timeout
 interface TabInfo {
 	id: string;
 	title: string;
+	/** The tab's title attribute (its tooltip; null when none). */
+	tooltip: string | null;
 	selected: boolean;
 	group: string;
 	focused: boolean;
@@ -307,6 +347,7 @@ async function tabs(): Promise<TabInfo[]> {
 			return {
 				id: el.dataset.tabId ?? '',
 				title: (el.querySelector('.tab-title')?.textContent ?? '').trim(),
+				tooltip: el.getAttribute('title'),
 				selected: el.getAttribute('aria-selected') === 'true',
 				group: g?.dataset.groupId ?? '',
 				focused: g?.dataset.focused === 'true',
@@ -320,60 +361,84 @@ const titled = (list: TabInfo[], title: string) => list.filter((t) => t.title ==
 interface PanelRow {
 	id: string;
 	name: string;
+	/** The kind's words (`Claude Code` / `Codex` / `Terminal`; the mark before them left out). */
+	kind: string;
 	folder: string;
 	/** The row's opened mark (`● here` / `○ elsewhere`; '' when none). */
 	opened: string;
 }
+interface MenuItem {
+	text: string;
+	/** `disabled` (the kind menu) or `aria-disabled="true"` (a row's menu: a greyed item stays hoverable). */
+	disabled: boolean;
+}
 interface PanelView {
 	present: boolean;
+	/** The tmux session rows. */
 	rows: PanelRow[];
+	/** The rows of agents' sessions outside tmux (`agents-row-<key>`): their names. */
+	agentRows: string[];
 	/** The lines of `[data-testid="tmux-notice"]` (null: no notice). */
 	notice: string[] | null;
+	/** Every line the panel shows: each `.sessions-line` (agents-notice, agents-failure, agents-click-notice, tmux-error, sessions-empty) and each line of the notice. */
+	lines: string[];
 	empty: string | null;
 	error: string | null;
 	newDisabled: boolean | null;
-	agentDisabled: boolean | null;
 	showAll: { checked: boolean; disabled: boolean } | null;
-	/** The name field's value (null: no field). */
-	nameInput: string | null;
-	launchLabel: string | null;
-	nameError: string | null;
-	/** The items of the open menu (null: no menu). */
-	menu: { text: string; disabled: boolean }[] | null;
+	/** The text fields in the panel (要件111 (f): none while making a session — no name is asked). */
+	textFields: number;
+	/** The kind menu (`.sessions-menu-launch`; null: not open). */
+	launchMenu: MenuItem[] | null;
+	/** A row's menu (`.sessions-menu-row`; null: not open). */
+	rowMenu: MenuItem[] | null;
 }
 async function readPanel(): Promise<PanelView> {
-	return browser.execute((sel) => {
-		const p = document.querySelector<HTMLElement>(sel);
-		const text = (el: Element | null | undefined) => (el?.textContent ?? '').trim();
-		if (!p) {
-			return { present: false, rows: [], notice: null, empty: null, error: null, newDisabled: null, agentDisabled: null, showAll: null, nameInput: null, launchLabel: null, nameError: null, menu: null };
-		}
-		const q = <T extends Element>(s: string) => p.querySelector<T>(s);
-		const rows = Array.from(p.querySelectorAll<HTMLElement>('.tmux-list .tmux-row')).map((r) => ({
-			id: (r.dataset.testid ?? '').replace(/^tmux-row-/, ''),
-			name: text(r.querySelector('.tmux-row-name')),
-			folder: text(r.querySelector('.tmux-row-folder')),
-			opened: text(r.querySelector('.tmux-row-opened')),
-		}));
-		const notice = q('[data-testid="tmux-notice"]');
-		const showAll = q<HTMLInputElement>('[data-testid="tmux-show-all"]');
-		const input = q<HTMLInputElement>('[data-testid="tmux-name-input"]');
-		const menu = q('[role="menu"]');
-		return {
-			present: true,
-			rows,
-			notice: notice ? Array.from(notice.querySelectorAll('p')).map((e) => text(e)) : null,
-			empty: q('[data-testid="tmux-empty"]') ? text(q('[data-testid="tmux-empty"]')) : null,
-			error: q('[data-testid="tmux-error"]') ? text(q('[data-testid="tmux-error"]')) : null,
-			newDisabled: q<HTMLButtonElement>('[data-testid="tmux-new"]')?.disabled ?? null,
-			agentDisabled: q<HTMLButtonElement>('[data-testid="tmux-new-agent"]')?.disabled ?? null,
-			showAll: showAll ? { checked: showAll.checked, disabled: showAll.disabled } : null,
-			nameInput: input ? input.value : null,
-			launchLabel: q('.tmux-name-launch') ? text(q('.tmux-name-launch')) : null,
-			nameError: q('[data-testid="tmux-name-error"]') ? text(q('[data-testid="tmux-name-error"]')) : null,
-			menu: menu ? Array.from(menu.querySelectorAll<HTMLButtonElement>('.tmux-menu-item')).map((b) => ({ text: text(b), disabled: b.disabled })) : null,
-		};
-	}, PANEL) as Promise<PanelView>;
+	return browser.execute(
+		(sel, rowSel) => {
+			const p = document.querySelector<HTMLElement>(sel);
+			const text = (el: Element | null | undefined) => (el?.textContent ?? '').replace(/\s+/g, ' ').trim();
+			if (!p) {
+				return { present: false, rows: [], agentRows: [], notice: null, lines: [], empty: null, error: null, newDisabled: null, showAll: null, textFields: 0, launchMenu: null, rowMenu: null };
+			}
+			const q = <T extends Element>(s: string) => p.querySelector<T>(s);
+			const kindOf = (el: Element | null) => {
+				const all = text(el);
+				const mark = text(el?.querySelector('.session-kind-mark'));
+				return mark && all.startsWith(mark) ? all.slice(mark.length).trim() : all;
+			};
+			const rows = Array.from(p.querySelectorAll<HTMLElement>(rowSel)).map((r) => ({
+				id: (r.dataset.testid ?? '').replace(/^tmux-row-/, ''),
+				name: text(r.querySelector('.tmux-row-name')),
+				kind: kindOf(r.querySelector('[data-testid^="session-kind-"]')),
+				folder: text(r.querySelector('.tmux-row-folder')),
+				opened: text(r.querySelector('.tmux-row-opened')),
+			}));
+			const notice = q('[data-testid="tmux-notice"]');
+			const noticeLines = notice ? Array.from(notice.querySelectorAll('p')).map((e) => text(e)) : null;
+			const showAll = q<HTMLInputElement>('[data-testid="tmux-show-all"]');
+			const launch = q('.sessions-menu-launch[role="menu"]');
+			const rowMenu = q('.sessions-menu-row[role="menu"]');
+			const items = (menu: Element) =>
+				Array.from(menu.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')).map((b) => ({ text: text(b), disabled: b.disabled || b.getAttribute('aria-disabled') === 'true' }));
+			return {
+				present: true,
+				rows,
+				agentRows: Array.from(p.querySelectorAll<HTMLElement>('.sessions-list .session-row[data-testid^="agents-row-"]')).map((r) => text(r.querySelector('.agents-row-name'))),
+				notice: noticeLines,
+				lines: [...Array.from(p.querySelectorAll('.sessions-line')).map((e) => text(e)), ...(noticeLines ?? [])],
+				empty: q('[data-testid="sessions-empty"]') ? text(q('[data-testid="sessions-empty"]')) : null,
+				error: q('[data-testid="tmux-error"]') ? text(q('[data-testid="tmux-error"]')) : null,
+				newDisabled: q<HTMLButtonElement>('[data-testid="sessions-new"]')?.disabled ?? null,
+				showAll: showAll ? { checked: showAll.checked, disabled: showAll.disabled } : null,
+				textFields: p.querySelectorAll('input[type="text"], textarea').length,
+				launchMenu: launch ? items(launch) : null,
+				rowMenu: rowMenu ? items(rowMenu) : null,
+			};
+		},
+		PANEL,
+		TMUX_ROW,
+	) as Promise<PanelView>;
 }
 const rowNames = (v: PanelView) => v.rows.map((r) => r.name);
 /** The opened mark of the row `name` says `here` (a tab of this window is attached to it). */
@@ -394,24 +459,33 @@ async function clickInPanel(selector: string): Promise<boolean> {
 		selector,
 	);
 }
-/** Click the open menu's item whose text is `label`. */
-async function clickMenuItem(label: string): Promise<boolean> {
+/** Click the item whose text is `label` of the open menu `menuSel` (the kind menu or a row's menu). */
+async function clickMenuItem(menuSel: string, label: string): Promise<boolean> {
 	return browser.execute(
-		(sel, l) => {
-			const item = Array.from(document.querySelectorAll<HTMLElement>(`${sel} [role="menu"] .tmux-menu-item`)).find((b) => (b.textContent ?? '').trim() === l);
+		(sel, m, l) => {
+			const item = Array.from(document.querySelectorAll<HTMLElement>(`${sel} ${m} [role="menuitem"]`)).find((b) => (b.textContent ?? '').trim() === l);
 			if (!item) return false;
 			item.click();
 			return true;
 		},
 		PANEL,
+		menuSel,
 		label,
 	);
 }
-/** Press the row of `session` (a click), or open its context menu (a `contextmenu` event at the row). */
+const LAUNCH_MENU_SEL = '.sessions-menu-launch[role="menu"]';
+const ROW_MENU_SEL = '.sessions-menu-row[role="menu"]';
+/** Close an open menu of the panel: an Escape keydown to the window (SessionsPanel closes its menu on it; nothing is made). */
+async function escapeMenu(): Promise<void> {
+	await browser.execute(() => {
+		window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+	});
+}
+/** Press the tmux session row of `session` (a click), or open its context menu (a `contextmenu` event at the row). */
 async function onRow(session: string, how: 'click' | 'contextmenu'): Promise<boolean> {
 	return browser.execute(
-		(sel, name, h) => {
-			const row = Array.from(document.querySelectorAll<HTMLElement>(`${sel} .tmux-list .tmux-row`)).find((r) => (r.querySelector('.tmux-row-name')?.textContent ?? '').trim() === name);
+		(sel, rowSel, name, h) => {
+			const row = Array.from(document.querySelectorAll<HTMLElement>(`${sel} ${rowSel}`)).find((r) => (r.querySelector('.tmux-row-name')?.textContent ?? '').trim() === name);
 			if (!row) return false;
 			if (h === 'click') {
 				row.click();
@@ -422,26 +496,9 @@ async function onRow(session: string, how: 'click' | 'contextmenu'): Promise<boo
 			return true;
 		},
 		PANEL,
+		TMUX_ROW,
 		session,
 		how,
-	);
-}
-/** Type `value` into the name field (an `input` event) and send `key` (a `keydown` event) to it. */
-async function nameField(value: string | null, key: 'Enter' | 'Escape'): Promise<boolean> {
-	return browser.execute(
-		(sel, v, k) => {
-			const input = document.querySelector(sel)?.querySelector<HTMLInputElement>('[data-testid="tmux-name-input"]');
-			if (!input) return false;
-			if (v !== null) {
-				input.value = v;
-				input.dispatchEvent(new Event('input', { bubbles: true }));
-			}
-			input.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true }));
-			return true;
-		},
-		PANEL,
-		value,
-		key,
 	);
 }
 // #1004 で書き換え(2026-12-13 由谷の指示: ssh の窓の Show all は無くす): the Show All click helper (setShowAll) is gone;
@@ -548,31 +605,35 @@ async function prepareThePage(): Promise<void> {
 	await installDialogStub();
 }
 
-/** Reveal the TMUX panel (File ▸ New tmux Session's event) and wait until it lists `wanted`; close the name field it opens. */
+/**
+ * Reveal the Sessions panel (File ▸ New Session…'s event) and wait until it lists `wanted`; close the kind menu it may
+ * open (nothing is made).
+ */
 async function revealPanel(gate: string, wanted: string[]): Promise<PanelView> {
-	await emitMenu(MENU_NEW_TMUX_SESSION_EVENT);
+	await emitMenu(MENU_NEW_SESSION_EVENT);
 	const shown = await waitFor(readPanel, (v) => v.present, 15_000);
-	must(gate, 'File ▸ New tmux Session’s event shows the TMUX panel in this window', shown.ok);
+	must(gate, 'File ▸ New Session…’s event shows the Sessions panel in this window', shown.ok);
 	const listed = await waitFor(readPanel, (v) => wanted.every((s) => rowNames(v).includes(s)), 60_000, 500);
-	if (listed.value.nameInput !== null) await nameField(null, 'Escape');
+	if (listed.value.launchMenu !== null) await escapeMenu();
 	else {
-		// The field opens once the first listing has come (openNameInput while the listing was pending).
+		// The menu opens only once the panel has read the machine (openLaunchMenu does nothing before).
 		await pause(500);
-		if ((await readPanel()).nameInput !== null) await nameField(null, 'Escape');
+		if ((await readPanel()).launchMenu !== null) await escapeMenu();
 	}
 	return listed.value;
 }
 
 /**
- * Hide the TMUX panel (View ▸ Panels ▸ tmux's event, only when it is shown: the event toggles). A hidden panel is not
- * mounted, and the side layout is kept across a reload, so the next reveal mounts it again and its first `tmux_list`
- * (the mount's read, made whether or not the window is in front) comes after the caller's mark.
+ * Hide the Sessions panel (View ▸ Panels ▸ Sessions's event, only when it is shown: the event toggles). A hidden panel
+ * is not mounted, and the side layout is kept across a reload, so the next reveal mounts it again and its first read
+ * (the mount's `agent_panel_list` then `tmux_list`, made whether or not the window is in front) comes after the
+ * caller's mark.
  */
-async function hideTmuxPanel(gate: string): Promise<void> {
+async function hideSessionsPanel(gate: string): Promise<void> {
 	if (!(await readPanel()).present) return;
-	await emitEvent(MENU_TOGGLE_PANEL_EVENT, 'tmux');
+	await emitEvent(MENU_TOGGLE_PANEL_EVENT, SESSIONS_PANEL_ID);
 	const hidden = await waitFor(readPanel, (v) => !v.present, 10_000);
-	must(gate, 'View ▸ Panels ▸ tmux’s event (menu_toggle_panel "tmux") hides the TMUX panel (it is not in the DOM)', hidden.ok);
+	must(gate, `View ▸ Panels ▸ Sessions’s event (menu_toggle_panel "${SESSIONS_PANEL_ID}") hides the Sessions panel (it is not in the DOM)`, hidden.ok);
 }
 
 /** Put another tab in front of `tabId` (File ▸ New Tab's event), so "comes to the front" means something. */
@@ -583,23 +644,39 @@ async function anotherTabInFront(gate: string, tabId: string): Promise<void> {
 }
 
 /**
- * Make a session with the panel's name field (already open) and wait for the answer, the session on the SSH side, and its
- * tab in front. Returns what was seen.
+ * 要件111 契約7 (f): make a session with “+” ▸ `launch` (no name is asked) and wait for the answer, the session on the SSH
+ * side, and its tab in front. Returns what was seen (the name the session got).
  */
-async function makeSession(gate: string, typed: string, launch: 'shell' | 'claude') {
+async function makeSession(gate: string, part: string, launch: 'shell' | 'claude') {
+	const label = LAUNCH_LABELS[launch];
 	const before = await tabs();
 	const serverBefore = serverSessions('remote');
+	const want = defaultSessionName(path.basename(X.proj), serverBefore.map((s) => s.name));
 	const mark = await ipcMark();
-	must(gate, `the name field takes “${typed}” and Enter`, await nameField(typed, 'Enter'));
+	must(gate, `${part}) “+” is pressed`, await clickInPanel('[data-testid="sessions-new"]'));
+	const menu = await waitFor(readPanel, (v) => (v.launchMenu ?? []).length > 0, 10_000);
+	judge(gate, `${part}) its menu is ${LAUNCH_MENU.join(' / ')} (in this order), with “${label}” and “${LAUNCH_LABELS.shell}” enabled`, menu.ok && JSON.stringify(menu.value.launchMenu!.map((m) => m.text)) === JSON.stringify(LAUNCH_MENU) && menu.value.launchMenu!.every((m) => (m.text === label || m.text === LAUNCH_LABELS.shell ? !m.disabled : true)), {
+		menu: menu.value.launchMenu,
+	});
+	must(gate, `${part}) “${label}” is pressed`, await clickMenuItem(LAUNCH_MENU_SEL, label));
 	const made = await answered(mark, 'tmux_new_session', 60_000);
 	const answeredAt = Date.now();
-	fact(gate, 'tmux_new_session as asked and answered', { ipc: made && brief([made]) });
+	const afterChoice = await readPanel();
+	judge(gate, `${part}) no name is asked: no text field in the panel after the choice, and the kind menu is closed`, afterChoice.textFields === 0 && afterChoice.launchMenu === null, {
+		textFields: afterChoice.textFields,
+		launchMenu: afterChoice.launchMenu,
+	});
+	fact(gate, `${part}) tmux_new_session as asked and answered`, { ipc: made && brief([made]) });
 	const answer = made ? bodyOf(made) : {};
 	const name = typeof answer.name === 'string' ? answer.name : null;
-	judge(gate, `tmux_new_session is asked with the typed name and launch “${launch}”, and answers that name`, !!made && made.ok && argOf(made, 'name') === typed && argOf(made, 'launch') === launch && name === typed, {
+	judge(gate, `${part}) tmux_new_session is asked with { name: '', launch: “${launch}” } (no folder: the root) and answers the default name “${want}”`, !!made && made.ok && argOf(made, 'name') === '' && argOf(made, 'launch') === launch && argOf(made, 'folder') === undefined && name === want, {
 		args: made?.args,
 		answer,
+		want,
 	});
+	const agentWay = await ipcAfter(mark, 'agent_panel_new_session');
+	judge(gate, `${part}) agent_panel_new_session is not asked (the page makes every kind with tmux_new_session)`, agentWay.length === 0, { agent_panel_new_session: brief(agentWay) });
+	const typed = name ?? want;
 	const onServer = await waitFor(async () => sessionOn('remote', typed), (s) => s !== null, 20_000);
 	const serverAfter = serverSessions('remote');
 	const added = serverAfter.filter((s) => !serverBefore.some((b) => b.id === s.id));
@@ -620,9 +697,12 @@ async function makeSession(gate: string, typed: string, launch: 'shell' | 'claud
 		listed_after_ms: listedAfterMs,
 		rows: rowNames(listed.value),
 	});
-	const title = tmuxTabTitle(typed);
+	const title = sessionTabTitle(typed);
 	const tab = await waitFor(tabs, (l) => frontTab(l)?.title === title, 30_000);
-	judge(gate, `a tab “${title}” is made and in front`, tab.ok && titled(before, title).length === 0 && titled(tab.value, title).length === 1, { before, after: tab.value });
+	judge(gate, `a tab “${title}” (the name alone) is made and in front, its tooltip “${remoteTabTooltip(typed)}”`, tab.ok && titled(before, title).length === 0 && titled(tab.value, title).length === 1 && frontTab(tab.value)?.tooltip === remoteTabTooltip(typed), {
+		before,
+		after: tab.value,
+	});
 	const opens = (await waitFor(() => ipcAfter(mark, 'tmux_open'), (l) => l.some(isAnswered), 30_000)).value;
 	judge(gate, `tmux_open asks for “${typed}” on host ${X.alias} and answers`, opens.length >= 1 && opens.every((c) => argOf(c, 'session') === typed && argOf(c, 'host') === X.alias) && opens[0]!.ok, { tmux_open: brief(opens) });
 	const id = onServer.value?.id ?? '';
@@ -632,15 +712,17 @@ async function makeSession(gate: string, typed: string, launch: 'shell' | 'claud
 	judge(gate, `the row of “${typed}” carries the opened mark “here” within ${HERE_WITHIN_MS} ms of the attach (the next read)`, here.ok, {
 		row: here.value.rows.find((r) => r.name === typed) ?? null,
 	});
-	return { id, tabId: frontTab(tab.value)?.id ?? null };
+	return { id, name: typed, tabId: frontTab(tab.value)?.id ?? null };
 }
 
 // =======================================================================================
-describe('要件108 ステージ1 AC-108-11 gate: the TMUX panel of an ssh root’s window lists, opens, makes and ends that machine’s sessions', function () {
+describe('要件108 ステージ1 AC-108-11 gate: the Sessions panel of an ssh root’s window lists, opens, makes and ends that machine’s tmux sessions', function () {
 	this.timeout(900_000);
 	let g1ok = false;
 	let rootTabId: string | null = null;
 	let rootId = '';
+	/** G3 a)'s session (its default name), ended by G4. */
+	let newName: string | null = null;
 
 	before(async function () {
 		if (!DEVICE) this.skip();
@@ -691,24 +773,26 @@ describe('要件108 ステージ1 AC-108-11 gate: the TMUX panel of an ssh root�
 		judge('G1', `the machine ${X.alias} is not registered (agents_ssh_hosts does not select it; settings.json is {})`, hosts.ok && !(hosts.value?.selected ?? []).includes(X.alias), { answer: hosts.value, error: hosts.error, settings: X.settings_text });
 		// #1004: this Mac's windows' Show all is on (its store), and the panel starts from it (the page is reloaded).
 		// The panel is hidden before the reload (the layout is kept), so the reloaded page does not mount it before the
-		// recorder is set up again: revealPanel mounts it after the mark, and the mount's first tmux_list is recorded
-		// (the mount reads once whether or not the window is in front; the 5-second reads need the window in front).
+		// recorder is set up again: revealPanel mounts it after the mark, and the mount's first read (agent_panel_list,
+		// then tmux_list) is recorded (the mount reads once whether or not the window is in front; the 5-second reads need
+		// the window in front).
 		const showAllOn = JSON.stringify({ showAll: true });
 		tmuxPanelStoreBefore = { raw: await readTmuxPanelStore() };
 		try {
-			await hideTmuxPanel('G1');
+			await hideSessionsPanel('G1');
 			await writeTmuxPanelStore(showAllOn);
 			await reloadThePage('G1');
 			must('G1', `this Mac’s Show all is stored on (${TMUX_PANEL_STORAGE_KEY} = ${showAllOn}) in the reloaded page`, (await readTmuxPanelStore()) === showAllOn);
-			must('G1', 'the TMUX panel is still hidden in the reloaded page (not mounted before the mark)', !(await readPanel()).present);
+			must('G1', 'the Sessions panel is still hidden in the reloaded page (not mounted before the mark)', !(await readPanel()).present);
 			const mark = await ipcMark();
 			const v = await revealPanel('G1', X.under_root);
 			await shot('req108s1-g1-panel').catch(() => undefined);
 			fact('G1', 'the panel as read', { view: v });
-			judge('G1', `the rows are exactly ${X.under_root.join(', ')} (in the root, under it, and the session whose pane is under it)`, same(rowNames(v), X.under_root), { rows: v.rows });
+			fact('G1', 'agent_panel_list as the panel asked it (the machine’s agents: none in this gate)', { agent_panel_list: brief(await ipcAfter(mark, 'agent_panel_list')) });
+			judge('G1', `the tmux session rows are exactly ${X.under_root.join(', ')} (in the root, under it, and the session whose pane is under it)`, same(rowNames(v), X.under_root), { rows: v.rows, agentRows: v.agentRows });
 			judge('G1', `${S_OTHER} (made in ${X.other}: only the start of the name is the same) is not listed`, !rowNames(v).includes(S_OTHER));
 			judge('G1', `This Mac’s ${S_LOCAL} is not listed`, !rowNames(v).includes(S_LOCAL));
-			judge('G1', 'no notice, “+” and ▾ are enabled', v.notice === null && v.newDisabled === false && v.agentDisabled === false, { notice: v.notice, newDisabled: v.newDisabled, agentDisabled: v.agentDisabled });
+			judge('G1', 'no notice and no other line in the panel, “+” is enabled', v.notice === null && v.lines.length === 0 && v.newDisabled === false, { notice: v.notice, lines: v.lines, newDisabled: v.newDisabled });
 			const lists = (await waitFor(() => ipcAfter(mark, 'tmux_list'), (l) => l.some(isAnswered), 30_000)).value.filter(isAnswered);
 			const answersMachine = (c: CapturedIpc) => c.ok && bodyOf(c).remote === true && bodyOf(c).host === X.alias && !bodyOf(c).remoteFailure;
 			judge('G1', `tmux_list answers the window’s machine: remote, host ${X.alias}, no failure`, lists.length >= 1 && lists.every(answersMachine), {
@@ -722,7 +806,7 @@ describe('要件108 ステージ1 AC-108-11 gate: the TMUX panel of an ssh root�
 			// front (the 5-second reads need it in front, and this spec does not bring the app to the front): the panel is
 			// hidden and shown again, and the new mount reads once with the store still {"showAll":true}.
 			const mark2 = await ipcMark();
-			await hideTmuxPanel('G1');
+			await hideSessionsPanel('G1');
 			const again = await revealPanel('G1', X.under_root);
 			const nextLists = (await waitFor(() => ipcAfter(mark2, 'tmux_list'), (l) => l.some(isAnswered), 30_000)).value.filter(isAnswered);
 			const nextNames = nextLists.map((c) => (Array.isArray(bodyOf(c).rows) ? (bodyOf(c).rows as { name?: string }[]).map((r) => r.name ?? '') : []));
@@ -753,7 +837,7 @@ describe('要件108 ステージ1 AC-108-11 gate: the TMUX panel of an ssh root�
 		}
 	});
 
-	it('G2: a row opens a `tmux: <name>` tab attached through ssh -t; the same row again only brings that tab to the front (契約4)', async () => {
+	it('G2: a row opens a `<name>` tab (its tooltip naming the machine) attached through ssh -t; the same row again only brings that tab to the front (契約4・要件111 契約11)', async () => {
 		if (!g1ok) throw new Error('G1 did not list the sessions');
 		const session = sessionOn('remote', S_ROOT);
 		if (!session) environment('G2', `the SSH side has no ${S_ROOT}`);
@@ -763,13 +847,14 @@ describe('要件108 ステージ1 AC-108-11 gate: the TMUX panel of an ssh root�
 		const logMark = sshLog().length;
 		const localClientsBefore = allClients('local');
 		must('G2', `the row of ${S_ROOT} is pressed`, await onRow(S_ROOT, 'click'));
-		const title = tmuxTabTitle(S_ROOT);
+		const title = sessionTabTitle(S_ROOT);
 		const t = await waitFor(tabs, (l) => frontTab(l)?.title === title, 30_000);
 		const opens = (await waitFor(() => ipcAfter(mark, 'tmux_open'), (l) => l.some(isAnswered), 30_000)).value;
 		fact('G2', 'the IPC after the press', { ipc: brief(await ipcAfter(mark)) });
 		const made = titled(t.value, title);
 		rootTabId = made[0]?.id ?? null;
-		judge('G2', `exactly one tab “${title}” after the press, none before, and it is in front`, t.ok && made.length === 1 && titled(before, title).length === 0, { before, after: t.value });
+		judge('G2', `exactly one tab “${title}” (the name alone) after the press, none before, and it is in front`, t.ok && made.length === 1 && titled(before, title).length === 0, { before, after: t.value });
+		judge('G2', `its tooltip is “${remoteTabTooltip(S_ROOT)}” (the machine’s session tab)`, made[0]?.tooltip === remoteTabTooltip(S_ROOT), { tab: made[0] ?? null });
 		judge('G2', `tmux_open asks for ${S_ROOT} on host ${X.alias} and answers`, opens.length >= 1 && opens.every((c) => argOf(c, 'session') === S_ROOT && argOf(c, 'host') === X.alias) && opens[0]!.ok, { tmux_open: brief(opens) });
 		const roots = await ipcAfter(mark, 'set_root');
 		judge('G2', 'the window’s root does not change (no set_root)', roots.length === 0, { set_root: brief(roots) });
@@ -805,40 +890,52 @@ describe('要件108 ステージ1 AC-108-11 gate: the TMUX panel of an ssh root�
 		judge('G2', 'again: no new client on the session', clientsAfter.length >= 1 && clientsAfter.length <= clientsBefore.length, { before: clientsBefore, after: clientsAfter });
 	});
 
-	it('G3: “+” and ▾ make a session in the root on the SSH side and attach it; ▾ Claude Code starts `claude` there; a name with quotes and $() stays one name (契約5・16)', async () => {
+	it('G3: “+” ▸ Terminal / Claude Code make a session (no name asked) in the root on the SSH side and attach it; Claude Code starts `claude` there; a name with quotes and $() given to tmux_new_session stays one name (契約5・16・要件111 契約7・17)', async () => {
 		if (!g1ok) throw new Error('G1 did not list the sessions');
-		// a) “+”
-		must('G3', 'a) “+” is pressed', await clickInPanel('[data-testid="tmux-new"]'));
-		const field = await waitFor(readPanel, (v) => v.nameInput !== null, 10_000);
-		must('G3', 'a) the name field opens', field.ok);
-		fact('G3', 'a) the name field’s default value', { value: field.value.nameInput, launch: field.value.launchLabel });
-		await makeSession('G3', S_NEW, 'shell');
+		// a) “+” ▸ Terminal
+		const a = await makeSession('G3', 'a', 'shell');
+		newName = a.name;
 		await shot('req108s1-g3-new').catch(() => undefined);
 
-		// b) ▾ ▸ Claude Code
+		// b) “+” ▸ Claude Code
 		const claudeBefore = claudeLog().length;
-		must('G3', 'b) ▾ is pressed', await clickInPanel('[data-testid="tmux-new-agent"]'));
-		const menu = await waitFor(readPanel, (v) => (v.menu ?? []).some((m) => m.text === CLAUDE_CODE_LABEL), 10_000);
-		must('G3', `b) its menu has “${CLAUDE_CODE_LABEL}”`, menu.ok, { menu: menu.value.menu });
-		must('G3', `b) “${CLAUDE_CODE_LABEL}” is pressed`, await clickMenuItem(CLAUDE_CODE_LABEL));
-		const field2 = await waitFor(readPanel, (v) => v.nameInput !== null, 10_000);
-		must('G3', `b) the name field opens with “${CLAUDE_CODE_LABEL}” beside it`, field2.ok && field2.value.launchLabel === CLAUDE_CODE_LABEL, { launch: field2.value.launchLabel });
-		await makeSession('G3', S_CLAUDE, 'claude');
-		const started = await waitFor(async () => claudeLog().slice(claudeBefore), (l) => l.length >= 1, 45_000, 500);
+		await makeSession('G3', 'b', 'claude');
+		// The panel's reads of the machine run the fake as `claude agents --json` (and `claude --version` when that fails):
+		// those are reads, not starts of Claude Code (kept as facts).
+		const isRead = (line: string) => READ_ARGS.includes(line.split('\t')[2] ?? '');
+		const starts = () => claudeLog().slice(claudeBefore).filter((l) => !isRead(l));
+		const started = await waitFor(async () => starts(), (l) => l.length >= 1, 45_000, 500);
 		await pause(2_000); // a second start would show by now
-		const runs = claudeLog().slice(claudeBefore);
+		const runs = starts();
 		const cols = (runs[0] ?? '').split('\t');
+		fact('G3', 'b) the fake claude’s runs by the panel’s reads (not starts)', { reads: claudeLog().slice(claudeBefore).filter(isRead) });
 		judge('G3', `b) the fake claude (${X.which_claude}) is started once, in the root’s folder ${X.proj}, with no argument`, started.ok && runs.length === 1 && cols[1] === X.proj && (cols[2] ?? '') === '', { runs });
 		await shot('req108s1-g3-claude').catch(() => undefined);
 
-		// c) a name with quotes, ; and $(): each piece would make a file under the probe folder if a shell ran it
+		// c) a name with quotes, ; and $(): each piece would make a file under the probe folder if a shell ran it.
+		// 要件111 で書き換え: the panel no longer asks a name (契約7 (f)) and Rename Session… is greyed in an ssh root's window,
+		// so the name goes the one way left from the Web to Rust (契約17): tmux_new_session invoked from the page.
 		const pwn = ['pwn-semi', 'pwn-sub', 'pwn-bt'].map((f) => path.join(X.probe, f));
 		const danger = `g108'x;>${pwn[0]};'$(>${pwn[1]})\`>${pwn[2]}\``;
 		if (/[\s:.]/.test(danger)) environment('G3', 'the dangerous name holds a space, a colon or a dot (the base must have none)', { danger });
 		const probeBefore = fs.readdirSync(X.probe).sort();
-		must('G3', 'c) “+” is pressed', await clickInPanel('[data-testid="tmux-new"]'));
-		must('G3', 'c) the name field opens', (await waitFor(readPanel, (v) => v.nameInput !== null, 10_000)).ok);
-		await makeSession('G3', danger, 'shell');
+		const serverBefore = serverSessions('remote');
+		const direct = await invokeFromPage<{ id?: string; name?: string }>('tmux_new_session', { name: danger, launch: 'shell' });
+		fact('G3', 'c) tmux_new_session { name: <the dangerous name>, launch: shell } invoked from the page', { ok: direct.ok, value: direct.value, error: direct.error, name: danger });
+		judge('G3', 'c) tmux_new_session answers the name as given', direct.ok && direct.value?.name === danger, { answer: direct.value, error: direct.error });
+		const onServer = await waitFor(async () => sessionOn('remote', danger), (s) => s !== null, 20_000);
+		const added = serverSessions('remote').filter((s) => !serverBefore.some((b) => b.id === s.id));
+		judge('G3', 'c) the SSH side gains exactly one session, named exactly that, with the id the answer gave', onServer.ok && added.length === 1 && added[0]!.name === danger && direct.value?.id === added[0]!.id, {
+			added,
+			answer_id: direct.value?.id,
+		});
+		let dangerPath = '';
+		try {
+			dangerPath = onServer.value ? tmux('remote', ['display-message', '-p', '-t', onServer.value.id, '#{session_path}']).trim() : '';
+		} catch (e) {
+			dangerPath = `error: ${String(e)}`;
+		}
+		judge('G3', `c) its #{session_path} is the root’s path ${X.proj}`, dangerPath === X.proj, { session_path: dangerPath });
 		await pause(2_000);
 		const probeAfter = fs.readdirSync(X.probe).sort();
 		judge('G3', 'c) nothing else ran: none of the files the pieces of the name would make exists, no new file in the probe folder', pwn.every((f) => !fs.existsSync(f)) && JSON.stringify(probeAfter) === JSON.stringify(probeBefore), {
@@ -849,21 +946,23 @@ describe('要件108 ステージ1 AC-108-11 gate: the TMUX panel of an ssh root�
 		await shot('req108s1-g3-danger').catch(() => undefined);
 	});
 
-	it('G4: End Session… (answered in the page) ends that session on the SSH side and it leaves the panel; Rename Session… is greyed (契約6・(d))', async () => {
+	it('G4: End Session… (answered in the page) ends that session on the SSH side and it leaves the panel; Rename Session… is greyed (契約6・(d)・要件111 契約14)', async () => {
+		const S_NEW = newName;
+		if (!S_NEW) throw new Error('G3 a) made no session');
 		const target = sessionOn('remote', S_NEW);
 		if (!target) throw new Error(`G3 made no ${S_NEW}`);
 		const shown = await waitFor(readPanel, (v) => rowNames(v).includes(S_NEW), 15_000);
 		must('G4', `the panel lists ${S_NEW}`, shown.ok);
 		const othersBefore = namesOn('remote').filter((n) => n !== S_NEW);
 		must('G4', `the row of ${S_NEW} gets the context menu (a contextmenu event)`, await onRow(S_NEW, 'contextmenu'));
-		const menu = await waitFor(readPanel, (v) => v.menu !== null && v.menu.length === ROW_MENU.length, 10_000);
+		const menu = await waitFor(readPanel, (v) => v.rowMenu !== null && v.rowMenu.length === ROW_MENU.length, 10_000);
 		await shot('req108s1-g4-menu').catch(() => undefined);
-		judge('G4', `the menu: ${ROW_MENU.join(' / ')}, with Rename Session… greyed and the rest enabled`, menu.ok && JSON.stringify(menu.value.menu!.map((m) => m.text)) === JSON.stringify(ROW_MENU) && menu.value.menu!.every((m) => m.disabled === (m.text === 'Rename Session…')), {
-			menu: menu.value.menu,
+		judge('G4', `the menu: ${ROW_MENU.join(' / ')}, with Rename Session… greyed and the rest enabled`, menu.ok && JSON.stringify(menu.value.rowMenu!.map((m) => m.text)) === JSON.stringify(ROW_MENU) && menu.value.rowMenu!.every((m) => m.disabled === (m.text === 'Rename Session…')), {
+			menu: menu.value.rowMenu,
 		});
 		const asked = (await dialogsAsked()).length;
 		const mark = await ipcMark();
-		must('G4', 'End Session… is pressed', await clickMenuItem('End Session…'));
+		must('G4', 'End Session… is pressed', await clickMenuItem(ROW_MENU_SEL, 'End Session…'));
 		const kill = await answered(mark, 'tmux_kill_session', 60_000);
 		const dialogs = (await dialogsAsked()).slice(asked);
 		judge('G4', `the confirmation is asked once (plugin:dialog|message “${END_SESSION_TITLE}”, answered “${END_SESSION_BUTTON}” in the page)`, dialogs.length === 1 && dialogs[0]!.answer === END_SESSION_BUTTON && dialogs[0]!.body.includes(S_NEW), { dialogs });
@@ -878,7 +977,7 @@ describe('要件108 ステージ1 AC-108-11 gate: the TMUX panel of an ssh root�
 
 	it('G6: after a reload the remote tmux tab attaches to the same session again (契約4・AC-108-6; before G5, which stops the sshd)', async () => {
 		if (!rootTabId || !rootId) throw new Error('G2 made no tab');
-		const title = tmuxTabTitle(S_ROOT);
+		const title = sessionTabTitle(S_ROOT);
 		must('G6', `the row of ${S_ROOT} brings its tab to the front`, await onRow(S_ROOT, 'click'));
 		const front = await waitFor(tabs, (l) => frontTab(l)?.title === title, 15_000);
 		must('G6', `the tab “${title}” is in front before the reload`, front.ok, { front: frontTab(front.value) });
@@ -915,14 +1014,14 @@ describe('要件108 ステージ1 AC-108-11 gate: the TMUX panel of an ssh root�
 		await shot('req108s1-g6-reloaded').catch(() => undefined);
 	});
 
-	it('G5: the sshd stopped: one line instead of the rows, no row left, “+” and ▾ greyed (契約8)', async () => {
+	it('G5: the sshd stopped: one line instead of the rows, no row left, “+” greyed and New Session… opens no menu (契約8・要件111 契約7)', async () => {
 		const v0 = await waitFor(readPanel, (v) => v.present && v.rows.length > 0, 30_000);
 		must('G5', 'the panel lists rows before the sshd stops', v0.ok, { view: v0.value });
 		if (!fs.existsSync(path.join(X.sshd_dir, '.vellis-e2e-sshd'))) environment('G5', `${X.sshd_dir} is not the disposable sshd`);
 		const mark = await ipcMark();
 		const stopped = execFileSync(path.resolve('scripts/e2e-sshd.sh'), ['stop', X.sshd_dir], { encoding: 'utf8', timeout: 30_000, stdio: ['ignore', 'pipe', 'pipe'] });
 		fact('G5', 'scripts/e2e-sshd.sh stop', { out: stopped });
-		const failed = (v: PanelView) => v.notice !== null && v.rows.length === 0;
+		const failed = (v: PanelView) => v.lines.length > 0 && v.rows.length === 0;
 		let r = await waitFor(readPanel, failed, 30_000, 500);
 		let nudged = false;
 		if (!r.ok) {
@@ -941,11 +1040,27 @@ describe('要件108 ステージ1 AC-108-11 gate: the TMUX panel of an ssh root�
 		});
 		const last = failing.at(-1);
 		const reason = last ? String((bodyOf(last).remoteFailure as { reason?: string }).reason ?? '') : '';
-		fact('G5', 'the panel and the listing after the stop', { view: r.value, nudged, tmux_list: brief(lists.slice(-3)) });
+		// 要件111: the panel reads the machine's agents too (agent_panel_list); its failure is the same machine's.
+		const agentReasons = (await ipcAfter(mark, 'agent_panel_list'))
+			.filter(isAnswered)
+			.map((c) => bodyOf(c).failure)
+			.filter((f): f is string => typeof f === 'string' && f.length > 0);
+		fact('G5', 'the panel and the listing after the stop', { view: r.value, nudged, tmux_list: brief(lists.slice(-3)), agent_failures: agentReasons.slice(-3) });
 		judge('G5', 'tmux_list answers the failure as cant_connect with a reason', !!last && reason.length > 0, { reason });
-		judge('G5', 'the panel shows exactly one line, the reason the listing gave', r.ok && r.value.notice!.length === 1 && r.value.notice![0] === reason, { notice: r.value.notice, reason });
-		judge('G5', 'no row is left (the last rows are not shown)', r.ok && r.value.rows.length === 0, { rows: r.value.rows });
-		judge('G5', '“+” and ▾ are greyed', r.value.newDisabled === true && r.value.agentDisabled === true, { newDisabled: r.value.newDisabled, agentDisabled: r.value.agentDisabled });
+		judge('G5', 'the panel shows exactly one line, the reason the listings gave (tmux_list’s remoteFailure, or agent_panel_list’s failure)', r.ok && r.value.lines.length === 1 && (r.value.lines[0] === reason || agentReasons.includes(r.value.lines[0]!)), {
+			lines: r.value.lines,
+			notice: r.value.notice,
+			reason,
+			agent_failures: agentReasons.slice(-3),
+		});
+		judge('G5', 'no row is left (the last rows are not shown)', r.ok && r.value.rows.length === 0 && r.value.agentRows.length === 0, { rows: r.value.rows, agentRows: r.value.agentRows });
+		judge('G5', '“+” is greyed', r.value.newDisabled === true, { newDisabled: r.value.newDisabled });
+		// 要件111 契約7: File ▸ New Session… opens the same kind menu as “+”: nothing while the machine cannot be read.
+		await emitMenu(MENU_NEW_SESSION_EVENT);
+		await pause(1_500);
+		const afterMenu = await readPanel();
+		judge('G5', 'File ▸ New Session…’s event opens no kind menu (nothing to make while the machine cannot be read)', afterMenu.launchMenu === null, { launchMenu: afterMenu.launchMenu });
+		if (afterMenu.launchMenu !== null) await escapeMenu();
 	});
 
 	it('verdict: every judgement passed', function () {

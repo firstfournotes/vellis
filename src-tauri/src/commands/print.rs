@@ -10,6 +10,7 @@
 
 use tauri::{AppHandle, Manager, State, Window};
 
+use super::asset::allowed_ssh_authorities;
 use super::AppState;
 use crate::fs::uri::Uri;
 use crate::menu::sync_print_item;
@@ -83,7 +84,8 @@ pub fn set_print_available(
 ///   50 MB cap prints like the viewer shows it
 /// - anything else (`ssh://`) — the bytes are read in full through the same
 ///   provider `open_document` uses, cap included, and handed to
-///   [`print_pdf_in_window`]
+///   [`print_pdf_in_window`]. A host the calling window does not have open is
+///   refused before anything connects to it ([`ensure_pdf_host_open`])
 ///
 /// A file that cannot be read, or does not open as a PDF with pages, comes
 /// back as `Err` before any sheet is shown; the frontend shows it with
@@ -98,10 +100,27 @@ pub async fn print_pdf(
     if parsed.scheme == "file" {
         return print_pdf_path_in_window(&window, parsed.path).await;
     }
+    ensure_pdf_host_open(&state, window.label(), &parsed).await?;
     let provider = state.fs_registry.resolve(&parsed).map_err(|e| e.to_string())?;
     let bytes = provider
         .read_bytes(&parsed)
         .await
         .map_err(|e| format!("cannot read the PDF: {e}"))?;
     print_pdf_in_window(&window, bytes).await
+}
+
+/// Whether the window `label` may read the PDF at `uri` to print it (Issue
+/// #1163): an `ssh://` one only from a host the window has open — the same
+/// rule, and the same refusal, as `vellis-asset`
+/// ([`super::asset::handle_asset_for_window`]). Decided without connecting;
+/// any other scheme passes.
+pub async fn ensure_pdf_host_open(state: &AppState, label: &str, uri: &Uri) -> Result<(), String> {
+    if uri.scheme != "ssh" {
+        return Ok(());
+    }
+    let allowed = allowed_ssh_authorities(state, label).await;
+    match &uri.authority {
+        Some(authority) if allowed.contains(authority) => Ok(()),
+        _ => Err("ssh host not open in this window".to_string()),
+    }
 }

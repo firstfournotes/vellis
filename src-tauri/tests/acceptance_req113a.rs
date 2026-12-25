@@ -59,6 +59,8 @@
 //! - `command_line` は素の語のまま残し、名前付きの 1 行は新しい `launch_line` にした。理由=リモート(ステージ2)が `command_line` を
 //!   一重引用して送っており、ステージ1 でリモートを変えないため。ステージ2 では `remote_new_session_command` を `launch_line` に寄せ、
 //!   `ac113_1_the_remote_window_still_starts_the_bare_claude_until_stage_2` を書き換える(区分=仕様の変更に合わせる)
+//!   → ステージ2(2026-12-23)で `ac113_7_the_remote_window_starts_claude_with_the_same_fixed_line` に書き換えた。リモートの頭の値の行は
+//!   `command_line` の語のままで、名前付きにするのは固定の本体(接続先の tmux の版で分ける。acceptance_req113s2a.rs)
 //! - (仕上げ 1 回目の判断 15 で改めた)「一重引用で包む」をやめ、打つ行は固定の `claude --name "$VELLIS_CLAUDE_NAME"`・名前は
 //!   new-session の `-e` で環境に入れる、を固定した。前の期待(`launch_line(name)` = `claude --name <shell_quote(name)>`)は書き換えた
 //! - (test-writer・仕上げ 1 回目)`-e` は Claude Code のときだけ付け、Shell・Codex には付けない(今のままを固定)。理由: Codex には
@@ -364,12 +366,16 @@ fn ac113_6_codex_and_the_shell_get_no_name() {
     }
 }
 
+/// 要件113 ステージ2 で改めた(2026-12-23・仕様の変更に合わせる。根拠= req-113.md 契約8・AC-113-7)。
+/// 前: `ac113_1_the_remote_window_still_starts_the_bare_claude_until_stage_2`= リモートのコマンドに `--name` が無い(素の `claude`)。
+/// 後: 固定の本体に、手元と同じ固定の行 `claude --name "$VELLIS_CLAUDE_NAME"` がある(接続先の tmux が 3.2 以上のとき打つ)。頭の値の行は
+/// `vl_launch='claude'` のまま・Codex は `vl_launch='codex'` のまま。動かして見るテストは acceptance_req113s2a.rs。
 #[test]
-fn ac113_1_the_remote_window_still_starts_the_bare_claude_until_stage_2() {
-    // ステージ1 はリモート(要件108 契約5)を変えない。ステージ2(AC-113-7)でこのテストを書き換える。
+fn ac113_7_the_remote_window_starts_claude_with_the_same_fixed_line() {
     let claude = remote_new_session_command("work", "/home/me/notes", TmuxLaunch::Claude).expect("a command");
-    assert!(claude.contains("vl_launch='claude'\n"), "the remote command still starts the bare `claude`: {claude}");
-    assert!(!claude.contains("--name"), "no name on the remote side in stage 1: {claude}");
+    assert!(claude.contains("vl_launch='claude'\n"), "the head still says `claude`: {claude}");
+    assert!(claude.contains(TmuxLaunch::Claude.launch_line().unwrap()), "the fixed line of this Mac's: {claude}");
+    assert!(!claude.contains("--name work") && !claude.contains("--name 'work'"), "never the name in the line typed: {claude}");
     let codex = remote_new_session_command("work", "/home/me/notes", TmuxLaunch::Codex).expect("a command");
     assert!(codex.contains("vl_launch='codex'\n"), "{codex}");
 }

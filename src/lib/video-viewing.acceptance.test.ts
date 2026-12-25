@@ -18,11 +18,10 @@
  * 2. `src/lib/video-viewing.ts`(新規・純関数 VM。image-viewing.ts の家風=DOM なし・
  *    判定を一点集約):
  *    - `videoViewMode(uri: string): VideoViewMode`
- *      `type VideoViewMode = 'inline' | 'unsupported-container' | 'remote'`
- *      インライン再生=拡張子∈{mp4,mov,webm} かつローカル(file スキーム)。
- *      mkv/avi ローカル=`'unsupported-container'`(非対応コンテナのプレースホルダ)。
- *      ssh リモートは拡張子によらず `'remote'`(契約⑥=従来どおりプレースホルダ。
- *      判別は URI スキームのみ)
+ *      `type VideoViewMode = 'inline' | 'unsupported-container'`
+ *      インライン再生=拡張子∈{mp4,mov,webm}。mkv/avi=`'unsupported-container'`
+ *      (非対応コンテナのプレースホルダ)。ssh リモートも同じ(要件133 契約11・15 で
+ *      改めた。前は拡張子によらず `'remote'`)
  *    - `toVideoSrc(absoluteUri: string): string`
  *      `<video src>` に載せる `vellis-asset:` URI(= `toAssetUri`。toImageSrc と同じ流儀)
  *    - `planOpenVideoExternally(uri: string): { command: 'open_path'; path: string } | null`
@@ -190,9 +189,13 @@ describe('videoViewMode — インライン可否とプレースホルダ種別(
 		}
 	});
 
-	test('ssh リモートは全5拡張子とも remote(契約⑥=インライン対象外・従来どおりプレースホルダ)', () => {
-		for (const ext of VIDEO_EXTENSIONS) {
-			expect(videoViewMode(`ssh://alice@host:22/remote/clip.${ext}`), `.${ext}`).toBe('remote');
+	// 要件133 で改めた(2026-12-24・仕様の変更に合わせる。根拠= req-133.md 契約11・15): 前は 5 つの拡張子とも 'remote'。
+	test('ssh リモートも、mp4 / mov / webm はインライン再生・mkv / avi は非対応コンテナのプレースホルダ(要件133 契約11・15)', () => {
+		for (const ext of INLINE_EXTENSIONS) {
+			expect(videoViewMode(`ssh://alice@host:22/remote/clip.${ext}`), `.${ext}`).toBe('inline');
+		}
+		for (const ext of UNSUPPORTED_EXTENSIONS) {
+			expect(videoViewMode(`ssh://alice@host:22/remote/clip.${ext}`), `.${ext}`).toBe('unsupported-container');
 		}
 	});
 

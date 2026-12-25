@@ -211,6 +211,7 @@ describe('AC-83-25: Explorer のファイルの行の Pin to Bookmarks / Unpin f
 		// 要件92 第3段a で改めた(2026-11-30 由谷承認・契約8 の 3): Open in New Tab の直後に Open to the Side。9 → 10 項目。
 		// 要件93 契約2 の 5(2026-12-03 承認(案)4 の要件側更新): Open in New Window の直後に Open on Web(灰色)。
 		// main の取り込み(2026-12-04): 両方を足して 11 項目。Pin / Unpin は 10 番目(index 9)。
+		// 要件131 で改めた(2026-12-23・仕様の変更に合わせる。根拠= docs/requirements/req-131.md 契約1 の 3): Open on Web の直後に Open in Browser(灰色)。11 → 12 項目。Pin / Unpin は 11 番目(index 10)。
 		expect(labels).toEqual([
 			'Reveal in Finder',
 			'Open with Default App',
@@ -219,6 +220,7 @@ describe('AC-83-25: Explorer のファイルの行の Pin to Bookmarks / Unpin f
 			'Open to the Side',
 			'Open in New Window',
 			'Open on Web',
+			'Open in Browser',
 			'Reload File',
 			'Copy Path',
 			'Pin to Bookmarks',
@@ -244,7 +246,7 @@ describe('AC-83-25: Explorer のファイルの行の Pin to Bookmarks / Unpin f
 		await tick();
 
 		await rightClick(rowOf(FILE_A));
-		expect(menuLabels()[9]).toBe('Unpin from Bookmarks'); // 要件92 第3段a(Open to the Side)・要件93(Open on Web)で 2 つ後ろ(main の取り込み 2026-12-04)
+		expect(menuLabels()[10]).toBe('Unpin from Bookmarks'); // 要件92 第3段a(Open to the Side)・要件93(Open on Web)・要件131(Open in Browser)で 3 つ後ろ
 		expect(queryMenuItem('Pin to Bookmarks')).toBeNull();
 		await clickItem('Unpin from Bookmarks');
 
@@ -254,7 +256,7 @@ describe('AC-83-25: Explorer のファイルの行の Pin to Bookmarks / Unpin f
 		expect(contextMenu.open).toBe(false);
 
 		await rightClick(rowOf(FILE_B));
-		expect(menuLabels()[9]).toBe('Pin to Bookmarks'); // 要件92 第3段a・要件93 で 2 つ後ろ
+		expect(menuLabels()[10]).toBe('Pin to Bookmarks'); // 要件92 第3段a・要件93・要件131 で 3 つ後ろ
 		expect(queryMenuItem('Unpin from Bookmarks')).toBeNull();
 	});
 
@@ -273,10 +275,12 @@ describe('AC-83-25: Explorer のファイルの行の Pin to Bookmarks / Unpin f
 		await rightClick(rowOf(DIR_A));
 		// 要件93 契約2 の 5(2026-12-03 承認(案)4 の要件側更新): Open in New Window の直後に Open on Web(灰色)。
 		// 要件76 ステージ2 で改めた(2026-12-01 由谷承認・契約19): Open on Web の直後に Open in Terminal。
+		// 要件131 で改めた(2026-12-23・仕様の変更に合わせる。根拠= docs/requirements/req-131.md 契約1 の 3): Open on Web の直後に Open in Browser(灰色)。8 → 9 項目。
 		expect(menuLabels()).toEqual([
 			'Reveal in Finder',
 			'Open in New Window',
 			'Open on Web',
+			'Open in Browser',
 			'Open in Terminal',
 			'Reload Folder',
 			'Copy Path',
@@ -290,7 +294,7 @@ describe('AC-83-25: Explorer のファイルの行の Pin to Bookmarks / Unpin f
 		emitBookmarksChanged([{ uri: DIR_A, kind: 'folder' }]);
 		await tick();
 		await rightClick(rowOf(DIR_A));
-		expect(menuLabels()[6]).toBe('Unpin from Bookmarks'); // 要件76 ステージ2 で改めた(2026-12-01 由谷承認・契約19): Open in Terminal で 1 つ後ろ
+		expect(menuLabels()[7]).toBe('Unpin from Bookmarks'); // 要件76 ステージ2 で改めた(2026-12-01 由谷承認・契約19): Open in Terminal で 1 つ後ろ・要件131(Open in Browser)でもう 1 つ後ろ
 		await clickItem('Unpin from Bookmarks');
 		expect(callsOf('remove_bookmark')).toHaveLength(1);
 		expect(argsOf('remove_bookmark')[0]).toEqual({ uri: DIR_A });

@@ -58,12 +58,11 @@
 
 	import { contentHash, type FileChangedDecision } from '$lib/document-edit';
 	import { workspace } from '../stores/workspace.svelte';
-	import { invoke } from '$lib/ipc';
-	import { isExternal, resolveAppUri } from '$lib/uri';
-	import { openLinkInWebTab } from '$lib/external-link';
+	import { isExternal } from '$lib/uri';
+	import { openLinkInWebTab, opensInBrowserByModifier } from '$lib/external-link';
 	import { mountMermaid } from '$lib/mermaid-mounter';
-	import { openFileFailedMessage } from '$lib/open-document';
-	import { openInNewWindowFailedMessage } from '$lib/open-in-new-window';
+	import { planBodyLinkClick } from '$lib/body-link-click';
+	import { openBodyLinkTarget } from '$lib/body-link-open';
 	import { windowState, type DocumentPayload } from '../stores/window-state.svelte';
 	import { render } from '../markdown/renderer';
 	import {
@@ -95,6 +94,7 @@
 	import { DEFAULT_ZOOM } from '$lib/zoom';
 	import { currentAlertVisibility } from '$lib/alert-visibility';
 	import { applyAlertStatesToPrint } from '$lib/alert-dom';
+	import { isImeKey } from '$lib/ime-key';
 	import { alertVisibilityPlugin, faceAlerts } from '../editor/alert-visibility-plugin';
 	import RawSourceEditor from './RawSourceEditor.svelte';
 	import { sharedDocuments, type SharedFace } from '../editor/shared-document.svelte';
@@ -899,7 +899,8 @@
 	}
 
 	function onLinkKeydown(event: KeyboardEvent) {
-		if (event.isComposing) return;
+		// Issue #1034, #1084: the Escape that cancels a conversion and the Enter that confirms it are left to the IME.
+		if (isImeKey(event)) return;
 		if (event.key === 'Enter') {
 			event.preventDefault();
 			applyLink();
@@ -976,12 +977,6 @@
 
 	// --- 航行(契約17・(aa)・判断 5・7) ------------------------------------
 
-	function resolveHref(href: string): string {
-		// Issue #845: open_document / new_window が受けるのはアプリの形(パスを符号化しない)。文書の URI のパスの #・?・% は
-		// 解く前に符号にし(フォルダの中で解く)、解いた後はパスを戻す(崩れた % は字面のまま)
-		return resolveAppUri(href, uri) ?? href;
-	}
-
 	/** id を持つ要素を面(と Viewer の本文)から探す。無ければ null(判断 5: 見出しには id が無いので飛ばない)。 */
 	function inDocumentTarget(fragment: string): HTMLElement | null {
 		const root = host?.closest('.markdown-body') ?? host;
@@ -1018,35 +1013,28 @@
 			else target.scrollIntoView?.({ block: 'start' });
 			return;
 		}
-		if (!/\.(md|markdown|mdx)(#.*)?$/i.test(href)) return;
-		const target = resolveHref(href.replace(/#.*$/, ''));
-		if (how.newWindow) {
-			try {
-				await invoke('new_window', { path: target, root: windowState.root });
-			} catch (err) {
-				alert(openInNewWindowFailedMessage(err));
-			}
-			return;
-		}
-		try {
-			const doc = await invoke<DocumentPayload>('open_document', { uri: target });
-			if (!doc) return;
-			// 要件92 契約8 の 1・確定 (i)(AC-74-48 の読み替え): 今のタブを置き換える。未保存なら置き換えず右隣の新しいタブで開き、
-			// 編集は元のタブの下書きに残る(黙って失わない)ので、確認は聞かない。Command + クリックは新しいタブ(追補b 契約 2)。
-			workspace.openDocument(doc, how.newTab ? 'new-tab' : 'replace');
-		} catch (err) {
-			alert(openFileFailedMessage(err));
-		}
+		// Issue #401: 開く集合と開き方は src/lib/body-link-click.ts(リンクの mark の href は原文のまま=sanitize を通らないが、
+		// `javascript:` 等はそこで落ちる・Issue #845 の #・?・% の解き方も)。要件92 契約8 の 1・確定 (i)(AC-74-48 の読み替え):
+		// 無印で未保存なら置き換えず右隣の新しいタブで開き、編集は元のタブの下書きに残る(黙って失わない)ので、確認は聞かない。
+		const plan = planBodyLinkClick(href, uri, { shift: how.newWindow, meta: how.newTab });
+		const doc = await openBodyLinkTarget(plan);
+		if (doc && plan.kind === 'open') workspace.openDocument(doc, plan.how === 'new-tab' ? 'new-tab' : 'replace');
 	}
 
 	function handleClickEvent(_view: EditorView, event: MouseEvent): boolean {
 		const target = event.target as Element | null;
 		const anchor = target?.closest?.('a');
 		if (!anchor || !host?.contains(anchor)) return false;
-		// Option + クリックは航行せずカーソルを置く(ProseMirror の既定に任せる)
-		if (event.altKey) return false;
 		const href = anchor.getAttribute('href');
 		if (!href) return false;
+		// 要件131 契約2 の 1: Git のホストのリンクの Command + Option + クリックは既定のブラウザで開く。
+		if (opensInBrowserByModifier(href, event)) {
+			event.preventDefault();
+			openUrl(href).catch((err) => console.warn(`Failed to open ${href} in the browser:`, err));
+			return true;
+		}
+		// ほかの Option + クリックは航行せずカーソルを置く(ProseMirror の既定に任せる)
+		if (event.altKey) return false;
 		event.preventDefault();
 		void navigate(href, { newWindow: event.shiftKey, newTab: event.metaKey });
 		return true;

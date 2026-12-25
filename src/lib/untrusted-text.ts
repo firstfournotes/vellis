@@ -97,3 +97,11 @@ export function sanitizeUntrustedText(text: string): string {
 	}
 	return out;
 }
+
+/**
+ * Issue #1080: 複数行になりうる文(tmux のエラーなど)を 1 行で見せるとき。改行・タブの並びを空白 1 つにしてから
+ * sanitizeUntrustedText に通す(そのまま通すと改行が落ち、前後の語がくっつく)。名前には使わない。
+ */
+export function sanitizeUntrustedMessage(message: string): string {
+	return sanitizeUntrustedText(message.replace(/[\r\n\t]+/g, ' '));
+}

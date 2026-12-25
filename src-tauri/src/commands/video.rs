@@ -20,6 +20,7 @@
 use crate::fs::uri::Uri;
 use crate::video_frames::{parse_frame_index, VideoFrameIndex};
 
+use super::asset::{window_may_read, HOST_NOT_OPEN};
 use super::AppState;
 
 /// Bytes of a box header — enough for the 64-bit `largesize` form.
@@ -38,9 +39,13 @@ pub(crate) const MAX_MOOV_BYTES: u64 = 64 * 1024 * 1024;
 #[tauri::command]
 pub async fn get_video_frame_index(
     uri: String,
+    window: tauri::Window<impl tauri::Runtime>,
     state: tauri::State<'_, AppState>,
 ) -> Result<Option<VideoFrameIndex>, String> {
     let parsed = Uri::parse(&uri).map_err(|e| e.to_string())?;
+    if !window_may_read(&state, window.label(), &parsed).await {
+        return Err(HOST_NOT_OPEN.to_string());
+    }
     let provider = state
         .fs_registry
         .resolve(&parsed)

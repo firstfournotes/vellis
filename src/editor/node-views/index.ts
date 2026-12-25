@@ -24,7 +24,9 @@ import { languages } from '@codemirror/language-data';
 import { cursorCharLeft, cursorCharRight, cursorLineDown, cursorLineUp } from '@codemirror/commands';
 
 import { isExternal, resolveRelative, toAssetUri } from '$lib/uri';
+import { isImeKey } from '$lib/ime-key';
 import { mountMermaid } from '$lib/mermaid-mounter';
+import { keymapKey } from '$lib/shortcuts';
 import { render } from '../../markdown/renderer';
 import { createHighlightLoader } from '../cm-face';
 import { CODE_KEYMAP } from '../code-keymap';
@@ -533,6 +535,8 @@ class CodeBlockView implements NodeView {
 		chip.value = String(this.node.attrs.lang ?? '');
 		chip.addEventListener('change', () => this.applyLang(chip.value));
 		chip.addEventListener('keydown', (e) => {
+			// Issue #1115: the Enter that confirms a conversion is left to the IME.
+			if (isImeKey(e)) return;
 			if (e.key === 'Enter') {
 				e.preventDefault();
 				this.applyLang(chip.value);
@@ -569,7 +573,7 @@ class CodeBlockView implements NodeView {
 				{ key: 'ArrowDown', run: (v) => this.maybeEscape('line', 1) || moveLine(v, 1) },
 				{ key: 'ArrowRight', run: (v) => this.maybeEscape('char', 1) || cursorCharRight(v) },
 				// Ctrl + Enter: fence の後ろに段落を足して出る(exitCode)
-				{ key: 'Ctrl-Enter', run: () => this.exitCode(), preventDefault: true },
+				{ key: keymapKey('editor.leave-code-block'), run: () => this.exitCode(), preventDefault: true },
 				...CODE_KEYMAP.filter((b) => !['Mod-z', 'Mod-Shift-z', 'ArrowUp', 'ArrowLeft', 'ArrowDown', 'ArrowRight'].includes(b.key ?? '')),
 			]),
 			bracketMatching(),

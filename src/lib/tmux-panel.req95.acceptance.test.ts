@@ -59,7 +59,9 @@ describe('AC-95-12・契約3・9・10: 文言は英語で値固定', () => {
 
 	test('起動するものの 3 値と英語の名前(契約5 の 3)', () => {
 		expect(Object.keys(TMUX_LAUNCH_LABELS).sort()).toEqual(['claude', 'codex', 'shell']);
-		expect(TMUX_LAUNCH_LABELS.shell).toBe('Shell');
+		// 要件111 ステージ1 で改めた(2026-12-18・仕様の変更に合わせる。根拠= req-111.md 契約7・18・用語「種類」): シェルだけのセッションの種類は
+		// `Terminal`(New Session… と「+」のメニューは Claude Code / Codex / Terminal)。前= 'Shell'・後= 'Terminal'。
+		expect(TMUX_LAUNCH_LABELS.shell).toBe('Terminal');
 		expect(TMUX_LAUNCH_LABELS.claude).toBe('Claude Code');
 		expect(TMUX_LAUNCH_LABELS.codex).toBe('Codex');
 	});

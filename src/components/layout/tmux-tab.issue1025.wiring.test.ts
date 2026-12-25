@@ -55,14 +55,16 @@ afterEach(() => {
 	vi.clearAllMocks();
 });
 
+// 要件111 で改めた(2026-12-18・仕様の変更に合わせる。根拠= req-111.md (j)・契約11・AC-111-11): タブの見える名前(`.tab-title`・見える文字)は
+// 名前だけ。前= 'tmux: <名前>'・後= '<名前>'。title 属性(`tmux: <名前> on <ホスト>`)・`.tab-hint` が無いことの期待は変えない。
 describe('#1025: リモートの tmux のタブの名前にホストを描かない(マウスを当てたときの表示だけ)', () => {
-	it('リモートのタブ 1 つ: 題は `tmux: <名前>`・`.tab-hint` は無い・title 属性は `tmux: <名前> on <ホスト>`', () => {
+	it('リモートのタブ 1 つ: 題は `<名前>`・`.tab-hint` は無い・title 属性は `tmux: <名前> on <ホスト>`', () => {
 		const made = newTmuxTab(emptyWorkspace(), 'main', 'vellis-e2e');
 		mountMainArea(made.workspace);
 		const tab = screen.getByTestId(`tab-${made.tabId}`);
-		expect(tab.querySelector('.tab-title')?.textContent).toBe('tmux: main');
+		expect(tab.querySelector('.tab-title')?.textContent).toBe('main');
 		expect(tab.querySelector('.tab-hint'), 'no hint: the host is not part of the tab’s name').toBeNull();
-		expect(visibleName(tab)).toBe('tmux: main');
+		expect(visibleName(tab)).toBe('main');
 		expect(tab.getAttribute('title')).toBe('tmux: main on vellis-e2e');
 	});
 
@@ -71,7 +73,7 @@ describe('#1025: リモートの tmux のタブの名前にホストを描かな
 		mountMainArea(made.workspace);
 		const tab = screen.getByTestId(`tab-${made.tabId}`);
 		expect(tab.querySelector('.tab-hint')).toBeNull();
-		expect(visibleName(tab)).toBe('tmux: my work');
+		expect(visibleName(tab)).toBe('my work');
 		expect(visibleName(tab)).not.toContain('alice@nas:2222');
 		expect(tab.getAttribute('title')).toBe('tmux: my work on alice@nas:2222');
 	});
@@ -83,8 +85,8 @@ describe('#1025: リモートの tmux のタブの名前にホストを描かな
 		const remoteTab = screen.getByTestId(`tab-${remote}`);
 		expect(remoteTab.querySelector('.tab-hint')).toBeNull();
 		expect(localTab.querySelector('.tab-hint')).toBeNull();
-		expect(visibleName(remoteTab)).toBe('tmux: vellis-gate-98s2-twin');
-		expect(visibleName(localTab)).toBe('tmux: vellis-gate-98s2-twin');
+		expect(visibleName(remoteTab)).toBe('vellis-gate-98s2-twin');
+		expect(visibleName(localTab)).toBe('vellis-gate-98s2-twin');
 		expect(remoteTab.getAttribute('title')).toBe('tmux: vellis-gate-98s2-twin on vellis-e2e');
 		expect(localTab.hasAttribute('title')).toBe(false);
 	});

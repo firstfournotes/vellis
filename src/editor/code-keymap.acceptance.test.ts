@@ -228,8 +228,10 @@ describe('AC-74-33: CODE_KEYMAP は必要なキーを持つ', () => {
 describe('AC-74-33: CODE_KEYMAP に入れないキー', () => {
 	test('menu.rs の全アクセラレータと重ならない', () => {
 		const mine = new Set(allCombos());
+		// 要件130 で改めた(2026-12-22・仕様の変更に合わせる。根拠= req-130.md 契約1 の 2・契約4 の 2): Help ▸ Keyboard Shortcuts が Command + / を使う。
+		// コードの面にフォーカスがあるときは今の働き(行コメントの切り替え・AC-74-56)のまま=この 1 つだけを許す。
 		const clashes = menuAccelerators().filter((a) => mine.has(a));
-		expect(clashes, 'menu.rs のアクセラレータと同じキー').toEqual([]);
+		expect(clashes, 'menu.rs のアクセラレータと同じキー').toEqual([combo(['Mod'], '/')]);
 	});
 
 	test('Format の表のキーと raw のキー(契約8・23)が無い', () => {
@@ -456,7 +458,8 @@ describe('AC-74-56 (1): CODE_KEYMAP に Alt-ArrowUp・Alt-ArrowDown・Mod-/ が�
 	test('Mod-d / Mod-Shift-d / Mod-Alt-矢印 / Shift-Alt-上下(行の複製)は無いまま・menu.rs と重ならない', () => {
 		const mine = new Set(allCombos());
 		expect(RESERVED_KEYS.filter((k) => mine.has(k))).toEqual([]);
-		expect(menuAccelerators().filter((a) => mine.has(a))).toEqual([]);
+		// 要件130 で改めた(2026-12-22・仕様の変更に合わせる。根拠= req-130.md 契約1 の 2・契約4 の 2): Command + /(Help ▸ Keyboard Shortcuts)だけは両方にある。
+		expect(menuAccelerators().filter((a) => mine.has(a))).toEqual([combo(['Mod'], '/')]);
 	});
 });
 

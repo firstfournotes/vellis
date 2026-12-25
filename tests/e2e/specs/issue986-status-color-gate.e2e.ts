@@ -31,11 +31,14 @@ import { invokeFromPage, report, shot, waitForAppMounted } from '../gate-helpers
  *   - R   the rows of the fake `claude` (phase R): for each of the 8 sessions, the row (found by its name) shows the
  *         expected status text; its text pieces split at the end of `<symbol> <label>` — no piece runs across —; every
  *         piece of the symbol / label has the state's token colour, every piece of the detail --color-text-secondary
- *   - S   the states and rows only OSC 7501 gives (Sign-in required, Working with a progress, the sub-agent rows): a
- *         snapshot with the 9 states (each row with 9 children, one per state) is sent to the window itself
+ *   - S   the states and rows only OSC 7501 gives (Sign-in required, Working with a progress) and the subagent lines: a
+ *         snapshot with the 9 states (each row with 3 subagents, one per subagent state) is sent to the window itself
  *         (`plugin:event|emit` of `agents_snapshot`, as Rust sends it) and read before Rust's next list replaces it
- *         (read in the same page script; retried when Rust's list came in between). The same judgements, on the
- *         parent rows and on the opened child rows
+ *         (read in the same page script; retried when Rust's list came in between). The same judgements on the
+ *         parent rows; on the subagent lines (`subagent-status-<id>`, always shown) the mark alone in its state's token
+ *     要件122 で改めた(2026-12-21・区分=仕様の変更に合わせる。根拠=要件122 契約1・5・6・(c)(e)): 前= 各行に 7501 の子 9 つ
+ *     (9 つの状態)を `+n`(`agent-children-<key>`)で開き、`agent-children-list-<key>` の li の `記号 文字 · 詳細` を判定。
+ *     後= 各行にサブエージェント 3 つ(作業中・止まっている?・終わった)。押さずに出ている `subagent-status-<id>` の記号だけを判定
  *   - screenshots of the window in light and dark (phase R)
  *   - the last `it` fails when any judgement failed, so the wdio exit status is the verdict
  *
@@ -217,7 +220,8 @@ interface Target extends Display {
 	kind: string;
 	rowName?: string;
 	rowKey?: string;
-	childIndex?: number;
+	/** 要件122: a subagent line (its mark alone; `label` is '' and `detail` null). */
+	childId?: string;
 }
 interface Piece {
 	text: string;
@@ -261,21 +265,16 @@ async function readStatuses(theme: 'light' | 'dark' | null, targets: Target[], e
 		(themeArg: string | null, targetsArg: Target[], emitArg: unknown, done: (r: Reading) => void) => {
 			const collapse = (s: string | null) => (s ?? '').replace(/\s+/g, ' ').trim();
 			const label = (e: Element) => `${e.tagName.toLowerCase()}${Array.from(e.classList).filter((c) => !c.startsWith('svelte-')).map((c) => `.${c}`).join('')}`;
-			const full = (d: Display) => `${d.symbol} ${d.label}${d.detail ? ` · ${d.detail}` : ''}`;
+			const head = (d: Display) => [d.symbol, d.label].filter((x) => x !== '').join(' ');
+			const full = (d: Display) => `${head(d)}${d.detail ? ` · ${d.detail}` : ''}`;
 			const statusOf = (t: Target): Element | null => {
-				if (t.rowKey !== undefined && t.childIndex === undefined) return document.querySelector(`[data-testid="agent-status-${t.rowKey}"]`);
-				if (t.rowKey !== undefined && t.childIndex !== undefined) {
-					const li = document.querySelectorAll(`[data-testid="agent-children-list-${t.rowKey}"] li`)[t.childIndex];
-					if (!li) return null;
-					const want = full(t);
-					return Array.from(li.querySelectorAll('*')).find((e) => collapse(e.textContent) === want) ?? null;
-				}
+				if (t.childId !== undefined) return document.querySelector(`[data-testid="subagent-status-${t.childId}"]`);
+				if (t.rowKey !== undefined) return document.querySelector(`[data-testid="agent-status-${t.rowKey}"]`);
 				const row = Array.from(document.querySelectorAll('[data-testid^="agent-row-"]')).find(
 					(r) => collapse(r.querySelector('[data-testid^="agent-name-"]')?.textContent ?? null) === t.rowName,
 				);
 				return row?.querySelector('[data-testid^="agent-status-"]') ?? null;
 			};
-			const parents = [...new Set(targetsArg.filter((t) => t.rowKey !== undefined && t.childIndex !== undefined).map((t) => t.rowKey!))];
 			const drawn = () =>
 				targetsArg.every((t) => statusOf(t) !== null);
 			const read = (emitFacts: Reading['emit']): Reading => {
@@ -310,7 +309,7 @@ async function readStatuses(theme: 'light' | 'dark' | null, targets: Target[], e
 						const out: StatusFacts = { where: t.where, kind: t.kind, found: el !== null, text: collapse(el?.textContent ?? null), outerColor: el ? getComputedStyle(el).color : null, head: [], detail: [], mixed: [], stray: [] };
 						if (!el) return out;
 						const whole = full(t);
-						const headEnd = `${t.symbol} ${t.label}`.length;
+						const headEnd = head(t).length;
 						const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
 						let cursor = 0;
 						for (let n = walker.nextNode(); n; n = walker.nextNode()) {
@@ -347,12 +346,6 @@ async function readStatuses(theme: 'light' | 'dark' | null, targets: Target[], e
 			internals.invoke('plugin:event|emit', { event: 'agents_snapshot', payload: emitArg }).then(
 				() => {
 					const tick = () => {
-						// open the child lists of the parent rows (a click on the "+n" button) once the rows are drawn
-						for (const key of parents) {
-							if (document.querySelector(`[data-testid="agent-children-list-${key}"]`)) continue;
-							const btn = document.querySelector(`[data-testid="agent-children-${key}"]`) as HTMLElement | null;
-							if (btn && btn.getAttribute('aria-expanded') !== 'true') btn.click();
-						}
 						if (drawn()) {
 							const r = read({ sent: true, error: null, shown: true, keptToTheEnd: false });
 							r.emit!.keptToTheEnd = drawn();
@@ -388,7 +381,7 @@ function judgeStatuses(gate: string, phase: string, r: Reading, targets: Target[
 	for (const t of targets) {
 		const s = r.statuses.find((x) => x.where === t.where);
 		const want = r.tok[TOKEN_OF[t.kind] ?? 'secondary'];
-		const whole = `${t.symbol} ${t.label}${t.detail ? ` · ${t.detail}` : ''}`;
+		const whole = `${[t.symbol, t.label].filter((x) => x !== '').join(' ')}${t.detail ? ` · ${t.detail}` : ''}`;
 		if (!s || !s.found) {
 			judge(phase, `${gate}: ${t.where} is shown`, false, { status: s });
 			continue;
@@ -413,6 +406,12 @@ const NINE: { status: { kind: string; detail?: unknown }; display: Display }[] =
 	{ status: { kind: 'unknown', detail: 'zzz' }, display: { symbol: '?', label: 'Unknown', detail: 'zzz' } },
 ];
 const SYN_KEY = (i: number) => `issue986:${i}`;
+/** 要件122: the 3 subagent states (契約3・4・6) as Rust sends them. */
+const SUB: { state: string; status: { kind: string; detail?: unknown }; display: Display }[] = [
+	{ state: 'running', status: { kind: 'working', detail: null }, display: { symbol: '●', label: 'Working', detail: null } },
+	{ state: 'stalled', status: { kind: 'unknown', detail: null }, display: { symbol: '?', label: 'Unknown', detail: null } },
+	{ state: 'finished', status: { kind: 'done' }, display: { symbol: '✓', label: 'Done', detail: null } },
+];
 
 function syntheticSnapshot(): unknown {
 	const now = Date.now();
@@ -429,11 +428,21 @@ function syntheticSnapshot(): unknown {
 		started_at_ms: now - 600_000,
 		changed_at_ms: now - 60_000,
 		msg: null,
-		children: NINE.map((_, j) => {
-			const c = NINE[(i + j) % NINE.length]!;
-			return { id: `issue986-c${i}-${j}`, status: c.status, display: c.display, title: `child ${c.status.kind}`, msg: null };
-		}),
-		active_children: NINE.length,
+		children: SUB.map((c, j) => ({
+			id: `issue986-c${i}-${j}`,
+			state: c.state,
+			status: c.status,
+			display: c.display,
+			team: null,
+			agent_type: 'general-purpose',
+			description: `child ${c.state}`,
+			model: 'Sonnet 5.5',
+			started_at_ms: now - 120_000,
+			finished_at_ms: c.state === 'finished' ? now - 60_000 : null,
+			children: [],
+			more: 0,
+		})),
+		active_children: 1,
 		usage: null,
 		root: null,
 	}));
@@ -459,10 +468,9 @@ function syntheticTargets(): Target[] {
 	const out: Target[] = [];
 	NINE.forEach((s, i) => {
 		out.push({ where: `S row ${s.status.kind}`, kind: s.status.kind, rowKey: SYN_KEY(i), ...s.display });
-		for (let j = 0; j < NINE.length; j++) {
-			const c = NINE[(i + j) % NINE.length]!;
-			out.push({ where: `S row ${s.status.kind} child ${c.status.kind}`, kind: c.status.kind, rowKey: SYN_KEY(i), childIndex: j, ...c.display });
-		}
+		SUB.forEach((c, j) => {
+			out.push({ where: `S row ${s.status.kind} subagent ${c.state}`, kind: c.status.kind, rowKey: SYN_KEY(i), childId: `issue986-c${i}-${j}`, symbol: c.display.symbol, label: '', detail: null });
+		});
 	});
 	return out;
 }
@@ -569,12 +577,12 @@ describe('Issue #986 gate: the Agents window colours each state’s symbol and w
 				if (!r.emit?.sent || (r.emit.shown && r.emit.keptToTheEnd)) break;
 				await browser.pause(300);
 			}
-			if (!judge('S', `data-theme=${theme}: the window draws the snapshot it was sent (9 rows, their 81 child rows) and keeps it through the reading`, !!r?.emit?.sent && r.emit.shown && r.emit.keptToTheEnd, { emit: r?.emit })) continue;
+			if (!judge('S', `data-theme=${theme}: the window draws the snapshot it was sent (9 rows, their 27 subagent lines) and keeps it through the reading`, !!r?.emit?.sent && r.emit.shown && r.emit.keptToTheEnd, { emit: r?.emit })) continue;
 			fact('S', `the reading with <html data-theme="${theme}">`, { reading: r });
 			judgeTokens(`S data-theme=${theme}`, r!);
 			judgeStatuses(`data-theme=${theme}`, 'S', r!, targets);
-			const kinds = (child: boolean) => new Set(targets.filter((t) => (t.childIndex !== undefined) === child).map((t) => t.kind));
-			judge('S', `data-theme=${theme}: all 9 states were judged on parent rows and on child rows`, kinds(false).size === 9 && kinds(true).size === 9, {});
+			const kinds = (child: boolean) => new Set(targets.filter((t) => (t.childId !== undefined) === child).map((t) => t.kind));
+			judge('S', `data-theme=${theme}: all 9 states were judged on parent rows and the 3 subagent states on the subagent lines`, kinds(false).size === 9 && kinds(true).size === 3, {});
 		}
 		fact('S', 'Rust’s next list (every 2 s) replaces the snapshot sent here; nothing is kept', {});
 	});

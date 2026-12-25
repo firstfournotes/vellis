@@ -14,6 +14,7 @@
  *   開く・前に出すための `onOpenRoot(key)` を呼び、既読にもする(`onMarkRead(key)`)。root の無い行(Other のカード)は既読だけ」に改めた(要件103 契約1)。
  *   Vellis の組の行の検査は変えていない
  * - 状態は記号 + 文字(+ 詳しさ)。msg はテキストとして描く(`<b>` が要素にならない)。子の数 `+N` を押すと子の行が出る(契約6)
+ *   → 要件122 で改めた(2026-12-21・仕様の変更に合わせる): `+N` は無くなり、サブエージェントの行が親の行の下にいつも出る(要件122 契約5)
  * - 使用量の帯: つながっていなければ `Usage is not connected.` と `Connect usage…` → 例と Copy。つながっていれば 5 時間 / 7 日の % と `Estimated $`(全部の組の行の合計)(契約8・9)
  *   → 要件104 で改めた(2026-12-10 由谷承認 1・追補a。区分=仕様の変更に合わせる): 帯は `/cost` と中継の週の棒になり(棒は ./AgentsWindowView.req104.wiring.test.ts)、
  *   5 時間枠と `Estimated` の合計は帯から無くなった(要件104 契約1 の 6・7・#987)。中継の案内は帯から一覧の下に移り、文言は
@@ -28,7 +29,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
 
 import AgentsWindowView from './AgentsWindowView.svelte';
-import type { AgentRow, AgentsSnapshot, ChildRow, MachineGroup, PlaceGroup, RootGroup } from '$lib/agents/snapshot';
+import type { AgentRow, AgentsSnapshot, MachineGroup, PlaceGroup, RootGroup, SubagentRow } from '$lib/agents/snapshot';
 
 const NOW = 1_796_400_000_000;
 
@@ -87,9 +88,37 @@ function tmuxRow(key: string, over: Partial<AgentRow> = {}): AgentRow {
 	};
 }
 
-const children: ChildRow[] = [
-	{ id: 'a9aeeda4f2c9349db', status: { kind: 'working' }, display: { symbol: '●', label: 'Working', detail: null }, title: 'Reply with ok', msg: null },
-	{ id: 'eu-west', status: { kind: 'needs_permission' }, display: { symbol: '◆', label: 'Needs permission', detail: null }, title: 'EU West', msg: null },
+// 要件122 で改めた(2026-12-21・区分=仕様の変更に合わせる。根拠=要件122 契約1・5・6・(c)(j)): 子の行は OSC 7501 の子の記録(`ChildRow`:
+// 状態・title・msg)から、`meta.json` のサブエージェント(`SubagentRow`: 状態の印・種類・説明・モデル・経過)に変わった。
+const children: SubagentRow[] = [
+	{
+		id: 'a9aeeda4f2c9349db',
+		state: 'running',
+		status: { kind: 'working', detail: null },
+		display: { symbol: '●', label: 'Working', detail: null },
+		team: null,
+		agent_type: 'test-writer',
+		description: 'Reply with ok',
+		model: 'Opus 5.5',
+		started_at_ms: NOW - 120_000,
+		finished_at_ms: null,
+		children: [],
+		more: 0,
+	},
+	{
+		id: 'eu-west',
+		state: 'stalled',
+		status: { kind: 'unknown', detail: null },
+		display: { symbol: '?', label: 'Unknown', detail: null },
+		team: null,
+		agent_type: 'general-purpose',
+		description: 'EU West',
+		model: 'Sonnet 5.5',
+		started_at_ms: NOW - 3_600_000,
+		finished_at_ms: null,
+		children: [],
+		more: 0,
+	},
 ];
 
 /** 組: 数は rows.length・待ちの数は waiting(Rust が決める。TS は並べ直さない)。 */
@@ -206,7 +235,7 @@ describe('AC-94-14 / AC-94-5 / AC-94-6 / AC-94-7: machine → place groups, thei
 						{ kind: 'vellis' },
 						'Vellis',
 						[
-							vellisRow('terminal:1', 1, { children, active_children: 2 }),
+							vellisRow('terminal:1', 1, { children, active_children: 1 }),
 							vellisRow('terminal:2', 2, {
 								name: 'gamma',
 								status: { kind: 'working', detail: 40 },
@@ -382,17 +411,23 @@ describe('AC-94-14 / AC-94-5 / AC-94-6 / AC-94-7: machine → place groups, thei
 		expect(onFocusSession).not.toHaveBeenCalled();
 	});
 
-	it('children: "+N" toggles the list of child records', async () => {
+	// 要件122 で改めた(2026-12-21・区分=仕様の変更に合わせる。根拠=要件122 契約5・6・起案時判断 (c)(j)・AC-122-5): 前の期待= `+N` のボタン
+	// (`agent-children-terminal:1`・文字 `+2`)があり、押すまで子の一覧(`agent-children-list-terminal:1`)は無く、押すと 7501 の子の title と
+	// 状態の文字(`Reply with ok`・`EU West`・`Needs permission`)が出る。子の無い行に `+N` は無い。
+	// 後の期待= `+N` のボタンは無く、押さなくても親の行の下にサブエージェントの行(`agent-subagents-terminal:1`)がいつも出て、種類・説明と状態の印が
+	// 読める。子の無い行(terminal:2)には一覧も開閉の印も無い。開閉と 1 行の中身の細かい検査は ./AgentsWindowView.req122.wiring.test.ts。
+	it('children: the subagent rows are always shown under their row (no "+N")', () => {
 		renderView(snapshot());
-		const toggle = screen.getByTestId('agent-children-terminal:1');
-		expect(toggle.textContent?.trim()).toBe('+2');
-		expect(screen.queryByTestId('agent-children-terminal:2')).toBeNull();
+		expect(screen.queryByTestId('agent-children-terminal:1')).toBeNull();
 		expect(screen.queryByTestId('agent-children-list-terminal:1')).toBeNull();
-		await fireEvent.click(toggle);
-		const list = screen.getByTestId('agent-children-list-terminal:1');
+		expect(screen.queryByTestId('agent-subagents-terminal:2')).toBeNull();
+		expect(screen.queryByTestId('agent-twisty-terminal:2')).toBeNull();
+		const list = screen.getByTestId('agent-subagents-terminal:1');
 		expect(list.textContent).toContain('Reply with ok');
+		expect(list.textContent).toContain('test-writer');
 		expect(list.textContent).toContain('EU West');
-		expect(list.textContent).toContain('Needs permission');
+		expect(list.textContent).toContain('●');
+		expect(list.textContent).toContain('?');
 	});
 
 	// 要件104 で改めた(2026-12-10 由谷承認 1・区分=仕様の変更に合わせる): 帯の 5 時間 / 7 日の % と Estimated の合計の検査を、

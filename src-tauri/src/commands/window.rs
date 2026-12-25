@@ -3,6 +3,7 @@
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
 
 use super::AppState;
+use crate::window::manager::DashboardMachine;
 use crate::window::placement::{cascade_from, front_window_position, NewWindowPosition};
 use crate::terminal::ssh_host::window_title_for_root;
 
@@ -51,9 +52,10 @@ pub async fn create_window(
     let (label, front) = {
         let mut wm = state.window_manager.lock().await;
         let front = front_window_position(app, &wm);
-        let label = match web_url {
-            Some(url) => wm.register_new_window_for_web(root, url),
-            None => wm.register_new_window_with_dirs(path, root, expanded_dirs),
+        let label = match (web_url, BIND_TO_MACHINE.try_with(DashboardMachine::clone).ok()) {
+            (Some(url), _) => wm.register_new_window_for_web(root, url),
+            (None, Some(machine)) => wm.register_new_window_on_machine(machine),
+            (None, None) => wm.register_new_window_with_dirs(path, root, expanded_dirs),
         };
         (label, front)
     };
@@ -100,6 +102,22 @@ pub async fn create_window(
             Err(format!("failed to create window: {}", e))
         }
     }
+}
+
+tokio::task_local! {
+    /// The machine the window [`create_window`] registers is bound to
+    /// (requirements.md #129 契約1): set only by [`create_window_on_machine`]
+    /// around its one call, so every other caller registers as before.
+    static BIND_TO_MACHINE: DashboardMachine;
+}
+
+/// New Window on a remote machine of the Agents window (requirements.md #129
+/// 契約1 の 1・2): a Dashboard window with no root, bound to `machine`
+/// (`WindowManager::register_new_window_on_machine`), so that its Select
+/// Folder… picks a folder on that machine. Built, placed and brought forward
+/// by [`create_window`] like every new window.
+pub async fn create_window_on_machine(app: &AppHandle, machine: DashboardMachine) -> Result<String, String> {
+    BIND_TO_MACHINE.scope(machine, create_window(app, None, None, Vec::new(), None)).await
 }
 
 /// Create a new window with the given initial path and root.
@@ -162,6 +180,8 @@ mod tests {
                 expanded_dirs: vec![],
                 // requirements.md #93 契約9 の 3 の欄の追加に伴う追記のみ(アサーション不変)。
                 web_url: None,
+                // requirements.md #129 契約1 の欄の追加に伴う追記のみ(アサーション不変)。
+                dashboard_machine: None,
             },
         );
         let state = wm.get(&label).unwrap();

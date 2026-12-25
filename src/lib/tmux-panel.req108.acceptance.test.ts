@@ -97,20 +97,30 @@ describe('AC-108-4: 取り直しの間隔', () => {
 		expect(TMUX_REFRESH_INTERVAL_MS).toBe(2000);
 	});
 
-	test('TmuxPanel は TMUX_REMOTE_REFRESH_INTERVAL_MS を $lib/tmux-panel から読み、リモートに tmux が無い 1 行は $lib/dashboard-tmux の定数', () => {
-		const panel = withoutComments(read('components/TmuxPanel.svelte'));
+	// 要件111 で改めた(B・期待は同じ。2026-12-18): TmuxPanel.svelte は SessionsPanel.svelte に替わった(契約1)。前= components/TmuxPanel.svelte。
+	// 要件111 ステージ2 で改めた(2026-12-20・区分 A ※。根拠= req-111.md 契約19・AC-111-15〔ssh の root の窓で AC-111-9 と同じ〕):
+	// 前= リモートに tmux が無い 1 行は $lib/dashboard-tmux の REMOTE_TMUX_NOT_INSTALLED_MESSAGE を import して出す・後= 手元と同じ
+	// $lib/tmux-panel の TMUX_NOT_INSTALLED_MESSAGE と TMUX_INSTALL_HINT(パネルの振る舞いは SessionsPanel.tmux-req108.wiring.test.ts)。
+	// 文を書かない・5000 を書かないのは同じ。
+	test('SessionsPanel は TMUX_REMOTE_REFRESH_INTERVAL_MS を $lib/tmux-panel から読み、tmux が無い 2 行(手元・リモートとも)は $lib/tmux-panel の定数', () => {
+		const panel = withoutComments(read('components/SessionsPanel.svelte'));
+		expect(panel.length, 'SessionsPanel.svelte exists').toBeGreaterThan(0);
 		expect(panel).toMatch(/import\s*\{[^}]*\bTMUX_REMOTE_REFRESH_INTERVAL_MS\b[^}]*\}\s*from\s*'\$lib\/tmux-panel'/);
-		expect(panel).toMatch(/import\s*\{[^}]*\bREMOTE_TMUX_NOT_INSTALLED_MESSAGE\b[^}]*\}\s*from\s*'\$lib\/dashboard-tmux'/);
+		expect(panel).toMatch(/import\s*\{[^}]*\bTMUX_NOT_INSTALLED_MESSAGE\b[^}]*\}\s*from\s*'\$lib\/tmux-panel'/);
+		expect(panel).toMatch(/import\s*\{[^}]*\bTMUX_INSTALL_HINT\b[^}]*\}\s*from\s*'\$lib\/tmux-panel'/);
+		expect(panel, 'the panel no longer shows the remote’s own line').not.toMatch(/\bREMOTE_TMUX_NOT_INSTALLED_MESSAGE\b/);
 		expect(panel).not.toMatch(/\b5000\b/);
 		expect(panel).not.toMatch(/['"`]tmux is not installed on this machine\.['"`]/);
 	});
 });
 
-describe('AC-108-2・AC-108-6: +page.svelte は TmuxPanel の onOpen の host でリモートの tmux のタブを開く', () => {
-	test('onOpen は host があれば openRemoteTmuxTab、無ければ openTmuxTab', () => {
+// 要件111 で改めた(B・期待は同じ。2026-12-18): tmux のパネルは Sessions のパネル(SessionsPanel)になり、開く口の名前は onOpenTmux
+// (旧 Agents のパネルと同じ名前)。前= <TmuxPanel onOpen={…}>・後= <SessionsPanel onOpenTmux={…}>。host で分かれる期待は同じ。
+describe('AC-108-2・AC-108-6: +page.svelte は SessionsPanel の onOpenTmux の host でリモートの tmux のタブを開く', () => {
+	test('onOpenTmux は host があれば openRemoteTmuxTab、無ければ openTmuxTab', () => {
 		const p = withoutComments(read('routes/+page.svelte'));
-		const tag = openingTag(p, 'TmuxPanel');
-		const expr = attrExpr(tag, 'onOpen');
+		const tag = openingTag(p, 'SessionsPanel');
+		const expr = attrExpr(tag, 'onOpenTmux');
 		const text = handlerText(p, expr);
 		expect(text, `onOpen={…}: ${expr}`).toMatch(/\bopenRemoteTmuxTab\s*\(/);
 		expect(text, `onOpen={…}: ${expr}`).toMatch(/\bopenTmuxTab\s*\(/);

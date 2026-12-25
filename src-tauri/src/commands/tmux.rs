@@ -7,7 +7,8 @@
 //! by [`crate::tmux`], and tmux runs only through [`TmuxClient`] and the
 //! terminal's [`TerminalManager`].
 
-use std::collections::HashMap;
+use std::cell::RefCell;
+use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
@@ -28,20 +29,30 @@ use crate::agents::remote::RemoteFailure;
 use crate::agents::read_claude_sessions_now;
 use crate::agents::wake_agents_poller;
 use crate::agents::is_agents_window;
-use crate::tmux::claude_rename::spawn_follow_claude_rename;
+use crate::agents::AgentsState;
+use crate::agent_panel::local_rows;
+use crate::agent_panel::remote::RemotePanelReads;
+use crate::git_root::read_git_entry;
+use crate::sessions::{
+    add_remote_agent_session_rows, add_worktree_session_rows, agent_copy_paths, attach_session_agents, attach_session_agents_by_name,
+    new_remote_session_cwd, new_session_cwd, new_session_name, remote_no_session_failure, retry_default_name_on_duplicate,
+    retry_default_name_on_duplicate_async,
+};
+use crate::tmux::claude_rename::{follow_remote_claude_rename, spawn_follow_claude_rename};
 use crate::agents::table::RemotePhase;
 use crate::settings::{default_settings_path, read_remote_hosts};
 use crate::tmux::remote::{
-    build_remote_dashboard_groups, build_remote_rows, parse_remote_tmux_output, parse_remote_tmux_run, remote_attach_args,
-    remote_kill_session_command, remote_known_roots, remote_new_session_command, remote_root_path,
-    remote_tmux_failure_message, remote_tmux_host_allowed, remote_tmux_host_check, remote_tmux_phase_of, ssh_root_target,
-    RemoteTmuxRead, RemoteTmuxRun, TmuxRemoteSessionRenamed, REMOTE_TMUX_COMMAND, REMOTE_TMUX_NOT_INSTALLED_MESSAGE,
+    build_remote_rows, check_new_session_name, parse_remote_tmux_output, remote_attach_args, remote_kill_session_command, remote_new_session_command,
+    remote_new_session_answer, remote_pane_path, require_remote_tmux, remote_root_folder_name, remote_session_id,
+    remote_tmux_failure_message, remote_tmux_host_allowed, remote_tmux_phase_of, remote_tmux_run_session, rename_remote_session,
+    ssh_root_target, RemoteTmuxRead, TmuxRemoteSessionRenamed, REMOTE_TMUX_COMMAND,
+    REMOTE_TMUX_NOT_INSTALLED_MESSAGE,
     TMUX_REMOTE_SESSION_RENAMED_EVENT,
 };
 use crate::tmux::{
-    attach_args_with_features, build_dashboard_groups, build_rows, dashboard_known_roots, default_tmux_session_name, sanitize_tmux_session_name, session_exists_message,
-    session_gone_message, tmux_takes_client_features, ScrollDirection, TmuxClient, TmuxLaunch, TmuxPanesRetitled, TmuxRevealTab, TmuxRootGroup, TmuxSessionRenamed, TmuxSessionRow,
-    TmuxState, TMUX_CLIENT_FEATURES, TMUX_EMPTY_NAME_MESSAGE, TMUX_NOT_INSTALLED_MESSAGE, TMUX_REMOTE_ROOT_MESSAGE, TMUX_REVEAL_TAB_EVENT,
+    attach_args_with_features, build_rows, default_tmux_session_name, sanitize_tmux_session_name, session_exists_message,
+    session_gone_message, tmux_takes_client_features, ScrollDirection, TmuxClient, TmuxLaunch, TmuxPanesRetitled, TmuxRevealTab, TmuxSessionInfo, TmuxSessionRenamed, TmuxSessionRow,
+    TmuxState, TMUX_CLIENT_FEATURES, TMUX_NOT_INSTALLED_MESSAGE, TMUX_REMOTE_ROOT_MESSAGE, TMUX_REVEAL_TAB_EVENT,
     TMUX_CLAUDE_RENAME_HELD_EVENT, TMUX_PANES_RETITLED_EVENT, TMUX_SESSION_RENAMED_EVENT,
 };
 
@@ -95,12 +106,6 @@ pub(crate) enum Root {
 /// The name of the last folder of `path` (empty for `/`).
 fn last_folder_name(path: &std::path::Path) -> String {
     path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
-}
-
-/// The name of the last folder of an ssh root's path on its machine (`~`
-/// read with `home`): what the "+" of its panels names a session after.
-pub(crate) fn remote_root_folder_name(root_path: &str, home: Option<&str>) -> String {
-    last_folder_name(std::path::Path::new(&remote_root_path(root_path, home).unwrap_or_else(|| root_path.to_string())))
 }
 
 impl Root {
@@ -174,15 +179,10 @@ pub struct TmuxListing {
     /// The name the new-session field starts with (契約5 の 1).
     pub default_name: String,
     pub rows: Vec<TmuxSessionRow>,
-    /// 要件98: every session of this Mac grouped by root, for the Dashboard
-    /// (only when it sent `roots`; left out of the panel's answer).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub groups: Option<Vec<TmuxRootGroup>>,
-    /// 要件98 契約12: the `$HOME` of the SSH machine listed (`host`).
+    /// 要件108: the `$HOME` of the ssh root's machine listed.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub home: Option<String>,
-    /// 要件98 契約13: why the SSH machine could not be listed (the page keeps
-    /// the last groups, shown faded).
+    /// 要件108: why the ssh root's machine could not be listed.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub remote_failure: Option<RemotePhase>,
 }
@@ -190,26 +190,38 @@ pub struct TmuxListing {
 /// What `tmux_list` answers: a [`TmuxListing`], flat, and for the panel of
 /// an ssh root's window that window's SSH machine (要件108 契約1:
 /// `[user@]host[:port]` of its root, decided here), where the panel opens,
-/// makes and ends. A local root's answer is the listing's JSON unchanged.
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
+/// makes and ends. A local root's answer has no `host`. Issue #1047: the
+/// folders of the rows' agents are shown sanitized, and `paths`
+/// ([`agent_copy_paths`]) is there when there is one.
 pub struct TmuxPanelListing {
-    #[serde(flatten)]
     pub listing: TmuxListing,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub host: Option<String>,
+}
+
+impl Serialize for TmuxPanelListing {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        #[derive(Serialize)]
+        struct Wire<'a> {
+            #[serde(flatten)]
+            listing: &'a TmuxListing,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            host: Option<&'a str>,
+            #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+            paths: BTreeMap<&'a str, &'a str>,
+        }
+        Wire {
+            listing: &self.listing,
+            host: self.host.as_deref(),
+            paths: agent_copy_paths(&self.listing.rows),
+        }
+        .serialize(serializer)
+    }
 }
 
 impl From<TmuxListing> for TmuxPanelListing {
     fn from(listing: TmuxListing) -> Self {
         TmuxPanelListing { listing, host: None }
     }
-}
-
-/// 要件98 契約17: `host` is one of `agents.remoteHosts` (and one `ssh` may be
-/// given).
-fn check_registered_host(host: &str) -> Result<(), String> {
-    remote_tmux_host_check(host, &registered_hosts())
 }
 
 /// `agents.remoteHosts` as the settings hold them (none when unreadable).
@@ -250,42 +262,18 @@ fn remote_tab_counts(
     tmux: &TmuxState,
 ) -> HashMap<String, u32> {
     tmux.retain_terminals(|owner, id| terminals.shell_pid(owner, id).is_ok());
-    for (from, to) in tmux.refresh_remote_names(host, &read.sessions) {
+    tell_remote_renames(window, host, tmux.refresh_remote_names(host, &read.sessions));
+    tmux.remote_clients_by_name(host)
+}
+
+/// Every window is told of the `renames` (old, new) of `host`'s sessions.
+fn tell_remote_renames(window: &Window, host: &str, renames: Vec<(String, String)>) {
+    for (from, to) in renames {
         let renamed = TmuxRemoteSessionRenamed { host: host.to_string(), from, to };
         if let Err(e) = window.app_handle().emit(TMUX_REMOTE_SESSION_RENAMED_EVENT, renamed) {
             tracing::warn!("tmux: could not tell the windows about a remote rename: {}", e);
         }
     }
-    tmux.remote_clients_by_name(host)
-}
-
-/// 要件98 契約12・13: the Dashboard's groups of the SSH machine `host`. A
-/// failure to reach or read it is an answer too (`remote_failure`). The tabs
-/// attached to a session renamed on the machine take its new name (by id)
-/// before they are counted, and every window is told
-/// ([`TMUX_REMOTE_SESSION_RENAMED_EVENT`]).
-async fn list_remote(
-    window: &Window,
-    host: String,
-    roots: Vec<String>,
-    terminals: &TerminalManager,
-    tmux: &TmuxState,
-) -> Result<TmuxListing, String> {
-    check_registered_host(&host)?;
-    let read = match read_remote_tmux(&host).await {
-        Ok(read) => read,
-        Err(failure) => {
-            let remote_failure = Some(remote_tmux_phase_of(&host, &failure));
-            return Ok(TmuxListing { available: true, remote: true, remote_failure, ..Default::default() });
-        }
-    };
-    if read.tmux_path.is_none() {
-        return Ok(TmuxListing { remote: true, groups: Some(Vec::new()), home: read.home, ..Default::default() });
-    }
-    let clients = remote_tab_counts(window, &host, &read, terminals, tmux);
-    let known = remote_known_roots(&host, &roots);
-    let groups = build_remote_dashboard_groups(&host, &read, &known, now_seconds(), &clients);
-    Ok(TmuxListing { available: true, remote: true, groups: Some(groups), home: read.home, ..Default::default() })
 }
 
 /// 要件108 契約1〜3・8: the panel's rows of a window whose root is
@@ -295,12 +283,17 @@ async fn list_remote(
 /// read it is an answer too (`remote_failure`, no rows); no tmux there is
 /// `available: false`.
 ///
-/// #1004: only the sessions under the root — an ssh root's window has no Show all.
+/// #1004: no Show all — only the sessions under the root and those of the
+/// agents the panel shows (要件111 契約6: an agent in a worktree outside it).
+///
+/// 要件111 C-1: the agents of the machine the panel last read
+/// (`agent_panel_list` of the same machine) go to the rows of their sessions, by name.
 async fn list_ssh_root(
     window: &Window,
     root_uri: &str,
     terminals: &TerminalManager,
     tmux: &TmuxState,
+    remote_reads: &RemotePanelReads,
 ) -> Result<TmuxPanelListing, String> {
     let (host, root_path) = ssh_root_target(root_uri)?;
     let read = read_remote_tmux(&host).await;
@@ -325,57 +318,54 @@ async fn list_ssh_root(
             let clients = remote_tab_counts(window, &host, &read, terminals, tmux);
             let names: Vec<&str> = read.sessions.iter().map(|s| s.name.as_str()).collect();
             let default_name = default_tmux_session_name(&folder, &names);
-            let rows = build_remote_rows(&read, &root_path, false, now_seconds(), &clients);
+            let now = now_seconds();
+            let mut rows = build_remote_rows(&read, &root_path, false, now, &clients);
+            if let Some(agents_read) = remote_reads.last(&host) {
+                add_remote_agent_session_rows(&mut rows, &read, &agents_read, &root_path, now, &clients);
+                attach_session_agents_by_name(&mut rows, &agents_read.rows_with_raw_sessions());
+            }
             TmuxListing { available: true, remote: true, default_name, rows, home: read.home, ..Default::default() }
         }
     };
     Ok(TmuxPanelListing { listing, host: Some(host) })
 }
 
-/// The sessions under the window's root (all of them with `show_all`).
+/// The sessions under the window's root and, for a repository, in its
+/// worktrees outside it (all of them with `show_all`).
 ///
-/// 要件98: with `roots` (the Dashboard's known roots as URIs), every session
-/// of this Mac also comes grouped by root in `groups` — whatever the window's
-/// root is, an ssh one too (the Dashboard lists This Mac).
+/// 要件108: the panel of an ssh root's window lists the sessions of the
+/// root's machine (`list_ssh_root`).
 ///
-/// 要件98 ステージ2: with `host` (one of `agents.remoteHosts`), the groups of
-/// that SSH machine instead (`list_remote`), whatever this Mac has.
+/// 要件129 契約3: the Dashboard no longer lists tmux; the page sends
+/// `show_all` only.
 ///
-/// 要件108: without `roots`, the panel of an ssh root's window lists the
-/// sessions of the root's machine under the root (`list_ssh_root`).
+/// 要件111 契約2・3: each row carries the agents running in its panes (This
+/// Mac's rows of the Agents window's last list, attached by the session's
+/// id), so the page tells the session's kind from what runs in it now.
 #[tauri::command]
-#[allow(clippy::too_many_arguments)]
 pub async fn tmux_list(
     show_all: bool,
-    roots: Option<Vec<String>>,
-    host: Option<String>,
     window: Window,
     state: State<'_, AppState>,
     terminals: State<'_, TerminalManager>,
     tmux: State<'_, TmuxState>,
+    agents: State<'_, AgentsState>,
+    remote_reads: State<'_, RemotePanelReads>,
 ) -> Result<TmuxPanelListing, String> {
     let label = caller(&window)?;
-    if let Some(host) = host {
-        return list_remote(&window, host, roots.unwrap_or_default(), &terminals, &tmux).await.map(Into::into);
-    }
     let root = window_root(&state, &label).await;
     let default_folder = root.folder_name();
-    let remote = matches!(root, Root::Remote(_));
-    // 要件98: the Dashboard's known roots (ssh ones dropped). Decided before
-    // the ssh root's read: the Dashboard lists This Mac either way.
-    let known = roots.map(|uris| dashboard_known_roots(&uris));
     // 要件108: the panel of an ssh root's window lists that machine (even
     // when this Mac has no tmux).
-    if let (None, Root::Remote(root_uri)) = (&known, &root) {
-        return list_ssh_root(&window, root_uri, &terminals, &tmux).await;
+    if let Root::Remote(root_uri) = &root {
+        return list_ssh_root(&window, root_uri, &terminals, &tmux, &remote_reads).await;
     }
     let Some(client) = client(&window, &tmux).await else {
         return Ok(TmuxListing {
             available: false,
-            remote,
+            remote: false,
             default_name: default_tmux_session_name(&default_folder, &[]),
             rows: Vec::new(),
-            groups: known.map(|_| Vec::new()),
             ..Default::default()
         }
         .into());
@@ -387,22 +377,28 @@ pub async fn tmux_list(
         Root::Local(path) => Some(path.clone()),
         _ => None,
     };
+    // This Mac's agents as the Agents window last listed them; made here only
+    // before the first one (要件111 P3: as agent_panel_list does, so a row is
+    // not left unattached).
+    let snapshot = agents.last_published().unwrap_or_else(|| Arc::new(agents.snapshot(&terminals)));
+    let local_agents = local_rows(&snapshot);
     blocking(move || {
         let sessions = client.list_sessions()?;
         let panes = client.list_panes()?;
+        // Each pane's process → its session's id (only when there is an agent to attach).
+        let pane_sessions = if local_agents.is_empty() { HashMap::new() } else { client.list_pane_session_ids()? };
         let names: Vec<&str> = sessions.iter().map(|s| s.name.as_str()).collect();
         let default_name = default_tmux_session_name(&default_folder, &names);
         let (home, now) = (home_dir(), now_seconds());
         // No root: nothing is under it, so only Show All lists (folders from home).
-        // The Dashboard (`roots`) uses only the groups: no panel rows are built for it
-        // (an ssh root's window here is the Dashboard's: its panel took list_ssh_root).
-        let rows = if known.is_some() {
-            Vec::new()
-        } else {
-            build_rows(&sessions, &panes, root_path.as_deref(), &home, now, show_all, &clients)
-        };
-        let groups = known.map(|known| build_dashboard_groups(&sessions, &panes, &known, &home, now, &clients));
-        Ok(TmuxListing { available: true, remote, default_name, rows, groups, ..Default::default() }.into())
+        let mut rows = build_rows(&sessions, &panes, root_path.as_deref(), &home, now, show_all, &clients);
+        // 契約6: and the repository's worktrees outside the root, as agent_panel_list does (要件106).
+        add_worktree_session_rows(&mut rows, &sessions, &panes, root_path.as_deref(), &home, now, &clients, &read_git_entry);
+        // Each process's parent is asked once for all the rows (they walk the same agents).
+        let parents = RefCell::new(HashMap::new());
+        let parent_of = |pid: i32| *parents.borrow_mut().entry(pid).or_insert_with(|| ppid_of(pid));
+        attach_session_agents(&mut rows, &local_agents, &parent_of, &pane_sessions);
+        Ok(TmuxListing { available: true, remote: false, default_name, rows, ..Default::default() }.into())
     })
     .await
 }
@@ -418,74 +414,111 @@ pub struct TmuxCreated {
 /// 要件108 契約5・6: one run of [`REMOTE_TMUX_COMMAND`] on `host` for making
 /// or ending a session there; no tmux there, or a failure, as its one line.
 async fn read_remote_with_tmux(host: &str) -> Result<RemoteTmuxRead, String> {
-    let read = read_remote_tmux(host).await.map_err(|failure| remote_tmux_failure_message(host, &failure))?;
-    if read.tmux_path.is_none() {
-        return Err(REMOTE_TMUX_NOT_INSTALLED_MESSAGE.to_string());
-    }
-    Ok(read)
+    require_remote_tmux(host, read_remote_tmux(host).await)
 }
 
-/// 要件108 契約5・6: one run of a made or ended session's `command` on
-/// `host`, read: the new session's id (a new session's run), if tmux made
-/// one. No tmux there, or a failure, as its one line.
-async fn run_remote_tmux(host: &str, command: &str) -> Result<Option<String>, String> {
-    let fail = |failure: RemoteFailure| remote_tmux_failure_message(host, &failure);
-    match parse_remote_tmux_run(&run_remote(host, command).await.map_err(fail)?).map_err(fail)? {
-        RemoteTmuxRun::NoTmux => Err(REMOTE_TMUX_NOT_INSTALLED_MESSAGE.to_string()),
-        RemoteTmuxRun::Done { session } => Ok(session),
-    }
-}
-
-/// The id of the session named exactly `session` in a machine's listing.
-fn remote_session_id(read: &RemoteTmuxRead, session: &str) -> Result<String, String> {
-    read.sessions.iter().find(|s| s.name == session).map(|s| s.id.clone()).ok_or_else(|| session_gone_message(session))
+/// 要件108 契約5: one run of a new session's `command` on
+/// `host` in the folder `cwd`, read by [`remote_new_session_answer`].
+async fn run_remote_tmux(host: &str, cwd: &str, command: &str) -> Result<Option<String>, String> {
+    remote_new_session_answer(host, cwd, run_remote(host, command).await)
 }
 
 /// 要件108 契約5: a new session named `name` (cleaned) on the machine of the
-/// window's ssh root `root_uri`, in the root's folder, starting `launch`.
-/// The listing tells whether the name is taken and the machine's home (a
-/// root written from `~`).
-pub(crate) async fn new_remote_session(root_uri: &str, name: String, launch: TmuxLaunch) -> Result<TmuxCreated, String> {
-    let (host, root_path) = ssh_root_target(root_uri)?;
-    let read = read_remote_with_tmux(&host).await?;
-    if read.sessions.iter().any(|s| s.name == name) {
-        return Err(session_exists_message(&name));
+/// window's ssh root `root_uri`, starting `launch`. 要件111 契約8・19: in
+/// `folder` (an `ssh://` folder of the tree: Open in Terminal), checked in
+/// Rust against the root (`new_remote_session_cwd`); none = the root. An
+/// empty name is the default name of that folder among that machine's
+/// sessions; a default name another window took meanwhile is made again with
+/// the next one (the list read again: 申し送り (i)). The listing tells
+/// whether the name is taken and the machine's home (a root written from
+/// `~`). Only the fixed commands run there (要件108 契約16). A name the listing
+/// would leave out is refused (Issue #1154): a given one before anything runs
+/// on the machine.
+pub(crate) async fn new_remote_session(
+    root_uri: &str,
+    name: String,
+    launch: TmuxLaunch,
+    folder: Option<String>,
+) -> Result<TmuxCreated, String> {
+    let (host, _) = ssh_root_target(root_uri)?;
+    let (host, requested, folder) = (host.as_str(), name.as_str(), folder.as_deref());
+    if !requested.trim().is_empty() {
+        if let Some(given) = sanitize_tmux_session_name(requested) {
+            check_new_session_name(&given)?;
+        }
     }
-    let cwd = remote_root_path(&root_path, read.home.as_deref())
-        .ok_or_else(|| format!("The home folder on {host} is not known."))?;
-    let command = remote_new_session_command(&name, &cwd, launch)?;
-    match run_remote_tmux(&host, &command).await? {
-        Some(id) => Ok(TmuxCreated { id, name }),
-        None => Err(format!("Could not make the session {name} on {host}.")),
-    }
+    // Each attempt reads the list (a retry: again) and checks the folder with the home it tells.
+    retry_default_name_on_duplicate_async(requested, || async move {
+        let read = read_remote_with_tmux(host).await?;
+        let cwd = new_remote_session_cwd(root_uri, folder, read.home.as_deref())?;
+        let names: Vec<&str> = read.sessions.iter().map(|s| s.name.as_str()).collect();
+        let clean = new_session_name(requested, &last_folder_name(std::path::Path::new(&cwd)), &names)?;
+        // Issue #1154: a default name (from the folder's) can be too long too.
+        check_new_session_name(&clean)?;
+        if names.contains(&clean.as_str()) {
+            return Err(session_exists_message(&clean));
+        }
+        let command = remote_new_session_command(&clean, &cwd, launch)?;
+        match run_remote_tmux(host, &cwd, &command).await? {
+            Some(id) => Ok(TmuxCreated { id, name: clean }),
+            None => {
+                let again = read_remote_with_tmux(host).await.ok();
+                let listed: Vec<&str> = again.iter().flat_map(|r| r.sessions.iter().map(|s| s.name.as_str())).collect();
+                Err(remote_no_session_failure(&clean, host, &listed))
+            }
+        }
+    })
+    .await
 }
 
 /// A new session in the root, starting `launch` (契約5).
+///
+/// 要件111 契約7・8・(f): `folder` (a `file://` folder of the tree: Open in
+/// Terminal) is where the session starts — the root or under it, checked
+/// here; none = the root. An empty `name` is the default name of that folder,
+/// decided just before the session is made. The agents list is read again at
+/// once after an agent's session is made (its row turns Claude Code / Codex).
 #[tauri::command]
 pub async fn tmux_new_session(
     name: String,
     launch: TmuxLaunch,
+    folder: Option<String>,
     window: Window,
     state: State<'_, AppState>,
     tmux: State<'_, TmuxState>,
 ) -> Result<TmuxCreated, String> {
     let label = caller(&window)?;
-    let clean = sanitize_tmux_session_name(&name).ok_or_else(|| TMUX_EMPTY_NAME_MESSAGE.to_string())?;
-    let cwd = match window_root(&state, &label).await {
+    let root = match window_root(&state, &label).await {
         Root::Local(dir) if dir.is_dir() => dir,
         Root::Local(dir) => return Err(format!("Folder not found: {}.", dir.display())),
-        Root::Remote(root_uri) => return new_remote_session(&root_uri, clean, launch).await,
+        // 要件111 契約19: an ssh root's window makes the session on its machine (in `folder` too).
+        Root::Remote(root_uri) => return new_remote_session(&root_uri, name, launch, folder).await,
         Root::None => return Err("This window has no folder.".to_string()),
     };
+    let cwd = new_session_cwd(&root, folder.as_deref())?;
+    if !cwd.is_dir() {
+        return Err(format!("Folder not found: {}.", cwd.display()));
+    }
     let client = client(&window, &tmux).await.ok_or_else(|| TMUX_NOT_INSTALLED_MESSAGE.to_string())?;
-    blocking(move || {
-        if client.session_id_by_name(&clean)?.is_some() {
-            return Err(session_exists_message(&clean));
-        }
-        let id = client.create_session(&clean, &cwd, launch)?;
-        Ok(TmuxCreated { id, name: clean })
+    let folder_name = last_folder_name(&cwd);
+    // 要件111 Q2: a default name taken meanwhile by another window is made again with the next one.
+    let created = blocking(move || {
+        retry_default_name_on_duplicate(&name, || {
+            let sessions = client.list_sessions()?;
+            let names: Vec<&str> = sessions.iter().map(|s| s.name.as_str()).collect();
+            let clean = new_session_name(&name, &folder_name, &names)?;
+            if names.contains(&clean.as_str()) {
+                return Err(session_exists_message(&clean));
+            }
+            let id = client.create_session(&clean, &cwd, launch)?;
+            Ok(TmuxCreated { id, name: clean })
+        })
     })
-    .await
+    .await?;
+    if launch != TmuxLaunch::Shell {
+        wake_agents_poller(window.app_handle());
+    }
+    Ok(created)
 }
 
 /// Attach a terminal tab to the session named `session` (契約6・契約8).
@@ -611,8 +644,8 @@ fn spawn_client(
     Ok(id)
 }
 
-/// 要件108 契約1・4: `host` is one of `agents.remoteHosts` (the Dashboard's
-/// machines) or the host of the calling window's own ssh root.
+/// 要件108 契約1・4: `host` is one of `agents.remoteHosts` (the machines of
+/// File ▸ SSH Machines…) or the host of the calling window's own ssh root.
 async fn check_remote_host(host: &str, state: &AppState, label: &str) -> Result<(), String> {
     let own = match window_root(state, label).await {
         Root::Remote(root_uri) => ssh_root_target(&root_uri).ok().map(|(host, _)| host),
@@ -674,8 +707,8 @@ pub async fn tmux_kill_session(
             _ => Err("This window's folder is not on an SSH machine.".to_string()),
         };
     }
-    // 要件98 (o): the Dashboard lists This Mac whatever the window's root is,
-    // so an ssh root's window may end a listed session of this Mac too.
+    // 要件98 (o): without `remote` it is a session of This Mac, whatever the
+    // window's root is (an ssh root's window too).
     let client = client(&window, &tmux).await.ok_or_else(|| TMUX_NOT_INSTALLED_MESSAGE.to_string())?;
     blocking(move || client.end_session(&session)).await
 }
@@ -687,7 +720,7 @@ async fn kill_remote_session(root_uri: &str, session: &str) -> Result<(), String
     let (host, _) = ssh_root_target(root_uri)?;
     let read = read_remote_with_tmux(&host).await?;
     let command = remote_kill_session_command(&remote_session_id(&read, session)?)?;
-    run_remote_tmux(&host, &command).await.map(|_| ())
+    remote_tmux_run_session(&host, run_remote(&host, &command).await).map(|_| ())
 }
 
 /// The wheel over a tmux tab (契約6 の 6): `id` is the terminal session's id.
@@ -714,9 +747,14 @@ pub async fn tmux_scroll(
 #[tauri::command]
 pub async fn tmux_pane_path(id: u32, window: Window, tmux: State<'_, TmuxState>) -> Result<Option<String>, String> {
     let label = caller(&window)?;
-    let session_id = tmux
-        .session_of(&label, id)
-        .ok_or_else(|| format!("terminal session {id} is not attached to tmux"))?;
+    let Some(session_id) = tmux.session_of(&label, id) else {
+        // 要件111 契約9・19: a tab attached to a session of an SSH machine (the
+        // host was checked when it attached) asks that machine, with the fixed
+        // listing command, for the active pane's folder.
+        let (host, session_id) =
+            tmux.remote_of(&label, id).ok_or_else(|| format!("terminal session {id} is not attached to tmux"))?;
+        return Ok(read_remote_tmux(&host).await.ok().and_then(|read| remote_pane_path(&read, &session_id)));
+    };
     let Some(client) = client(&window, &tmux).await else {
         return Ok(None);
     };
@@ -787,6 +825,9 @@ pub async fn tmux_reveal(
 /// name as well ([`spawn_follow_claude_rename`]); the answer does not wait
 /// for that (判断 17). #116 契約1: the Agents window may call it too
 /// ([`rename_session_allowed`]).
+///
+/// #113 契約8: in an ssh root's window, the session of that name on the
+/// root's machine (`rename_ssh_root_session`).
 #[tauri::command]
 pub async fn tmux_rename_session(
     session: String,
@@ -796,8 +837,8 @@ pub async fn tmux_rename_session(
     tmux: State<'_, TmuxState>,
 ) -> Result<String, String> {
     let label = rename_caller(&window)?;
-    if matches!(window_root(&state, &label).await, Root::Remote(_)) {
-        return Err(TMUX_REMOTE_ROOT_MESSAGE.to_string());
+    if let Root::Remote(root_uri) = window_root(&state, &label).await {
+        return rename_ssh_root_session(&window, &root_uri, session, &name, &tmux).await;
     }
     let client = client(&window, &tmux).await.ok_or_else(|| TMUX_NOT_INSTALLED_MESSAGE.to_string())?;
     let current = session.clone();
@@ -849,6 +890,29 @@ pub async fn tmux_rename_session(
         if let Err(e) = window.app_handle().emit(TMUX_SESSION_RENAMED_EVENT, renamed) {
             tracing::warn!("tmux: could not tell the windows about the rename: {}", e);
         }
+    }
+    Ok(to)
+}
+
+/// requirements.md #113 契約8: rename the listed session named exactly
+/// `session` on the machine of the window's ssh root `root_uri`; the name it
+/// now has. The tabs attached to it take the name (every window is told, with
+/// the host). The Claude Code in its panes may take it as well
+/// ([`follow_remote_claude_rename`]), on a task of its own: the answer does
+/// not wait for that.
+async fn rename_ssh_root_session(window: &Window, root_uri: &str, session: String, name: &str, tmux: &TmuxState) -> Result<String, String> {
+    let (host, _) = ssh_root_target(root_uri)?;
+    let at = host.as_str();
+    let renamed = rename_remote_session(at, &session, name, |command| async move { run_remote(at, &command).await }).await?;
+    let to = renamed.name;
+    if let Some(id) = renamed.session_id {
+        let now = TmuxSessionInfo { id: id.clone(), name: to.clone(), path: PathBuf::new(), attached: 0, activity: 0 };
+        tell_remote_renames(window, at, tmux.refresh_remote_names(at, &[now]));
+        let to = to.clone();
+        tauri::async_runtime::spawn(async move {
+            let at = host.as_str();
+            follow_remote_claude_rename(at, &id, &session, &to, |command| async move { run_remote(at, &command).await }).await;
+        });
     }
     Ok(to)
 }

@@ -1,5 +1,6 @@
 //! Which tmux pane a background session is attached from (requirements.md
-//! #109 契約1〜3, ステージ1: this Mac's rows only).
+//! #109 契約1〜3: this Mac's rows in ステージ1; the rows of an ssh root's
+//! machine in ステージ2, 契約8, through [`attach_background_clients_keyed`]).
 //!
 //! A *client* is a `claude attach <id>` or a `claude agents` (the agent view)
 //! running under a tmux pane. [`attach_background_clients`] gives the row of
@@ -63,15 +64,18 @@ struct Client<'a> {
 }
 
 /// Where a background session is attached from.
-struct Attachment {
+struct Attachment<'a> {
     client: PaneClient,
+    /// The tmux session's name as the row shows it ([`clean_name`]).
     session_name: String,
+    /// ... and as tmux gave it, to open the session by (Issue #1143).
+    raw_session_name: &'a str,
     pane_pid: i32,
     tty: Option<String>,
 }
 
-impl Attachment {
-    /// `claude attach <id>` first, then by the tmux session's name.
+impl Attachment<'_> {
+    /// `claude attach <id>` first, then by the tmux session's name as shown.
     fn order(&self) -> (bool, &str, i32) {
         (self.client == PaneClient::AgentView, self.session_name.as_str(), self.pane_pid)
     }
@@ -93,6 +97,17 @@ impl Attachment {
 /// - While the panes are unknown (`input.panes` is `None`) the rows come back
 ///   as they went in.
 pub fn attach_background_clients(rows: Vec<AgentRow>, input: &BackgroundClientsInput<'_>) -> Vec<AgentRow> {
+    attach_background_clients_keyed(rows, input, &|pid| format!("pid:{pid}"))
+}
+
+/// [`attach_background_clients`] with the key of an `agent view` row made by
+/// `view_key` from the client's pid (requirements.md #109 ステージ2: a
+/// remote machine's rows are keyed `remote:<host>:pid:<pid>`).
+pub fn attach_background_clients_keyed(
+    rows: Vec<AgentRow>,
+    input: &BackgroundClientsInput<'_>,
+    view_key: &dyn Fn(i32) -> String,
+) -> Vec<AgentRow> {
     if input.panes.is_none() {
         return rows;
     }
@@ -129,7 +144,7 @@ pub fn attach_background_clients(rows: Vec<AgentRow>, input: &BackgroundClientsI
     }
     let mut keys: HashSet<String> = rows.iter().map(|row| row.key.clone()).collect();
     for client in agent_views {
-        let row = agent_view_row(client, input);
+        let row = agent_view_row(client, input, view_key(client.pid));
         if keys.insert(row.key.clone()) {
             rows.push(row);
         }
@@ -138,9 +153,10 @@ pub fn attach_background_clients(rows: Vec<AgentRow>, input: &BackgroundClientsI
 }
 
 /// The pane a `claude attach <id>` runs under, read again at a press
-/// (仕上げの 2 回目 指摘7: the press selects it): the tmux session's name,
-/// the client's terminal (`ttys012`) and the pane's pid — the same as the
-/// row's [`Origin::TmuxBackground`].
+/// (仕上げの 2 回目 指摘7: the press selects it): the tmux session's name as
+/// tmux gave it (Issue #1143: the session is opened by it; the row's
+/// [`Origin::TmuxBackground`] has the name cleaned for show), the client's
+/// terminal (`ttys012`) and the pane's pid, both the same as the row's.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AttachedPane {
     pub session: String,
@@ -150,8 +166,9 @@ pub struct AttachedPane {
 
 /// code-review 指摘2・仕上げの 2 回目 指摘7: the pane a `claude attach <id>`
 /// under a tmux pane is attached to `id` from (the first by the tmux
-/// session's name, as the row's [`Origin::TmuxBackground`]), or `None`: no
-/// such pane, or the panes are unknown.
+/// session's name as shown, the same pane as the row's
+/// [`Origin::TmuxBackground`]), or `None`: no such pane, or the panes are
+/// unknown.
 pub fn tmux_pane_attached_to(id: &str, input: &BackgroundClientsInput<'_>) -> Option<AttachedPane> {
     input.panes?;
     let clients: Vec<Client<'_>> =
@@ -159,7 +176,7 @@ pub fn tmux_pane_attached_to(id: &str, input: &BackgroundClientsInput<'_>) -> Op
     let (attached, _) = attachments(&clients, input);
     attached
         .get(id)
-        .map(|at| AttachedPane { session: at.session_name.clone(), tty: at.tty.clone(), pane_pid: at.pane_pid })
+        .map(|at| AttachedPane { session: at.raw_session_name.to_string(), tty: at.tty.clone(), pane_pid: at.pane_pid })
 }
 
 /// code-review 指摘1: this Mac's tmux panes (pane pid → session name and
@@ -175,8 +192,8 @@ pub fn read_pane_titles(client: Option<&TmuxClient>) -> Option<HashMap<i32, Tmux
 fn attachments<'c, 'a>(
     clients: &'c [Client<'a>],
     input: &BackgroundClientsInput<'a>,
-) -> (HashMap<&'a str, Attachment>, Vec<&'c Client<'a>>) {
-    let mut attached: HashMap<&'a str, Attachment> = HashMap::new();
+) -> (HashMap<&'a str, Attachment<'a>>, Vec<&'c Client<'a>>) {
+    let mut attached: HashMap<&'a str, Attachment<'a>> = HashMap::new();
     let mut agent_views: Vec<&'c Client<'a>> = Vec::new();
     for client in clients {
         let tied = match client.kind {
@@ -192,6 +209,7 @@ fn attachments<'c, 'a>(
         let candidate = Attachment {
             client: client.kind,
             session_name: clean_name(&client.pane.session_name),
+            raw_session_name: &client.pane.session_name,
             pane_pid: client.pane_pid,
             tty: (input.tty_of)(client.pid),
         };
@@ -203,10 +221,10 @@ fn attachments<'c, 'a>(
 }
 
 /// The `agent view` row of a `claude agents` pane (契約2).
-fn agent_view_row(client: &Client<'_>, input: &BackgroundClientsInput<'_>) -> AgentRow {
+fn agent_view_row(client: &Client<'_>, input: &BackgroundClientsInput<'_>, key: String) -> AgentRow {
     let status = RowStatus::NoState;
     AgentRow {
-        key: format!("pid:{}", client.pid),
+        key,
         kind: "claude",
         origin: Origin::Tmux { tty: (input.tty_of)(client.pid), session: Some(clean_name(&client.pane.session_name)) },
         display: display(&status),
@@ -227,7 +245,8 @@ fn agent_view_row(client: &Client<'_>, input: &BackgroundClientsInput<'_>) -> Ag
 }
 
 /// The clients of `input.pids`: a `claude` whose word after argv[0] is
-/// `attach` or `agents` (not `claude agents --json`, a read of the list),
+/// `attach`, or whose subcommand is `agents` ([`runs_agents`]; not
+/// `claude agents --json`, a read of the list),
 /// whose parent is not a `claude` (a claude's child is not a client,
 /// code-review 指摘3, as `claude_app_supplements`), with a pane up its
 /// parents. In the order of `pids`, each once.
@@ -248,7 +267,7 @@ fn clients_in_panes<'a>(input: &BackgroundClientsInput<'a>) -> Vec<Client<'a>> {
         let words: Vec<&str> = facts.arg_words().skip(1).collect();
         let (kind, argument) = match words.first() {
             Some(&"attach") => (PaneClient::Attach, words.get(1).map(|w| w.to_string())),
-            Some(&"agents") if !words.contains(&"--json") => (PaneClient::AgentView, None),
+            _ if runs_agents(&words) && !words.contains(&"--json") => (PaneClient::AgentView, None),
             _ => continue,
         };
         if (input.facts_of)(facts.parent).is_some_and(|parent| parent.is_claude()) {
@@ -260,6 +279,69 @@ fn clients_in_panes<'a>(input: &BackgroundClientsInput<'a>) -> Vec<Client<'a>> {
         clients.push(Client { pid, kind, argument, pane_pid, pane });
     }
     clients
+}
+
+/// Whether the subcommand of `words` (after argv[0]) is `agents`: the first
+/// word after the known root flags and their values, read as commander does
+/// (Issue #1138). An unknown flag, `--` or any other word: no.
+fn runs_agents(words: &[&str]) -> bool {
+    let is_value = |word: &&str| !word.starts_with('-');
+    let mut words = words.iter().copied().peekable();
+    while let Some(word) = words.next() {
+        if word == "agents" {
+            return true;
+        }
+        let (flag, joined) = match word.split_once('=') {
+            Some((flag, _)) if flag.starts_with("--") => (flag, true),
+            _ => (word, false),
+        };
+        match (flag_value(flag), joined) {
+            (None, _) | (Some(FlagValue::None), true) => return false,
+            // No value, or `--flag=value` in one word.
+            (Some(FlagValue::None), false) | (Some(_), true) => {}
+            (Some(FlagValue::One), false) => {
+                words.next();
+            }
+            (Some(FlagValue::Optional), false) => {
+                words.next_if(is_value);
+            }
+            (Some(FlagValue::Variadic), false) => {
+                // The first word is a value even when it starts with `-`.
+                words.next();
+                while words.next_if(is_value).is_some() {}
+            }
+        }
+    }
+    false
+}
+
+/// What a root flag of `claude` takes after it.
+enum FlagValue {
+    None,
+    One,
+    Optional,
+    Variadic,
+}
+
+/// The root flags of `claude` that may stand before a subcommand (Claude Code
+/// 2.1.357: `claude --help`, checked by running it). `None`: not a known flag.
+fn flag_value(flag: &str) -> Option<FlagValue> {
+    Some(match flag {
+        "--allow-dangerously-skip-permissions" | "--ax-screen-reader" | "--bare" | "--brief" | "--chrome"
+        | "--no-chrome" | "-c" | "--continue" | "--dangerously-skip-permissions" | "--disable-slash-commands"
+        | "--ide" | "--restricted" | "--safe-mode" | "--strict-mcp-config" | "--verbose" => FlagValue::None,
+        "--agent" | "--agents" | "--append-system-prompt" | "--autocompact" | "--debug-file" | "--effort"
+        | "--fallback-model" | "--model" | "-n" | "--name" | "--permission-mode" | "--plugin-dir" | "--plugin-url"
+        | "--session-id" | "--setting-sources" | "--settings" | "--system-prompt" | "--system-prompt-snapshot" => {
+            FlagValue::One
+        }
+        "--cloud" | "-d" | "--debug" | "--from-pr" | "--prompt-suggestions" | "--remote-control" | "-r"
+        | "--resume" | "--teleport" => FlagValue::Optional,
+        "--add-dir" | "--allowedTools" | "--allowed-tools" | "--betas" | "--disallowedTools"
+        | "--disallowed-tools" | "--file" | "--mcp-config" | "--tools" => FlagValue::Variadic,
+        // `-w` / `--worktree` is left out on purpose: the code of agents/ does not name it (acceptance_req106).
+        _ => return None,
+    })
 }
 
 /// The first pane from `pid` itself up its parents (the walk of Issue #963).

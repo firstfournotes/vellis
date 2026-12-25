@@ -47,7 +47,7 @@ pub enum GitEntry {
 }
 
 /// `path` without the `/` at its end (`/` stays `/`).
-fn trim_trailing_slashes(path: &str) -> &str {
+pub(crate) fn trim_trailing_slashes(path: &str) -> &str {
     let trimmed = path.trim_end_matches('/');
     if trimmed.is_empty() && path.starts_with('/') {
         "/"
@@ -57,7 +57,7 @@ fn trim_trailing_slashes(path: &str) -> &str {
 }
 
 /// The folder above `dir` (`None` at `/` or for a name without a `/`).
-fn parent_of(dir: &str) -> Option<&str> {
+pub(crate) fn parent_of(dir: &str) -> Option<&str> {
     if dir == "/" {
         return None;
     }
@@ -70,7 +70,7 @@ fn parent_of(dir: &str) -> Option<&str> {
 
 /// `path` as the list of its folder names, `.` and `..` worked out (never
 /// above `/`).
-fn normalized_parts(path: &str) -> Vec<&str> {
+pub(crate) fn normalized_parts(path: &str) -> Vec<&str> {
     let mut parts: Vec<&str> = Vec::new();
     for part in path.split('/') {
         match part {
@@ -185,22 +185,28 @@ pub fn read_git_entry(dir: &str) -> GitEntry {
     if file.take(GIT_FILE_MAX_BYTES as u64).read_to_end(&mut head).is_err() {
         return GitEntry::Unreadable;
     }
+    GitEntry::File(git_file_first_line(&head))
+}
+
+/// The first line of the head of a `.git` file, without its line break (a
+/// `\r` before it too); cut in the middle of a character (or not UTF-8), the
+/// part that reads.
+pub(crate) fn git_file_first_line(head: &[u8]) -> String {
     let line = match head.iter().position(|b| *b == b'\n') {
         Some(at) => &head[..at],
-        None => &head[..],
+        None => head,
     };
     let line = line.strip_suffix(b"\r").unwrap_or(line);
     let text = match std::str::from_utf8(line) {
         Ok(text) => text,
-        // Cut in the middle of a character (or not UTF-8): the part that reads.
         Err(e) => std::str::from_utf8(&line[..e.valid_up_to()]).unwrap_or_default(),
     };
-    GitEntry::File(text.to_string())
+    text.to_string()
 }
 
 /// The name of the folder of Claude Code in a home, built so that the name
 /// itself is not written in this file (契約12).
-const CLAUDE_HOME_FOLDER: &str = concat!(".", "claude");
+pub(crate) const CLAUDE_HOME_FOLDER: &str = concat!(".", "claude");
 
 /// The root of `cwd` on a machine whose home is `home`, never looking into
 /// the home's Claude Code folder (契約16 safety, 契約12): a `cwd` that is

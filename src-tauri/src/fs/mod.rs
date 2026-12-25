@@ -1,10 +1,16 @@
 pub mod entry;
 pub mod local;
 pub mod provider;
+pub mod read_cache;
 pub mod registry;
 #[cfg(feature = "provider-ssh")]
 pub mod ssh;
 pub mod ssh_config;
+pub mod ssh_drop;
 #[cfg(feature = "provider-ssh")]
 pub mod ssh_pool;
+#[cfg(feature = "provider-ssh")]
+pub mod ssh_read;
+pub mod ssh_upload;
+pub mod ssh_write;
 pub mod uri;

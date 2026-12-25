@@ -350,7 +350,8 @@ fn menu_bar_orders_app_file_edit_view_go_window() {
     // (acceptance_req74_menu.rs が同じ列を固定する)。
     assert_eq!(
         labels,
-        ["Vellis", "File", "Edit", "Format", "View", "Go", "Window"],
-        "menu bar must order App(Vellis) / File / Edit / Format / View / Go / Window (契約①・追補c・要件#74 契約8)"
+        // 要件130 で改めた(2026-12-22・仕様の変更に合わせる。根拠= req-130.md 契約1 の 1): 最後に Help。
+        ["Vellis", "File", "Edit", "Format", "View", "Go", "Window", "Help"],
+        "menu bar must order App(Vellis) / File / Edit / Format / View / Go / Window / Help (契約①・追補c・要件#74 契約8・要件130)"
     );
 }

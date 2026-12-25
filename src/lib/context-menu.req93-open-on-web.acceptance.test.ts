@@ -42,6 +42,7 @@ function openOnWeb(items: ReturnType<typeof buildContextMenu>) {
 }
 
 describe('AC-93-10 Open on Web の項目(契約2 の 5)', () => {
+	// 要件131 で改めた(2026-12-23・仕様の変更に合わせる。根拠= docs/requirements/req-131.md 契約1 の 3): open-on-web の直後に open-in-browser。ファイル・symlink 11 → 12 項目・フォルダ 8 → 9 項目。
 	test('ファイル・symlink・フォルダの行にあり、Open in New Window の直後', () => {
 		for (const entry of [localFile, localSymlink]) {
 			const ids = buildContextMenu(entry, null, false, true).map((i) => i.id);
@@ -54,6 +55,7 @@ describe('AC-93-10 Open on Web の項目(契約2 の 5)', () => {
 				'open-to-the-side',
 				'open-in-new-window',
 				'open-on-web',
+				'open-in-browser',
 				'reload-file',
 				'copy-path',
 				'pin-to-bookmarks',
@@ -65,6 +67,7 @@ describe('AC-93-10 Open on Web の項目(契約2 の 5)', () => {
 			'reveal',
 			'open-in-new-window',
 			'open-on-web',
+			'open-in-browser',
 			'open-in-terminal',
 			'reload-folder',
 			'copy-path',
@@ -91,12 +94,13 @@ describe('AC-93-10 Open on Web の項目(契約2 の 5)', () => {
 	test('ssh の行は段階1 では常に灰色(項目は出す)', () => {
 		expect(openOnWeb(buildContextMenu(sshFile, null, false, true))?.enabled).toBe(false);
 		expect(openOnWeb(buildContextMenu(sshDir, null, false, true))?.enabled).toBe(false);
-		expect(buildContextMenu(sshFile, null, false, true)).toHaveLength(11); // main の取り込み(2026-12-04): + open-to-the-side(要件92 第3段a)
-		expect(buildContextMenu(sshDir, null, false, true)).toHaveLength(8); // 要件76 ステージ2 で改めた(2026-12-01 由谷承認・契約19): + open-in-terminal
+		expect(buildContextMenu(sshFile, null, false, true)).toHaveLength(12); // main の取り込み(2026-12-04): + open-to-the-side(要件92 第3段a)・要件131: + open-in-browser
+		expect(buildContextMenu(sshDir, null, false, true)).toHaveLength(9); // 要件76 ステージ2 で改めた(2026-12-01 由谷承認・契約19): + open-in-terminal・要件131: + open-in-browser
 	});
 
 	test('webOpenable はほかの項目の有効・無効を変えない', () => {
-		const strip = (items: ReturnType<typeof buildContextMenu>) => items.filter((i) => i.id !== 'open-on-web');
+		// 要件131 で改めた(2026-12-23・仕様の変更に合わせる。根拠= docs/requirements/req-131.md 契約1 の 3): open-in-browser の有効・無効は open-on-web と同じ webOpenable で決まるので、2 つを除いて比べる。
+		const strip = (items: ReturnType<typeof buildContextMenu>) => items.filter((i) => !['open-on-web', 'open-in-browser'].includes(i.id));
 		expect(strip(buildContextMenu(localFile, localFile.uri, true, true))).toEqual(strip(buildContextMenu(localFile, localFile.uri, true, false)));
 		expect(strip(buildContextMenu(sshDir, null, false, true))).toEqual(strip(buildContextMenu(sshDir, null, false)));
 	});

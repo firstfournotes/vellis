@@ -181,7 +181,7 @@ export function agentPanelRowView(row: AgentRow, rootDisplay: string): AgentPane
 		kind: agentKindLabel(row.kind),
 		folder: agentPanelFolder(row.cwd, rootDisplay),
 		place: agentPanelPlace(row.origin, row.name),
-		subagents: subagentLabel(row.children.length),
+		subagents: subagentLabel(row.active_children),
 	};
 }
 
@@ -206,7 +206,7 @@ export interface AgentPanelLaunchState {
  * no codex → Codex greyed (no line).
  *
  * Req 108 contracts 13・14: an ssh root makes the session on its machine, so both can be pressed — whether that
- * machine has tmux, claude or codex is not known here (a session that cannot be made says why in the name field).
+ * machine has tmux, claude or codex is not known here (a session that cannot be made says why in the panel's one line).
  * Only when its agents could not be read (`failure`) are both greyed, with that line.
  */
 export function agentPanelLaunchState(input: AgentPanelLaunchInput): AgentPanelLaunchState {

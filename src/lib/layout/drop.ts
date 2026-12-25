@@ -24,8 +24,9 @@ import {
 	type Workspace
 } from './tabs';
 import { canSplit, closeGroup, detachTab, splitDirectionOfEdge, splitTreeAt, type Size } from './group-tree';
-import { documentUriOf, type ContentContext, type DocumentContent } from './tab-content';
+import { documentUriOf, isLocalTerminalContent, type ContentContext, type DocumentContent } from './tab-content';
 import type { EdgeSide, GroupDropTarget } from './drop-target';
+import { sshRootTarget } from '$lib/terminal-remote-drop';
 
 export type { GroupDropTarget } from './drop-target';
 
@@ -190,12 +191,33 @@ export function dropDocument(
 	return { workspace: result.workspace, tabId: result.tabId };
 }
 
-/** (ak) ターミナルの面の上か: center で、そのグループの表のタブがターミナル → その id。それ以外 → null。 */
-export function terminalTargetOf(ws: Workspace, target: GroupDropTarget): TabId | null {
+/**
+ * (ak) ターミナルの面の上か: center で、そのグループの表のタブがターミナルか、この Mac のセッションのタブ(kind tmux で
+ * host の無いもの=要件111 契約9。中身は同じ TerminalView)→ その id。host を持つ tmux のタブ(リモートのセッション)は
+ * この Mac のパスを入れても意味が無いので null(+page.svelte の frontTabIsTerminal と同じ条件)。それ以外 → null。
+ *
+ * 要件111 契約19: `uri`(落としたツリーの行)が `ssh://<ホスト>/…` なら、パスはそのマシンのものなので、落とし先は同じマシンの
+ * セッションのタブ(kind tmux で host が <ホスト>。書いたままの文字で比べる)だけ。`uri` が無い・ほかの scheme は上のまま。
+ */
+export function terminalTargetOf(ws: Workspace, target: GroupDropTarget, uri?: string): TabId | null {
 	if (target.kind !== 'center') return null;
 	const group = ws.groups[target.groupId];
 	if (!group) return null;
-	return ws.tabs[group.active]?.content.kind === 'terminal' ? group.active : null;
+	const content = ws.tabs[group.active]?.content;
+	if (uri?.startsWith('ssh://')) {
+		const host = sshUriHost(uri);
+		return host !== null && content?.kind === 'tmux' && content.host === host ? group.active : null;
+	}
+	return isLocalTerminalContent(content) ? group.active : null;
+}
+
+/**
+ * `ssh://<ホスト>/…` の <ホスト>(書いたまま。`ssh://` の後ろから最初の `/` の前まで=Rust の ssh_root_target と同じ切り方)。
+ * `ssh://` でない・切り出せなければ null。+page の sshRootMachine(タブの host)もこれなので、落とし先の比べ方と必ずそろう。
+ */
+export function sshUriHost(uri: string): string | null {
+	const host = sshRootTarget(uri);
+	return host && uri.length > 'ssh://'.length + host.length ? host : null;
 }
 
 /**

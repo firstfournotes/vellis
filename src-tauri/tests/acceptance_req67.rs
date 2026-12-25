@@ -604,12 +604,14 @@ fn app_menu_places_the_item_right_under_about_and_above_the_first_separator() {
     assert!(item_at < quit_at, "Check for Updates… comes before Quit: {idents:?}");
 }
 
-/// 22. File / Edit / View / Go / Window のメニューには出さない。
+/// 22. File / Edit / View / Go / Window / Help のメニューには出さない。
 #[test]
 fn other_menus_do_not_hold_the_item() {
     let code = menu_rs_code();
     let item = item_binding(&code, "CHECK_FOR_UPDATES_ITEM_ID");
-    for label in ["File", "Edit", "View", "Go", "Window"] {
+    // 要件130 で改めた(2026-12-22・仕様の変更に合わせる。根拠= req-130.md 契約1 の 1・2): Help のメニューができた(項目は
+    // Keyboard Shortcuts だけ)。「Help は無い」を「Help にも Check for Updates… を出さない」に改めた。
+    for label in ["File", "Edit", "View", "Go", "Window", "Help"] {
         let call = submenu_call_with_label(&code, label)
             .unwrap_or_else(|| panic!("menu.rs must build a submenu labelled {label:?}"));
         assert!(!call.contains(&format!("&{item}")), "{label} menu must not hold &{item}");
@@ -618,10 +620,6 @@ fn other_menus_do_not_hold_the_item() {
             "{label} menu must not reference CHECK_FOR_UPDATES_ITEM_ID"
         );
     }
-    assert!(
-        submenu_call_with_label(&code, "Help").is_none(),
-        "no Help menu is added (the bar stays Vellis / File / Edit / View / Go / Window)"
-    );
 }
 
 /// 23. ラベルが1か所だけ(同じ項目を2つのメニューに出さない)。

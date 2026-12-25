@@ -1,11 +1,14 @@
 /**
- * Req 116 contracts 1 and 2: the name input of Rename Session… on a row of the Agents panel and of the Agents window
- * (the one both use). One row at a time; the input stays across new reads of the list. Enter sends the tmux panel's
+ * Req 116 contracts 1 and 2: the name input of Rename Session… on an agent's row of the Sessions panel and of the Agents window
+ * (the one both use). One row at a time; the input stays across new reads of the list. Enter sends the tmux
  * `tmux_rename_session` (Rust cleans the name and refuses a taken one); the answer does not wait for Claude Code's
  * rename, which comes as TMUX_CLAUDE_RENAME_HELD_EVENT when one was left (contract 6, `ClaudeRenameHeldLines`).
+ * Issue #1120: the input's first value and the error are sanitized for display; the session renamed and `heldLines` use the raw name.
  */
 import { invoke } from '$lib/ipc';
 import type { ClaudeRenameHeldLines } from '$lib/claude-rename';
+import { isImeKey } from '$lib/ime-key';
+import { sanitizeUntrustedMessage, sanitizeUntrustedText } from '$lib/untrusted-text';
 import { agentRowTmuxSession } from './agent-rename';
 import type { AgentRow } from './snapshot';
 
@@ -26,12 +29,12 @@ export class AgentRowRenameInput {
 		this.#onRenamed = onRenamed;
 	}
 
-	/** The row's name becomes an input holding its tmux session name (focus and selection: `selectOnMount`). */
+	/** The row's name becomes an input holding its tmux session name, sanitized (focus and selection: `selectOnMount`). */
 	start(row: AgentRow): void {
 		const from = agentRowTmuxSession(row);
 		if (from === null) return;
 		this.renaming = { key: row.key, from };
-		this.value = from;
+		this.value = sanitizeUntrustedText(from);
 		this.error = null;
 	}
 
@@ -44,15 +47,17 @@ export class AgentRowRenameInput {
 		if (!this.renaming || this.#busy) return;
 		this.#busy = true;
 		const target = this.renaming;
+		// Issue #1120: an input still at its first value sends the raw name, so the characters sanitizing dropped are kept.
+		const name = this.value === sanitizeUntrustedText(target.from) ? target.from : this.value;
 		this.#heldLines.remember(target.from, target.key);
 		try {
-			await invoke<string>('tmux_rename_session', { session: target.from, name: this.value });
+			await invoke<string>('tmux_rename_session', { session: target.from, name });
 			if (this.renaming === target) this.close();
 			this.#onRenamed();
 		} catch (err) {
 			// Nothing was renamed: a held event from this name is not this surface's (req 116 decision 13 ②).
 			this.#heldLines.forget(target.from);
-			if (this.renaming === target) this.error = err instanceof Error ? err.message : String(err);
+			if (this.renaming === target) this.error = sanitizeUntrustedMessage(err instanceof Error ? err.message : String(err));
 		} finally {
 			this.#busy = false;
 		}
@@ -76,12 +81,14 @@ export class AgentRowRenameInput {
 		this.error = null;
 	};
 
-	/** Enter (not while composing) sends; Escape closes without sending. */
+	/** Enter sends; Escape closes without sending. */
 	onKey = (event: KeyboardEvent): void => {
-		if (event.isComposing) return;
+		// Issue #1034, #1084: the Escape that cancels a conversion and the Enter that confirms it are left to the IME.
+		if (isImeKey(event)) return;
 		if (event.key === 'Enter') {
 			event.preventDefault();
-			void this.submit();
+			// Issue #1144: holding down the Enter that confirms a conversion repeats as a plain Enter; a repeat does not send.
+			if (!event.repeat) void this.submit();
 		} else if (event.key === 'Escape') {
 			event.preventDefault();
 			this.close();

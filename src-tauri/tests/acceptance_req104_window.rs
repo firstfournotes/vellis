@@ -357,6 +357,10 @@ fn ac104_8_the_gate_lists_of_the_two_windows() {
             "agents_end_session",
             "agents_open_root",
             "agents_root_windows",
+            // 要件124 で改めた(2026-12-21・仕様の変更に合わせる。根拠= req-124.md 契約3 の 5): Agents の窓の Show Window の command を agents_root_windows の直後に足す。
+            "agents_show_root_window",
+            // 要件125 で改めた(2026-12-21・仕様の変更に合わせる。根拠= req-125.md 契約3 の 1): Agents の窓の New Window の command を agents_show_root_window の直後に足す。
+            "agents_new_window",
             "agents_open_usage",
             "usage_limits",
             // 要件116 で改めた(2026-12-16・仕様の変更に合わせる。根拠= req-116.md 起案時判断 (a)(f)・契約1・2): Agents の窓の行の Rename Session… は tmux のパネルと同じ tmux_rename_session を呼ぶので、末尾に 1 つ足す(ほかの tmux の command は足さない)。
@@ -422,8 +426,20 @@ fn ac104_8_the_new_commands_are_registered_once_in_both_handler_lists() {
     assert_eq!(lists[0].last().map(String::as_str), Some("__test_list_windows"), "the webdriver helper stays last");
     // 要件110 の main への取り込み(2026-12-15・仕様の変更に合わせる。根拠= req-110.md 契約1 (h)・契約3): 既定の一覧は 3 つのあとに
     // 要件110 の agents_end_session で終わる。100 / 99 → 101 / 100(3 つが agent_root_pending の直後にこの順なのは変えない)。
-    assert_eq!(lists[1].last().map(String::as_str), Some("agents_end_session"), "the default list ends with the three, then 要件110's command");
-    assert_eq!((lists[0].len(), lists[1].len()), (101, 100), "three commands are added (要件104), then one (要件110)");
+    // 要件120 で改めた(2026-12-20・仕様の変更に合わせる。根拠= req-120.md 契約1・2・9): リモートのターミナルへの落とし込みの command 2 つ(terminal_send_drop・terminal_send_local_drop)を両方の一覧の terminal_ssh_status の直後に足して 103 / 102(並び・名前のほかの assert は変えない)。
+    // 要件121 で改めた(2026-12-20・仕様の変更に合わせる。根拠= req-121.md 契約3・5・6): Explorer の送りの command 8 つ(explorer_upload_conflicts・begin・make_dir・file_start・chunk・file_end・abort・finish)を両方の一覧の terminal_send_local_drop の直後に足して 111 / 110(並び・名前のほかの assert は変えない)。
+    // 要件124 で改めた(2026-12-21・仕様の変更に合わせる。根拠= req-124.md 契約3 の 5): agents_end_session の直後に agents_show_root_window を 1 つ足して
+    // 102 / 101(既定の一覧は agents_end_session、agents_show_root_window の順で終わる)。
+    // 取り込み(2026-12-22): main(要件120・121)の固定に要件124 の agents_show_root_window の 1 本を合わせる。
+    let end = lists[1].iter().position(|n| n == "agents_end_session").expect("agents_end_session");
+    // 要件125 で改めた(2026-12-21・仕様の変更に合わせる。根拠= req-125.md 契約3 の 1): agents_show_root_window の後に agents_new_window が続く。
+    // 要件125 で改めた(2026-12-21・仕様の変更に合わせる。根拠= req-125.md 契約3 の 1): Agents の窓の New Window の command `agents_new_window` を両方の一覧の agents_show_root_window の直後(webdriver 版は __test_list_windows の前)に 1 つ足して 103 / 102。
+    // 取り込み(2026-12-22): main(要件120・121・124)の固定に要件125 の agents_new_window の 1 本を合わせる。
+    // 要件129 で改めた(2026-12-22・仕様の変更に合わせる。根拠= req-129.md 契約2 の 5): リモートのフォルダの一覧の command `list_remote_folders` を両方の一覧の list_dir の直後に 1 つ足して 104 / 103(並び・名前のほかの assert は変えない)。
+    // 取り込み(2026-12-22): main(要件120・121・124・125)の固定に要件129 の list_remote_folders の 1 本を合わせる。
+    assert_eq!(&lists[1][end..], &["agents_end_session", "agents_show_root_window", "agents_new_window"].map(String::from), "the default list ends with 要件110's command, then 要件124's, then 要件125's");
+    // 要件130 で改めた(2026-12-22・仕様の変更に合わせる。根拠= req-130.md 契約3 の 1): メニューの一覧を返す command(keyboard_shortcuts)が get_theme の直後に入り 115 / 114。
+    assert_eq!((lists[0].len(), lists[1].len()), (115, 114), "three commands are added (要件104), then one (要件110) + 2 remote drop commands (要件120) + 8 explorer upload commands (要件121) + keyboard_shortcuts (要件130)");
     for cmd in NEW_COMMANDS {
         assert_eq!(squash(&lib).matches(&format!("commands::usage::{cmd}")).count(), 2, "{cmd} is registered by its module path in both lists");
     }
@@ -536,12 +552,21 @@ fn ac104_8_the_new_code_writes_nothing() {
 #[test]
 fn ac104_8_only_usage_log_names_the_claude_and_codex_folders() {
     const MAY_NAME: [&str; 2] = ["agents/usage_log.rs", "agents/usage_remote.rs"];
+    // 要件122 で改めた(2026-12-21・区分=仕様の変更に合わせる。根拠=要件122 契約1・起案時判断 (a)): サブエージェントの meta.json を読む
+    // agents/subagents.rs も `~/.claude` を名指してよい(`~/.codex` は名指さない。中身の固定は acceptance_req122.rs)。前の期待= ~/.claude も
+    // usage_log.rs・usage_remote.rs だけ。
+    // 要件122 ステージ2 で改めた(2026-12-21・区分=仕様の変更に合わせる。根拠=要件122 契約10・AC-122-11): ssh のリモートで同じ meta.json を
+    // 読む決まった形のコマンドを持つ agents/subagents_remote.rs も `~/.claude` だけを名指してよい(`.claude/projects` だけ・`~/.codex` は不可。
+    // 中身の固定は acceptance_req122_stage2.rs)。前の期待= subagents.rs だけ。
+    const MAY_NAME_CLAUDE_ONLY: [&str; 2] = ["agents/subagents.rs", "agents/subagents_remote.rs"];
     let sources = all_rust_sources();
     for (rel, code) in &sources {
         let names_claude = code.contains("\".claude\"") || code.contains("/.claude") || code.contains(".claude/");
         let names_codex = code.contains("\".codex\"") || code.contains("/.codex") || code.contains(".codex/");
         if !MAY_NAME.contains(&rel.as_str()) {
-            assert!(!names_claude, "{rel}: only agents/usage_log.rs and agents/usage_remote.rs name ~/.claude (A7・A8)");
+            if !MAY_NAME_CLAUDE_ONLY.contains(&rel.as_str()) {
+                assert!(!names_claude, "{rel}: only agents/usage_log.rs, agents/usage_remote.rs, agents/subagents.rs and agents/subagents_remote.rs name ~/.claude (A7・A8・要件122)");
+            }
             assert!(!names_codex, "{rel}: only agents/usage_log.rs and agents/usage_remote.rs name ~/.codex (A7・A8)");
         }
     }

@@ -12,9 +12,6 @@ import { isAttachedBackground, placeTitle, type AgentRow } from './snapshot';
 /** The title of the sheet that asks before a row is ended. */
 export const END_AGENT_SESSION_TITLE = 'End Agent Session?';
 
-/** Why End Session… is greyed on a row of another machine (stage 2 ends those). */
-export const END_SESSION_REMOTE_UNAVAILABLE = 'Ending a session on another machine is not available yet.';
-
 /** Why End Session… is greyed on a row that is being ended (from End Session on the sheet until Rust answers). */
 export const END_SESSION_IN_PROGRESS = 'Ending this session…';
 
@@ -40,9 +37,11 @@ export interface AgentEndState {
 	reason: string | null;
 }
 
-/** Contracts 3-6: tmux and Background rows of this Mac can be ended; any other row is greyed, with the reason. */
-export function agentEndState(row: AgentRow, options: { remote?: boolean } = {}): AgentEndState {
-	if (options.remote) return { enabled: false, reason: END_SESSION_REMOTE_UNAVAILABLE };
+/**
+ * Contracts 3-6 (and 9: a row of another machine follows the same rules; Rust finds its host): tmux and Background rows
+ * can be ended; any other row is greyed, with the reason. `options.remote` is kept for the callers and changes nothing.
+ */
+export function agentEndState(row: AgentRow, _options: { remote?: boolean } = {}): AgentEndState {
 	if (isEndingAgentRow(row.key)) return { enabled: false, reason: END_SESSION_IN_PROGRESS };
 	switch (row.origin.place) {
 		case 'tmux':

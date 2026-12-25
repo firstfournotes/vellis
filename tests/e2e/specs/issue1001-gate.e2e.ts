@@ -30,6 +30,21 @@ import {
  * `vellis-e2e`) registered as the SSH machine, the app in that sshd's fake home, launched without an argument (the
  * Dashboard), two throwaway tmux servers (This Mac's and the machine's).
  *
+ * 要件129(2026-12-22)で Dashboard の区画 TMUX(マシンの行・組の見出し・Add SSH Machine…)が無くなった。G1・G2 は File ▸ SSH Machines…
+ * の入口だけにした。G3・G3b・G3c・G3d・G4 は入口を、残っている道に付け替えた(期待は変えていない。区分=仕様の変更に合わせる変更、
+ * 根拠= req-129.md 契約3 の 1・2): 窓の root は Dashboard の Recent Folders の行(root だけを開く。区画の組の見出しと同じ道。
+ * フィクスチャの history.json に `ssh://vellis-e2e<home>/w/proj98` と `file://<base>/r/loose` がある)で開き、tmux のセッションは
+ * その窓の TMUX パネル(要件95・要件108。ssh の root の窓ではそのマシンの root の下のセッション、This Mac の root の窓では Show all で
+ * This Mac の全部)の行で開く。マシンが戻ったかは、区画の見出しが出るのを待つ代わりに、ページから `list_dir`(読むだけ)が
+ * そのマシンの root に届くのを待つ。改名の追従(G4)は、区画の 10 秒ごとの一覧が無くなったので、ssh の root の窓の TMUX パネルの
+ * 読み(`list_ssh_root`)で見る(req-129.md 判断の記録「reviewer の申し送り」)。
+ *
+ * 要件111 ステージ1 で入口をもう一度付け替えた(2026-12-23・仕様の変更に合わせる変更。根拠= docs/requirements/req-111.md 契約1・6・7・11):
+ * TMUX パネル(TmuxPanel.svelte)が Sessions のパネル(SessionsPanel.svelte)に、File ▸ New tmux Session が File ▸ New Session… に
+ * 替わった。前= TMUX パネルの行と Show all・出すときは `menu_new_tmux_session`(名前の欄を閉じる)・タブの名前 `tmux: <名前>`・後=
+ * Sessions のパネルの tmux のセッションの行と Show All・出すときは `menu_new_session`(種類のメニューを閉じる)・タブの名前は
+ * セッションの名前だけ。ほかの期待は同じ。
+ *
  * What is judged (one JSON line per judgement in `$VELLIS_GATE_OUT/issue1001-report.jsonl`; `pass` true / false, a line
  * without `pass` is a fact; `environment` lines are the environment, not the product):
  *  - G1 (項目 6, the frame) the Machines sheet draws ONE frame: of the sheet and its ancestors (in a document window up to
@@ -37,7 +52,7 @@ import {
  *       (some side wider than 0, its style not none / hidden, its colour not transparent), a box-shadow, a visible
  *       outline, or a background that differs from the background behind it — has the same rectangle (±1 px). Elements
  *       the size of the whole window and elements without a box are left out. Judged for File ▸ SSH Machines… (its event
- *       `menu_ssh_machines`), the Dashboard's Add SSH Machine… and the Agents window's Machines…; every element's computed
+ *       `menu_ssh_machines`) and the Agents window's Machines… (要件129: the Dashboard's Add SSH Machine… is gone); every element's computed
  *       style and rectangle is kept as a fact, and a shot is taken
  *  - G2 (項目 6, the composing Escape) a synthetic keydown `Escape` with `isComposing: true` and `keyCode: 229` (what WebKit
  *       sends while the IME holds marked text; no real IME) sent to the focused element in the sheet: 500 ms later the
@@ -53,24 +68,33 @@ import {
  *       with VELLIS_GATE_REQ74_STAGE=ime-sheet). The unit test
  *       (src/components/agents/MachinesSheet.issue1026.wiring.test.ts) holds the same shape (isComposing false, keyCode
  *       229 — the only shape held)
- *  - G3 (項目 7, an ssh root) a remote row pressed (the window's root becomes ssh://vellis-e2e…, a remote tmux tab is
- *       attached), another tab made, the remote tab in front; the sshd paused (the machine offline: `e2e-sshd.sh pause`),
+ *  - G3 (項目 7, an ssh root) the window's root made ssh://vellis-e2e<home>/w/proj98 (the Dashboard's Recent Folders row)
+ *       and the machine's session pressed in the Sessions panel (a remote tmux tab is attached; 要件129 で付け替え: before, one
+ *       press on the Dashboard's remote row did both), another tab made, the remote tab in front; the sshd paused (the machine offline: `e2e-sshd.sh pause`),
  *       the page reloaded (`location.reload()` = what is restored when Vellis starts again with the tabs: req108s1 G6).
  *       Facts: the window's root and tab set before / after (sessionStorage `vellis.reload-state` / `vellis.workspace`).
  *       Judged: the remote tab is still there (the same id, not an empty tab = New Tab: the tab set survives a root
  *       that cannot be opened). When the window shows its tabs, the remote tab is in front and its terminal shows the one
  *       line of the failure; then the sshd resumed, another tab in front and the remote tab again. When the window fell
  *       back to the Dashboard (an argument-less window whose root cannot be opened offline; recorded as a fact), the sshd
- *       resumed and the former root opened again from the Dashboard's group heading: the remote tab is there and in
+ *       resumed and the former root opened again from the Dashboard's Recent Folders row (要件129 で付け替え: before, the
+ *       Dashboard's group heading — the same way: the root only): the remote tab is there and in
  *       front. Either way, within 30 s the machine's tmux server has a client on that session (`list-clients -t`)
- *  - G4 (項目 8, Issue #1025) This Mac's and the machine's twin sessions (the same name) each open in a tab: the remote
+ *  - G4 (項目 8, Issue #1025) This Mac's and the machine's twin sessions (the same name) each open in a tab (要件129 で付け替え:
+ *       the machine's from the Sessions panel of the window on ssh://vellis-e2e<home>/w/proj98, This Mac's from the Sessions
+ *       panel's Show All of the window on file://<base>/r/loose — both roots opened by the Dashboard's Recent Folders rows; before,
+ *       the Dashboard's rows): the remote
  *       one has NO `.tab-hint` (the host is not in the tab's name: 由谷 2026-12-13「タブ名にホスト名はいらないですね。マウスを
  *       当てたときのポップアップだけで良いです」— dev-issue-1001 #1 drew the host there) and a title attribute (the tooltip)
  *       naming the host; This Mac's has no `.tab-hint` and no title attribute; the two visible names are the same
- *       (`tmux: <name>`) and the two tabs are told apart by the tooltip. Then `tmux -S <machine socket> rename-session` (what prefix + $
- *       sends) renames the machine's twin; the Dashboard shown: within 30 s the remote tab's `.tab-title` is
- *       `tmux: <new name>`, the machine's row of the new name carries the opened mark (● here / ○ elsewhere) and the old
- *       name's row is gone, This Mac's twin tab keeps its title and This Mac's row keeps its name
+ *       (`<name>`: 要件111 契約11 (j) で書き換え — a session's tab is titled with the name alone; it was `tmux: <name>`)
+ *       and the two tabs are told apart by the tooltip. Then `tmux -S <machine socket> rename-session` (what prefix + $
+ *       sends) renames the machine's twin; the window's root made the machine's folder again and its Sessions panel shown
+ *       (要件129 で付け替え: before, the Dashboard shown — its machine's rows were read every 10 s): within 30 s the remote
+ *       tab's `.tab-title` is `<new name>` (it was `tmux: <new name>`), the machine's row of the new name carries the opened
+ *       mark (● here / ○ elsewhere) and the old name's row is gone, This Mac's twin tab keeps its title and This Mac's row
+ *       keeps its name (read in the Sessions panel's Show All of the window on This Mac's folder, which is the window's
+ *       root again after G4)
  *  - G3b (項目 7, a file:// root) the same as G3 in a window whose root is This Mac's folder (after G4) with the remote
  *       tab (the renamed twin) in it
  *  - G3c (項目 7, the failure comes while the tab is behind; req-98 の「直さないと決めた指摘」) the machine's sessions cut
@@ -79,13 +103,14 @@ import {
  *       failure left to come while the remote tab is behind (its line in the terminal, or 25 s); the sshd thawed; the
  *       remote tab put in front again: within 30 s a client on that session
  *  - G3d (項目 7, a document tab in front; the 2nd /code-review's A and B) the window's root made the machine's folder
- *       again (the Dashboard's group heading), the machine's `notes.md` opened from the Explorer in an empty tab (a
+ *       again (the Dashboard's Recent Folders row; 要件129 で付け替え: before, its group heading), the machine's `notes.md` opened from the Explorer in an empty tab (a
  *       document tab in front, the tmux tabs behind). (B) The sshd paused, the page reloaded: the window falls back to
  *       the Dashboard with the tab set behind it (the document tab kept: the same id and title); the sshd resumed, the
- *       former root opened again from the group heading: the document tab is in front and within 20 s its panel shows
+ *       former root opened again from the Recent Folders row: the document tab is in front and within 20 s its panel shows
  *       the document (the fixture's marker), not the empty state. (A) The sshd paused again, the page reloaded twice:
  *       after the second reload (the machine still offline) the tab set is still there (the same ids and titles, no
- *       New Tab in their place); the sshd resumed and the Dashboard listing the machine again, one more reload: the
+ *       New Tab in their place); the sshd resumed and the app reaching the machine again (a `list_dir` of the root from
+ *       the page answers; 要件129 で付け替え: before, the Dashboard listing the machine again), one more reload: the
  *       former root opens again without the Dashboard, the tab set is there and the document tab in front shows the
  *       document. (B) is judged before (A) so that either can fail without hiding the other
  *  - the last `it` fails when any judgement failed, so the wdio exit status is the verdict
@@ -127,6 +152,8 @@ interface Expect {
 	alias: string;
 	dead_host: string;
 	proj: string;
+	/** This Mac's folder in history.json (`file://<base>/r/loose`): 要件129 の後の G4 が This Mac の root にする。 */
+	loose_local_root: string;
 	twin_local: string;
 	ltmux: string;
 	rtmux: string;
@@ -146,13 +173,25 @@ const S_TWIN = 'vellis-gate-98s2-twin';
 const S_TWIN_RENAMED = 'vellis-gate-1001-twin-renamed';
 
 const DASH = '.root-picker.dashboard';
-const TMUX_SECTION = `${DASH} section.dashboard-tmux`;
+/** The Sessions panel (src/components/SessionsPanel.svelte; 要件111) — 要件129 の後の tmux のセッションの入口。 */
+const PANEL = '[data-testid="panel-sessions"] .sessions-panel';
+/** Its rows of tmux sessions (not the rows of agents outside tmux, `agents-row-…`). */
+const TMUX_ROWS = '.sessions-list .session-row[data-testid^="tmux-row-"]';
+/** Its “+” ▸ kind menu (Claude Code / Codex / Terminal). */
+const LAUNCH_MENU = `${PANEL} .sessions-menu-launch[role="menu"]`;
+/** $lib/layout/tab-menu MENU_NEW_SESSION_EVENT: reveals the Sessions panel (and opens its kind menu). */
+const MENU_NEW_SESSION_EVENT = 'menu_new_session';
+/** $lib/tmux-panel TMUX_PANEL_STORAGE_KEY: This Mac's windows' Show All (`{ showAll: boolean }`; put back after G4). */
+const TMUX_PANEL_STORAGE_KEY = 'vellis.tmux-panel';
 const SHEET = '[data-testid="machines-sheet"]';
 const MENU_SSH_MACHINES_EVENT = 'menu_ssh_machines';
 const MENU_DASHBOARD_EVENT = 'menu_dashboard';
 const MENU_NEW_TAB_EVENT = 'menu_new_tab';
-/** $lib/layout/tab-content tmuxTabTitle / EMPTY_TAB_TITLE. */
-const tmuxTabTitle = (session: string) => `tmux: ${session}`;
+/**
+ * $lib/layout/tab-content tmuxTabTitle / EMPTY_TAB_TITLE. 要件111 契約11 (j) で書き換え: a session's tab (kind tmux, This
+ * Mac's or a machine's) is titled with the session's name alone (it was `tmux: <name>`); a machine's tab keeps its tooltip.
+ */
+const sessionTabTitle = (session: string) => session;
 const EMPTY_TAB_TITLE = 'New Tab';
 const AGENTS_LABEL = 'agents';
 const CAPTURE = ['set_root', 'tmux_reveal', 'tmux_open'];
@@ -167,6 +206,8 @@ const DOC_MARKER = 'GATE98S2-PROJ';
 const DOC_SHOWN_WITHIN_MS = 20_000;
 
 const sshUri = (abs: string) => `ssh://${X.alias}${abs}`;
+/** This Mac's root of G4 (history.json's second row). */
+const localRoot = () => `file://${X.loose_local_root}`;
 const pause = (ms: number) => browser.pause(ms);
 
 // --- judgement ---------------------------------------------------------------------------------
@@ -393,80 +434,213 @@ interface MachineRow {
 	name: string;
 	opened: string;
 }
-/** The rows of `host`'s machine on the Dashboard (null = This Mac): their names and opened marks. */
-async function machineRows(host: string | null): Promise<MachineRow[]> {
+// --- 要件129・要件111 で付け替えた入口: the Sessions panel's rows and the Dashboard's Recent Folders rows ---------
+// (before 要件129: the Dashboard's tmux section — its machine's rows, and its group headings that opened a root only;
+// before 要件111: the TMUX panel, which the Sessions panel replaced)
+
+/** The tmux rows of this window's Sessions panel (an ssh root's window: that machine's sessions under the root; This Mac's: its own). */
+async function panelRows(): Promise<MachineRow[]> {
 	return browser.execute(
-		(sectionSel, h) => {
-			const sec = document.querySelector(sectionSel);
-			if (!sec) return [];
-			const boxes = Array.from(sec.querySelectorAll<HTMLElement>('.tmux-remote-machine'));
-			const scope: Element | undefined = h === null ? sec : boxes.find((b) => b.dataset.host === h);
-			if (!scope) return [];
-			return Array.from(scope.querySelectorAll<HTMLElement>('.tmux-session-row'))
-				.filter((r) => (h === null ? !boxes.some((b) => b.contains(r)) : r.dataset.host === h))
-				.map((r) => ({ name: r.dataset.session ?? '', opened: (r.querySelector('.tmux-row-opened')?.textContent ?? '').replace(/\s+/g, ' ').trim() }));
-		},
-		TMUX_SECTION,
-		host,
+		(sel, rowSel) =>
+			Array.from(document.querySelectorAll<HTMLElement>(`${sel} ${rowSel}`)).map((r) => ({
+				name: (r.querySelector('.tmux-row-name')?.textContent ?? '').trim(),
+				opened: (r.querySelector('.tmux-row-opened')?.textContent ?? '').replace(/\s+/g, ' ').trim(),
+			})),
+		PANEL,
+		TMUX_ROWS,
 	);
 }
 const rowNamed = (rows: MachineRow[], name: string) => rows.find((r) => r.name === name) ?? null;
 const openedMark = (r: MachineRow | null) => !!r && /\b(here|elsewhere)\b/.test(r.opened);
+const hasRow = (rows: MachineRow[], name: string) => rows.some((r) => r.name === name);
+/**
+ * The listing is the machine's (an ssh root's panel): it has S_PROJ, which only the machine's server holds. This Mac's
+ * listing: it has no S_PROJ (This Mac's server holds the twin only). Used so that a listing left from the root before
+ * is never taken for the new root's.
+ */
+const machineListing = (rows: MachineRow[]) => hasRow(rows, S_PROJ);
+const thisMacListing = (rows: MachineRow[]) => !hasRow(rows, S_PROJ);
 
-/** Press the row of `session` under `host` (null = This Mac) — a click in the page; no real input. */
-async function pressRow(host: string | null, session: string): Promise<boolean> {
+/** Press the Sessions panel's tmux row of `session` — a click in the page; no real input. */
+async function pressPanelRow(session: string): Promise<boolean> {
 	return browser.execute(
-		(sectionSel, h, name) => {
-			const sec = document.querySelector(sectionSel);
-			if (!sec) return false;
-			const boxes = Array.from(sec.querySelectorAll<HTMLElement>('.tmux-remote-machine'));
-			const scope: Element | undefined = h === null ? sec : boxes.find((b) => b.dataset.host === h);
-			if (!scope) return false;
-			const row = Array.from(scope.querySelectorAll<HTMLElement>('.tmux-session-row')).find(
-				(r) => r.dataset.session === name && (h === null ? !boxes.some((b) => b.contains(r)) : r.dataset.host === h),
+		(sel, rowSel, name) => {
+			const row = Array.from(document.querySelectorAll<HTMLElement>(`${sel} ${rowSel}`)).find(
+				(r) => (r.querySelector('.tmux-row-name')?.textContent ?? '').trim() === name,
 			);
 			if (!row) return false;
 			row.click();
 			return true;
 		},
-		TMUX_SECTION,
-		host,
+		PANEL,
+		TMUX_ROWS,
 		session,
 	);
 }
+/** Close the panel's kind menu (an Escape keydown to the window) when File ▸ New Session…'s event opened it; nothing is made. */
+async function closeLaunchMenu(): Promise<void> {
+	if (!(await exists(LAUNCH_MENU))) return;
+	await browser.execute(() => {
+		window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+	});
+}
+/**
+ * Show this window's Sessions panel (File ▸ New Session…'s event, only when it is not shown: the event also opens the
+ * kind menu, once the panel has read its lists; it is closed again) and wait until its rows satisfy `ok` (60 s). The
+ * Dashboard must be closed.
+ */
+async function showPanel(gate: string, what: string, ok: (rows: MachineRow[]) => boolean): Promise<MachineRow[]> {
+	const revealed = !(await exists(PANEL));
+	if (revealed) {
+		await emitMenu(MENU_NEW_SESSION_EVENT);
+		must(gate, 'File ▸ New Session…’s event (menu_new_session) shows the Sessions panel in this window', (await waitFor(() => exists(PANEL), (v) => v, 15_000)).ok);
+	}
+	const listed = await waitFor(panelRows, ok, 60_000, 500);
+	if (revealed) await pause(500);
+	await closeLaunchMenu();
+	must(gate, `the Sessions panel lists ${what}`, listed.ok, { rows: listed.value });
+	return listed.value;
+}
 
-/** Whether `host`'s machine (null = This Mac) on the Dashboard has the group heading of `root` (its title). */
-async function groupHeadingThere(host: string | null, root: string): Promise<boolean> {
-	return browser.execute(
-		(sectionSel, h, r) => {
-			const sec = document.querySelector(sectionSel);
-			if (!sec) return false;
-			const boxes = Array.from(sec.querySelectorAll<HTMLElement>('.tmux-remote-machine'));
-			const scope: Element | undefined = h === null ? sec : boxes.find((b) => b.dataset.host === h);
-			return !!scope && Array.from(scope.querySelectorAll<HTMLElement>('.tmux-group-heading')).some((g) => g.title === r);
+async function readPanelStore(): Promise<string | null> {
+	return browser.execute((key) => localStorage.getItem(key), TMUX_PANEL_STORAGE_KEY);
+}
+/** The store as it was before G4 turned Show All on (null inside: there was none); null: nothing to put back. */
+let panelStoreBefore: { raw: string | null } | null = null;
+async function putPanelStoreBack(): Promise<void> {
+	if (!panelStoreBefore) return;
+	const raw = panelStoreBefore.raw;
+	await browser.execute(
+		(key, value) => {
+			if (value === null) localStorage.removeItem(key);
+			else localStorage.setItem(key, value);
 		},
-		TMUX_SECTION,
-		host,
-		root,
+		TMUX_PANEL_STORAGE_KEY,
+		raw,
+	);
+	panelStoreBefore = null;
+}
+/** Turn the Sessions panel's Show All on (This Mac's root's window; a click on the checkbox in the page). */
+async function showAllOn(gate: string): Promise<void> {
+	const read = () =>
+		browser.execute((sel) => {
+			const c = document.querySelector(sel)?.querySelector<HTMLInputElement>('[data-testid="tmux-show-all"]');
+			return c ? { checked: c.checked, disabled: c.disabled } : null;
+		}, PANEL);
+	const box = await read();
+	if (!box) environment(gate, 'the Sessions panel of This Mac’s root has no Show All checkbox');
+	if (panelStoreBefore === null) panelStoreBefore = { raw: await readPanelStore() };
+	if (!box!.checked) {
+		await browser.execute((sel) => document.querySelector(sel)?.querySelector<HTMLInputElement>('[data-testid="tmux-show-all"]')?.click(), PANEL);
+	}
+	const on = await waitFor(read, (v) => v?.checked === true, 10_000);
+	if (!on.ok) environment(gate, 'Show All did not turn on', { box: on.value });
+}
+
+/** The Dashboard's Recent Folders rows (their URIs = the rows' titles). */
+async function recentRows(): Promise<string[]> {
+	return browser.execute(
+		(dash) => Array.from(document.querySelectorAll<HTMLElement>(`${dash} button.recent-folder`)).map((b) => b.getAttribute('title') ?? ''),
+		DASH,
 	);
 }
-/** Press the group heading of `root` under `host` (opens that root only). */
-async function pressGroupHeading(host: string | null, root: string): Promise<boolean> {
+async function pressRecentRow(uri: string): Promise<boolean> {
 	return browser.execute(
-		(sectionSel, h, r) => {
-			const sec = document.querySelector(sectionSel);
-			if (!sec) return false;
-			const boxes = Array.from(sec.querySelectorAll<HTMLElement>('.tmux-remote-machine'));
-			const scope: Element | undefined = h === null ? sec : boxes.find((b) => b.dataset.host === h);
-			const g = scope ? Array.from(scope.querySelectorAll<HTMLElement>('.tmux-group-heading')).find((x) => x.title === r) : undefined;
-			if (!g) return false;
-			g.click();
+		(dash, u) => {
+			const b = Array.from(document.querySelectorAll<HTMLElement>(`${dash} button.recent-folder`)).find((x) => x.getAttribute('title') === u);
+			if (!b) return false;
+			b.click();
 			return true;
 		},
-		TMUX_SECTION,
-		host,
-		root,
+		DASH,
+		uri,
 	);
+}
+async function dashboardNoteText(): Promise<string | null> {
+	return browser.execute((dash) => (document.querySelector(`${dash} p.error`)?.textContent ?? '').trim() || null, DASH);
+}
+interface OpenedFromDashboard {
+	shown: boolean;
+	rowThere: boolean;
+	closed: boolean;
+	presses: number;
+	notes: string[];
+	root: string | null;
+}
+/**
+ * The Dashboard closes within this long after the ONE press on the row that is judged (offlineReload's and G3d (B)'s
+ * 「the Dashboard closes」: before 要件129, `waitFor(dashboardOpen, !v, 20_000)` right after the one press on the group
+ * heading — the same strength is kept: no press again, the same 20 s).
+ */
+const DASHBOARD_CLOSES_WITHIN_MS = 20_000;
+/**
+ * How the row is pressed. `'once'`: ONE press, then the Dashboard is waited for `DASHBOARD_CLOSES_WITHIN_MS` (the
+ * judged presses). `{ retryFor }`: while the Dashboard stays (its note: the machine does not answer yet) the row is
+ * pressed again every 2 s until `retryFor` ms — only for the preparation of G3・G4・G3d (opening a root before anything
+ * is judged; it stands for the 90 s / 60 s wait for the machine's rows before 要件129).
+ */
+type RecentPress = 'once' | { retryFor: number };
+/**
+ * Open `uri` as this window's root from the Dashboard's Recent Folders row (the root only, no tmux — the way the tmux
+ * section's group heading opened a root before 要件129). The Dashboard is shown first (Go ▸ Dashboard's event) when it is
+ * not. The caller judges `closed` (a row whose root is the window's root already just closes the Dashboard).
+ */
+async function openRootFromDashboard(gate: string, uri: string, press: RecentPress): Promise<OpenedFromDashboard> {
+	if (!(await dashboardOpen())) await emitMenu(MENU_DASHBOARD_EVENT);
+	const shown = (await waitFor(dashboardOpen, (v) => v, 10_000)).ok;
+	const there = await waitFor(recentRows, (rows) => rows.includes(uri), 10_000);
+	const out: OpenedFromDashboard = { shown, rowThere: there.ok, closed: false, presses: 0, notes: [], root: null };
+	if (!shown || !there.ok) {
+		fact(gate, `the Dashboard’s Recent Folders row ${uri} is not there to press`, { ...out, rows: there.value });
+		return out;
+	}
+	if (press === 'once') {
+		if (await pressRecentRow(uri)) {
+			out.presses = 1;
+			out.closed = (await waitFor(dashboardOpen, (v) => !v, DASHBOARD_CLOSES_WITHIN_MS)).ok;
+			if (!out.closed) {
+				const note = await dashboardNoteText();
+				if (note) out.notes.push(note);
+			}
+		}
+		// Read once (no wait: nothing judged after this is given more time than before 要件129).
+		out.root = rootOf(await storedState());
+		fact(gate, `the Dashboard’s Recent Folders row ${uri} pressed once`, { ...out });
+		return out;
+	}
+	const deadline = Date.now() + press.retryFor;
+	for (;;) {
+		if (!(await pressRecentRow(uri))) break;
+		out.presses++;
+		if ((await waitFor(dashboardOpen, (v) => !v, 15_000)).ok) break;
+		const note = await dashboardNoteText();
+		if (note) out.notes.push(note);
+		if (Date.now() > deadline) break;
+		await pause(2_000);
+	}
+	out.closed = !(await dashboardOpen());
+	out.root = rootOf((await waitFor(storedState, (s) => rootOf(s) === uri, 15_000)).value);
+	fact(gate, `the Dashboard’s Recent Folders row ${uri} pressed`, { ...out });
+	return out;
+}
+
+/**
+ * Whether the app reaches the machine now: a `list_dir` of `uri` from the page answers (read only — no root, no tab is
+ * changed; what the Dashboard's tmux section showing the machine again told before 要件129). The answer is returned as
+ * { ok, message } (no `error` key: tauri-plugin-webdriver takes it as the script's failure).
+ */
+async function listDirAnswers(uri: string): Promise<{ ok: boolean; message: string | null }> {
+	try {
+		return await browser.executeAsync<{ ok: boolean; message: string | null }, [string]>((u, done) => {
+			const internals = (window as unknown as { __TAURI_INTERNALS__: { invoke: (cmd: string, args?: unknown) => Promise<unknown> } }).__TAURI_INTERNALS__;
+			internals.invoke('list_dir', { uri: u }).then(
+				() => done({ ok: true, message: null }),
+				(e) => done({ ok: false, message: String(e) }),
+			);
+		}, uri);
+	} catch (e) {
+		return { ok: false, message: String(e) };
+	}
 }
 
 async function sheetCount(): Promise<number> {
@@ -480,15 +654,6 @@ async function pressSheetDone(): Promise<boolean> {
 		return true;
 	}, SHEET);
 }
-async function pressAddSshMachine(): Promise<boolean> {
-	return browser.execute((sectionSel) => {
-		const add = document.querySelector<HTMLElement>(`${sectionSel} .tmux-add-machine`);
-		if (!add) return false;
-		add.click();
-		return true;
-	}, TMUX_SECTION);
-}
-
 async function captured(): Promise<CapturedIpc[]> {
 	return readCapturedIpc();
 }
@@ -497,15 +662,6 @@ const brief = (list: CapturedIpc[]) =>
 	list.map((c) => ({ seq: c.seq, cmd: c.cmd, uri: argOf(c, 'uri'), session: argOf(c, 'session'), host: argOf(c, 'host'), ok: c.ok, done: c.done, body: c.cmd === 'tmux_open' && c.ok ? undefined : c.body }));
 async function ipcAfter(mark: number): Promise<CapturedIpc[]> {
 	return (await captured()).slice(mark);
-}
-
-/** Open the Dashboard by Go ▸ Dashboard's event and wait until `host`'s section (null = This Mac) lists `session`. */
-async function showDashboard(gate: string, host: string | null, session: string): Promise<void> {
-	if (!(await dashboardOpen())) await emitMenu(MENU_DASHBOARD_EVENT);
-	const open = await waitFor(dashboardOpen, (v) => v, 10_000);
-	must(gate, 'Go ▸ Dashboard’s event (menu_dashboard) shows the Dashboard in this window', open.ok);
-	const listed = await waitFor(async () => machineRows(host), (rows) => rows.some((r) => r.name === session), 60_000, 500);
-	must(gate, `the Dashboard lists ${session} under ${host ?? 'This Mac'}`, listed.ok, { rows: listed.value });
 }
 
 /** Close the Dashboard with a plain Escape (its onClose: back to the window's tabs). */
@@ -811,7 +967,7 @@ async function judgeComposingEscape(gate: string, where: string, withDashboard: 
  * the header says; the sshd resumed, another tab and back, a client within 30 s. `rootWanted`: the window's root.
  */
 async function offlineReload(gate: string, tabId: string, session: string): Promise<void> {
-	const title = tmuxTabTitle(session);
+	const title = sessionTabTitle(session);
 	must(gate, `the remote tab “${title}” comes to the front`, await toFront(gate, tabId));
 	const before = await tabs();
 	const storedBefore = await storedState();
@@ -870,12 +1026,15 @@ async function offlineReload(gate: string, tabId: string, session: string): Prom
 		const mark = (await captured()).length;
 		const logMark = sshLog().length;
 		if (dashboardShown) {
-			// Open the root again from the Dashboard (its group heading: the root only, no tmux), as the user would.
+			// Open the root again from the Dashboard, as the user would: its Recent Folders row (the root only, no tmux; 要件129 で
+			// 付け替え — before, the tmux section's group heading, which the section showed once the machine answered again).
 			const rootBefore = rootOf(storedBefore) ?? '';
-			const heading = await waitFor(() => groupHeadingThere(X.alias, rootBefore), (v) => v, 60_000, 500);
-			must(gate, `the Dashboard lists the machine again with the group heading of ${rootBefore}`, heading.ok);
-			must(gate, 'the group heading (the window’s former root) is pressed', await pressGroupHeading(X.alias, rootBefore));
-			judge(gate, 'the Dashboard closes', (await waitFor(dashboardOpen, (v) => !v, 20_000)).ok);
+			const reach = await waitFor(() => listDirAnswers(rootBefore), (v) => v.ok, 60_000, 1_000);
+			must(gate, `the app reaches the machine again (a list_dir of ${rootBefore} from the page answers)`, reach.ok, { last: reach.value });
+			// The judged press: ONE press, the Dashboard closes within 20 s of it (as before 要件129; no press again).
+			const opened = await openRootFromDashboard(gate, rootBefore, 'once');
+			must(gate, 'the Dashboard’s Recent Folders row of the window’s former root is there and pressed', opened.rowThere && opened.presses === 1, { ...opened });
+			judge(gate, 'the Dashboard closes', opened.closed, { ...opened });
 			const kept3 = byId(await tabs(), tabId);
 			judge(gate, 'with the root open again the remote tab is still there, not emptied', !!kept3 && kept3.title === title, { tab: kept3, tabs: await tabs() });
 			const front = await waitFor(tabs, (l) => frontTab(l)?.id === tabId, 10_000);
@@ -965,14 +1124,17 @@ describe('Issue #1001 gate: the Machines sheet (one frame, the composing Escape)
 
 	after(async function () {
 		if (!DEVICE) return;
+		await putPanelStoreBack().catch(() => undefined);
 		await restoreGateRecorder().catch(() => undefined);
 		report(REPORT, { gate: 'teardown', variant: VARIANT, fails });
 	});
 
-	it('G1: the Machines sheet of the document window draws one frame (File ▸ SSH Machines… and Add SSH Machine…) (試用 6)', async () => {
+	// 要件129 で改めた(2026-12-22・仕様の変更に合わせる=機能を削った。根拠= req-129.md 契約3 の 1・2): Dashboard の Add SSH Machine…
+	// (と区画のマシンの行)が無いので、前= File ▸ SSH Machines… と Add SSH Machine… の 2 つの入口で 1 枚の枠を見る・後= File ▸
+	// SSH Machines… の入口だけで見る(Agents の窓の Machines… は下の it が見る)。マシンの行が読めるのを待つ手順も外した。
+	it('G1: the Machines sheet of the document window draws one frame (File ▸ SSH Machines…) (試用 6)', async () => {
 		const open = await waitFor(dashboardOpen, (v) => v, 30_000);
 		must('G1', 'the argument-less launch shows the Dashboard', open.ok);
-		await waitFor(async () => machineRows(X.alias), (rows) => rows.length > 0, 90_000, 500);
 
 		await emitMenu(MENU_SSH_MACHINES_EVENT);
 		const s1 = await waitFor(sheetCount, (n) => n === 1, 15_000);
@@ -980,24 +1142,13 @@ describe('Issue #1001 gate: the Machines sheet (one frame, the composing Escape)
 		await waitFor(async () => exists(`${SHEET} [data-testid="machines-filter"]`), (v) => v, 15_000);
 		await judgeOneFrame('G1', 'File ▸ SSH Machines… (the document window, over the Dashboard)', '.machines-sheet-backdrop', 'issue1001-g1-sheet-menu');
 		must('G1', 'Done is pressed', await pressSheetDone());
-		must('G1', 'Done closes the sheet', (await waitFor(sheetCount, (n) => n === 0, 10_000)).ok);
-
-		must('G1', 'Add SSH Machine… is pressed', await pressAddSshMachine());
-		const s2 = await waitFor(sheetCount, (n) => n === 1, 15_000);
-		must('G1', 'Add SSH Machine… opens one Machines sheet', s2.ok, { count: s2.value });
-		await waitFor(async () => exists(`${SHEET} [data-testid="machines-filter"]`), (v) => v, 15_000);
-		await judgeOneFrame('G1', 'Add SSH Machine… (the document window, over the Dashboard)', '.machines-sheet-backdrop', 'issue1001-g1-sheet-dashboard');
-		must('G1', 'Done is pressed again', await pressSheetDone());
-		judge('G1', 'Done closes the sheet again', (await waitFor(sheetCount, (n) => n === 0, 10_000)).ok);
+		judge('G1', 'Done closes the sheet', (await waitFor(sheetCount, (n) => n === 0, 10_000)).ok);
 	});
 
+	// 要件129 で改めた(同上): 前= Add SSH Machine… と File ▸ SSH Machines… の 2 つの入口で同じ Escape を見る・後= File ▸ SSH Machines…
+	// の入口だけ(期待=シートと Dashboard が残る・素の Escape でシートだけ閉じる、は同じ)。
 	it('G2: in the document window a composing Escape and the Escape that cancels the marked text keep the sheet and the Dashboard; the next plain Escape closes the sheet only (試用 6・#1026)', async () => {
-		if (!(await dashboardOpen())) await showDashboard('G2', X.alias, S_PROJ);
-		must('G2', 'Add SSH Machine… is pressed', await pressAddSshMachine());
-		must('G2', 'the sheet opens', (await waitFor(sheetCount, (n) => n === 1, 15_000)).ok);
-		await waitFor(async () => exists(`${SHEET} [data-testid="machines-filter"]`), (v) => v, 15_000);
-		await judgeComposingEscape('G2', 'the document window (Add SSH Machine… over the Dashboard)', true);
-
+		must('G2', 'the Dashboard is shown', (await waitFor(dashboardOpen, (v) => v, 30_000)).ok);
 		await emitMenu(MENU_SSH_MACHINES_EVENT);
 		must('G2', 'File ▸ SSH Machines…’s event opens the sheet again', (await waitFor(sheetCount, (n) => n === 1, 15_000)).ok);
 		await waitFor(async () => exists(`${SHEET} [data-testid="machines-filter"]`), (v) => v, 15_000);
@@ -1005,30 +1156,49 @@ describe('Issue #1001 gate: the Machines sheet (one frame, the composing Escape)
 		await shot('issue1001-g2-after-escapes').catch(() => undefined);
 	});
 
+	// 要件129 で入口を付け替えた(2026-12-22・仕様の変更に合わせる変更。根拠= req-129.md 契約3 の 1・2): 前= Dashboard の区画の
+	// リモートの行を 1 回押す(root を ssh://vellis-e2e<proj> にして、リモートの tmux のタブを開く)・後= Dashboard の Recent Folders の
+	// 行で同じ root を開き、その窓の TMUX パネルのそのマシンの行を押す。期待(タブ・attach・オフラインの再読み込み)は同じ。
 	it('G3: an ssh root’s window, the machine offline, a reload: the remote tab stays with one line and attaches again once the machine is back (試用 7)', async () => {
-		if (!(await dashboardOpen())) await showDashboard('G3', X.alias, S_PROJ);
-		await waitFor(async () => machineRows(X.alias), (rows) => rows.some((r) => r.name === S_PROJ), 90_000, 500);
+		const root = sshUri(X.proj);
+		const mark0 = (await captured()).length;
+		const opened = await openRootFromDashboard('G3', root, { retryFor: 90_000 });
+		must('G3', `the Dashboard’s Recent Folders row ${root} opens the machine’s folder as the window’s root (the Dashboard closes)`, opened.closed, { ...opened });
+		await showPanel('G3', `the machine’s ${S_PROJ} (the ssh root’s sessions)`, (rows) => machineListing(rows) && hasRow(rows, S_PROJ));
 		const mark = (await captured()).length;
-		must('G3', `the remote row of ${S_PROJ} is pressed`, await pressRow(X.alias, S_PROJ));
-		const title = tmuxTabTitle(S_PROJ);
+		must('G3', `the remote row of ${S_PROJ} is pressed (the Sessions panel of the ssh root’s window)`, await pressPanelRow(S_PROJ));
+		const title = sessionTabTitle(S_PROJ);
 		const made = await waitFor(tabs, (list) => titled(list, title).length === 1, 30_000);
 		must('G3', `a tab “${title}” is made`, made.ok, { tabs: made.value });
 		projTab = titled(made.value, title)[0]!.id;
 		const attached = await waitFor(async () => clientsOf('remote', S_PROJ), (c) => c.length >= 1, 30_000);
 		must('G3', `it is attached over ssh (a client on the machine’s ${S_PROJ})`, attached.ok, { clients: attached.value, ipc: brief(await ipcAfter(mark)) });
-		const roots = (await ipcAfter(mark)).filter((c) => c.cmd === 'set_root');
-		fact('G3', 'the window’s root after the press', { set_root: brief(roots), expected: sshUri(X.proj) });
+		const roots = (await ipcAfter(mark0)).filter((c) => c.cmd === 'set_root');
+		fact('G3', 'the window’s root after the Recent Folders row and the press', { set_root: brief(roots), expected: sshUri(X.proj), stored: rootOf(await storedState()) });
 		const other = await anotherTabInFront('G3', projTab);
 		fact('G3', 'another tab is made (File ▸ New Tab)', { other });
 		await offlineReload('G3', projTab, S_PROJ);
 	});
 
-	it('G4: a remote tab’s name carries no host, This Mac’s and the machine’s twins are told apart by the tooltip; a rename on the machine reaches the tab and the Dashboard (試用 8・#1025)', async () => {
+	// 要件129 で入口を付け替えた(2026-12-22・仕様の変更に合わせる変更。根拠= req-129.md 契約3 の 1・2): 前= Dashboard の区画の
+	// マシンの行と This Mac の行を押す・改名は Dashboard を出して区画の行を読む・後= マシンの双子は ssh の root の窓の TMUX パネル、
+	// This Mac の双子は This Mac の root(history.json の file://<base>/r/loose)の窓の TMUX パネルの Show all から開き(root は
+	// どちらも Dashboard の Recent Folders の行で開く)、改名はマシンの root の窓の TMUX パネルで読む(区画の 10 秒ごとの一覧が無く
+	// なったので、リモートのタブの改名の追従は ssh の root の窓のパネルの読みが運ぶ= req-129.md 判断の記録「reviewer の申し送り」)。
+	// This Mac の行の名前は This Mac の root の窓の Show all で読む。期待(ヒント・ツールチップ・30 秒以内の改名・開いた印)は同じ。
+	// 最後は This Mac の root の窓(G3b の file:// の root)。Show all の保存は元に戻す。
+	it('G4: a remote tab’s name carries no host, This Mac’s and the machine’s twins are told apart by the tooltip; a rename on the machine reaches the tab and the machine’s list (試用 8・#1025)', async () => {
+		const remoteRoot = sshUri(X.proj);
+		const openRoot = async (uri: string, what: string) => {
+			const o = await openRootFromDashboard('G4', uri, { retryFor: 60_000 });
+			must('G4', `the Dashboard’s Recent Folders row opens ${what} (${uri}) as the window’s root`, o.closed, { ...o });
+		};
 		// The machine's twin.
-		await showDashboard('G4', X.alias, S_TWIN);
-		const twinTitle = tmuxTabTitle(S_TWIN);
+		await openRoot(remoteRoot, 'the machine’s folder');
+		await showPanel('G4', `the machine’s ${S_TWIN} (the ssh root’s sessions)`, (rows) => machineListing(rows) && hasRow(rows, S_TWIN));
+		const twinTitle = sessionTabTitle(S_TWIN);
 		let before = await tabs();
-		must('G4', `the remote row of ${S_TWIN} is pressed`, await pressRow(X.alias, S_TWIN));
+		must('G4', `the remote row of ${S_TWIN} is pressed (the Sessions panel of the window on ${remoteRoot})`, await pressPanelRow(S_TWIN));
 		const r1b = before;
 		const r1 = await waitFor(tabs, (list) => newlyTitled(list, r1b, twinTitle).length === 1, 30_000);
 		must('G4', `a tab “${twinTitle}” is made for the machine’s twin`, r1.ok, { before: r1b, tabs: r1.value });
@@ -1037,9 +1207,12 @@ describe('Issue #1001 gate: the Machines sheet (one frame, the composing Escape)
 		fact('G4', 'the machine’s twin is attached', { clients: rc.value });
 
 		// This Mac's twin.
-		await showDashboard('G4', null, S_TWIN);
+		await openRoot(localRoot(), 'This Mac’s folder');
+		await showPanel('G4', 'This Mac’s listing (no session of the machine)', thisMacListing);
+		await showAllOn('G4');
+		await showPanel('G4', `This Mac’s ${S_TWIN} (Show All)`, (rows) => thisMacListing(rows) && hasRow(rows, S_TWIN));
 		before = await tabs();
-		must('G4', `This Mac’s row of ${S_TWIN} is pressed`, await pressRow(null, S_TWIN));
+		must('G4', `This Mac’s row of ${S_TWIN} is pressed (the Sessions panel’s Show All of the window on ${localRoot()})`, await pressPanelRow(S_TWIN));
 		const r2b = before;
 		const r2 = await waitFor(tabs, (list) => newlyTitled(list, r2b, twinTitle).length === 1, 30_000);
 		must('G4', `a tab “${twinTitle}” is made for This Mac’s twin`, r2.ok, { before: r2b, tabs: r2.value });
@@ -1065,8 +1238,8 @@ describe('Issue #1001 gate: the Machines sheet (one frame, the composing Escape)
 		);
 		judge('G4', `both titles stay “${twinTitle}”`, remote!.title === twinTitle && local!.title === twinTitle, { remote: remote!.title, local: local!.title });
 		const proj = projTab ? byId(list, projTab) : null;
-		if (proj && proj.title === tmuxTabTitle(S_PROJ)) {
-			judge('G4', `another remote tab (${tmuxTabTitle(S_PROJ)}) has no hint either (never, not only for a twin; #1025)`, proj.hint === null, { proj });
+		if (proj && proj.title === sessionTabTitle(S_PROJ)) {
+			judge('G4', `another remote tab (${sessionTabTitle(S_PROJ)}) has no hint either (never, not only for a twin; #1025)`, proj.hint === null, { proj });
 			judge('G4', `that remote tab’s title attribute (tooltip) names the host ${X.alias} too`, !!proj.tooltip && proj.tooltip.includes(X.alias), { tooltip: proj.tooltip });
 		} else fact('G4', 'G3’s remote tab is not in this window (not judged here)', { projTab, now: proj });
 
@@ -1075,25 +1248,31 @@ describe('Issue #1001 gate: the Machines sheet (one frame, the composing Escape)
 		const names = sessionNames('remote');
 		if (!names.includes(S_TWIN_RENAMED) || names.includes(S_TWIN)) environment('G4', 'the rename on the machine’s server did not take', { names });
 		fact('G4', `the machine’s ${S_TWIN} renamed to ${S_TWIN_RENAMED} (tmux -S <machine socket> rename-session)`, { names });
-		await emitMenu(MENU_DASHBOARD_EVENT);
-		must('G4', 'the Dashboard is shown', (await waitFor(dashboardOpen, (v) => v, 10_000)).ok);
-		const renamedTitle = tmuxTabTitle(S_TWIN_RENAMED);
+		// The machine's list: the window on the machine's folder, its Sessions panel (要件129 の後、リモートのタブの改名の追従を運ぶ読み).
+		await openRoot(remoteRoot, 'the machine’s folder (again)');
+		const shownAt = Date.now();
+		await showPanel('G4', 'the machine’s listing', machineListing);
+		const renamedTitle = sessionTabTitle(S_TWIN_RENAMED);
 		const seen = await waitFor(
-			async () => ({ tabs: await tabs(), rows: await machineRows(X.alias), local: await machineRows(null) }),
-			(v) => byId(v.tabs, remoteTwinTab!)?.title === renamedTitle && openedMark(rowNamed(v.rows, S_TWIN_RENAMED)),
-			RENAME_WITHIN_MS,
+			async () => ({ tabs: await tabs(), rows: await panelRows() }),
+			(v) => byId(v.tabs, remoteTwinTab!)?.title === renamedTitle && machineListing(v.rows) && openedMark(rowNamed(v.rows, S_TWIN_RENAMED)) && rowNamed(v.rows, S_TWIN) === null,
+			Math.max(0, RENAME_WITHIN_MS - (Date.now() - shownAt)),
 			500,
 		);
-		await shot('issue1001-g4-renamed-dashboard').catch(() => undefined);
-		fact('G4', 'after the rename: the tabs and the Dashboard', { ...seen.value, ms: seen.ms });
+		await shot('issue1001-g4-renamed-panel').catch(() => undefined);
+		fact('G4', 'after the rename: the tabs and the machine’s list (the Sessions panel of the window on the machine’s folder)', { ...seen.value, ms: Date.now() - shownAt });
 		judge('G4', `within ${RENAME_WITHIN_MS / 1000} s the machine’s twin tab is titled “${renamedTitle}”`, byId(seen.value.tabs, remoteTwinTab)?.title === renamedTitle, { tab: byId(seen.value.tabs, remoteTwinTab) });
-		judge('G4', `the Dashboard’s row ${S_TWIN_RENAMED} under ${X.alias} carries the opened mark (here / elsewhere)`, openedMark(rowNamed(seen.value.rows, S_TWIN_RENAMED)), { row: rowNamed(seen.value.rows, S_TWIN_RENAMED) });
-		judge('G4', `the old name ${S_TWIN} is no longer a row under ${X.alias}`, rowNamed(seen.value.rows, S_TWIN) === null, { rows: seen.value.rows });
+		judge('G4', `the machine’s row ${S_TWIN_RENAMED} (${X.alias}’s Sessions panel) carries the opened mark (here / elsewhere)`, openedMark(rowNamed(seen.value.rows, S_TWIN_RENAMED)), { row: rowNamed(seen.value.rows, S_TWIN_RENAMED) });
+		judge('G4', `the old name ${S_TWIN} is no longer a row of ${X.alias}`, machineListing(seen.value.rows) && rowNamed(seen.value.rows, S_TWIN) === null, { rows: seen.value.rows });
 		judge('G4', `This Mac’s twin tab keeps “${twinTitle}”`, byId(seen.value.tabs, localTwinTab)?.title === twinTitle, { tab: byId(seen.value.tabs, localTwinTab) });
-		judge('G4', `This Mac’s row ${S_TWIN} keeps its name`, rowNamed(seen.value.local, S_TWIN) !== null, { rows: seen.value.local });
-		await closeDashboard('G4');
+		// This Mac's list: the window on This Mac's folder again, its Sessions panel's Show All (left on). The window ends there (G3b).
+		await openRoot(localRoot(), 'This Mac’s folder (again)');
+		const localNow = await showPanel('G4', 'This Mac’s listing (Show All, left on)', (rows) => thisMacListing(rows) && rows.length > 0);
+		fact('G4', 'This Mac’s list after the rename (the Sessions panel’s Show All of the window on This Mac’s folder)', { rows: localNow });
+		judge('G4', `This Mac’s row ${S_TWIN} keeps its name`, rowNamed(localNow, S_TWIN) !== null, { rows: localNow });
+		await putPanelStoreBack().catch(() => undefined);
 		list = await tabs();
-		fact('G4', 'the tabs after the Dashboard closed', { tabs: list });
+		fact('G4', 'the tabs at the end of G4 (the window on This Mac’s folder)', { tabs: list, root: rootOf(await storedState()) });
 	});
 
 	it('G3b: a file:// root’s window with a remote tab, the machine offline, a reload: the same as G3 (試用 7)', async () => {
@@ -1105,7 +1284,7 @@ describe('Issue #1001 gate: the Machines sheet (one frame, the composing Escape)
 		const list = await tabs();
 		const tab = byId(list, remoteTwinTab);
 		must('G3b', 'the machine’s (renamed) twin tab is in this window', !!tab, { tabs: list });
-		const session = tab!.title === tmuxTabTitle(S_TWIN_RENAMED) ? S_TWIN_RENAMED : S_TWIN;
+		const session = tab!.title === sessionTabTitle(S_TWIN_RENAMED) ? S_TWIN_RENAMED : S_TWIN;
 		fact('G3b', 'the remote tab used', { tab, session });
 		await offlineReload('G3b', remoteTwinTab, session);
 	});
@@ -1116,7 +1295,7 @@ describe('Issue #1001 gate: the Machines sheet (one frame, the composing Escape)
 		const list = await tabs();
 		const tab = byId(list, remoteTwinTab);
 		must('G3c', 'the remote tab is in this window', !!tab, { tabs: list });
-		const session = tab!.title === tmuxTabTitle(S_TWIN_RENAMED) ? S_TWIN_RENAMED : S_TWIN;
+		const session = tab!.title === sessionTabTitle(S_TWIN_RENAMED) ? S_TWIN_RENAMED : S_TWIN;
 		must('G3c', 'the remote tab comes to the front', await toFront('G3c', remoteTwinTab));
 		let frozen = false;
 		try {
@@ -1169,12 +1348,11 @@ describe('Issue #1001 gate: the Machines sheet (one frame, the composing Escape)
 		await closeDashboard(GATE);
 		const root = sshUri(X.proj);
 
-		// The window's root: the machine's folder again (the group heading opens the root only).
-		await showDashboard(GATE, X.alias, S_PROJ);
-		const h0 = await waitFor(() => groupHeadingThere(X.alias, root), (v) => v, 60_000, 500);
-		if (!h0.ok) environment(GATE, 'the Dashboard has no group heading of the machine’s folder', { root });
-		if (!(await pressGroupHeading(X.alias, root))) environment(GATE, 'the group heading of the machine’s folder could not be pressed', { root });
-		if (!(await waitFor(dashboardOpen, (v) => !v, 20_000)).ok) environment(GATE, 'the Dashboard did not close after the group heading was pressed');
+		// The window's root: the machine's folder again (the Recent Folders row opens the root only; 要件129 で付け替え — before,
+		// the tmux section's group heading).
+		const o0 = await openRootFromDashboard(GATE, root, { retryFor: 60_000 });
+		if (!o0.rowThere) environment(GATE, 'the Dashboard has no Recent Folders row of the machine’s folder', { ...o0, wanted: root });
+		if (!o0.closed) environment(GATE, 'the Dashboard did not close after the Recent Folders row was pressed', { ...o0, wanted: root });
 		const rooted = await waitFor(storedState, (s) => rootOf(s) === root, 15_000);
 		if (!rooted.ok) environment(GATE, 'the window’s root did not become the machine’s folder', { root: rootOf(rooted.value), wanted: root });
 
@@ -1236,10 +1414,14 @@ describe('Issue #1001 gate: the Machines sheet (one frame, the composing Escape)
 			const r1 = sshd('resume');
 			if (!r1.ok) environment(GATE, 'scripts/e2e-sshd.sh resume failed', { out: r1.out });
 			paused = false;
-			const h1 = await waitFor(() => groupHeadingThere(X.alias, root), (v) => v, 60_000, 500);
-			must(GATE, `(B) the Dashboard lists the machine again with the group heading of ${root}`, h1.ok);
-			must(GATE, '(B) the group heading (the window’s former root) is pressed', await pressGroupHeading(X.alias, root));
-			judge(GATE, '(B) the Dashboard closes', (await waitFor(dashboardOpen, (v) => !v, 20_000)).ok);
+			// 要件129 で付け替え: 前= the Dashboard lists the machine again with the group heading of the root, and it is pressed・
+			// 後= the app reaches the machine again (list_dir), and the Recent Folders row of the root is pressed ONCE: the
+			// Dashboard closes within 20 s of that one press (as before 要件129; no press again).
+			const h1 = await waitFor(() => listDirAnswers(root), (v) => v.ok, 60_000, 1_000);
+			must(GATE, `(B) the app reaches the machine again (a list_dir of ${root} from the page answers)`, h1.ok, { last: h1.value });
+			const o1 = await openRootFromDashboard(GATE, root, 'once');
+			must(GATE, '(B) the Recent Folders row (the window’s former root) is there and pressed', o1.rowThere && o1.presses === 1, { ...o1 });
+			judge(GATE, '(B) the Dashboard closes', o1.closed, { ...o1 });
 			const shownB = await documentShown(DOC_SHOWN_WITHIN_MS);
 			const dialogsB = (await readGateRecord()).dialogs;
 			await shot('issue1001-g3d-root-reopened').catch(() => undefined);
@@ -1270,9 +1452,10 @@ describe('Issue #1001 gate: the Machines sheet (one frame, the composing Escape)
 			const r2 = sshd('resume');
 			if (!r2.ok) environment(GATE, 'scripts/e2e-sshd.sh resume failed (2nd)', { out: r2.out });
 			paused = false;
-			// The app reaches the machine again (its section lists the group heading) before the next reload.
-			const h2 = await waitFor(() => groupHeadingThere(X.alias, root), (v) => v, 60_000, 500);
-			if (!h2.ok) environment(GATE, 'the Dashboard does not list the machine again after the resume (2nd)', { root });
+			// The app reaches the machine again before the next reload (要件129 で付け替え: 前= its section lists the group heading・
+			// 後= a list_dir of the root from the page answers; read only, the window's root and tabs are not touched).
+			const h2 = await waitFor(() => listDirAnswers(root), (v) => v.ok, 60_000, 1_000);
+			if (!h2.ok) environment(GATE, 'the app does not reach the machine again after the resume (2nd; list_dir of the root)', { root, last: h2.value });
 			await reloadPage(GATE);
 			const shownA = await documentShown(30_000);
 			const storedA = await storedState();

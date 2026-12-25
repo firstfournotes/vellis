@@ -45,18 +45,21 @@ const tmuxTab = (session: string, host?: string): Tab => ({ id: `t${++n}`, conte
 const docTab = (uri: string): Tab => ({ id: `t${++n}`, content: { kind: 'document', uri } });
 
 describe('試用での確認項目 8・#1025: リモートの tmux のタブは tooltip にだけホストを出す(hint は null)', () => {
-	test('リモートのタブ 1 つだけ: hint は null・tooltip は `tmux: <名前> on <ホスト>`・題は `tmux: <名前>`・見出しの 1 行は題だけ', () => {
+	// 要件111 で改めた(2026-12-18・仕様の変更に合わせる。根拠= req-111.md (j)・契約11・AC-111-11): このファイルの「題」(contentTitle・tabLabels の
+	// title・formatTabLabel)は名前だけ。前= 'tmux: <名前>'・後= '<名前>'。tooltip(`tmux: <名前> on <ホスト>`)・hint・見分け方の期待は変えない
+	// (要件111 は tooltip を変えていない)。
+	test('リモートのタブ 1 つだけ: hint は null・tooltip は `tmux: <名前> on <ホスト>`・題は `<名前>`・見出しの 1 行は題だけ', () => {
 		const remote = tmuxTab('main', 'vellis-e2e');
 		const labels = tabLabels([remote]);
-		expect(labels[remote.id]).toEqual({ title: 'tmux: main', hint: null, tooltip: 'tmux: main on vellis-e2e' });
-		expect(formatTabLabel(labels[remote.id])).toBe('tmux: main');
+		expect(labels[remote.id]).toEqual({ title: 'main', hint: null, tooltip: 'tmux: main on vellis-e2e' });
+		expect(formatTabLabel(labels[remote.id])).toBe('main');
 	});
 
 	test('#1025: host の形(user@host:port)に依らず hint は null で、見出しの 1 行にホストが入らない', () => {
 		const remote = tmuxTab('my work', 'alice@nas:2222');
 		const labels = tabLabels([remote]);
 		expect(labels[remote.id].hint).toBeNull();
-		expect(formatTabLabel(labels[remote.id])).toBe('tmux: my work');
+		expect(formatTabLabel(labels[remote.id])).toBe('my work');
 		expect(formatTabLabel(labels[remote.id])).not.toContain('alice@nas:2222');
 		expect(labels[remote.id].tooltip).toBe('tmux: my work on alice@nas:2222');
 	});
@@ -67,28 +70,28 @@ describe('試用での確認項目 8・#1025: リモートの tmux のタブは 
 		expect(contentTooltip(tmuxContent('main'))).toBeNull();
 	});
 
-	test('題(contentTitle)はリモートもこの Mac も `tmux: <名前>`', () => {
-		expect(contentTitle(tmuxContent('main', 'vellis-e2e'))).toBe('tmux: main');
-		expect(contentTitle(tmuxContent('main'))).toBe('tmux: main');
+	test('題(contentTitle)はリモートもこの Mac も `<名前>`(要件111)', () => {
+		expect(contentTitle(tmuxContent('main', 'vellis-e2e'))).toBe('main');
+		expect(contentTitle(tmuxContent('main'))).toBe('main');
 	});
 
 	test('この Mac の tmux のタブは hint・tooltip とも null(リモートの同じ名前のタブがあっても)', () => {
 		const local = tmuxTab('main');
 		const remote = tmuxTab('main', 'vellis-e2e');
 		const labels = tabLabels([local, remote]);
-		expect(labels[local.id]).toEqual({ title: 'tmux: main', hint: null, tooltip: null });
+		expect(labels[local.id]).toEqual({ title: 'main', hint: null, tooltip: null });
 	});
 });
 
 describe('試用での確認項目 8・#1025: この Mac とリモートの同じ名前の 2 つのタブは tooltip で見分けられる(名前は同じ)', () => {
-	test('同じ名前の 2 つのタブ: 見出しの 1 行(formatTabLabel)はどちらも `tmux: <名前>`・hint は無く、tooltip が違う', () => {
+	test('同じ名前の 2 つのタブ: 見出しの 1 行(formatTabLabel)はどちらも `<名前>`・hint は無く、tooltip が違う', () => {
 		const local = tmuxTab('vellis-gate-98s2-twin');
 		const remote = tmuxTab('vellis-gate-98s2-twin', 'vellis-e2e');
 		const labels = tabLabels([local, remote]);
 		expect(labels[local.id].title).toBe(labels[remote.id].title);
 		expect(labels[remote.id].hint).toBeNull();
-		expect(formatTabLabel(labels[local.id])).toBe('tmux: vellis-gate-98s2-twin');
-		expect(formatTabLabel(labels[remote.id])).toBe('tmux: vellis-gate-98s2-twin');
+		expect(formatTabLabel(labels[local.id])).toBe('vellis-gate-98s2-twin');
+		expect(formatTabLabel(labels[remote.id])).toBe('vellis-gate-98s2-twin');
 		expect(labels[local.id].tooltip).toBeNull();
 		expect(labels[remote.id].tooltip).toBe('tmux: vellis-gate-98s2-twin on vellis-e2e');
 		expect(labels[local.id].tooltip).not.toBe(labels[remote.id].tooltip);
@@ -100,8 +103,8 @@ describe('試用での確認項目 8・#1025: この Mac とリモートの同�
 		const labels = tabLabels([a, b]);
 		expect(labels[a.id].hint).toBeNull();
 		expect(labels[b.id].hint).toBeNull();
-		expect(formatTabLabel(labels[a.id])).toBe('tmux: main');
-		expect(formatTabLabel(labels[b.id])).toBe('tmux: main');
+		expect(formatTabLabel(labels[a.id])).toBe('main');
+		expect(formatTabLabel(labels[b.id])).toBe('main');
 		expect(labels[a.id].tooltip).toBe('tmux: main on work');
 		expect(labels[b.id].tooltip).toBe('tmux: main on alice@nas:2222');
 		expect(labels[a.id].tooltip).not.toBe(labels[b.id].tooltip);

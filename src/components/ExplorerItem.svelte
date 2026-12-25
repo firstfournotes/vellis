@@ -11,12 +11,15 @@
 		entry,
 		depth = 0,
 		selectedUri,
-		onFileClick
+		onFileClick,
+		dropTargetUri = null
 	}: {
 		entry: Entry;
 		depth?: number;
 		selectedUri: string | undefined;
 		onFileClick: (e: MouseEvent, entry: Entry) => void;
+		/** 要件121 契約2: the folder an OS drag over the Explorer would send to (this row is marked when it is the one). */
+		dropTargetUri?: string | null;
 	} = $props();
 
 	let loading = $state(false);
@@ -159,6 +162,7 @@
 	class:is-dir={isDir}
 	class:is-link={entry.link !== undefined}
 	class:is-broken-link={entry.link?.broken === true}
+	class:drop-target={dropTargetUri === entry.uri}
 	style="padding-left: {8 + depth * 14}px"
 	onclick={handleClick}
 	onpointerdown={handlePointerDown}
@@ -184,6 +188,7 @@
 				depth={depth + 1}
 				{selectedUri}
 				{onFileClick}
+				{dropTargetUri}
 			/>
 		{/each}
 	{/if}
@@ -225,6 +230,12 @@
 		background-color: var(--color-accent-soft);
 		color: var(--color-text-primary);
 		font-weight: 500;
+	}
+
+	/* 要件121 契約2: OS からのドラッグの行き先のフォルダの行(トークンだけ。枠は行の内側に描く)。 */
+	.explorer-item.drop-target {
+		background-color: var(--color-accent-soft);
+		box-shadow: inset 0 0 0 1px var(--color-accent);
 	}
 
 	/* ツリーはスクロールで切れるので、リングは行の内側に描く。 */

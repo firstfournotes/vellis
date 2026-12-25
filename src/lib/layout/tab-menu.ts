@@ -14,12 +14,8 @@ export const MENU_CLOSE_TAB_EVENT = 'menu_close_tab';
 export const MENU_PREVIOUS_TAB_EVENT = 'menu_previous_tab';
 export const MENU_NEXT_TAB_EVENT = 'menu_next_tab';
 export const MENU_MOVE_TAB_TO_NEW_WINDOW_EVENT = 'menu_move_tab_to_new_window';
-/** 要件76 読み替え 3: File ▸ New Terminal Tab(menu.rs の MENU_NEW_TERMINAL_TAB_EVENT と同じ綴り)。 */
-export const MENU_NEW_TERMINAL_TAB_EVENT = 'menu_new_terminal_tab';
-/** 要件95 契約2: File ▸ New tmux Session(menu.rs の MENU_NEW_TMUX_SESSION_EVENT と同じ綴り)。 */
-export const MENU_NEW_TMUX_SESSION_EVENT = 'menu_new_tmux_session';
-/** 要件102 契約2: File ▸ New Agent Session…(menu.rs の MENU_NEW_AGENT_SESSION_EVENT と同じ綴り)。 */
-export const MENU_NEW_AGENT_SESSION_EVENT = 'menu_new_agent_session';
+/** 要件111 契約7: File ▸ New Session…(menu.rs の MENU_NEW_SESSION_EVENT と同じ綴り)。 */
+export const MENU_NEW_SESSION_EVENT = 'menu_new_session';
 /** 要件92 第3段a: View ▸ Split Right(Command + \)。payload 無し。 */
 export const MENU_SPLIT_RIGHT_EVENT = 'menu_split_right';
 /** View ▸ Split Down(Shift + Command + \)。payload 無し。 */
@@ -32,6 +28,8 @@ export const MENU_FOCUS_GROUP_DIRECTION_EVENT = 'menu_focus_group_direction';
 export const MENU_MAXIMIZE_GROUP_EVENT = 'menu_maximize_group';
 /** 要件96 契約1 の 1: View ▸ Branches(Rust の menu::MENU_BRANCHES_EVENT と同じ綴り)。 */
 export const MENU_BRANCHES_EVENT = 'menu_branches';
+/** 要件130 契約1: Help ▸ Keyboard Shortcuts(Rust の menu::MENU_KEYBOARD_SHORTCUTS_EVENT と同じ綴り)。 */
+export const MENU_KEYBOARD_SHORTCUTS_EVENT = 'menu_keyboard_shortcuts';
 
 /**
  * Issue #911: Option + Command + 矢印の向き(それ以外の組み合わせ・IME の変換中・矢印でないキーは null)。

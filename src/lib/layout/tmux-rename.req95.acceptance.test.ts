@@ -35,7 +35,8 @@ function withDoc(): { ws: Workspace; docTab: string } {
 }
 
 describe('AC-95-15: renameTmuxTabs は名前が完全に等しい tmux のタブの session を新しい名前にする(契約14 の 5)', () => {
-	test('そのタブだけ変わり、見出しが tmux: <新しい名前> になる。id・並び・表のタブは保つ', () => {
+	// 要件111 で改めた(2026-12-18・仕様の変更に合わせる。根拠= req-111.md 契約11・AC-111-11): 見出しは名前だけ。前= 'tmux: work'・後= 'work'。
+	test('そのタブだけ変わり、見出しが <新しい名前> になる。id・並び・表のタブは保つ', () => {
 		const { ws, docTab } = withDoc();
 		const a = newTmuxTab(ws, 'coo');
 		const b = newTmuxTab(a.workspace, 'coo:2');
@@ -44,7 +45,7 @@ describe('AC-95-15: renameTmuxTabs は名前が完全に等しい tmux のタブ
 		const after = renameTmuxTabs(before, 'coo', 'work');
 		expect(after).not.toBe(before);
 		expect(after.tabs[a.tabId].content).toEqual({ kind: 'tmux', session: 'work' });
-		expect(contentTitle(after.tabs[a.tabId].content)).toBe('tmux: work');
+		expect(contentTitle(after.tabs[a.tabId].content)).toBe('work');
 		expect(after.tabs[b.tabId].content).toEqual({ kind: 'tmux', session: 'coo:2' });
 		expect(after.tabs[c.tabId].content).toEqual({ kind: 'tmux', session: 'vellis' });
 		expect(after.tabs[docTab].content).toEqual({ kind: 'document', uri: DOC });

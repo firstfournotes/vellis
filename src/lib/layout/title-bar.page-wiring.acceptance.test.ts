@@ -122,7 +122,9 @@ describe('契約3・4・7・8: +page.svelte は帯(TitleBar)を窓の一番上�
 		expect(title).toMatch(/\bwindowState\.root\b/);
 	});
 
-	test('showSidebarToggles= は rootPicker.open を見る(契約7: Dashboard の間はボタンを出さない)', () => {
+	// 要件127 で改めた(2026-12-21・期待を変えない整理): Dashboard の間に隠すのは Sidebar の切り替えのボタンだけ(Agents のボタンは残る=req-127.md 契約1 の 3)。
+	// テストの名前だけを直した(判定は前と同じ)。
+	test('showSidebarToggles= は rootPicker.open を見る(契約7: Dashboard の間は Sidebar の切り替えのボタンを出さない)', () => {
 		const tag = openingTags(withoutComments(page()), 'TitleBar')[0];
 		const value = attrValue(tag, 'showSidebarToggles');
 		expect(value).not.toBeNull();

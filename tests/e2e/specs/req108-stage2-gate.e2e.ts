@@ -19,17 +19,30 @@ import {
 
 /**
  * 要件108 ステージ2 AC-108-11 (docs/requirements/req-108.md 契約11〜14・12b; AC-108-8・9・10・12 as the device sees them):
- * the AGENTS panel of a window whose root is on an SSH machine, and a remote row of the Agents window, on a real device,
+ * the Sessions panel (it was the AGENTS panel) of a window whose root is on an SSH machine, and a remote row of the Agents window, on a real device,
  * driven against the live webviews of a webdriver build (`scripts/gate-device/run-gate-spec.sh req108s2 panel|agents-window`).
  * The machine is the disposable sshd on 127.0.0.1 (scripts/e2e-sshd.sh, alias `vellis-e2e`); the app runs in that sshd's
  * fake home. No operator and no real input: rows and buttons are clicked in the page (`element.click()`, events), the Agents
  * window's rows by webdriver; axtool only reads which application is in front (never presses).
  *
+ * 要件111 で書き換え (docs/requirements/req-111.md 契約1・2・4・7・11・14・15、AC-111-1・3・4・6・11・12・13): the Agents
+ * panel and the TMUX panel became one panel `sessions` (SESSIONS; src/components/SessionsPanel.svelte; the Sidebar's slot
+ * `panel-sessions`). One row per tmux session (`tmux-row-<id>`: its kind, and — while an agent runs in it — that agent's
+ * state; the agent's name only when it is not the session's name, 要件113 契約5) and one row per agent outside tmux
+ * (`agents-row-<key>`, as the Agents panel's row: state, name, kind, folder, place). So g108-agent (the agent in the SSH
+ * side's tmux session g108-agent) is no longer a row of its own: it is the session g108-agent's row (Claude Code, its
+ * state), opened like any tmux session's row. The “+” menu is Claude Code / Codex / Terminal and a choice makes the
+ * session WITHOUT asking a name (the name field and `agent_panel_new_session` are gone from the page: it sends
+ * `tmux_new_session { name: '', launch }`, Rust names it with the root's folder name, then `-2`…). A session's tab is titled
+ * with the name alone (it was `tmux: <name>`; a machine's tab keeps the tooltip `tmux: <name> on <host>`); a claude-attach
+ * tab stays `claude: <name>`. The Agents window is not changed (契約15) but for its tmux tab's title.
+ *
  * Fixtures (scripts/gate-device/req108s2-fixtures.sh; the values are in `<base>/expect.json`): the SSH side's fake `claude`
  * (`$HOME/.local/bin/claude`, the first claude on the remote's login-shell PATH — checked over ssh before the app starts)
  * lists over ssh, and only over ssh (This Mac gets []):
  *   g108-agent    pid = a `sleep` under the agent's pane (window 1 `agent`, pane 1) of the SSH side's tmux session g108-agent;
- *                 cwd <root>/src, busy                                   → ● Working · tmux: g108-agent · src
+ *                 cwd <root>/src, busy                                   → in the row of the tmux session g108-agent
+ *                                                                          (Claude Code · ● Working · its folder `.`)
  *   g108-bg       no pid, background, id bg108a, cwd <root>, permission  → ◆ Needs permission · Background · .
  *   g108-outside  background, cwd <home>/w/proj108-other (the start of the name only)   → not in the panel
  *   g108-other    pid = a `sleep` whose parent is launchd (outside tmux), cwd <root>/docs, idle → ○ Idle · Other · docs
@@ -46,50 +59,68 @@ import {
  * Variant `panel` (the root ssh://vellis-e2e<home>/w/proj108; the machine is NOT in agents.remoteHosts — 契約11 reads it
  * without registration). What is judged (one JSON line per judgement in `$VELLIS_GATE_OUT/req108s2-report.jsonl`; `pass` true
  * / false, a line without `pass` is a fact, `environment` = the environment stopped that gate — never green):
- *  - G1 (契約11・AC-108-8・Issue #1022) the panel lists exactly g108-agent, g108-bg, g108-other and g108-wt (not
- *       g108-outside, not g108-nocwd), each with its state, place and folder; g108-wt (the worktree outside the root) with
- *       the folder `proj108-wt` and the worktree mark, the others without the mark; no `Agents are not available for remote
- *       folders.`, no line, "+" enabled; `agent_panel_list` answers remote, no failure, and `worktrees` = { <g108-wt's key>:
- *       `~/w/proj108-wt` } (only the listed row in a worktree); the machine is not registered (agents_ssh_hosts). The panel reads the
+ *  - G1 (契約11・AC-108-8・Issue #1022・要件111 契約2・4) the panel lists exactly the tmux session g108-agent (its row:
+ *       Claude Code, ● Working, the session's folder `.`, the agent's name not repeated) and the agents outside tmux
+ *       g108-bg, g108-other and g108-wt (not g108-outside, not g108-nocwd; no row of its own for the agent g108-agent),
+ *       each with its state, kind, place and folder; g108-wt (the worktree outside the root) with the folder `proj108-wt`
+ *       and the worktree mark, the others without the mark; no `Agents are not available for remote folders.`, no line,
+ *       "+" enabled; `agent_panel_list` answers remote, no failure, and `worktrees` = { <g108-wt's key>: `~/w/proj108-wt` }
+ *       (only the listed row in a worktree); the machine is not registered (agents_ssh_hosts). The panel reads the
  *       machine again on its own (契約14 = 契約7: every 5 s while shown and the window is in front): at least two remote
  *       `claude agents --json` runs within 12 s
- *  - G2 (契約12・AC-108-9 tmux) a press on g108-agent: `agent_panel_open` answers tmux g108-agent with host vellis-e2e, one
- *       tab `tmux: g108-agent` in front, `tmux_open` asks for it on vellis-e2e, the SSH side's server has a client on that
- *       session (attached through `ssh -t vellis-e2e '<tmux>' -u attach-session -t '<ID>'`, the logging wrapper), the agent's
- *       window and pane are the active ones (`1 1`); pressed again with another tab in front: that tab comes to the front,
- *       no tab is added, no new attach, no new client
- *  - G3 (契約12 (j)・AC-108-9 Background) a press on g108-bg: `agent_panel_open` answers attach bg108a with host vellis-e2e,
- *       one tab `claude: g108-bg` in front, `claude_attach_open` asked with bg108a and answered, the fake got `attach bg108a`
- *       once over ssh, the wrapper logged `-t vellis-e2e PATH='<the read's PATH>' '<the remote claude>' attach 'bg108a'`
- *       (the read's PATH holds <base>/nodebin), and the fake got that PATH (it starts only with it: its interpreter
- *       `vl108-node` is found on PATH, as an npm claude's node — /code-review 2 回目の指摘1); pressed again: no tab is
- *       added, that tab in front, no second attach
+ *       ※(要件109 契約3・8・AC-109-3・6) g108-bg and g108-wt (Background, attached from no pane of the machine) carry the
+ *       mark `Outside tmux` with its hint; g108-other (Other) does not
+ *  - G2 (契約12・AC-108-9 tmux・要件111 契約11) a press on the row of g108-agent: one tab `g108-agent` (its tooltip
+ *       `tmux: g108-agent on vellis-e2e`) in front, `tmux_open` asks for it on vellis-e2e, the SSH side's server has a
+ *       client on that session (attached through `ssh -t vellis-e2e '<tmux>' -u attach-session -t '<ID>'`, the logging
+ *       wrapper); the agent's window and pane after the press are a fact only (要件111 契約14: the session's row is Open =
+ *       `tmux_open` and does not choose the agent's pane; before 要件111 this was judged `1 1`); pressed again with another
+ *       tab in front: that tab comes to the front, no tab is added, no new attach, no new client
+ *  - G3 (要件109 契約4・8・AC-109-4・6・AC-108-9 Background; before 要件109 ステージ2 a claude-attach tab, 契約12 (j)) a press
+ *       on the agent's row g108-bg (outside tmux): `agent_panel_open` answers tmux g108-bg with host vellis-e2e (not attach;
+ *       the name is the Background's own name, 要件113 契約2, asked of no one: 要件111 追補a の 1); the SSH side gains
+ *       exactly that session, its #{session_path} is the root; one tab `g108-bg` (the name alone, its tooltip
+ *       `tmux: g108-bg on vellis-e2e`; 要件111 契約11・19) in front with a client on it (the wrapper's
+ *       `ssh -t vellis-e2e '<tmux>' -u attach-session -t '<ID>'`); no claude_attach_open and no `… claude attach` line; the
+ *       fake got `attach bg108a` once, in the root (typed into the new session's shell); ※ by the next read g108-bg is in
+ *       the row of the tmux session g108-bg (要件111 契約2 の 2・契約4・AC-111-3: Claude Code, its state ◆ Needs
+ *       permission, the folder `.`, its name not repeated, no `· Background` in the Sessions panel — 要件111 判断の記録
+ *       ステージ1 の 16) and no agent's row g108-bg is left (before 要件111 the agent's row showed `tmux · Background`);
+ *       ※ pressed again — now the tmux session's row g108-bg (Open): that tab in front, no tab and no session added, no
+ *       second attach
  *  - G4 (契約12・AC-108-9 other) a press on g108-other: `Running in Other — it can't be shown here.` in the panel, no tab
  *       added, no attach, no ssh
- *  - G5 (契約13・AC-108-10・契約14) "+" ▸ Claude Code, the name g108-new, Enter: `agent_panel_new_session` asked with
- *       { kind: claude, name: g108-new } answers that name and host vellis-e2e; the SSH side gains exactly that session, its
- *       #{session_path} is the root; a tab `tmux: g108-new` is in front with a client on it; the fake claude is started once
- *       in the root with no argument; its row g108-made (place `tmux: g108-new`) is in the panel within 10 s of that start
- *       (the next 5-second read)
- *  - G8 (Issue #1022・契約12 (j)) a press on g108-wt (the worktree outside the root): `agent_panel_open` answers attach
- *       bg108wt with host vellis-e2e, one tab `claude: g108-wt` in front, `claude_attach_open` asked with bg108wt, the fake
- *       got `attach bg108wt` once over ssh with the read's PATH (the wrapper's `PATH='…' '<claude>' attach 'bg108wt'`)
+ *  - G5 (契約13・AC-108-10・契約14・要件111 契約3・7・AC-111-2・6) "+" ▸ Claude Code (the menu: Claude Code / Codex /
+ *       Terminal): no name is asked (no text field), `tmux_new_session` asked with { name: '', launch: claude } (no
+ *       `agent_panel_new_session`) answers the default name (the root's folder name `proj108` among the SSH side's
+ *       sessions); the SSH side gains exactly that session, its #{session_path} is the root; a tab `<name>` (its tooltip
+ *       `tmux: <name> on vellis-e2e`) is in front with a client on it; the fake claude is started once in the root with no
+ *       argument; within 10 s of that start (the next 5-second read) the session's row is Claude Code with the agent's
+ *       name g108-made beside the session's name, and g108-made has no row of its own
+ *  - G8 (Issue #1022・要件109 契約8) a press on g108-wt (the worktree outside the root): as G3 — the session g108-wt is made
+ *       in the root (not in the worktree: the root's window makes it, AC-109-4), its tab `g108-wt` in front, the fake got
+ *       `attach bg108wt` once there; ※ by the next read g108-wt is in the row of the tmux session g108-wt (Claude Code,
+ *       ○ Idle, the folder `.` — the session's front pane is in the root —, no agent's row g108-wt left); again (the tmux
+ *       session's row): nothing added
  *  - G7 (契約14 = 契約8・AC-108-5) the sshd is stopped: the panel shows exactly one line — the failure `agent_panel_list`
- *       answered — instead of the rows, no row is left, "+" is greyed
+ *       answered, or the one `tmux_list` answered (要件111: the panel reads both and shows the machine's failure once) —
+ *       instead of the rows, no row is left (neither a session's nor an agent's), "+" is greyed
  * Variant `agents-window` (agents.remoteHosts = [vellis-e2e]; the first window's root is ssh://vellis-e2e<home>/w/elsewhere,
  * so the rows' root ssh://vellis-e2e<home>/w/proj108 has no window yet):
  *  - S0 the Agents window (agents_show_window, the command Window ▸ Agents runs) lists g108-agent, g108-bg, g108-other on
  *       the machine vellis-e2e in the card proj108; g108-wt (the worktree outside the root) is in that card too (Issue #1022)
  *  - G6 (契約12b・AC-108-12) a) g108-agent: agents_open_root answers `opened`, exactly one document window is added on
- *       ssh://vellis-e2e<root>, in front; there a `tmux: g108-agent` tab is in front, a client on that session on the SSH
- *       side, the agent's window and pane active, the ssh -t attach. b) g108-bg: `focused`, no window added, that window in
- *       front with a `claude: g108-bg` tab in front, the fake got `attach bg108a` once over ssh with the read's PATH (the
- *       wrapper's line `PATH='…' '<claude>' attach 'bg108a'`, the fake's PATH holds <base>/nodebin). c) g108-agent again and
- *       d) g108-bg again: `focused`, the tab comes to the front, none is added, no new client / attach. e) g108-other:
- *       `focused`, the one line `Running in Other — it can't be shown here.` in that window's Agents panel, no tab.
- *       f) g108-wt (Issue #1022: its cwd is the worktree outside the root, its root the root): `focused` (the remote row
- *       never picks a worktree's window), that window in front with a `claude: g108-wt` tab in front, the fake got
- *       `attach bg108wt` once over ssh with the read's PATH, no window added, no one line in that window's panel
+ *       ssh://vellis-e2e<root>, in front; there a `g108-agent` tab (要件111 契約11: the name alone) is in front, a client on
+ *       that session on the SSH side, the agent's window and pane active, the ssh -t attach. b) g108-bg (要件109 契約8;
+ *       before it a claude-attach tab): `focused`, no window added, that window in front with a `g108-bg` tab (the name
+ *       alone, 要件111 契約11) in front, the SSH side gains exactly the session g108-bg in the root, the fake got
+ *       `attach bg108a` once there, the wrapper's `-u attach-session` line and no `… claude attach` line. c) g108-agent
+ *       again and d) g108-bg again: `focused`, the tab comes to the front, none is added, no new client / attach / session.
+ *       e) g108-other: `focused`, the one line `Running in Other — it can't be shown here.` in that window's Sessions
+ *       panel, no tab. f) g108-wt (Issue #1022: its cwd is the worktree outside the root, its root the root): `focused`
+ *       (the remote row never picks a worktree's window), that window in front with a `g108-wt` tab in front, the session
+ *       g108-wt made in the root, the fake got `attach bg108wt` once there, no window added, no one line in that window's
+ *       panel
  *  - the last `it` fails when any judgement failed or any gate was stopped by the environment
  *
  * The user's environment is not touched: every tmux command here runs with `-S <a socket under the base>` (refused otherwise)
@@ -183,11 +214,12 @@ const S_AGENT = 'g108-agent';
 const S_BG = 'g108-bg';
 const S_OTHER = 'g108-other';
 const S_MADE = 'g108-made';
-const S_NEW = 'g108-new';
 /** Issue #1022: the background session in the worktree outside the root. */
 const S_WT = 'g108-wt';
-/** The rows under the root the later gates need (G1 lets G2〜G5 run when these are listed, with or without g108-wt). */
+/** The agents' rows under the root the later gates need (G1 lets G2〜G5 run when these are listed, with or without g108-wt). */
 const UNDER_ROOT_S2 = [S_AGENT, S_BG, S_OTHER];
+/** 要件111 契約2: the SSH side's tmux sessions under the root (one row each); the agent g108-agent is in g108-agent's row. */
+const TMUX_UNDER_ROOT = [S_AGENT];
 const MAIN = 'main';
 const AGENTS = 'agents';
 
@@ -197,23 +229,58 @@ const OTHER_NOTICE = "Running in Other — it can't be shown here.";
 /** $lib/agents/agent-panel AGENTS_PANEL_REMOTE_MESSAGE: must no longer show in an ssh root's window. */
 const AGENTS_PANEL_REMOTE_MESSAGE = 'Agents are not available for remote folders.';
 const MENU_TOGGLE_PANEL_EVENT = 'menu_toggle_panel';
+/** 要件111 契約1: the one panel `sessions` (View ▸ Panels ▸ Sessions; it replaced `agents` and `tmux`). */
+const SESSIONS_PANEL_ID = 'sessions';
 const MENU_NEW_TAB_EVENT = 'menu_new_tab';
+/** 要件111 契約7: the kind menu of “+”, in this order ($lib/tmux-panel TMUX_LAUNCH_LABELS). */
 const CLAUDE_CODE_LABEL = 'Claude Code';
 const CODEX_LABEL = 'Codex';
-/** $lib/layout/tab-content tmuxTabTitle / claudeAttachTabTitle. */
-const tmuxTabTitle = (session: string) => `tmux: ${session}`;
-const claudeTabTitle = (name: string) => `claude: ${name}`;
+const TERMINAL_LABEL = 'Terminal';
+/**
+ * $lib/layout/tab-content tmuxTabTitle (要件111 契約11 (j): the name alone). (要件109 ステージ2: no press of this gate makes
+ * a claude-attach tab any more — the Background rows are attached inside the machine's tmux, so every tab here is a
+ * session's tab.)
+ */
+const sessionTabTitle = (session: string) => session;
+/** $lib/layout/tab-content TMUX_KIND.tooltip: a machine's session tab keeps this tooltip (not its title). */
+const remoteTabTooltip = (session: string) => `tmux: ${session} on ${X.alias}`;
+/** Rust default_tmux_session_name (要件111 (f)): the root's folder name, or the first of `-2`, `-3`… no session has. */
+function defaultSessionName(folder: string, existing: string[]): string {
+	if (!existing.includes(folder)) return folder;
+	for (let n = 2; ; n++) if (!existing.includes(`${folder}-${n}`)) return `${folder}-${n}`;
+}
+/** $lib/agents/snapshot OUTSIDE_TMUX_MARK / OUTSIDE_TMUX_HINT (要件109 契約3 (g)): a Background row attached from no pane. */
+const OUTSIDE_TMUX_MARK = 'Outside tmux';
+const OUTSIDE_TMUX_HINT = 'Not attached in tmux. Claude Code stops this session after a while with nothing attached. Click to attach it in a new tmux session.';
 /** 契約14 (= 契約7): the panel of an ssh root reads its machine every 5 s; a new row is there by the next read. */
 const NEXT_READ_MS = 10_000;
-const CAPTURE = ['agent_panel_list', 'agent_panel_open', 'agent_panel_new_session', 'tmux_open', 'claude_attach_open', 'set_root'];
+const CAPTURE = ['agent_panel_list', 'tmux_list', 'agent_panel_open', 'agent_panel_new_session', 'tmux_new_session', 'tmux_open', 'claude_attach_open', 'set_root'];
 
-/** What each row under the root shows (req-102 契約6's cells; the expected values, not read from the implementation). */
-const WANT: Record<string, { status: string; place: string; folder: string; kind: string }> = {
-	[S_AGENT]: { status: '● Working', place: tmuxTabTitle(S_AGENT), folder: 'src', kind: 'Claude Code' },
-	[S_BG]: { status: '◆ Needs permission', place: 'Background', folder: '.', kind: 'Claude Code' },
-	[S_OTHER]: { status: '○ Idle', place: 'Other', folder: 'docs', kind: 'Claude Code' },
+/**
+ * What each row under the root shows (the expected values, not read from the implementation). 要件111 契約4: a tmux
+ * session's row = its kind, (an agent's) state, name, folder (the session's: its front pane's, relative to the root — the
+ * fixtures' active pane is window `main`'s in the root, so `.`), no place; an agent's row outside tmux = req-102 契約6's
+ * cells (state, name, kind, folder, place).
+ */
+const TMUX_WANT: Record<string, { status: string; folder: string; kind: string }> = {
+	[S_AGENT]: { status: '● Working', folder: '.', kind: 'Claude Code' },
+};
+const AGENT_WANT: Record<string, { status: string; place: string; folder: string; kind: string; outsideTmux: boolean }> = {
+	[S_BG]: { status: '◆ Needs permission', place: 'Background', folder: '.', kind: 'Claude Code', outsideTmux: true },
+	[S_OTHER]: { status: '○ Idle', place: 'Other', folder: 'docs', kind: 'Claude Code', outsideTmux: false },
 	/** Issue #1022: the worktree's folder name (要件106 契約2 の 2) and the worktree mark. */
-	[S_WT]: { status: '○ Idle', place: 'Background', folder: 'proj108-wt', kind: 'Claude Code' },
+	[S_WT]: { status: '○ Idle', place: 'Background', folder: 'proj108-wt', kind: 'Claude Code', outsideTmux: true },
+};
+/**
+ * ※ 要件109 契約1・8 (AC-109-1・4・6) in the Sessions panel (要件111 契約2 の 2・契約4・AC-111-3; 要件113 契約2・7): once a
+ * Background row is attached from the pane of the tmux session its press made (named with the Background's name), it is
+ * that session's row — the kind and state are the Background's, its name is not repeated (the same as the session's), the
+ * folder is the session's front pane's (made in the root: `.`), and the panel shows no `· Background` (要件111 判断の記録
+ * ステージ1 の 16: the Agents panel's place `tmux: <name> · Background` is not a cell of a session's row).
+ */
+const ATTACHED_WANT: Record<string, { status: string; folder: string; kind: string }> = {
+	[S_BG]: { status: AGENT_WANT[S_BG]!.status, folder: '.', kind: 'Claude Code' },
+	[S_WT]: { status: AGENT_WANT[S_WT]!.status, folder: '.', kind: 'Claude Code' },
 };
 
 const pause = (ms: number) => browser.pause(ms);
@@ -367,14 +434,6 @@ function isClaudeAttachLine(line: string, id: string): boolean {
 	return value.length > 0 && !value.includes("'") && value.split(':').includes(X.node_bin);
 }
 const claudeAttachWant = (id: string) => `-t ${X.alias} PATH='<…:${X.node_bin}:…>' '${X.remote_claude}' attach '${id}'`;
-/** The PATH lines the fake wrote on `attach <id>` (`<id>\t<PATH>`). */
-const attachPathsOf = (id: string) =>
-	linesOf(X.attach_paths)
-		.map((l) => {
-			const tab = l.indexOf('\t');
-			return tab < 0 ? { id: l, path: '' } : { id: l.slice(0, tab), path: l.slice(tab + 1) };
-		})
-		.filter((r) => r.id === id);
 
 // --- the app, the screen ---------------------------------------------------------------------------
 
@@ -473,6 +532,8 @@ async function listWindows(): Promise<WindowSnap[]> {
 interface TabInfo {
 	id: string;
 	title: string;
+	/** The tab's title attribute (its tooltip; null when none). */
+	tooltip: string | null;
 	selected: boolean;
 	group: string;
 	focused: boolean;
@@ -484,6 +545,7 @@ async function tabs(): Promise<TabInfo[]> {
 			return {
 				id: el.dataset.tabId ?? '',
 				title: (el.querySelector('.tab-title')?.textContent ?? '').trim(),
+				tooltip: el.getAttribute('title'),
 				selected: el.getAttribute('aria-selected') === 'true',
 				group: g?.dataset.groupId ?? '',
 				focused: g?.dataset.focused === 'true',
@@ -504,123 +566,155 @@ async function anotherTabInFront(gate: string, tabId: string): Promise<void> {
 
 interface PanelRow {
 	key: string;
+	/** 要件111 契約2: a tmux session's row (`tmux-row-<id>`) or an agent's row (`agents-row-<key>`: outside tmux, or a child). */
+	type: 'tmux' | 'agent';
+	/** tmux: the session's name; agent: the agent's name. */
 	name: string;
+	/** The state (tmux: of the agent in it, '' for Terminal; agent: its own). */
 	status: string;
+	/** The kind's words (`Claude Code` / `Codex` / `Terminal`; the mark before them left out). */
 	kind: string;
 	folder: string;
+	/** agent: its place (`Background`, `Other`…); tmux: '' (a session's row has none). */
 	place: string;
+	/** tmux: the agent's name beside the session's (`.session-agent-name`; '' when not shown: the same name). */
+	agentName: string;
 	/** The worktree mark (`agents-worktree-<key>`, 要件106 契約2) is in the row. */
 	worktree: boolean;
+	/** 要件109 契約3: the mark `agents-outside-tmux-<key>` (its words and its hint, the title attribute); null when none. */
+	outsideTmux: { text: string; hint: string | null } | null;
+	/** All the row's words (collapsed). */
+	text: string;
 }
 interface PanelView {
 	present: boolean;
 	rows: PanelRow[];
-	/** Every `.agents-line` of the panel (the launch notice, the failure, the one line of a press). */
+	/** Every line the panel shows: each `.sessions-line` (the agents' notice, the failure, the one line of a press, tmux-error, the empty line) and each line of `tmux-notice`. */
 	lines: string[];
 	notice: string | null;
 	clickNotice: string | null;
 	empty: string | null;
 	plusDisabled: boolean | null;
 	launchMenu: { text: string; enabled: boolean }[] | null;
-	nameInput: string | null;
-	launchLabel: string | null;
-	nameError: string | null;
+	/** The text fields in the panel (要件111 (f): none while making a session — no name is asked). */
+	textFields: number;
 	text: string;
 }
+const PANEL_SECTION = '[data-testid="panel-sessions"]';
+const PANEL = `${PANEL_SECTION} .sessions-panel`;
 async function readPanel(): Promise<PanelView> {
-	return browser.execute(() => {
+	return browser.execute((sectionSel) => {
 		const collapse = (s: string | null | undefined) => (s ?? '').replace(/\s+/g, ' ').trim();
-		const section = document.querySelector('[data-testid="panel-agents"]');
-		const panel = section?.querySelector('.agents-panel') ?? null;
+		const section = document.querySelector(sectionSel);
+		const panel = section?.querySelector('.sessions-panel') ?? null;
 		const text = (sel: string) => {
 			const el = panel?.querySelector(sel);
 			return el ? collapse(el.textContent) : null;
 		};
+		const kindOf = (el: Element | null) => {
+			const all = collapse(el?.textContent);
+			const mark = collapse(el?.querySelector('.session-kind-mark')?.textContent);
+			return mark && all.startsWith(mark) ? all.slice(mark.length).trim() : all;
+		};
 		const rows = panel
-			? Array.from(panel.querySelectorAll<HTMLElement>('button.agents-row[data-testid^="agents-row-"]')).map((b) => ({
-					key: (b.getAttribute('data-testid') ?? '').replace(/^agents-row-/, ''),
-					name: collapse(b.querySelector('.agents-row-name')?.textContent),
-					status: collapse(b.querySelector('[data-testid^="agents-status-"]')?.textContent),
-					kind: collapse(b.querySelector('.agents-row-kind')?.textContent),
-					folder: collapse(b.querySelector('.agents-row-folder')?.textContent),
-					place: collapse(b.querySelector('.agents-row-place')?.textContent),
-					worktree: b.querySelector('[data-testid^="agents-worktree-"]') !== null,
-				}))
+			? Array.from(panel.querySelectorAll<HTMLElement>('.sessions-list .session-row[data-testid^="tmux-row-"], .sessions-list .session-row[data-testid^="agents-row-"]')).map((b) => {
+					const testid = b.getAttribute('data-testid') ?? '';
+					const tmux = testid.startsWith('tmux-row-');
+					return {
+						key: testid.replace(/^(tmux|agents)-row-/, ''),
+						type: (tmux ? 'tmux' : 'agent') as 'tmux' | 'agent',
+						name: collapse(b.querySelector(tmux ? '.tmux-row-name' : '.agents-row-name')?.textContent),
+						status: collapse(b.querySelector(tmux ? '[data-testid^="session-status-"]' : '[data-testid^="agents-status-"]')?.textContent),
+						kind: kindOf(b.querySelector('[data-testid^="session-kind-"]')),
+						folder: collapse(b.querySelector(tmux ? '.tmux-row-folder' : '.agents-row-folder')?.textContent),
+						place: tmux ? '' : collapse(b.querySelector('.agents-row-place')?.textContent),
+						agentName: tmux ? collapse(b.querySelector('.session-agent-name')?.textContent) : '',
+						worktree: b.querySelector('[data-testid^="agents-worktree-"]') !== null,
+						outsideTmux: (() => {
+							const m = b.querySelector('[data-testid^="agents-outside-tmux-"]');
+							return m ? { text: collapse(m.textContent), hint: m.getAttribute('title') } : null;
+						})(),
+						text: collapse(b.textContent),
+					};
+				})
 			: [];
-		const menu = panel?.querySelector('.agents-menu-launch');
-		const input = panel?.querySelector<HTMLInputElement>('[data-testid="agents-name-input"]') ?? null;
-		const plus = panel?.querySelector<HTMLButtonElement>('[data-testid="agents-new"]') ?? null;
+		const menu = panel?.querySelector('.sessions-menu-launch[role="menu"]');
+		const plus = panel?.querySelector<HTMLButtonElement>('[data-testid="sessions-new"]') ?? null;
+		const noticeLines = panel ? Array.from(panel.querySelectorAll('[data-testid="tmux-notice"] p')).map((e) => collapse(e.textContent)) : [];
 		return {
 			present: panel !== null,
 			rows,
-			lines: panel ? Array.from(panel.querySelectorAll('.agents-line')).map((e) => collapse(e.textContent)) : [],
+			lines: panel ? [...Array.from(panel.querySelectorAll('.sessions-line')).map((e) => collapse(e.textContent)), ...noticeLines] : [],
 			notice: text('[data-testid="agents-notice"]'),
 			clickNotice: text('[data-testid="agents-click-notice"]'),
-			empty: text('[data-testid="agents-empty"]'),
+			empty: text('[data-testid="sessions-empty"]'),
 			plusDisabled: plus ? plus.disabled : null,
-			launchMenu: menu ? Array.from(menu.querySelectorAll<HTMLButtonElement>('.agents-menu-item')).map((b) => ({ text: collapse(b.textContent), enabled: !b.disabled })) : null,
-			nameInput: input ? input.value : null,
-			launchLabel: text('.agents-name-launch'),
-			nameError: text('[data-testid="agents-name-error"]'),
+			launchMenu: menu ? Array.from(menu.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')).map((b) => ({ text: collapse(b.textContent), enabled: !b.disabled })) : null,
+			textFields: panel ? panel.querySelectorAll('input[type="text"], textarea').length : 0,
 			text: collapse(section?.textContent),
 		};
-	});
+	}, PANEL_SECTION);
 }
 const rowNames = (v: PanelView) => v.rows.map((r) => r.name);
-const rowOf = (v: PanelView, name: string) => v.rows.find((r) => r.name === name) ?? null;
+const rowsOf = (v: PanelView, type: 'tmux' | 'agent') => v.rows.filter((r) => r.type === type);
+const rowOf = (v: PanelView, name: string, type?: 'tmux' | 'agent') => v.rows.find((r) => r.name === name && (type === undefined || r.type === type)) ?? null;
 
-/** The Agents panel is shown in the current window (View ▸ Panels ▸ Agents's event when it is not). */
+/** The Sessions panel is shown in the current window (View ▸ Panels ▸ Sessions's event when it is not). */
 async function ensurePanel(gate: string): Promise<PanelView> {
 	let v = await readPanel();
 	if (!v.present) {
-		await emitEvent(MENU_TOGGLE_PANEL_EVENT, 'agents');
+		await emitEvent(MENU_TOGGLE_PANEL_EVENT, SESSIONS_PANEL_ID);
 		v = (await waitFor(readPanel, (x) => x.present, 10_000)).value;
 	}
-	must(gate, 'the AGENTS panel is shown in the window', v.present);
+	must(gate, 'the Sessions panel is shown in the window', v.present);
 	return v;
 }
 /** Hide and show the panel again (the panel reads its machine at once when it is shown again). */
 async function togglePanelTwice(): Promise<void> {
-	await emitEvent(MENU_TOGGLE_PANEL_EVENT, 'agents');
+	await emitEvent(MENU_TOGGLE_PANEL_EVENT, SESSIONS_PANEL_ID);
 	await waitFor(readPanel, (x) => !x.present, 5_000);
-	await emitEvent(MENU_TOGGLE_PANEL_EVENT, 'agents');
+	await emitEvent(MENU_TOGGLE_PANEL_EVENT, SESSIONS_PANEL_ID);
 	await waitFor(readPanel, (x) => x.present, 5_000);
 }
-/** Press the panel's row named `name` (a click in the page). */
-async function pressRow(name: string): Promise<boolean> {
-	return browser.execute((n) => {
-		const row = Array.from(document.querySelectorAll<HTMLElement>('[data-testid="panel-agents"] button.agents-row')).find((b) => (b.querySelector('.agents-row-name')?.textContent ?? '').trim() === n);
-		if (!row) return false;
-		row.click();
-		return true;
-	}, name);
+/** Press the panel's row named `name` — a tmux session's row by its session name, an agent's row by its name (a click in the page). */
+async function pressRow(name: string, type: 'tmux' | 'agent'): Promise<boolean> {
+	return browser.execute(
+		(sel, n, t) => {
+			const rowSel = t === 'tmux' ? 'button.session-row[data-testid^="tmux-row-"]' : 'button.session-row[data-testid^="agents-row-"]';
+			const nameSel = t === 'tmux' ? '.tmux-row-name' : '.agents-row-name';
+			const row = Array.from(document.querySelectorAll<HTMLElement>(`${sel} ${rowSel}`)).find((b) => (b.querySelector(nameSel)?.textContent ?? '').trim() === n);
+			if (!row) return false;
+			row.click();
+			return true;
+		},
+		PANEL,
+		name,
+		type,
+	);
 }
 async function clickInPanel(selector: string): Promise<boolean> {
-	return browser.execute((s) => {
-		const el = document.querySelector('[data-testid="panel-agents"] .agents-panel')?.querySelector<HTMLElement>(s);
-		if (!el) return false;
-		el.click();
-		return true;
-	}, selector);
+	return browser.execute(
+		(sel, s) => {
+			const el = document.querySelector(sel)?.querySelector<HTMLElement>(s);
+			if (!el) return false;
+			el.click();
+			return true;
+		},
+		PANEL,
+		selector,
+	);
 }
 async function clickLaunchItem(label: string): Promise<boolean> {
-	return browser.execute((l) => {
-		const item = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-testid="panel-agents"] .agents-menu-launch .agents-menu-item')).find((b) => (b.textContent ?? '').trim() === l);
-		if (!item) return false;
-		item.click();
-		return true;
-	}, label);
-}
-/** Type `value` into the name field (an `input` event) and send Enter (a `keydown` event). */
-async function nameFieldEnter(value: string): Promise<boolean> {
-	return browser.execute((v) => {
-		const input = document.querySelector<HTMLInputElement>('[data-testid="panel-agents"] [data-testid="agents-name-input"]');
-		if (!input) return false;
-		input.value = v;
-		input.dispatchEvent(new Event('input', { bubbles: true }));
-		input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
-		return true;
-	}, value);
+	return browser.execute(
+		(sel, l) => {
+			const item = Array.from(document.querySelectorAll<HTMLButtonElement>(`${sel} .sessions-menu-launch[role="menu"] [role="menuitem"]`)).find((b) => (b.textContent ?? '').trim() === l);
+			if (!item) return false;
+			item.click();
+			return true;
+		},
+		PANEL,
+		label,
+	);
 }
 
 // --- the IPC of the current page ---------------------------------------------------------------------
@@ -709,8 +803,104 @@ async function pressAgentsRow(gate: string, row: ARow): Promise<Pressed> {
 }
 const actionOf = (c: CapturedIpc | null) => (c?.body as { action?: unknown } | null | undefined)?.action ?? null;
 
+// --- 要件109 ステージ2: a Background row is attached inside the machine's tmux ------------------------------------
+
+/**
+ * 要件109 契約4・8 (AC-109-4・6; 要件113 契約2): the name of the tmux session a press on a Background row makes on the
+ * machine — the background session's name, cleaned the way of 要件95 契約5 (the gate's names need no cleaning, and no
+ * session of that name is on the SSH side before the press: no `-2`).
+ */
+const attachSessionName = (rowName: string) => rowName;
+
+/**
+ * ※ 要件109 契約1・8 (AC-109-1・4・6) in the Sessions panel (要件111 契約2 の 2・契約4・AC-111-3): the Background `rowName` is
+ * in the row of the tmux session `session` (ATTACHED_WANT: its kind, its state, the folder, its name not repeated), no
+ * `· Background` is in that row, and no agent's row `rowName` is left (not shown twice).
+ */
+function attachedInSessionRow(v: PanelView, session: string, rowName: string): boolean {
+	const want = ATTACHED_WANT[rowName];
+	const row = rowOf(v, session, 'tmux');
+	return !!want && !!row && row.kind === want.kind && row.status.startsWith(want.status) && row.folder === want.folder && row.agentName === '' && !row.text.includes('· Background') && rowOf(v, rowName, 'agent') === null;
+}
+
+/**
+ * 要件109 契約8 (AC-109-6, AC-109-4 on the machine) in the current window (variant `panel`): a press on the agent's row
+ * `rowName` (a Background outside tmux, id `id`, attached from no pane) makes one tmux session on the SSH side, in the root,
+ * whose shell gets `claude attach <id>` typed; `agent_panel_open` answers `tmux` with the host (no claude-attach tab); the
+ * tab of that session (the name alone, 要件111 契約11) is in front with a client on it; ※ by the next read the Background
+ * is in that session's row of the Sessions panel (attachedInSessionRow). ※ Pressed again — the session's row now (Open,
+ * 要件111 契約14) —: that tab comes to the front, nothing is made, no second attach.
+ */
+async function judgeBackgroundAttach(gate: string, rowName: string, id: string): Promise<void> {
+	const name = attachSessionName(rowName);
+	const title = sessionTabTitle(name);
+	const before = await tabs();
+	const serverBefore = serverSessions();
+	const mark = await ipcMark();
+	const logMark = sshLog().length;
+	const attachBefore = attachesOf(id).length;
+	must(gate, `the agent’s row ${rowName} (outside tmux) is pressed`, await pressRow(rowName, 'agent'));
+	const t = await waitFor(tabs, (l) => frontTab(l)?.title === title, 45_000);
+	const open = await answered(mark, 'agent_panel_open', 45_000);
+	judge(gate, `agent_panel_open answers tmux ${name} on host ${X.alias} (not attach; the Background’s own name, 要件113 契約2)`, !!open && open.ok && bodyOf(open).action === 'tmux' && bodyOf(open).session === name && bodyOf(open).host === X.alias, { answer: open && brief([open]) });
+	judge(gate, 'no name is asked: no text field in the panel after the press (要件111 追補a の 1)', (await readPanel()).textFields === 0);
+	const onServer = await waitFor(async () => sessionOn(name), (s) => s !== null, 20_000);
+	const added = serverSessions().filter((s) => !serverBefore.some((b) => b.id === s.id));
+	judge(gate, `the SSH side gains exactly one session, ${name}`, onServer.ok && added.length === 1 && added[0]!.name === name, { added });
+	judge(gate, `its #{session_path} is the root’s path ${X.proj}`, trimSlash(onServer.value?.path ?? '') === X.proj, { session: onServer.value });
+	const made = titled(t.value, title);
+	const tabId = made[0]?.id ?? null;
+	judge(gate, `exactly one tab “${title}” (the name alone) after the press, none before, and it is in front`, t.ok && made.length === 1 && titled(before, title).length === 0, { before, after: t.value });
+	judge(gate, `its tooltip is “${remoteTabTooltip(name)}” (the machine’s session tab; 要件111 契約11・19)`, made[0]?.tooltip === remoteTabTooltip(name), { tab: made[0] ?? null });
+	const clients = await waitFor(async () => (onServer.value ? clientsOf(onServer.value.id) : []), (c) => c.length >= 1, 30_000);
+	judge(gate, `the SSH side’s server has a client on ${name}`, clients.ok, { clients: clients.value });
+	const lines = await waitFor(async () => sshLog().slice(logMark), (l) => l.some((x) => x.includes('attach-session')), 15_000);
+	judge(gate, `the tab’s login shell ran ssh -t ${X.alias} '<tmux>' -u attach-session -t '<the new session’s id>'`, !!onServer.value && lines.value.filter((x) => isTmuxAttachLine(x, onServer.value!.id)).length === 1, { ssh_log: lines.value, id: onServer.value?.id ?? null });
+	judge(gate, 'no claude-attach tab: no claude_attach_open, no `ssh -t … claude attach` line', (await ipcAfter(mark, 'claude_attach_open')).length === 0 && !lines.value.some((l) => isClaudeAttachLine(l, id)), { ssh_log: lines.value });
+	const runs = await waitFor(() => attachesOf(id).slice(attachBefore), (l) => l.length >= 1, 30_000);
+	await pause(2_000);
+	const all = attachesOf(id).slice(attachBefore);
+	judge(gate, `the fake claude got “attach ${id}” once, in the root’s folder ${X.proj} (typed into the new session’s shell)`, runs.ok && all.length === 1 && all[0]!.pwd === X.proj, { runs: all });
+	fact(gate, 'the side the fake claude ran on (the new session’s environment)', { side: all[0]?.side ?? null });
+	// AC-109-4 (契約1) in the Sessions panel: from the next read the Background is in the row of the session its press made.
+	// 要件111 で改めた(区分 A・根拠= req-111.md 契約2 の 2・契約4・AC-111-3・判断の記録 ステージ1 の 16)。前(要件109
+	// ステージ2・Agents のパネル): the agent's row ${rowName} shows the place `tmux · Background`。後: the tmux session's row.
+	const want = ATTACHED_WANT[rowName];
+	const tiedItem = `※ by the next read ${rowName} is in the row of the tmux session ${name} (${want?.kind}, “${want?.status}”, the folder “${want?.folder}”, its name not repeated, no “· Background”) and has no agent’s row of its own`;
+	const startedAt = Date.now();
+	const tiedRow = await waitFor(readPanel, (v) => attachedInSessionRow(v, name, rowName), NEXT_READ_MS + 5_000, 250);
+	const seen = { session_row: rowOf(tiedRow.value, name, 'tmux'), agent_row: rowOf(tiedRow.value, rowName, 'agent') };
+	if (tiedRow.ok) {
+		judge(gate, tiedItem, true, { after_ms: Date.now() - startedAt, ...seen });
+	} else {
+		const focused = await isFocused(MAIN);
+		if (focused !== true) environment(gate, 'the window is not the app’s key window: the 5-second read runs only while it is, so the next read did not come', { focused, frontmost_pid: frontmostPid(), app_pid: pid, ...seen });
+		else judge(gate, tiedItem, false, seen);
+	}
+	await shot(`req108s2-${gate.toLowerCase()}-tmux-attach`).catch(() => undefined);
+
+	if (!tabId) return;
+	await anotherTabInFront(gate, tabId);
+	const before2 = await tabs();
+	const serverBefore2 = serverSessions();
+	const mark2 = await ipcMark();
+	// ※ 要件111 契約2 の 2・契約14: the Background is in the session's row now, so "the row again" is that row (Open). When the
+	// next read did not come (judged above), the agent's row is the one there.
+	const againType: 'tmux' | 'agent' = rowOf(await readPanel(), name, 'tmux') !== null ? 'tmux' : 'agent';
+	fact(gate, 'the row pressed again', { type: againType, name: againType === 'tmux' ? name : rowName });
+	must(gate, `the row of ${againType === 'tmux' ? `the tmux session ${name}` : rowName} is pressed again`, await pressRow(againType === 'tmux' ? name : rowName, againType));
+	const front = await waitFor(tabs, (l) => frontTab(l)?.id === tabId, 15_000);
+	judge(gate, 'again: the tab made by the first press is in front', front.ok, { front: frontTab(front.value), tab: tabId });
+	await pause(3_000);
+	const after2 = await tabs();
+	judge(gate, 'again: no tab is made', sameTabs(before2, after2) && titled(after2, title).length === 1, { before: before2, after: after2 });
+	judge(gate, 'again: no session is made on the SSH side', serverSessions().length === serverBefore2.length, { before: serverBefore2, after: serverSessions() });
+	judge(gate, `again: the fake claude got no second “attach ${id}”`, attachesOf(id).length === attachBefore + 1, { runs: attachesOf(id) });
+	fact(gate, 'again: the IPC', { ipc: brief(await ipcAfter(mark2)) });
+}
+
 // =======================================================================================
-describe('要件108 ステージ2 AC-108-11 gate: the Agents panel of an ssh root’s window, and a remote row of the Agents window', function () {
+describe('要件108 ステージ2 AC-108-11 gate: the Sessions panel of an ssh root’s window, and a remote row of the Agents window', function () {
 	this.timeout(900_000);
 	let usable = false;
 	let g1ok = false;
@@ -766,26 +956,41 @@ describe('要件108 ステージ2 AC-108-11 gate: the Agents panel of an ssh roo
 	});
 
 	if (!AGENTS_WINDOW) {
-		it('G1: the panel lists the machine’s agents under the root only, with their states, without the old one line (契約11・AC-108-8)', async function () {
+		it('G1: the panel lists the machine’s tmux session and its agents outside tmux under the root only, with their states, without the old one line (契約11・AC-108-8・要件111 契約2・4)', async function () {
 			if (!usable) return this.skip();
 			const hosts = await invokeFromPage<{ config_hosts: string[]; selected: string[]; warnings: string[] }>('agents_ssh_hosts');
 			judge('G1', `the machine ${X.alias} is not registered (agents_ssh_hosts does not select it; settings.json is {})`, hosts.ok && !(hosts.value?.selected ?? []).includes(X.alias), { answer: hosts.value, error: hosts.error, settings: X.settings_text });
 			const mark = await ipcMark();
 			await ensurePanel('G1');
-			const listed = await waitFor(readPanel, (v) => X.under_root.every((n) => rowNames(v).includes(n)), 60_000, 500);
+			const agentsOutside = X.under_root.filter((n) => !TMUX_UNDER_ROOT.includes(n));
+			const listed = await waitFor(
+				readPanel,
+				(v) => TMUX_UNDER_ROOT.every((n) => rowOf(v, n, 'tmux') !== null) && agentsOutside.every((n) => rowOf(v, n, 'agent') !== null) && TMUX_UNDER_ROOT.every((n) => rowOf(v, n, 'tmux')!.status !== ''),
+				60_000,
+				500,
+			);
 			const v = listed.value;
 			await shot('req108s2-g1-panel').catch(() => undefined);
 			fact('G1', 'the panel as read', { view: v });
-			judge('G1', `the rows are exactly ${X.under_root.join(', ')} (the agents of ${X.alias} under the root)`, listed.ok && same(rowNames(v), X.under_root), { rows: v.rows });
+			judge('G1', `the tmux session rows are exactly ${TMUX_UNDER_ROOT.join(', ')} (the SSH side’s sessions under the root)`, listed.ok && same(rowsOf(v, 'tmux').map((r) => r.name), TMUX_UNDER_ROOT), { rows: v.rows });
+			judge('G1', `the agents’ rows are exactly ${agentsOutside.join(', ')} (the agents of ${X.alias} under the root outside tmux; ${S_AGENT} runs in the tmux session ${S_AGENT} and has no row of its own)`, listed.ok && same(rowsOf(v, 'agent').map((r) => r.name), agentsOutside), { rows: v.rows });
 			for (const out of X.outside) judge('G1', `${out} (outside the root: ${out === 'g108-outside' ? X.other : 'no cwd'}) is not listed`, !rowNames(v).includes(out));
 			judge('G1', `“${AGENTS_PANEL_REMOTE_MESSAGE}” is not shown, nor any other line`, !v.text.includes(AGENTS_PANEL_REMOTE_MESSAGE) && v.lines.length === 0, { lines: v.lines });
 			judge('G1', '“+” is enabled', v.plusDisabled === false, { plusDisabled: v.plusDisabled });
-			for (const [name, want] of Object.entries(WANT)) {
-				const row = rowOf(v, name);
+			for (const [name, want] of Object.entries(TMUX_WANT)) {
+				const row = rowOf(v, name, 'tmux');
+				judge('G1', `the session ${name}’s row: the kind ${want.kind}, the state “${want.status}” (of the agent in it), the folder “${want.folder}”, the agent’s name not repeated (the same as the session’s; 要件113 契約5)`, !!row && row.kind === want.kind && row.status.startsWith(want.status) && row.folder === want.folder && row.agentName === '', { row, want });
+			}
+			for (const [name, want] of Object.entries(AGENT_WANT)) {
+				const row = rowOf(v, name, 'agent');
 				judge('G1', `${name}: the state “${want.status}”, the kind ${want.kind}, the folder “${want.folder}”, the place “${want.place}”`, !!row && row.status.startsWith(want.status) && row.kind === want.kind && row.folder === want.folder && row.place === want.place, { row, want });
+				// ※ 要件109 契約3・8 (AC-109-3・6): a Background row no pane of the machine is attached to carries the mark and its hint
+				// (the fixtures attach none before G3); a row that is not Background carries none.
+				if (want.outsideTmux) judge('G1', `${name} (Background, attached from no pane) carries the mark “${OUTSIDE_TMUX_MARK}” with its hint`, row?.outsideTmux?.text === OUTSIDE_TMUX_MARK && row.outsideTmux.hint === OUTSIDE_TMUX_HINT, { row });
+				else judge('G1', `${name} (not Background) carries no “${OUTSIDE_TMUX_MARK}” mark`, !!row && row.outsideTmux === null, { row });
 			}
 			// Issue #1022: the row of the worktree outside the root carries the worktree mark; the rows of the repository do not.
-			judge('G1', `${S_WT} (cwd ${X.wt}, a worktree outside the root) has the worktree mark`, rowOf(v, S_WT)?.worktree === true, { row: rowOf(v, S_WT) });
+			judge('G1', `${S_WT} (cwd ${X.wt}, a worktree outside the root) has the worktree mark`, rowOf(v, S_WT, 'agent')?.worktree === true, { row: rowOf(v, S_WT, 'agent') });
 			for (const name of UNDER_ROOT_S2) judge('G1', `${name} (in the repository itself) has no worktree mark`, rowOf(v, name)?.worktree === false, { row: rowOf(v, name) });
 			// The panel may have read its machine before `mark` (its first listing can be in flight or done by then): wait for a
 			// listing answered after `mark` (the next 5-second read; hiding and showing the panel reads at once if none comes).
@@ -815,10 +1020,10 @@ describe('要件108 ステージ2 AC-108-11 gate: the Agents panel of an ssh roo
 			else if (focused !== true) environment('G1', 'the window is not the app’s key window (another application in front?): the 5-second read runs only while it is', { runs, focused, frontmost_pid: frontmostPid(), app_pid: pid });
 			else judge('G1', 'the panel read the machine again on its own: at least two remote reads in 12 s (every 5 s)', false, { runs });
 			// G2〜G5 need the rows of the stage 2 gate (with or without g108-wt: G8 judges that row's press on its own).
-			g1ok = UNDER_ROOT_S2.every((n) => rowNames(v).includes(n));
+			g1ok = rowOf(v, S_AGENT, 'tmux') !== null && rowOf(v, S_BG, 'agent') !== null && rowOf(v, S_OTHER, 'agent') !== null;
 		});
 
-		it('G2: a tmux row opens the machine’s tmux tab on the agent’s window and pane; again only brings it to the front (契約12・AC-108-9)', async function () {
+		it('G2: the row of the tmux session the agent runs in opens the machine’s tmux tab; again only brings it to the front (契約12・AC-108-9・要件111 契約2・11・14)', async function () {
 			if (!usable) return this.skip();
 			if (!g1ok) throw new Error('G1 did not list the rows');
 			const session = sessionOn(S_AGENT);
@@ -826,27 +1031,29 @@ describe('要件108 ステージ2 AC-108-11 gate: the Agents panel of an ssh roo
 				environment('G2', `the SSH side has no ${S_AGENT}`);
 				return;
 			}
+			// 要件111 契約14: the session's row opens the session only (tmux_open); it does not choose the agent's pane. The
+			// window and pane that are active are a fact here (not judged; G6 judges the Agents window's row, which does).
 			const activeBefore = resetAgentFocus();
-			if (activeBefore !== '0 0') environment('G2', 'the agent’s pane could not be made inactive before the press', { active: activeBefore });
 			const before = await tabs();
 			const mark = await ipcMark();
 			const logMark = sshLog().length;
-			must('G2', `the row of ${S_AGENT} is pressed`, await pressRow(S_AGENT));
-			const title = tmuxTabTitle(S_AGENT);
+			must('G2', `the row of the tmux session ${S_AGENT} is pressed`, await pressRow(S_AGENT, 'tmux'));
+			const title = sessionTabTitle(S_AGENT);
 			const t = await waitFor(tabs, (l) => frontTab(l)?.title === title, 30_000);
-			const open = await answered(mark, 'agent_panel_open', 30_000);
 			const opens = (await waitFor(() => ipcAfter(mark, 'tmux_open'), (l) => l.some(isAnswered), 30_000)).value;
-			fact('G2', 'the IPC after the press', { ipc: brief(await ipcAfter(mark)) });
-			judge('G2', `agent_panel_open answers tmux ${S_AGENT} on host ${X.alias}`, !!open && open.ok && bodyOf(open).action === 'tmux' && bodyOf(open).session === S_AGENT && bodyOf(open).host === X.alias, { answer: open && brief([open]) });
+			// 要件111: the session's row opens the session (the page's way: agent_panel_open or not, kept as a fact).
+			fact('G2', 'the IPC after the press', { ipc: brief(await ipcAfter(mark)), agent_panel_open: brief(await ipcAfter(mark, 'agent_panel_open')) });
 			const made = titled(t.value, title);
 			const tabId = made[0]?.id ?? null;
-			judge('G2', `exactly one tab “${title}” after the press, none before, and it is in front`, t.ok && made.length === 1 && titled(before, title).length === 0, { before, after: t.value });
+			judge('G2', `exactly one tab “${title}” (the name alone) after the press, none before, and it is in front`, t.ok && made.length === 1 && titled(before, title).length === 0, { before, after: t.value });
+			judge('G2', `its tooltip is “${remoteTabTooltip(S_AGENT)}” (the machine’s session tab)`, made[0]?.tooltip === remoteTabTooltip(S_AGENT), { tab: made[0] ?? null });
 			judge('G2', `tmux_open asks for ${S_AGENT} on host ${X.alias} and answers`, opens.length >= 1 && opens.every((c) => argOf(c, 'session') === S_AGENT && argOf(c, 'host') === X.alias) && opens[0]!.ok, { tmux_open: brief(opens) });
 			judge('G2', 'the window’s root does not change (no set_root)', (await ipcAfter(mark, 'set_root')).length === 0);
 			const clients = await waitFor(async () => clientsOf(session.id), (c) => c.length >= 1, 30_000);
 			judge('G2', `the SSH side’s server has a client on ${S_AGENT} (attached over the sshd)`, clients.ok, { clients: clients.value });
-			const act = await waitFor(async () => agentActive(), (a) => a === '1 1', 10_000);
-			judge('G2', 'the agent’s window and pane are the active ones (#{window_active} #{pane_active} = 1 1; 0 0 before the press)', act.ok && activeBefore === '0 0', { before: activeBefore, after: act.value });
+			// 要件111 で改めた(区分 A・根拠= req-111.md 契約14: tmux のセッションの行を押す= Open(要件95)= tmux_open だけで、
+			// エージェントのペインは選ばない)。前: judge「#{window_active} #{pane_active} = 1 1(押す前は 0 0)」。後: fact(記録するだけ)。
+			fact('G2', 'the agent’s window and pane after the press (#{window_active} #{pane_active}; a fact: the session’s row does not choose the pane)', { before: activeBefore, after: agentActive() });
 			const lines = await waitFor(async () => sshLog().slice(logMark), (l) => l.some((x) => x.includes('attach-session')), 15_000);
 			const attach = lines.value.filter((x) => x.includes('attach-session'));
 			judge('G2', `the tab’s login shell ran ssh -t ${X.alias} '<tmux>' -u attach-session -t '${session.id}' (the logging wrapper)`, attach.length === 1 && isTmuxAttachLine(attach[0]!, session.id), { ssh_log: lines.value, id: session.id });
@@ -859,7 +1066,7 @@ describe('要件108 ステージ2 AC-108-11 gate: the Agents panel of an ssh roo
 			const clientsBefore = clientsOf(session.id);
 			const mark2 = await ipcMark();
 			const logMark2 = sshLog().length;
-			must('G2', `the row of ${S_AGENT} is pressed again`, await pressRow(S_AGENT));
+			must('G2', `the row of the tmux session ${S_AGENT} is pressed again`, await pressRow(S_AGENT, 'tmux'));
 			const front = await waitFor(tabs, (l) => frontTab(l)?.id === tabId, 15_000);
 			judge('G2', 'again: the tab made by the first press is in front', front.ok, { front: frontTab(front.value), tab: tabId });
 			await pause(3_000);
@@ -871,47 +1078,10 @@ describe('要件108 ステージ2 AC-108-11 gate: the Agents panel of an ssh roo
 			fact('G2', 'again: the IPC', { ipc: brief(await ipcAfter(mark2)) });
 		});
 
-		it('G3: a Background row opens a claude-attach tab running `ssh -t <host> claude attach <id>`; again only brings it to the front (契約12 (j)・AC-108-9)', async function () {
+		it('G3: a Background row attaches inside a new tmux session of the root on the machine (`claude attach <id>` typed there) and opens its tmux tab; again only brings it to the front (要件109 契約8・AC-109-6・AC-108-9)', async function () {
 			if (!usable) return this.skip();
 			if (!g1ok) throw new Error('G1 did not list the rows');
-			const id = X.bg_id;
-			const before = await tabs();
-			const mark = await ipcMark();
-			const logMark = sshLog().length;
-			const attachBefore = attachesOf(id).length;
-			const pathsBefore = attachPathsOf(id).length;
-			must('G3', `the row of ${S_BG} is pressed`, await pressRow(S_BG));
-			const title = claudeTabTitle(S_BG);
-			const t = await waitFor(tabs, (l) => frontTab(l)?.title === title, 30_000);
-			const open = await answered(mark, 'agent_panel_open', 30_000);
-			judge('G3', `agent_panel_open answers attach ${id} on host ${X.alias}`, !!open && open.ok && bodyOf(open).action === 'attach' && bodyOf(open).id === id && bodyOf(open).host === X.alias, { answer: open && brief([open]) });
-			const made = titled(t.value, title);
-			const tabId = made[0]?.id ?? null;
-			judge('G3', `exactly one tab “${title}” after the press, none before, and it is in front`, t.ok && made.length === 1 && titled(before, title).length === 0, { before, after: t.value });
-			const att = await answered(mark, 'claude_attach_open', 30_000);
-			judge('G3', `claude_attach_open is asked with the session id ${id} and answers`, !!att && att.ok && argOf(att, 'sessionId') === id, { claude_attach_open: att && brief([att]) });
-			const runs = await waitFor(() => attachesOf(id).slice(attachBefore), (l) => l.length >= 1, 30_000);
-			await pause(2_000);
-			const all = attachesOf(id).slice(attachBefore);
-			judge('G3', `the fake claude on ${X.alias} got “attach ${id}” once, over ssh`, runs.ok && all.length === 1 && all[0]!.side === 'ssh', { runs: all });
-			const lines = sshLog().slice(logMark);
-			judge('G3', `the tab’s login shell ran ${claudeAttachWant(id)} (the logging wrapper: ssh -t, the host, the read's PATH, the remote claude, the id quoted)`, lines.filter((l) => isClaudeAttachLine(l, id)).length === 1, { ssh_log: lines, want: claudeAttachWant(id) });
-			const paths = attachPathsOf(id).slice(pathsBefore);
-			judge('G3', `the fake claude got the read's PATH (it holds ${X.node_bin}, which sshd's default PATH has not)`, paths.length === 1 && paths[0]!.path.split(':').includes(X.node_bin), { paths, node_bin: X.node_bin, remote_path: X.remote_path });
-			await shot('req108s2-g3-claude-attach').catch(() => undefined);
-
-			if (!tabId) return;
-			await anotherTabInFront('G3', tabId);
-			const before2 = await tabs();
-			const mark2 = await ipcMark();
-			must('G3', `the row of ${S_BG} is pressed again`, await pressRow(S_BG));
-			const front = await waitFor(tabs, (l) => frontTab(l)?.id === tabId, 15_000);
-			judge('G3', 'again: the tab made by the first press is in front', front.ok, { front: frontTab(front.value), tab: tabId });
-			await pause(3_000);
-			const after2 = await tabs();
-			judge('G3', 'again: no tab is made', sameTabs(before2, after2) && titled(after2, title).length === 1, { before: before2, after: after2 });
-			judge('G3', `again: the fake claude got no second “attach ${id}”`, attachesOf(id).length === attachBefore + 1, { runs: attachesOf(id) });
-			fact('G3', 'again: the IPC', { ipc: brief(await ipcAfter(mark2)) });
+			await judgeBackgroundAttach('G3', S_BG, X.bg_id);
 		});
 
 		it('G4: a row outside tmux and Background opens nothing and says why in one line (契約12・AC-108-9)', async function () {
@@ -922,7 +1092,7 @@ describe('要件108 ステージ2 AC-108-11 gate: the Agents panel of an ssh roo
 			const mark = await ipcMark();
 			const logMark = sshLog().length;
 			const runsBefore = claudeLog().length;
-			must('G4', `the row of ${S_OTHER} is pressed`, await pressRow(S_OTHER));
+			must('G4', `the row of ${S_OTHER} is pressed`, await pressRow(S_OTHER, 'agent'));
 			const line = await waitFor(readPanel, (v) => v.clickNotice !== null, 5_000, 100);
 			await shot('req108s2-g4-other').catch(() => undefined);
 			judge('G4', `the panel shows “${OTHER_NOTICE}”`, line.value.clickNotice === OTHER_NOTICE, { clickNotice: line.value.clickNotice });
@@ -937,86 +1107,73 @@ describe('要件108 ステージ2 AC-108-11 gate: the Agents panel of an ssh roo
 			});
 		});
 
-		it('G5: “+” ▸ Claude Code makes a session in the root on the machine, attaches it and starts claude there; its row comes by the next read (契約13・14・AC-108-10)', async function () {
+		it('G5: “+” ▸ Claude Code makes a session (no name asked) in the root on the machine, attaches it and starts claude there; by the next read its row is Claude Code with the agent in it (契約13・14・AC-108-10・要件111 契約3・7・AC-111-2・6)', async function () {
 			if (!usable) return this.skip();
 			if (!g1ok) throw new Error('G1 did not list the rows');
-			must('G5', '“+” is pressed', await clickInPanel('[data-testid="agents-new"]'));
-			const menu = await waitFor(readPanel, (v) => (v.launchMenu ?? []).length > 0, 10_000);
-			judge('G5', `its menu: ${CLAUDE_CODE_LABEL} / ${CODEX_LABEL}, ${CLAUDE_CODE_LABEL} enabled`, JSON.stringify((menu.value.launchMenu ?? []).map((m) => m.text)) === JSON.stringify([CLAUDE_CODE_LABEL, CODEX_LABEL]) && (menu.value.launchMenu ?? []).some((m) => m.text === CLAUDE_CODE_LABEL && m.enabled), { menu: menu.value.launchMenu });
-			must('G5', `“${CLAUDE_CODE_LABEL}” is pressed`, await clickLaunchItem(CLAUDE_CODE_LABEL));
-			const field = await waitFor(readPanel, (v) => v.nameInput !== null, 10_000);
-			must('G5', `the name field opens with “${CLAUDE_CODE_LABEL}” beside it`, field.ok && field.value.launchLabel === CLAUDE_CODE_LABEL, { launch: field.value.launchLabel });
-			fact('G5', 'the name field’s default value', { value: field.value.nameInput });
 			const before = await tabs();
 			const serverBefore = serverSessions();
+			const want = defaultSessionName(path.basename(X.proj), serverBefore.map((s) => s.name));
 			const startsBefore = startsOf().length;
 			const mark = await ipcMark();
-			must('G5', `the name field takes “${S_NEW}” and Enter`, await nameFieldEnter(S_NEW));
-			const made = await answered(mark, 'agent_panel_new_session', 60_000);
+			must('G5', '“+” is pressed', await clickInPanel('[data-testid="sessions-new"]'));
+			const menu = await waitFor(readPanel, (v) => (v.launchMenu ?? []).length > 0, 10_000);
+			const launchMenu = menu.value.launchMenu ?? [];
+			judge('G5', `its menu: ${CLAUDE_CODE_LABEL} / ${CODEX_LABEL} / ${TERMINAL_LABEL} (in this order), ${CLAUDE_CODE_LABEL} and ${TERMINAL_LABEL} enabled`, JSON.stringify(launchMenu.map((m) => m.text)) === JSON.stringify([CLAUDE_CODE_LABEL, CODEX_LABEL, TERMINAL_LABEL]) && launchMenu.some((m) => m.text === CLAUDE_CODE_LABEL && m.enabled) && launchMenu.some((m) => m.text === TERMINAL_LABEL && m.enabled), { menu: launchMenu });
+			must('G5', `“${CLAUDE_CODE_LABEL}” is pressed`, await clickLaunchItem(CLAUDE_CODE_LABEL));
+			const made = await answered(mark, 'tmux_new_session', 60_000);
+			const afterChoice = await readPanel();
+			judge('G5', 'no name is asked: no text field in the panel after the choice, and the kind menu is closed', afterChoice.textFields === 0 && afterChoice.launchMenu === null, { textFields: afterChoice.textFields, launchMenu: afterChoice.launchMenu });
 			const answer = bodyOf(made);
-			judge('G5', `agent_panel_new_session is asked with { kind: claude, name: ${S_NEW} } and answers that name on host ${X.alias}`, !!made && made.ok && argOf(made, 'kind') === 'claude' && argOf(made, 'name') === S_NEW && answer.name === S_NEW && answer.host === X.alias, { ipc: made && brief([made]) });
-			const onServer = await waitFor(async () => sessionOn(S_NEW), (s) => s !== null, 20_000);
+			judge('G5', `tmux_new_session is asked with { name: '', launch: claude } (no folder: the root) and answers the default name “${want}”`, !!made && made.ok && argOf(made, 'name') === '' && argOf(made, 'launch') === 'claude' && argOf(made, 'folder') === undefined && answer.name === want, { ipc: made && brief([made]), want });
+			const agentWay = await ipcAfter(mark, 'agent_panel_new_session');
+			judge('G5', 'agent_panel_new_session is not asked (the page makes every kind with tmux_new_session)', agentWay.length === 0, { agent_panel_new_session: brief(agentWay) });
+			const name = typeof answer.name === 'string' ? answer.name : want;
+			const onServer = await waitFor(async () => sessionOn(name), (s) => s !== null, 20_000);
 			const added = serverSessions().filter((s) => !serverBefore.some((b) => b.id === s.id));
-			judge('G5', `the SSH side gains exactly one session, ${S_NEW}, with the id the answer gave`, onServer.ok && added.length === 1 && added[0]!.name === S_NEW && answer.id === added[0]!.id, { added, answer_id: answer.id });
+			judge('G5', `the SSH side gains exactly one session, ${name}, with the id the answer gave`, onServer.ok && added.length === 1 && added[0]!.name === name && answer.id === added[0]!.id, { added, answer_id: answer.id });
 			const pathShown = onServer.value ? tmuxOr(['display-message', '-p', '-t', onServer.value.id, '#{session_path}']) : '';
 			judge('G5', `its #{session_path} is the root’s path ${X.proj}`, pathShown === X.proj, { session_path: pathShown });
-			const title = tmuxTabTitle(S_NEW);
+			const title = sessionTabTitle(name);
 			const tab = await waitFor(tabs, (l) => frontTab(l)?.title === title, 30_000);
-			judge('G5', `a tab “${title}” is made and in front`, tab.ok && titled(before, title).length === 0 && titled(tab.value, title).length === 1, { before, after: tab.value });
+			judge('G5', `a tab “${title}” (the name alone) is made and in front, its tooltip “${remoteTabTooltip(name)}”`, tab.ok && titled(before, title).length === 0 && titled(tab.value, title).length === 1 && frontTab(tab.value)?.tooltip === remoteTabTooltip(name), { before, after: tab.value });
 			const clients = await waitFor(async () => (onServer.value ? clientsOf(onServer.value.id) : []), (c) => c.length >= 1, 30_000);
-			judge('G5', `the SSH side’s server has a client on ${S_NEW}`, clients.ok, { clients: clients.value });
+			judge('G5', `the SSH side’s server has a client on ${name}`, clients.ok, { clients: clients.value });
 			const started = await waitFor(async () => startsOf().slice(startsBefore), (l) => l.length >= 1, 45_000, 250);
 			const startedAt = Date.now();
 			await pause(2_000);
 			const runs = startsOf().slice(startsBefore);
 			judge('G5', `the fake claude (${X.which_claude}) is started once, in the root’s folder ${X.proj}, with no argument`, started.ok && runs.length === 1 && runs[0]!.pwd === X.proj && runs[0]!.args === '', { runs });
 			await shot('req108s2-g5-new').catch(() => undefined);
-			// 契約14: the session's row (the fake added it at its start) is in the panel by the next 5-second read.
+			// 契約14・要件111 契約3: the agent (the fake added its row at its start) is in the session's row by the next
+			// 5-second read: the row turns Claude Code and names the agent beside the session (its name differs).
 			if (!started.ok) return;
-			const row = await waitFor(readPanel, (v) => rowOf(v, S_MADE) !== null, Math.max(0, NEXT_READ_MS - (Date.now() - startedAt)), 100);
+			const holds = (v: PanelView) => {
+				const r = rowOf(v, name, 'tmux');
+				return !!r && r.kind === CLAUDE_CODE_LABEL && r.agentName === S_MADE;
+			};
+			const row = await waitFor(readPanel, holds, Math.max(0, NEXT_READ_MS - (Date.now() - startedAt)), 100);
 			const afterMs = Date.now() - startedAt;
-			const r = rowOf(row.value, S_MADE);
+			const r = rowOf(row.value, name, 'tmux');
 			if (row.ok) {
-				judge('G5', `the row ${S_MADE} of the new session is in the panel within ${NEXT_READ_MS} ms of claude’s start (the next read)`, afterMs <= NEXT_READ_MS, { after_ms: afterMs, row: r });
-				judge('G5', `...its place is “${title}”`, r?.place === title, { row: r });
+				judge('G5', `the session ${name}’s row is ${CLAUDE_CODE_LABEL} with the agent ${S_MADE} beside its name within ${NEXT_READ_MS} ms of claude’s start (the next read)`, afterMs <= NEXT_READ_MS, { after_ms: afterMs, row: r });
+				judge('G5', `...${S_MADE} has no row of its own (it is in the session’s row)`, rowOf(row.value, S_MADE, 'agent') === null, { rows: row.value.rows });
 			} else {
 				const focused = await isFocused(MAIN);
 				if (focused !== true) environment('G5', 'the window is not the app’s key window: the 5-second read runs only while it is, so the next read did not come', { after_ms: afterMs, focused, frontmost_pid: frontmostPid(), app_pid: pid });
-				else judge('G5', `the row ${S_MADE} of the new session is in the panel within ${NEXT_READ_MS} ms of claude’s start (the next read)`, false, { after_ms: afterMs, rows: row.value.rows });
+				else judge('G5', `the session ${name}’s row is ${CLAUDE_CODE_LABEL} with the agent ${S_MADE} beside its name within ${NEXT_READ_MS} ms of claude’s start (the next read)`, false, { after_ms: afterMs, row: r, rows: row.value.rows });
 			}
 		});
 
-		it('G8: the row of a worktree outside the root opens its claude-attach tab on the machine (Issue #1022・契約12 (j))', async function () {
+		it('G8: the row of a worktree outside the root attaches inside a new tmux session of the root on the machine (Issue #1022・要件109 契約8)', async function () {
 			if (!usable) return this.skip();
 			if (!g1ok) throw new Error('G1 did not list the rows');
-			const id = X.wt_id;
 			const listed = await waitFor(readPanel, (v) => rowOf(v, S_WT) !== null, 15_000, 250);
 			must('G8', `the panel lists ${S_WT} (the worktree outside the root, ${X.wt})`, listed.ok, { rows: listed.value.rows });
-			const before = await tabs();
 			const mark = await ipcMark();
-			const logMark = sshLog().length;
-			const attachBefore = attachesOf(id).length;
-			const pathsBefore = attachPathsOf(id).length;
-			must('G8', `the row of ${S_WT} is pressed`, await pressRow(S_WT));
-			const title = claudeTabTitle(S_WT);
-			const t = await waitFor(tabs, (l) => frontTab(l)?.title === title, 30_000);
-			const open = await answered(mark, 'agent_panel_open', 30_000);
-			judge('G8', `agent_panel_open answers attach ${id} on host ${X.alias}`, !!open && open.ok && bodyOf(open).action === 'attach' && bodyOf(open).id === id && bodyOf(open).host === X.alias, { answer: open && brief([open]) });
-			judge('G8', `exactly one tab “${title}” after the press, none before, and it is in front`, t.ok && titled(t.value, title).length === 1 && titled(before, title).length === 0, { before, after: t.value });
-			const att = await answered(mark, 'claude_attach_open', 30_000);
-			judge('G8', `claude_attach_open is asked with the session id ${id} and answers`, !!att && att.ok && argOf(att, 'sessionId') === id, { claude_attach_open: att && brief([att]) });
-			const runs = await waitFor(() => attachesOf(id).slice(attachBefore), (l) => l.length >= 1, 30_000);
-			await pause(2_000);
-			const all = attachesOf(id).slice(attachBefore);
-			judge('G8', `the fake claude on ${X.alias} got “attach ${id}” once, over ssh`, runs.ok && all.length === 1 && all[0]!.side === 'ssh', { runs: all });
-			const lines = sshLog().slice(logMark);
-			judge('G8', `the tab’s login shell ran ${claudeAttachWant(id)}`, lines.filter((l) => isClaudeAttachLine(l, id)).length === 1, { ssh_log: lines, want: claudeAttachWant(id) });
-			const paths = attachPathsOf(id).slice(pathsBefore);
-			judge('G8', `the fake claude got the read's PATH (it holds ${X.node_bin})`, paths.length === 1 && paths[0]!.path.split(':').includes(X.node_bin), { paths });
+			await judgeBackgroundAttach('G8', S_WT, X.wt_id);
 			const v = await readPanel();
 			judge('G8', 'no one line in the panel (the row was found)', v.clickNotice === null, { clickNotice: v.clickNotice });
-			fact('G8', 'the IPC after the press', { ipc: brief(await ipcAfter(mark)) });
-			await shot('req108s2-g8-worktree').catch(() => undefined);
+			fact('G8', 'the IPC after the presses', { ipc: brief(await ipcAfter(mark)) });
 		});
 
 		it('G7: the sshd stopped: one line instead of the rows, no row left, “+” greyed (契約14・AC-108-5)', async function () {
@@ -1030,7 +1187,7 @@ describe('要件108 ステージ2 AC-108-11 gate: the Agents panel of an ssh roo
 			const mark = await ipcMark();
 			const stopped = execFileSync(path.resolve('scripts/e2e-sshd.sh'), ['stop', X.sshd_dir], { encoding: 'utf8', timeout: 30_000, stdio: ['ignore', 'pipe', 'pipe'] });
 			fact('G7', 'scripts/e2e-sshd.sh stop', { out: stopped });
-			const failed = (v: PanelView) => v.notice !== null && v.rows.length === 0;
+			const failed = (v: PanelView) => v.lines.length > 0 && v.rows.length === 0;
 			let r = await waitFor(readPanel, failed, 30_000, 500);
 			let nudged = false;
 			if (!r.ok) {
@@ -1054,10 +1211,19 @@ describe('要件108 ステージ2 AC-108-11 gate: the Agents panel of an ssh roo
 			const failing = lists.filter((c) => typeof bodyOf(c).failure === 'string' && (bodyOf(c).failure as string).length > 0);
 			const last = failing.at(-1);
 			const reason = last ? String(bodyOf(last).failure) : '';
-			fact('G7', 'the panel and the listing after the stop', { view: r.value, nudged, list_nudged: listNudged, agent_panel_list: brief(lists.slice(-3)) });
+			// 要件111: the panel reads the machine's tmux sessions too (tmux_list); its failure is the same machine's.
+			const tmuxReasons = (await ipcAfter(mark, 'tmux_list'))
+				.filter(isAnswered)
+				.map((c) => (bodyOf(c).remoteFailure as { reason?: string } | undefined)?.reason)
+				.filter((s): s is string => typeof s === 'string' && s.length > 0);
+			fact('G7', 'the panel and the listing after the stop', { view: r.value, nudged, list_nudged: listNudged, agent_panel_list: brief(lists.slice(-3)), tmux_failures: tmuxReasons.slice(-3) });
 			judge('G7', 'agent_panel_list answers the failure (remote, a reason, no rows)', !!last && bodyOf(last).remote === true && (bodyOf(last).rows as unknown[] | undefined)?.length === 0 && reason.length > 0, { reason });
-			judge('G7', 'the panel shows exactly one line, the reason the listing gave', r.ok && r.value.lines.length === 1 && r.value.notice === reason, { lines: r.value.lines, reason });
-			judge('G7', 'no row is left (the last rows are not shown)', r.value.rows.length === 0, { rows: r.value.rows });
+			judge('G7', 'the panel shows exactly one line, the reason the listings gave (agent_panel_list’s failure, or tmux_list’s remoteFailure)', r.ok && r.value.lines.length === 1 && (failing.some((c) => String(bodyOf(c).failure) === r.value.lines[0]) || tmuxReasons.includes(r.value.lines[0]!)), {
+				lines: r.value.lines,
+				reason,
+				tmux_failures: tmuxReasons.slice(-3),
+			});
+			judge('G7', 'no row is left (the last rows are not shown: neither a session’s nor an agent’s)', r.value.rows.length === 0, { rows: r.value.rows });
 			judge('G7', '“+” is greyed', r.value.plusDisabled === true, { plusDisabled: r.value.plusDisabled });
 			judge('G7', `“${AGENTS_PANEL_REMOTE_MESSAGE}” is not shown`, !r.value.text.includes(AGENTS_PANEL_REMOTE_MESSAGE), { text: r.value.text });
 		});
@@ -1066,7 +1232,7 @@ describe('要件108 ステージ2 AC-108-11 gate: the Agents panel of an ssh roo
 		let ready = false;
 		let win: string | null = null;
 		let tmuxTabId: string | null = null;
-		let claudeTabId: string | null = null;
+		let bgTabId: string | null = null;
 
 		it('S0: the Agents window lists the machine’s rows (registered) in the card of the root', async function () {
 			if (!usable) return this.skip();
@@ -1094,7 +1260,7 @@ describe('要件108 ステージ2 AC-108-11 gate: the Agents panel of an ssh roo
 			await switchTo(MAIN);
 		});
 
-		it('G6: a remote row of the Agents window opens / brings forward the ssh root’s window and shows its tmux / claude-attach tab there (契約12b・AC-108-12)', async function () {
+		it('G6: a remote row of the Agents window opens / brings forward the ssh root’s window and shows its tmux tab there (契約12b・AC-108-12・要件109 契約8)', async function () {
 			if (!usable) return this.skip();
 			if (!ready) throw new Error('S0 did not list the rows');
 			const session = sessionOn(S_AGENT);
@@ -1102,8 +1268,11 @@ describe('要件108 ステージ2 AC-108-11 gate: the Agents panel of an ssh roo
 				environment('G6', `the SSH side has no ${S_AGENT}`);
 				return;
 			}
-			const tmuxTitle = tmuxTabTitle(S_AGENT);
-			const claudeTitle = claudeTabTitle(S_BG);
+			const tmuxTitle = sessionTabTitle(S_AGENT);
+			// 要件109 契約8: a Background row is attached inside a new tmux session of the root on the machine (its tab: the
+			// session's name alone, 要件111 契約11).
+			const bgSession = attachSessionName(S_BG);
+			const bgTitle = sessionTabTitle(bgSession);
 
 			// a) g108-agent: the root has no window — one is opened and the tmux tab is there.
 			const activeBefore = resetAgentFocus();
@@ -1128,26 +1297,29 @@ describe('要件108 ステージ2 AC-108-11 gate: the Agents panel of an ssh roo
 			judge('G6', `a) the tab ran ssh -t ${X.alias} '<tmux>' -u attach-session -t '${session.id}'`, attachLines.length === 1 && isTmuxAttachLine(attachLines[0]!, session.id), { ssh_log: sshLog().slice(logMark) });
 			await inWindow(win!, () => shot('req108s2-g6-a-tmux')).catch(() => undefined);
 
-			// b) g108-bg: the window is there — it comes forward and the claude-attach tab is made there.
+			// b) g108-bg: the window is there — it comes forward, and the row is attached inside a new tmux session of the root on
+			// the machine whose tmux tab is made there (要件109 契約8; before it, a claude-attach tab).
 			const docsB = await docWindows();
 			const attachBefore = attachesOf(X.bg_id).length;
-			const pathsBeforeB = attachPathsOf(X.bg_id).length;
+			const serverBeforeB = serverSessions();
 			const logMarkB = sshLog().length;
 			const pb = await pressAgentsRow('G6', byName[S_BG]!);
 			judge('G6', `b) ${S_BG}: agents_open_root answers focused (the window of ${X.proj_uri} is open)`, actionOf(pb.answer) === 'focused', { how: pb.how, answer: pb.answer && pb.answer.body });
 			await judgeFront('G6', 'b) the window of the root', win!);
-			const tb = await inWindow(win!, () => waitFor(() => safe(tabs, [] as TabInfo[]), (l) => frontTab(l)?.title === claudeTitle, 30_000, 300));
-			claudeTabId = titled(tb.value, claudeTitle)[0]?.id ?? null;
-			judge('G6', `b) in that window exactly one tab “${claudeTitle}” is in front`, tb.ok && titled(tb.value, claudeTitle).length === 1, { tabs: tb.value });
+			const tb = await inWindow(win!, () => waitFor(() => safe(tabs, [] as TabInfo[]), (l) => frontTab(l)?.title === bgTitle, 45_000, 300));
+			bgTabId = titled(tb.value, bgTitle)[0]?.id ?? null;
+			judge('G6', `b) in that window exactly one tab “${bgTitle}” is in front`, tb.ok && titled(tb.value, bgTitle).length === 1, { tabs: tb.value });
+			const madeB = await waitFor(async () => sessionOn(bgSession), (s) => s !== null, 20_000);
+			const addedB = serverSessions().filter((s) => !serverBeforeB.some((x) => x.id === s.id));
+			judge('G6', `b) the SSH side gains exactly one session, ${bgSession}, in the root ${X.proj}`, madeB.ok && addedB.length === 1 && addedB[0]!.name === bgSession && trimSlash(madeB.value?.path ?? '') === X.proj, { added: addedB });
 			const runs = await waitFor(() => attachesOf(X.bg_id).slice(attachBefore), (l) => l.length >= 1, 30_000);
 			await pause(2_000);
 			const all = attachesOf(X.bg_id).slice(attachBefore);
-			judge('G6', `b) the fake claude got “attach ${X.bg_id}” once, over ssh`, runs.ok && all.length === 1 && all[0]!.side === 'ssh', { runs: all });
-			judge('G6', `b) the tab ran ${claudeAttachWant(X.bg_id)}`, sshLog().slice(logMarkB).filter((l) => isClaudeAttachLine(l, X.bg_id)).length === 1, { ssh_log: sshLog().slice(logMarkB), want: claudeAttachWant(X.bg_id) });
-			const pathsB = attachPathsOf(X.bg_id).slice(pathsBeforeB);
-			judge('G6', `b) the fake claude got the read's PATH (it holds ${X.node_bin})`, pathsB.length === 1 && pathsB[0]!.path.split(':').includes(X.node_bin), { paths: pathsB, node_bin: X.node_bin, remote_path: X.remote_path });
+			judge('G6', `b) the fake claude got “attach ${X.bg_id}” once, in the root’s folder (typed into the new session’s shell)`, runs.ok && all.length === 1 && all[0]!.pwd === X.proj, { runs: all });
+			const linesB = sshLog().slice(logMarkB);
+			judge('G6', `b) the tab ran ssh -t ${X.alias} '<tmux>' -u attach-session on the new session, and no claude-attach (${claudeAttachWant(X.bg_id)})`, !!madeB.value && linesB.filter((l) => isTmuxAttachLine(l, madeB.value!.id)).length === 1 && !linesB.some((l) => isClaudeAttachLine(l, X.bg_id)), { ssh_log: linesB });
 			judge('G6', 'b) no document window was added', same(await docWindows(), docsB), { before: docsB, after: await docWindows() });
-			await inWindow(win!, () => shot('req108s2-g6-b-claude')).catch(() => undefined);
+			await inWindow(win!, () => shot('req108s2-g6-b-tmux-attach')).catch(() => undefined);
 
 			// c) g108-agent again: the tmux tab comes to the front; none is added, no new client, no new attach.
 			const tabsC = await inWindow(win!, () => tabs());
@@ -1163,23 +1335,25 @@ describe('要件108 ステージ2 AC-108-11 gate: the Agents panel of an ssh roo
 			judge('G6', 'c) no new attach (ssh line) and no new client', !sshLog().slice(logMarkC).some((x) => x.includes('attach-session')) && clientsOf(session.id).length <= clientsC.length, { ssh_log: sshLog().slice(logMarkC), before: clientsC, after: clientsOf(session.id) });
 			judge('G6', 'c) no document window was added', same(await docWindows(), docsB));
 
-			// d) g108-bg again: the claude-attach tab comes to the front; none is added, no second attach.
+			// d) g108-bg again: the tmux tab made by b) comes to the front; none is added, no session is made, no second attach.
 			const tabsD = await inWindow(win!, () => tabs());
+			const serverD = serverSessions();
 			const pd = await pressAgentsRow('G6', byName[S_BG]!);
 			judge('G6', `d) ${S_BG} again: agents_open_root answers focused`, actionOf(pd.answer) === 'focused', { answer: pd.answer && pd.answer.body });
-			const td = await inWindow(win!, () => waitFor(() => safe(tabs, [] as TabInfo[]), (l) => frontTab(l)?.id === claudeTabId, 20_000, 300));
-			judge('G6', `d) the tab “${claudeTitle}” made by b) is in front again`, td.ok && claudeTabId !== null, { front: frontTab(td.value), tab: claudeTabId });
+			const td = await inWindow(win!, () => waitFor(() => safe(tabs, [] as TabInfo[]), (l) => frontTab(l)?.id === bgTabId, 20_000, 300));
+			judge('G6', `d) the tab “${bgTitle}” made by b) is in front again`, td.ok && bgTabId !== null, { front: frontTab(td.value), tab: bgTabId });
 			await pause(3_000);
 			const tabsD2 = await inWindow(win!, () => tabs());
-			judge('G6', 'd) no tab is added in that window', sameTabs(tabsD, tabsD2) && titled(tabsD2, claudeTitle).length === 1, { before: tabsD, after: tabsD2 });
+			judge('G6', 'd) no tab is added in that window', sameTabs(tabsD, tabsD2) && titled(tabsD2, bgTitle).length === 1, { before: tabsD, after: tabsD2 });
+			judge('G6', 'd) no session is made on the SSH side', serverSessions().length === serverD.length, { before: serverD, after: serverSessions() });
 			judge('G6', `d) the fake claude got no second “attach ${X.bg_id}”`, attachesOf(X.bg_id).length === attachBefore + 1, { runs: attachesOf(X.bg_id) });
 
-			// e) g108-other: the window comes forward and its Agents panel says why in one line; no tab.
+			// e) g108-other: the window comes forward and its Sessions panel says why in one line; no tab.
 			const tabsE = await inWindow(win!, () => tabs());
 			const pe = await pressAgentsRow('G6', byName[S_OTHER]!);
 			judge('G6', `e) ${S_OTHER}: agents_open_root answers focused`, actionOf(pe.answer) === 'focused', { answer: pe.answer && pe.answer.body });
 			const le = await inWindow(win!, () => waitFor(() => safe(readPanel, null as PanelView | null), (v) => v?.clickNotice != null, 10_000, 150));
-			judge('G6', `e) that window’s Agents panel shows “${OTHER_NOTICE}”`, le.value?.clickNotice === OTHER_NOTICE, { clickNotice: le.value?.clickNotice ?? null });
+			judge('G6', `e) that window’s Sessions panel shows “${OTHER_NOTICE}”`, le.value?.clickNotice === OTHER_NOTICE, { clickNotice: le.value?.clickNotice ?? null });
 			await pause(2_000);
 			const tabsE2 = await inWindow(win!, () => tabs());
 			judge('G6', 'e) no tab is added in that window', sameTabs(tabsE, tabsE2), { before: tabsE, after: tabsE2 });
@@ -1187,29 +1361,33 @@ describe('要件108 ステージ2 AC-108-11 gate: the Agents panel of an ssh roo
 			await inWindow(win!, () => shot('req108s2-g6-e-other')).catch(() => undefined);
 
 			// f) Issue #1022: g108-wt (cwd: the worktree outside the root; root: the root) — the window of the root comes forward
-			// and its claude-attach tab is made there (the window's Agents panel finds the row in its range).
+			// and the row is attached inside a new tmux session of the root there (the window's Sessions panel finds the row in
+			// its range; 要件109 契約8 — before it, a claude-attach tab).
 			const wtRow = byName[S_WT];
 			if (!judge('G6', `f) ${S_WT} is a row of the Agents window (S0)`, !!wtRow)) return;
-			const wtTitle = claudeTabTitle(S_WT);
+			const wtSession = attachSessionName(S_WT);
+			const wtTitle = sessionTabTitle(wtSession);
 			const tabsF = await inWindow(win!, () => tabs());
 			const attachF = attachesOf(X.wt_id).length;
-			const pathsF = attachPathsOf(X.wt_id).length;
+			const serverF = serverSessions();
 			const logMarkF = sshLog().length;
 			const pf = await pressAgentsRow('G6', wtRow!);
 			judge('G6', `f) ${S_WT}: agents_open_root answers focused (the window of its root ${X.proj_uri})`, actionOf(pf.answer) === 'focused', { how: pf.how, answer: pf.answer && pf.answer.body });
 			await judgeFront('G6', 'f) the window of the root', win!);
-			const tf = await inWindow(win!, () => waitFor(() => safe(tabs, [] as TabInfo[]), (l) => frontTab(l)?.title === wtTitle, 30_000, 300));
+			const tf = await inWindow(win!, () => waitFor(() => safe(tabs, [] as TabInfo[]), (l) => frontTab(l)?.title === wtTitle, 45_000, 300));
 			judge('G6', `f) in that window exactly one tab “${wtTitle}” is in front (none before)`, tf.ok && titled(tf.value, wtTitle).length === 1 && titled(tabsF, wtTitle).length === 0, { before: tabsF, after: tf.value });
+			const madeF = await waitFor(async () => sessionOn(wtSession), (s) => s !== null, 20_000);
+			const addedF = serverSessions().filter((s) => !serverF.some((x) => x.id === s.id));
+			judge('G6', `f) the SSH side gains exactly one session, ${wtSession}, in the root ${X.proj}`, madeF.ok && addedF.length === 1 && addedF[0]!.name === wtSession && trimSlash(madeF.value?.path ?? '') === X.proj, { added: addedF });
 			const runsF = await waitFor(() => attachesOf(X.wt_id).slice(attachF), (l) => l.length >= 1, 30_000);
 			await pause(2_000);
 			const allF = attachesOf(X.wt_id).slice(attachF);
-			judge('G6', `f) the fake claude got “attach ${X.wt_id}” once, over ssh`, runsF.ok && allF.length === 1 && allF[0]!.side === 'ssh', { runs: allF });
-			judge('G6', `f) the tab ran ${claudeAttachWant(X.wt_id)}`, sshLog().slice(logMarkF).filter((l) => isClaudeAttachLine(l, X.wt_id)).length === 1, { ssh_log: sshLog().slice(logMarkF), want: claudeAttachWant(X.wt_id) });
-			const pathsFF = attachPathsOf(X.wt_id).slice(pathsF);
-			judge('G6', `f) the fake claude got the read's PATH (it holds ${X.node_bin})`, pathsFF.length === 1 && pathsFF[0]!.path.split(':').includes(X.node_bin), { paths: pathsFF });
+			judge('G6', `f) the fake claude got “attach ${X.wt_id}” once, in the root’s folder`, runsF.ok && allF.length === 1 && allF[0]!.pwd === X.proj, { runs: allF });
+			const linesF = sshLog().slice(logMarkF);
+			judge('G6', `f) the tab ran ssh -t ${X.alias} '<tmux>' -u attach-session on the new session, and no claude-attach`, !!madeF.value && linesF.filter((l) => isTmuxAttachLine(l, madeF.value!.id)).length === 1 && !linesF.some((l) => isClaudeAttachLine(l, X.wt_id)), { ssh_log: linesF });
 			const lf = await inWindow(win!, () => safe(readPanel, null as PanelView | null));
 			// (e)'s line may still be on its 4 seconds; any other line means the row was not found there.
-			judge('G6', 'f) no new one line in that window’s Agents panel (the row was found there)', lf?.clickNotice == null || lf.clickNotice === OTHER_NOTICE, { clickNotice: lf?.clickNotice ?? null });
+			judge('G6', 'f) no new one line in that window’s Sessions panel (the row was found there)', lf?.clickNotice == null || lf.clickNotice === OTHER_NOTICE, { clickNotice: lf?.clickNotice ?? null });
 			judge('G6', 'f) no document window was added', same(await docWindows(), docsB));
 			await inWindow(win!, () => shot('req108s2-g6-f-worktree')).catch(() => undefined);
 		});

@@ -9,7 +9,8 @@
  *      「最後の拡張子」だけで判定する(ディレクトリ名中のドットは無視)
  *    - markdown: md / markdown / mdx(大文字小文字不問)
  *      根拠: 既存判定 looks_like_markdown(src-tauri/src/window/manager.rs:59)と
- *      Viewer.svelte:106 の /\.(md|markdown|mdx)$/i に一致させる
+ *      当時の Viewer.svelte の本文のリンクの /\.(md|markdown|mdx)$/i に一致させる
+ *      (本文のリンクの判定は Issue #401 で src/lib/body-link-click.ts の planBodyLinkClick に移った)
  *    - binary: 既知バイナリ拡張子のブロックリスト(大文字小文字不問)。
  *      本テストが固定する代表例: zip gz exe dll woff2 mp3
  *      (png jpg jpeg gif webp bmp ico は要件#16 により image 分類へ、mp4 は

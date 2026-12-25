@@ -72,16 +72,18 @@ import {
  *        back (`unminimize`)
  *   G2   AC-103-3: a root without a window — exactly one document window is added, opened on that root with no file,
  *        in front; pressed again nothing is added
- *   G3   AC-103-4 契約1 の 2: the session in that window — tmux: a `tmux: <session>` tab in front (one, also after a
- *        second press), the agent's window and pane active on the throwaway server; Background: a `claude: <name>` tab
- *        and the fake `claude` got `attach <id>` once (no second one on a second press); another place (Other): the
- *        window only, its Agents panel says `Running in Other — it can't be shown here.` (no tab, no tmux client, no
- *        attach). Each on BOTH ways: a window that was open (the event) and a window just opened (the hand-off at
- *        its start)
+ *   G3   AC-103-4 契約1 の 2: the session in that window — tmux: a tab titled with the session's name only (`<session>`,
+ *        要件111 契約11; `tmux: <session>` before it) in front (one, also after a second press), the agent's window and
+ *        pane active on the throwaway server; Background: a `claude: <name>` tab and the fake `claude` got
+ *        `attach <id>` once (no second one on a second press); another place (Other): the window only, its Sessions
+ *        panel (要件111 契約1; the Agents panel before it) says `Running in Other — it can't be shown here.` (no tab, no
+ *        tmux client, no attach). Each on BOTH ways: a window that was open (the event) and a window just opened (the
+ *        hand-off at its start)
  *   G4   the hand-off happens once: asked again from the new window `agent_root_pending` answers nothing; after the
  *        page of a new window is loaded again there is no second tab and the one line does not come again
- *   G5   with the Agents panel hidden: tmux and Background open their tabs and the panel stays hidden; only the row
- *        of another place shows the panel with its one line — also in a window just opened
+ *   G5   with the Sessions panel hidden (View ▸ Panels ▸ Sessions; 要件111 契約1): tmux and Background open their tabs
+ *        and the panel stays hidden; only the row of another place shows the panel with its one line — also in a
+ *        window just opened
  *   G6   Go ▸ Dashboard up in the root's window: the press closes it and the session (or the one line) shows
  *   G7   AC-103-5 (`ssh`): a remote row opens ONE window on ssh://<host><root> in front; a second row of that root
  *        adds none and brings it forward; the row of the first window's root brings `main` forward; no tmux tab, no
@@ -89,9 +91,11 @@ import {
  *   G8   a row without a root: no window is added, none comes forward; only agents_mark_read is sent
  *   G9   AC-103-7 契約3 の 2: the title of the row's first button — `Open <root> in Vellis` without a window of the root,
  *        `Show <root>` with one; `Show …` after a press opened the window; `Open … in Vellis` again after that window
- *        was closed; none on the Vellis group's row and on a row without a root
- *   G10  a row of the Vellis group as before: its window and terminal tab come forward, no window is added, the page
- *        sends agents_focus_session (never agents_open_root)
+ *        was closed; none on a row without a root (the Vellis group's row was judged in G10 — see G10)
+ *   G10  not judged since 要件111 (契約9: a local root's window can no longer make a terminal that runs without tmux —
+ *        File ▸ New Terminal Tab is gone and Open in Terminal makes a tmux session —, so no row of the Vellis group can
+ *        be prepared here; one fact says so). Before: a row of the Vellis group as before — its window and terminal
+ *        tab come forward, no window is added, the page sends agents_focus_session (never agents_open_root)
  *   G11  契約2 の 6: a window on the history picker whose folder behind the picker is the row's root is not taken for
  *        the root's window (the row says `Open …`, the press opens another window, the picker stays); once the folder
  *        is chosen in the picker that window is the root's
@@ -116,7 +120,9 @@ import {
  *        start, the event to a window that is open; pressed again the tab comes forward, no second one) and also with
  *        the panel hidden (it stays hidden, as a Background row's does in G5); no one line in any of them (neither
  *        `This session can't be shown here.` nor `Not running under this folder — it can't be shown here.`), no tmux
- *        tab. Before 要件106: no tab, and that window's Agents panel said `Not running under this folder — …`
+ *        tab. Before 要件106: no tab, and that window's Agents panel said `Not running under this folder — …` (the
+ *        panel is the Sessions panel since 要件111; a tmux tab is told by the throwaway server's session names, as its
+ *        title is the session's name only)
  *   G18  試用での確認項目 2, judged (2026-12-11, 由谷「機械で確認できるものが多くないですか？」; `main`): the window brought
  *        forward keeps its frame (±2 pt) and is whole on one screen's visible area; a new window opens 24 pt right of
  *        and below the front document window (cascade_from), 1280 × 800, whole on one screen; with the front window
@@ -130,8 +136,8 @@ import {
  *   the last `it` fails when any judgement failed or any gate was stopped by the environment
  *
  * The number of judgements of a run in which everything passes (counted by reading the spec; the last line of the
- * report has the real one): `main` 303 (300 on the device 2026-12-11: 279 + G18 10 + G17 11; 要件106 R1 made G16 27, three
- * more) — S0 4, G1 22, G2 36, G3 28, G4 6, G5 7, G6 9, G8 3, G9 23, G10 5, G11 18,
+ * report has the real one): `main` 298 (300 on the device 2026-12-11: 279 + G18 10 + G17 11; 要件106 R1 made G16 27, three
+ * more; 要件111 took G10's 5 away) — S0 4, G1 22, G2 36, G3 28, G4 6, G5 7, G6 9, G8 3, G9 23, G10 0 (5 before 要件111), G11 18,
  * G12 6, G13 54, G14 23, G15 11, G16 27 (251 on the device before G16 — run 3 of 2026-12-11; G16 adds 27 of its own
  * — 24 before 要件106 R1 — and 4 of G13, two at each of its first two presses) — and `ssh` 52 — S0 4, G7 20, G8 3, G9 11, G13 14 (as before:
  * nothing of 周回4 is judged in `ssh`). An environment stop takes its judgements away, so a smaller number with
@@ -152,6 +158,9 @@ import {
  * first check) and were not run on a device when written either. G16 and its fixture (the worktree beside ~/w/eta)
  * were added for 周回4 (2026-12-11, the fix of M-1 of the second check) and were not run on a device when written.
  * G16 was rewritten by 要件106 R1 (2026-12-12, 要件106 周回3; the fixture is the same) and not run on a device when written.
+ * 要件111 ステージ1 (2026-12-18, 仕様の変更に合わせる; req-111.md 契約1・9・11): the Agents panel and the tmux panel are one
+ * Sessions panel (`panel-sessions`, View ▸ Panels ▸ Sessions = `menu_toggle_panel` "sessions"), a tmux tab's title is
+ * the session's name only, and G10 has nothing left to prepare (see G10). Not run on a device when written.
  */
 
 const DEVICE = process.env.VELLIS_GATE_DEVICE === '1';
@@ -186,9 +195,10 @@ const COULD_NOT_OPEN_FOLDER = 'Could not open the folder:';
 const MENU_TOGGLE_PANEL_EVENT = 'menu_toggle_panel';
 const MENU_DASHBOARD_EVENT = 'menu_dashboard';
 const MENU_NEW_TAB_EVENT = 'menu_new_tab';
-const MENU_NEW_TERMINAL_TAB_EVENT = 'menu_new_terminal_tab';
+/** 要件111 契約1: the one panel of the sessions (the Agents panel of 要件102 and the tmux panel of 要件95 before it). */
+const SESSIONS_PANEL = 'sessions';
 /** What the recorder keeps with arguments and answers: in a document window, in the Agents window. */
-const DOC_CAPTURE = ['agent_panel_open', 'tmux_open', 'claude_attach_open', 'terminal_spawn', 'agents_report_records', 'new_window', 'agent_root_pending'];
+const DOC_CAPTURE = ['agent_panel_open', 'tmux_open', 'claude_attach_open', 'agents_report_records', 'new_window', 'agent_root_pending'];
 const AGENTS_CAPTURE = ['agents_mark_read', 'agents_open_root', 'agents_root_windows', 'agents_snapshot', 'agents_focus_session', 'agents_set_always_on_top', 'agent_root_pending'];
 
 // --- judgement ---------------------------------------------------------------------------------
@@ -692,6 +702,8 @@ async function bringDocFront(gate: string, label: string): Promise<boolean> {
 interface TabInfo {
 	id: string;
 	title: string;
+	/** The tab's hover text (its `title` attribute); null when it has none. */
+	tooltip: string | null;
 	selected: boolean;
 	group: string;
 	focused: boolean;
@@ -703,6 +715,7 @@ async function tabs(): Promise<TabInfo[]> {
 			return {
 				id: el.dataset.tabId ?? '',
 				title: (el.querySelector('.tab-title')?.textContent ?? '').trim(),
+				tooltip: el.getAttribute('title'),
 				selected: el.getAttribute('aria-selected') === 'true',
 				group: g?.dataset.groupId ?? '',
 				focused: g?.dataset.focused === 'true',
@@ -711,7 +724,19 @@ async function tabs(): Promise<TabInfo[]> {
 	);
 }
 const frontTab = (list: TabInfo[]) => list.find((t) => t.focused && t.selected) ?? null;
-const isSessionTab = (t: TabInfo) => t.title.startsWith('tmux:') || t.title.startsWith('claude:');
+/**
+ * The names of the sessions on the gate's throwaway tmux server (`main`; set in `before`, none in `ssh`). 要件111 契約11:
+ * a tmux tab's title is its session's name only, so a tab is told for a tmux tab by these names.
+ */
+let tmuxSessionNames: () => string[] = () => [];
+let tmuxNamesRead = { at: 0, names: [] as string[] };
+function knownTmuxNames(): string[] {
+	if (Date.now() - tmuxNamesRead.at > 2_000) tmuxNamesRead = { at: Date.now(), names: tmuxSessionNames() };
+	return tmuxNamesRead.names;
+}
+/** A tmux tab: titled with a session's name on the throwaway server, or a remote one (its hover text `tmux: <name> on <host>`). */
+const isTmuxTab = (t: TabInfo) => (t.tooltip ?? '').startsWith('tmux: ') || knownTmuxNames().includes(t.title);
+const isSessionTab = (t: TabInfo) => isTmuxTab(t) || t.title.startsWith('claude:');
 async function activateTab(id: string): Promise<boolean> {
 	await browser.execute((tid) => {
 		document.querySelector<HTMLElement>(`.tab-strip .tab[data-tab-id="${tid}"]`)?.click();
@@ -746,19 +771,21 @@ async function otherTabToFront(label: string, keep?: string): Promise<boolean> {
 interface PanelFacts {
 	present: boolean;
 	side: string | null;
+	/** The testids of the panel's rows (`tmux-row-<id>` of a tmux session, `agents-row-<key>` of an agent). */
 	rows: string[];
 	clickNotice: string | null;
 }
+/** The Sessions panel of the current window (要件111 契約1; the Agents panel before it). */
 async function panelFacts(): Promise<PanelFacts> {
 	return browser.execute(() => {
 		const collapse = (s: string | null | undefined) => (s ?? '').replace(/\s+/g, ' ').trim();
-		const section = document.querySelector('[data-testid="panel-agents"]');
-		const panel = section?.querySelector('.agents-panel') ?? null;
+		const section = document.querySelector('[data-testid="panel-sessions"]');
+		const panel = section?.querySelector('.sessions-panel') ?? null;
 		const line = panel?.querySelector('[data-testid="agents-click-notice"]') ?? null;
 		return {
 			present: panel !== null,
 			side: section?.closest<HTMLElement>('aside.sidebar')?.dataset.side ?? null,
-			rows: panel ? Array.from(panel.querySelectorAll<HTMLElement>('[data-testid^="agents-row-"]')).map((b) => (b.getAttribute('data-testid') ?? '').replace(/^agents-row-/, '')) : [],
+			rows: panel ? Array.from(panel.querySelectorAll<HTMLElement>('[data-testid^="tmux-row-"], [data-testid^="agents-row-"]')).map((b) => b.getAttribute('data-testid') ?? '') : [],
 			clickNotice: line ? collapse(line.textContent) : null,
 		};
 	});
@@ -770,7 +797,7 @@ interface NoticeWatch {
 	panel_present: boolean;
 	sessionTabs: string[];
 }
-/** Watch the current window for `ms`: the Agents panel's one line (it stays 4 s), and any session tab. */
+/** Watch the current window for `ms`: the Sessions panel's one line (it stays 4 s), and any session tab. */
 async function watchNotice(ms: number, stopWhenSeen = true): Promise<NoticeWatch> {
 	const start = Date.now();
 	const out: NoticeWatch = { seen: false, text: null, after_ms: null, panel_present: false, sessionTabs: [] };
@@ -819,11 +846,11 @@ async function reloadPage(): Promise<boolean> {
 	});
 	return (await waitFor(() => safe(() => browser.execute(() => (window as unknown as { __g103_old?: boolean }).__g103_old !== true && document.readyState !== 'loading'), false), (v) => v, 30_000, 150)).ok;
 }
-/** View ▸ Panels ▸ Agents in the window `label` (the current one) until the panel is shown / hidden. */
-async function setAgentsPanel(label: string, shown: boolean): Promise<boolean> {
+/** View ▸ Panels ▸ Sessions in the window `label` (the current one) until the panel is shown / hidden. */
+async function setSessionsPanel(label: string, shown: boolean): Promise<boolean> {
 	for (let i = 0; i < 2; i++) {
 		if ((await panelFacts()).present === shown) return true;
-		await emitTo(label, MENU_TOGGLE_PANEL_EVENT, 'agents');
+		await emitTo(label, MENU_TOGGLE_PANEL_EVENT, SESSIONS_PANEL);
 		await waitFor(panelFacts, (q) => q.present === shown, 5_000);
 	}
 	return (await panelFacts()).present === shown;
@@ -983,10 +1010,11 @@ async function ipcSince(mark: IpcMark): Promise<AgentsIpc> {
 const emptyArgs = (a: unknown) => a === null || a === undefined || (typeof a === 'object' && !Array.isArray(a) && Object.keys(a as object).length === 0);
 /**
  * G13 at one press: what the Agents page sent. `root` = a row with a root outside the Vellis group, `noroot` = a row
- * without a root, `vellis` = a row of the Vellis group. `agents_snapshot` (要件94: the page takes the list again when
- * its window gets the focus; no argument) is not one of the three and is recorded as a fact when it is seen.
+ * without a root (a row of the Vellis group, `vellis`, went with G10: 要件111 契約9). `agents_snapshot` (要件94: the page
+ * takes the list again when its window gets the focus; no argument) is not one of them and is recorded as a fact when it
+ * is seen.
  */
-function judgeIpc(row: ARow, ipc: AgentsIpc, kind: 'root' | 'noroot' | 'vellis', sessionId?: number): void {
+function judgeIpc(row: ARow, ipc: AgentsIpc, kind: 'root' | 'noroot'): void {
 	const of = (cmd: string) => ipc.captured.filter((c) => c.cmd === cmd);
 	const keyOnly = (c: CapturedIpc | undefined) => !!c && canon(c.args) === canon({ key: row.key });
 	const markRead = of('agents_mark_read');
@@ -1000,13 +1028,10 @@ function judgeIpc(row: ARow, ipc: AgentsIpc, kind: 'root' | 'noroot' | 'vellis',
 		const other = ipc.commands.filter((c) => !['agents_mark_read', 'agents_open_root', 'agents_root_windows', 'agents_snapshot'].includes(c));
 		judge('G13', `${row.name}: the press sent agents_mark_read and agents_open_root once each, with the row’s key and nothing else`, markRead.length === 1 && keyOnly(markRead[0]) && openRoot.length === 1 && keyOnly(openRoot[0]), base);
 		judge('G13', `${row.name}: besides those two the Agents page sent only agents_root_windows, without an argument (no path, root or host leaves the page)`, other.length === 0 && rootWindows.length >= 1 && rootWindows.every((c) => emptyArgs(c.args)) && snapshotsBare, { ...base, other });
-	} else if (kind === 'noroot') {
+	} else {
 		const other = ipc.commands.filter((c) => !['agents_mark_read', 'agents_root_windows', 'agents_snapshot'].includes(c));
 		judge('G8', `${row.name}: the press sent agents_mark_read once with the row’s key (it is read) and no agents_open_root`, markRead.length === 1 && keyOnly(markRead[0]) && openRoot.length === 0, base);
 		judge('G13', `${row.name}: nothing else left the Agents page (agents_root_windows without an argument at most)`, other.length === 0 && rootWindows.every((c) => emptyArgs(c.args)) && snapshotsBare, { ...base, other });
-	} else {
-		const focus = of('agents_focus_session');
-		judge('G10', `${row.name}: the press sent agents_focus_session with the terminal’s session id (the way of 要件94) and no agents_open_root`, focus.length >= 1 && focus.every((c) => canon(c.args) === canon({ sessionId })) && openRoot.length === 0, { ...base, focus_session: focus.map((c) => c.args) });
 	}
 }
 
@@ -1172,6 +1197,13 @@ describe('要件103 gate: a row of the Agents window opens the Vellis window of 
 		host = MAIN;
 		if (SSH) exs = readExpect<ExpectSsh>();
 		else exm = readExpect<ExpectMain>();
+		const tmuxEx = exm;
+		if (tmuxEx) {
+			tmuxSessionNames = () => {
+				const out = tmuxOr(tmuxEx, ['list-sessions', '-F', '#{session_name}']);
+				return out.startsWith('ERROR:') ? [] : out.split('\n').filter(Boolean);
+			};
+		}
 		pid = appPid();
 		await prepareDoc();
 		// A locked screen empties the windows' AX: wait for it, then stop (never green).
@@ -1265,7 +1297,8 @@ describe('要件103 gate: a row of the Agents window opens the Vellis window of 
 			const e = exm!;
 			const row = R('p103-a-tmux');
 			const session = e.tmux.a_session;
-			const title = `tmux: ${session}`;
+			// 要件111 契約11: the tmux tab's title is the session's name only (`tmux: <session>` before).
+			const title = session;
 			const before = await docWindows();
 			const activeBefore = activeOf(e, e.tmux.a_pane);
 			const docMark = await inWindow(MAIN, async () => (await readCapturedIpc()).length);
@@ -1276,7 +1309,7 @@ describe('要件103 gate: a row of the Agents window opens the Vellis window of 
 			const tab = await waitFor(tabs, (l) => frontTab(l)?.title === title, 20_000);
 			judge('G3', `the event’s way: a "${title}" tab is in front in that window`, tab.ok, { tabs: tab.value });
 			const asked = (await capturedSince(docMark, 'agent_panel_open'))[0];
-			judge('G3', 'that window asked agent_panel_open with the row’s key only and got the tmux session (what a row of its Agents panel goes through)', canon(asked?.args) === canon({ key: row.key }) && canon(asked?.body) === canon({ action: 'tmux', session }), { asked });
+			judge('G3', 'that window asked agent_panel_open with the row’s key only and got the tmux session (what an agent’s row of its Sessions panel goes through)', canon(asked?.args) === canon({ key: row.key }) && canon(asked?.body) === canon({ action: 'tmux', session }), { asked });
 			const client = await waitFor(() => clientsOf(e), (c) => c.includes(session), 20_000, 500);
 			judge('G3', `the app’s tmux client is attached to ${session} on the throwaway server`, client.ok, { clients: client.value });
 			const act = await waitFor(() => activeOf(e, e.tmux.a_pane), (a) => a === '1 1', 5_000);
@@ -1317,7 +1350,7 @@ describe('要件103 gate: a row of the Agents window opens the Vellis window of 
 			const asked = (await capturedSince(docMark, 'agent_panel_open'))[0];
 			judge('G3', 'that window asked agent_panel_open with the row’s key only and got the attach of p103-a-bg', canon(asked?.args) === canon({ key: row.key }) && canon(asked?.body) === canon({ action: 'attach', id: 'p103-a-bg', name: 'p103-a-bg' }), { asked });
 			const opened = await waitFor(() => capturedSince(docMark, 'claude_attach_open'), (l) => l.some((c) => c.ok), 20_000);
-			judge('G3', 'claude_attach_open started the attach (ok) for the session id of the row (with the terminal’s size, as a press in the Agents panel sends it)', opened.ok && opened.value.every((c) => (c.args as { sessionId?: unknown } | null)?.sessionId === 'p103-a-bg'), { calls: opened.value.map((c) => ({ ok: c.ok, args: c.args })) });
+			judge('G3', 'claude_attach_open started the attach (ok) for the session id of the row (with the terminal’s size, as a press in the Sessions panel sends it)', opened.ok && opened.value.every((c) => (c.args as { sessionId?: unknown } | null)?.sessionId === 'p103-a-bg'), { calls: opened.value.map((c) => ({ ok: c.ok, args: c.args })) });
 			const got = await waitFor(() => attaches(e.calls, 'p103-a-bg'), (n) => n >= 1, 20_000, 500);
 			judge('G3', 'the fake claude got `attach p103-a-bg` (once)', got.value === 1, { calls: calls(e.calls) });
 			await judgeCount('G1', 'Background row: no document window was added', before, 0);
@@ -1336,7 +1369,7 @@ describe('要件103 gate: a row of the Agents window opens the Vellis window of 
 			judgeIpc(row, await ipcSince(p2.mark), 'root');
 		});
 
-		it('G1・G3 (the root’s window is open, another place): the window only, and one line in its Agents panel', async function () {
+		it('G1・G3 (the root’s window is open, another place): the window only, and one line in its Sessions panel', async function () {
 			if (!usable) return this.skip();
 			if (notReady('G3')) return;
 			const e = exm!;
@@ -1351,7 +1384,7 @@ describe('要件103 gate: a row of the Agents window opens the Vellis window of 
 			judge('G1', 'Other row: agents_open_root answered focused', actionOf(p.answer) === 'focused', { how: p.how, answer: p.answer });
 			await switchTo(MAIN);
 			const n = await watchNotice(6_000);
-			judge('G3', `the event’s way: that window’s Agents panel says "${OTHER_NOTICE}"`, n.seen && n.text === OTHER_NOTICE, { ...n });
+			judge('G3', `the event’s way: that window’s Sessions panel says "${OTHER_NOTICE}"`, n.seen && n.text === OTHER_NOTICE, { ...n });
 			judgeFront('G1', 'Other row: the window of ~/w/notes (main)', await waitFront(MAIN, 8_000), MAIN);
 			await switchTo(MAIN);
 			const asked = (await capturedSince(docMark, 'agent_panel_open'))[0];
@@ -1375,7 +1408,8 @@ describe('要件103 gate: a row of the Agents window opens the Vellis window of 
 			const e = exm!;
 			const row = R('p103-b-tmux');
 			const session = e.tmux.b_session;
-			const title = `tmux: ${session}`;
+			// 要件111 契約11: the tmux tab's title is the session's name only (`tmux: <session>` before).
+			const title = session;
 			const before = await docWindows();
 			const activeBefore = activeOf(e, e.tmux.b_pane);
 			const p = await press('G2', row);
@@ -1524,7 +1558,7 @@ describe('要件103 gate: a row of the Agents window opens the Vellis window of 
 			judgeIpc(row, await ipcSince(p2.mark), 'root');
 		});
 
-		it('G2・G3・G4 (the root has no window, another place): one new window, the one line in its Agents panel, once', async function () {
+		it('G2・G3・G4 (the root has no window, another place): one new window, the one line in its Sessions panel, once', async function () {
 			if (!usable) return this.skip();
 			if (notReady('G3')) return;
 			const e = exm!;
@@ -1540,7 +1574,7 @@ describe('要件103 gate: a row of the Agents window opens the Vellis window of 
 			// The line stays 4 s from the window's start: watched from the moment the window is there.
 			await switchTo(win.d);
 			const n = await watchNotice(30_000);
-			judge('G3', `the hand-off at the window’s start: the new window’s Agents panel says "${OTHER_NOTICE}"`, n.seen && n.text === OTHER_NOTICE, { ...n });
+			judge('G3', `the hand-off at the window’s start: the new window’s Sessions panel says "${OTHER_NOTICE}"`, n.seen && n.text === OTHER_NOTICE, { ...n });
 			const entry = (await listWindows()).find((w) => w.label === label);
 			judge('G2', 'Other row: it was opened on the row’s root (file://~/w/delta, the repository — not the cwd delta/docs) and with no file', !!entry && trimSlash(entry.root ?? '') === `file://${e.roots.d}` && (entry.initialPath ?? null) === null, { entry });
 			judgeFront('G2', 'the new window of ~/w/delta', await waitFront(win.d, 10_000), win.d);
@@ -1572,25 +1606,26 @@ describe('要件103 gate: a row of the Agents window opens the Vellis window of 
 			judge('G2', 'Other row, pressed again: agents_open_root answered focused', actionOf(p2.answer) === 'focused', { answer: p2.answer });
 			await switchTo(win.d);
 			const n2 = await watchNotice(6_000);
-			judge('G3', 'pressed again (the event’s way, a window other than main): its Agents panel says the one line', n2.seen && n2.text === OTHER_NOTICE, { ...n2 });
+			judge('G3', 'pressed again (the event’s way, a window other than main): its Sessions panel says the one line', n2.seen && n2.text === OTHER_NOTICE, { ...n2 });
 			judgeFront('G2', 'pressed again: the window of ~/w/delta', await waitFront(win.d, 8_000), win.d);
 			await judgeCount('G2', 'Other row, pressed again: no document window was added', now, 0);
 			judgeIpc(row, await ipcSince(p2.mark), 'root');
 		});
 
-		it('G5: with the Agents panel hidden the tabs open and it stays hidden; only the row of another place shows it', async function () {
+		it('G5: with the Sessions panel hidden the tabs open and it stays hidden; only the row of another place shows it', async function () {
 			if (!usable) return this.skip();
 			if (notReady('G5')) return;
 			const e = exm!;
 			try {
 				await switchTo(MAIN);
-				must('G5', 'setup: View ▸ Panels ▸ Agents (menu_toggle_panel "agents", to main only) hides the panel in main', await setAgentsPanel(MAIN, false), { panel: await panelFacts() });
+				must('G5', 'setup: View ▸ Panels ▸ Sessions (menu_toggle_panel "sessions", to main only) hides the panel in main', await setSessionsPanel(MAIN, false), { panel: await panelFacts() });
 
 				// tmux (a tab other than the tmux tab in front first, so that its coming forward is a change)
-				await otherTabToFront(MAIN, (await tabs()).find((x) => x.title === `tmux: ${e.tmux.a_session}`)?.id);
+				// 要件111 契約11: the tmux tab's title is the session's name only.
+				await otherTabToFront(MAIN, (await tabs()).find((x) => x.title === e.tmux.a_session)?.id);
 				await press('G5', R('p103-a-tmux'));
 				await switchTo(MAIN);
-				const t = await waitFor(tabs, (l) => frontTab(l)?.title === `tmux: ${e.tmux.a_session}`, 15_000);
+				const t = await waitFor(tabs, (l) => frontTab(l)?.title === e.tmux.a_session, 15_000);
 				await pause(1_000);
 				judge('G5', 'tmux row: its tab is in front and the panel is still hidden', t.ok && !(await panelFacts()).present, { tabs: t.value, panel: await panelFacts() });
 
@@ -1609,7 +1644,7 @@ describe('要件103 gate: a row of the Agents window opens the Vellis window of 
 
 				// A window just opened, the panel hidden again before it.
 				await switchTo(MAIN);
-				const hiddenAgain = await setAgentsPanel(MAIN, false);
+				const hiddenAgain = await setSessionsPanel(MAIN, false);
 				if (!hiddenAgain) {
 					environment('G5', 'the panel could not be hidden again before the new window was opened', { panel: await panelFacts() });
 					return;
@@ -1632,7 +1667,7 @@ describe('要件103 gate: a row of the Agents window opens the Vellis window of 
 				// Leave the panel shown, as a fresh home has it.
 				await safe(async () => {
 					await switchTo(MAIN);
-					return setAgentsPanel(MAIN, true);
+					return setSessionsPanel(MAIN, true);
 				}, false);
 			}
 		});
@@ -1642,7 +1677,7 @@ describe('要件103 gate: a row of the Agents window opens the Vellis window of 
 			if (notReady('G6')) return;
 			const e = exm!;
 			const cases: { name: string; what: string; tab: string | null }[] = [
-				{ name: 'p103-a-tmux', what: 'tmux row', tab: `tmux: ${e.tmux.a_session}` },
+				{ name: 'p103-a-tmux', what: 'tmux row', tab: e.tmux.a_session },
 				{ name: 'p103-a-bg', what: 'Background row', tab: 'claude: p103-a-bg' },
 				{ name: 'p103-a-other', what: 'row of another place', tab: null },
 			];
@@ -1662,7 +1697,7 @@ describe('要件103 gate: a row of the Agents window opens the Vellis window of 
 						const n = await watchNotice(6_000);
 						const gone = await waitFor(dashboardOpen, (v) => !v, 8_000);
 						judge('G6', `${c.what}: the Dashboard closed`, gone.ok);
-						judge('G6', `${c.what}: the Agents panel says the one line`, n.seen && n.text === OTHER_NOTICE, { ...n });
+						judge('G6', `${c.what}: the Sessions panel says the one line`, n.seen && n.text === OTHER_NOTICE, { ...n });
 					} else {
 						const gone = await waitFor(dashboardOpen, (v) => !v, 8_000);
 						judge('G6', `${c.what}: the Dashboard closed`, gone.ok);
@@ -1697,56 +1732,14 @@ describe('要件103 gate: a row of the Agents window opens the Vellis window of 
 			fact('G8', 'the row after the press', { how: p.how, row: briefRow((await agentsRows()).find((x) => x.name === row.name)) });
 		});
 
-		it('G10: a row of the Vellis group as before — its window and terminal tab come forward, no window is added', async function () {
+		// 要件111 ステージ1 (仕様の変更に合わせる; req-111.md 契約9・AC-111-8): a local root's window can no longer make a terminal
+		// that runs without tmux (File ▸ New Terminal Tab is gone; New Session… and Open in Terminal make tmux sessions), so no
+		// row of the Vellis group (要件94 契約3: a terminal of Vellis that reported OSC 7501) can be prepared here. G10 is not
+		// judged; one fact says why. Before: File ▸ New Terminal Tab in main, OSC 7501 typed into it, then a press on its row
+		// brought main and that terminal's tab forward (agents_focus_session, no agents_open_root; no window added).
+		it('G10: a row of the Vellis group — not judged since 要件111 (no terminal without tmux can be made in a local root)', async function () {
 			if (!usable) return this.skip();
-			if (notReady('G10')) return;
-			// A terminal of main that reported a Claude Code status (OSC 7501) is a row of the Vellis group (要件94 契約3).
-			await switchTo(MAIN);
-			const mark = (await readCapturedIpc()).length;
-			const tabsBefore = await tabs();
-			await emitTo(MAIN, MENU_NEW_TERMINAL_TAB_EVENT);
-			const spawn = await waitFor(() => capturedSince(mark, 'terminal_spawn'), (l) => l.some((c) => typeof (c.body as { id?: unknown } | null)?.id === 'number'), 20_000);
-			const sid = (spawn.value.find((c) => typeof (c.body as { id?: unknown } | null)?.id === 'number')?.body as { id: number } | undefined)?.id;
-			if (sid === undefined) {
-				environment('G10', 'no terminal could be started in main (File ▸ New Terminal Tab gave no session), so no row of the Vellis group could be prepared', { spawn: spawn.value });
-				return;
-			}
-			// The terminal's tab: the tab that was not there before, or the empty tab in front that became the terminal in place.
-			const emptyFront = frontTab(tabsBefore)?.title === EMPTY_TAB_TITLE ? frontTab(tabsBefore)!.id : null;
-			const tabsNow = await tabs();
-			const termTab = tabsNow.find((t) => !tabsBefore.some((b) => b.id === t.id)) ?? tabsNow.find((t) => t.id === emptyFront && t.title !== EMPTY_TAB_TITLE) ?? null;
-			const key = `terminal:${sid}`;
-			let vrow: ARow | undefined;
-			for (let attempt = 0; attempt < 3 && !vrow; attempt++) {
-				await pause(2_000);
-				await switchTo(MAIN);
-				await invokeFromPage('terminal_write', { id: sid, data: Array.from(Buffer.from("printf '\\033]7501;state=idle:app=claude-code\\007'\r", 'utf8')) });
-				vrow = (await waitFor(agentsRows, (l) => l.some((x) => x.key === key), 8_000, 500)).value.find((x) => x.key === key);
-			}
-			if (!vrow || !vrow.vellis || !termTab) {
-				environment('G10', 'the terminal’s row of the Vellis group could not be prepared (printf of OSC 7501 state=idle:app=claude-code into the terminal of main)', {
-					key,
-					row: briefRow(vrow),
-					reports: await inWindow(MAIN, async () => (await capturedSince(mark, 'agents_report_records')).map((c) => ({ ok: c.ok, args: c.args }))),
-				});
-				return;
-			}
-			judge('G9', 'the row of the Vellis group has no hover text (no title on its button)', vrow.hasButton && vrow.hint === null, { row: briefRow(vrow) });
-			// Another tab in front in main, another window last in front.
-			await switchTo(MAIN);
-			const other = await otherTabToFront(MAIN, termTab.id);
-			const otherWin = win.b ?? win.c ?? win.d;
-			const fronted = otherWin ? await docToFront('G10', otherWin) : false;
-			fact('G10', 'setup: another tab in front in main, another document window last in front', { tab: other, window: otherWin ?? null, fronted });
-			const before = await docWindows();
-			const p = await press('G10', vrow, { openRoot: false });
-			await waitFor(() => capturedSince(p.mark.captured, 'agents_focus_session'), (l) => l.length > 0, 5_000, 200);
-			judgeFront('G10', 'the terminal’s window (main)', await waitFront(MAIN, 8_000), MAIN);
-			await switchTo(MAIN);
-			const t = await waitFor(tabs, (l) => frontTab(l)?.id === termTab.id, 10_000);
-			judge('G10', 'the terminal’s tab is in front in that window', t.ok, { tabs: t.value, terminal_tab: termTab });
-			await judgeCount('G10', 'no document window was added', before, 0);
-			judgeIpc(vrow, await ipcSince(p.mark), 'vellis', sid);
+			fact('G10', 'not judged: 要件111 契約9 took away the only way to make a terminal without tmux in a local root’s window (File ▸ New Terminal Tab), so no row of the Vellis group can be prepared (the judgements G10 ×4 and the Vellis row’s G9 hover text are gone with it)', { contract: 'req-111.md 契約9・AC-111-8' });
 		});
 
 		it('G11: a window on the history picker is not taken for the root’s window', async function () {
@@ -2059,7 +2052,8 @@ describe('要件103 gate: a row of the Agents window opens the Vellis window of 
 		});
 
 		// 要件106 R1 (承認 2026-12-11 由谷・req-106.md 質問 12; 周回3 2026-12-12): G16 rewritten for 要件106 契約1 の 4・契約5.
-		// The repository's window now has the row of a worktree outside its folder (its Agents panel's range is every row
+		// The repository's window now has the row of a worktree outside its folder (its Agents panel's — since 要件111 its
+		// Sessions panel's — range is every row
 		// whose root is the repository, 要件106 契約1 の 1), so the press shows the session there — a claude-attach tab — and
 		// no one line comes. Before (要件103 周回4): the window did not have the row (agent_panel_open answered nothing), no
 		// tab was made and its Agents panel said `Not running under this folder — it can't be shown here.`
@@ -2101,7 +2095,7 @@ describe('要件103 gate: a row of the Agents window opens the Vellis window of 
 			const allAttaches = () => calls(e.calls).filter((c) => c.startsWith('attach'));
 			/**
 			 * Watch the current window until the session's tab is in front (at most `ms`) and 5 s more: the tab, and every one
-			 * line its Agents panel shows (要件106 契約5: none may come — neither the new words nor 要件103's).
+			 * line its Sessions panel shows (要件106 契約5: none may come — neither the new words nor 要件103's).
 			 */
 			const watchTab = async (ms: number) => {
 				const start = Date.now();
@@ -2122,7 +2116,7 @@ describe('要件103 gate: a row of the Agents window opens the Vellis window of 
 				}
 				return out;
 			};
-			const noLineItem = `no one line in that window’s Agents panel (neither "${SESSION_NOT_SHOWN_NOTICE}" nor "${NOT_UNDER_ROOT_NOTICE}" nor any other)`;
+			const noLineItem = `no one line in that window’s Sessions panel (neither "${SESSION_NOT_SHOWN_NOTICE}" nor "${NOT_UNDER_ROOT_NOTICE}" nor any other)`;
 			/** The windows this gate opened: closed at its end, whatever happened. */
 			const opened: string[] = [];
 			try {
@@ -2184,7 +2178,7 @@ describe('要件103 gate: a row of the Agents window opens the Vellis window of 
 				judge('G16', `the event’s way: the "${title}" tab is in front again and there is one of it`, w2.tabOk && w2.tabs.filter((t) => t.title === title).length === 1, { tabs: w2.tabs, after_ms: w2.after_ms });
 				judge('G16', `the event’s way: ${noLineItem}`, w2.notices.length === 0, { notices: w2.notices });
 				const asked = await capturedSince(docMark, 'agent_panel_open');
-				judge('G16', 'that window asked agent_panel_open once, with the row’s key only, and got shown (the row’s tab was there: brought forward, no second one — the one function a row of its Agents panel goes through)', asked.length === 1 && canon(asked[0]!.args) === canon({ key: row.key }) && canon(asked[0]!.body) === canon({ action: 'shown' }), { asked });
+				judge('G16', 'that window asked agent_panel_open once, with the row’s key only, and got shown (the row’s tab was there: brought forward, no second one — the one function an agent’s row of its Sessions panel goes through)', asked.length === 1 && canon(asked[0]!.args) === canon({ key: row.key }) && canon(asked[0]!.body) === canon({ action: 'shown' }), { asked });
 				judge('G16', `...and the fake claude got no second \`attach ${name}\` (the tab there was brought forward)`, attaches(e.calls, name) === 1, { attach_calls: allAttaches() });
 				judge(
 					'G16',
@@ -2195,34 +2189,34 @@ describe('要件103 gate: a row of the Agents window opens the Vellis window of 
 				await judgeCount('G16', 'pressed again: no document window was added', now, 0);
 				judgeIpc(row, await ipcSince(p2.mark), 'root');
 
-				// 3) The Agents panel hidden in that window: the tab comes and the panel stays hidden (as a Background row's does, G5).
+				// 3) The Sessions panel hidden in that window: the tab comes and the panel stays hidden (as a Background row's does, G5).
 				await switchTo(first);
-				if (!(await setAgentsPanel(first, false))) {
-					environment('G16', 'the Agents panel could not be hidden in the window of ~/w/eta (View ▸ Panels ▸ Agents, to that window only), so "the panel stays hidden" was not set up', { panel: await panelFacts() });
+				if (!(await setSessionsPanel(first, false))) {
+					environment('G16', 'the Sessions panel could not be hidden in the window of ~/w/eta (View ▸ Panels ▸ Sessions, to that window only), so "the panel stays hidden" was not set up', { panel: await panelFacts() });
 				} else {
 					await otherTabToFront(first, (await tabs()).find((t) => t.title === title)?.id);
 					const p3 = await press('G16', row);
 					await switchTo(first);
 					const w3 = await watchTab(15_000);
 					const hidden = !(await safe(panelFacts, { present: true } as PanelFacts)).present;
-					judge('G16', `with the Agents panel hidden in that window: the "${title}" tab is in front, the panel is still hidden and no one line came`, actionOf(p3.answer) === 'focused' && w3.tabOk && !w3.panelSeen && hidden && w3.notices.length === 0, { answer: p3.answer, tabs: w3.tabs, panel_seen: w3.panelSeen, notices: w3.notices });
+					judge('G16', `with the Sessions panel hidden in that window: the "${title}" tab is in front, the panel is still hidden and no one line came`, actionOf(p3.answer) === 'focused' && w3.tabOk && !w3.panelSeen && hidden && w3.notices.length === 0, { answer: p3.answer, tabs: w3.tabs, panel_seen: w3.panelSeen, notices: w3.notices });
 				}
 				await switchTo(first);
 				await pause(1_500);
 				const end = await safe(tabs, [] as TabInfo[]);
-				judge('G16', `at the end: that window has one "${title}" tab and no tmux tab, and the fake claude was asked to attach the row once`, end.filter((t) => t.title === title).length === 1 && !end.some((t) => t.title.startsWith('tmux:')) && attaches(e.calls, name) === 1, { tabs: end, attach_calls: allAttaches() });
+				judge('G16', `at the end: that window has one "${title}" tab and no tmux tab, and the fake claude was asked to attach the row once`, end.filter((t) => t.title === title).length === 1 && !end.some(isTmuxTab) && attaches(e.calls, name) === 1, { tabs: end, tmux_sessions: knownTmuxNames(), attach_calls: allAttaches() });
 			} finally {
 				// The panels' layout is shared by the windows: left shown, as a fresh home has it. Then what this gate opened is closed.
 				for (const label of [...opened].reverse()) {
 					await safe(async () => {
 						await switchTo(label);
-						return setAgentsPanel(label, true);
+						return setSessionsPanel(label, true);
 					}, false);
 					await safe(() => closeDoc(label), false);
 				}
 				await safe(async () => {
 					await switchTo(MAIN);
-					return setAgentsPanel(MAIN, true);
+					return setSessionsPanel(MAIN, true);
 				}, false);
 			}
 		});
@@ -2388,7 +2382,7 @@ describe('要件103 gate: a row of the Agents window opens the Vellis window of 
 			const names = await waitFor(() => safe(explorerNames, [] as string[]), (l) => l.includes('README.md'), 60_000, 500);
 			judge('G7', 'the window shows the remote root (its Explorer lists README.md of the repository, read over the disposable sshd)', names.ok, { names: names.value });
 			const list = await safe(tabs, [] as TabInfo[]);
-			judge('G7', 'no session is shown: no tmux tab, no claude-attach tab and no line in the Agents panel (12 s from the window’s start)', !quiet.seen && quiet.sessionTabs.length === 0 && !list.some(isSessionTab), { ...quiet, tabs: list });
+			judge('G7', 'no session is shown: no tmux tab, no claude-attach tab and no line in the Sessions panel (12 s from the window’s start)', !quiet.seen && quiet.sessionTabs.length === 0 && !list.some(isSessionTab), { ...quiet, tabs: list });
 			judge('G7', '...and the fake claude was asked for no attach', calls(e.calls).filter((c) => c.startsWith('attach')).length === 0, { calls: calls(e.calls).filter((c) => !c.startsWith('agents') && c !== '--version') });
 			await judgeCount('G7', 'exactly one document window was added', before, 1);
 			await judgeHints('G9', 'after the press opened the window', { 'r-wt': showHint('product-vellis'), 'r-main': showHint('product-vellis') }, 20_000);

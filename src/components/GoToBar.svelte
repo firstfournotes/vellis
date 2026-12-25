@@ -38,6 +38,7 @@
 	} = $props();
 
 	import { GO_TO_BROKEN_LINK_MESSAGE, GO_TO_NOT_FOUND_MESSAGE } from '$lib/go-to-path';
+	import { isImeKey } from '$lib/ime-key';
 
 	/** 打たれている文字列。閉じれば消える(揮発=契約①)。 */
 	let value = $state('');
@@ -73,7 +74,8 @@
 	}
 
 	function handleKeydown(e: KeyboardEvent) {
-		if (e.isComposing || composing) return;
+		// Issue #1034, #1084: the Escape that cancels a conversion and the Enter that confirms it are left to the IME.
+		if (isImeKey(e) || composing) return;
 		if (e.key === 'Enter') {
 			e.preventDefault();
 			go();

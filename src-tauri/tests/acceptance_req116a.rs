@@ -954,7 +954,9 @@ fn ac116_1_the_agents_window_may_rename_a_tmux_session_and_nothing_more_of_tmux(
     assert!(caller.contains("rename_session_allowed("), "rename_caller decides with rename_session_allowed: {caller}");
     let allowed = fn_body(&code, "rename_session_allowed");
     assert!(allowed.contains("terminal_allowed(") && allowed.contains("is_agents_window("), "the document windows and the Agents window: {allowed}");
-    assert!(body.contains("TMUX_REMOTE_ROOT_MESSAGE"), "an ssh root's window is still refused (要件108)");
+    // 要件113 ステージ2 で改めた(2026-12-23・仕様の変更に合わせる。根拠= req-113.md 契約8・AC-113-7、req-116.md (g)「リモートは要件113 の
+    // ステージ2 で」)。前= ssh の root の窓を `TMUX_REMOTE_ROOT_MESSAGE` で断る・後= 断らず、窓の root の接続先で改名する。
+    assert!(!body.contains("TMUX_REMOTE_ROOT_MESSAGE"), "an ssh root's window renames on its machine (要件113 ステージ2)");
 }
 
 #[test]

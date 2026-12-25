@@ -1096,8 +1096,17 @@ fn ac102_14_the_five_commands_follow_tmux_pane_path_in_both_handler_lists() {
     // 要件107 で改めた(2026-12-12 由谷承認 R1): ssh の接続先を見る command `terminal_ssh_status` を両方の一覧の retain_documents の直後に 1 つ足して 97 / 96(並び・名前のほかの assert は変えない)。
     // 要件104 で改めた(2026-12-13・docs/requirements/req-104.md「要件側更新の承認」3): Usage の窓の command 3 つ(agents_open_usage・usage_limits・usage_report)を両方の一覧の agent_root_pending の直後に足して 100 / 99(並び・名前のほかの assert は変えない)。
     // 要件110 で改めた(2026-12-14・仕様の変更に合わせる。根拠= req-110.md 契約1 (h)・契約3)。main への取り込み(2026-12-15)で要件104 に合わせた: 行を終わらせる command `agents_end_session` を両方の一覧の要件104 の 3 つ(… usage_report)の直後(webdriver 版は __test_list_windows の前)に 1 つ足して 101 / 100(並び・名前のほかの assert は変えない)。
-    assert_eq!(lists[0].len(), 101, "webdriver list: 87 + 5 (要件102) + terminal_set_clipboard (#989) + 3 (要件103) + 3 usage commands (要件104) + agents_end_session (要件110)");
-    assert_eq!(lists[1].len(), 100, "default list: 86 + 5 (要件102) + terminal_set_clipboard (#989) + 3 (要件103) + 3 usage commands (要件104) + agents_end_session (要件110)");
+    // 要件120 で改めた(2026-12-20・仕様の変更に合わせる。根拠= req-120.md 契約1・2・9): リモートのターミナルへの落とし込みの command 2 つ(terminal_send_drop・terminal_send_local_drop)を両方の一覧の terminal_ssh_status の直後に足して 103 / 102(並び・名前のほかの assert は変えない)。
+    // 要件121 で改めた(2026-12-20・仕様の変更に合わせる。根拠= req-121.md 契約3・5・6): Explorer の送りの command 8 つ(explorer_upload_conflicts・begin・make_dir・file_start・chunk・file_end・abort・finish)を両方の一覧の terminal_send_local_drop の直後に足して 111 / 110(並び・名前のほかの assert は変えない)。
+    // 要件124 で改めた(2026-12-21・仕様の変更に合わせる。根拠= req-124.md 契約3 の 5): Agents の窓の Show Window の command `agents_show_root_window` を両方の一覧の agents_end_session の直後(webdriver 版は __test_list_windows の前)に 1 つ足して 102 / 101(並び・名前のほかの assert は変えない)。
+    // 取り込み(2026-12-22): main(要件120・121)の固定に要件124 の agents_show_root_window の 1 本を合わせる。
+    // 要件125 で改めた(2026-12-21・仕様の変更に合わせる。根拠= req-125.md 契約3 の 1): Agents の窓の New Window の command `agents_new_window` を両方の一覧の agents_show_root_window の直後(webdriver 版は __test_list_windows の前)に 1 つ足して 103 / 102。
+    // 取り込み(2026-12-22): main(要件120・121・124)の固定に要件125 の agents_new_window の 1 本を合わせる。
+    // 要件129 で改めた(2026-12-22・仕様の変更に合わせる。根拠= req-129.md 契約2 の 5): リモートのフォルダの一覧の command `list_remote_folders` を両方の一覧の list_dir の直後に 1 つ足して 104 / 103(並び・名前のほかの assert は変えない)。
+    // 取り込み(2026-12-22): main(要件120・121・124・125)の固定に要件129 の list_remote_folders の 1 本を合わせる。
+    // 要件130 で改めた(2026-12-22・仕様の変更に合わせる。根拠= req-130.md 契約3 の 1): メニューの一覧を返す command(keyboard_shortcuts)が get_theme の直後に入り 115 / 114。
+    assert_eq!(lists[0].len(), 115, "webdriver list: 87 + 5 (要件102) + terminal_set_clipboard (#989) + 3 (要件103) + 3 usage commands (要件104) + agents_end_session (要件110) + 2 remote drop commands (要件120) + 8 explorer upload commands (要件121) + keyboard_shortcuts (要件130)");
+    assert_eq!(lists[1].len(), 114, "default list: 86 + 5 (要件102) + terminal_set_clipboard (#989) + 3 (要件103) + 3 usage commands (要件104) + agents_end_session (要件110) + 2 remote drop commands (要件120) + 8 explorer upload commands (要件121) + keyboard_shortcuts (要件130)");
     assert_eq!(lists[0].last().map(String::as_str), Some("__test_list_windows"), "the webdriver helper stays last");
 }
 
@@ -1109,8 +1118,10 @@ fn ac102_14_commands_check_the_caller_first_and_take_no_pid_tty_target_or_comman
         squash(&fn_body(&code, "caller")).contains("terminal_allowed("),
         "caller() lets the document windows only (terminal_allowed, the same as 要件76・95)"
     );
+    // 要件111 で改めた(2026-12-18・仕様の変更に合わせる。根拠= req-111.md 契約6・(h) の Show All): agent_panel_list は Show All の
+    // 真偽だけを受ける。前の期待= 何も受けない。
     let allowed: [(&str, &[&str]); 5] = [
-        ("agent_panel_list", &[]),
+        ("agent_panel_list", &["show_all"]),
         ("agent_panel_set_shown", &["shown"]),
         ("agent_panel_open", &["key"]),
         ("agent_panel_new_session", &["kind", "name"]),
@@ -1198,7 +1209,8 @@ fn ac102_14_the_new_code_reads_no_agent_files_and_sends_no_tmux_configuration() 
     let commands = commands_code();
     assert!(!commands.contains("process::Command") && !commands.contains("Command::new("), "tmux and claude run through TmuxClient / TerminalManager only");
     assert!(!commands.contains("pipe_pane_args(") && !commands.contains("pipe-pane"), "no pipe is attached from the commands (the poller's pipe_relay_if_free only)");
-    for rel in ["src/components/AgentSessionsPanel.svelte", "src/lib/agents/agent-panel.ts", "src/lib/layout/claude-attach-tabs.ts"] {
+    // 要件111 で改めた(B・期待は同じ。2026-12-18): AgentSessionsPanel.svelte は SessionsPanel.svelte に替わった(契約1)。前= src/components/AgentSessionsPanel.svelte。
+    for rel in ["src/components/SessionsPanel.svelte", "src/lib/agents/agent-panel.ts", "src/lib/layout/claude-attach-tabs.ts"] {
         let ts = read_repo_or_empty(rel);
         assert!(!ts.is_empty(), "{rel} exists");
         for needle in ["/.claude", ".claude/", "/.codex", ".codex/", "set-option"] {

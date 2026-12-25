@@ -495,7 +495,7 @@ describe('契約4 の 3 movePanelTo: 見出しのドラッグで左右の側の 
 	// この節は「右が空の既定」からの movePanelTo の index の振る舞いを固定しているので、要件92 の 4 行で導く
 	// (side-layout.acceptance.test.ts などと同じ扱い)。tmux の既定の配置は panel-registry.req95.acceptance.test.ts が見る。
 	// 要件102 ステージ1(2026-12-10 由谷承認 1): 登録簿に agents(右・既定で表示・tmux の前)が増えたので、tmux と同じく除いて導く。agents の既定の配置は panel-registry.req102.acceptance.test.ts が見る。
-	const REGISTRY = panelRegistry(() => true).filter((r) => r.id !== 'tmux' && r.id !== 'agents');
+	const REGISTRY = panelRegistry(() => true).filter((r) => r.id !== 'sessions'); // 要件111(B・期待は同じ): 要件92 の行だけを見る。前= tmux・agents を除く
 	const base = (): SideLayout => defaultSideLayout(REGISTRY);
 
 	it('既定(左 [explorer, recent-files]・右 [])の explorer を右の 0 へ → 右 [explorer]・左 [recent-files]・右 collapsed=false', () => {

@@ -104,11 +104,56 @@ function knownIds(value: unknown, known: ReadonlySet<PanelId>, seen?: Set<PanelI
 	return out;
 }
 
+/** 要件111 契約1: Sessions のパネルになった 2 つのパネル(前に控えた配置の id)。先にある方の控えを引き継ぐ。 */
+const MERGED_INTO_SESSIONS = ['agents', 'tmux'] as const;
+
+/**
+ * 要件111 契約1: 前に控えた配置(形を確かめる前の値)の `agents`(左右どちらの panels にも無ければ `tmux`)を、同じ側・同じ
+ * 位置で `sessions` に替え、もう片方を panels から外す。hidden・folded に元の id があれば `sessions` を入れ、heights の元の id の
+ * 値を `sessions` に移す(agents・tmux は hidden・folded・heights からも外す)。panels にもう `sessions` がある・agents も tmux も
+ * 無い・形が違う値は、そのまま返す。入力は変えない。
+ */
+export function migrateSessionsPanel(input: unknown): unknown {
+	if (!isRecord(input) || !isRecord(input.sides)) return input;
+	const sides = input.sides;
+	const panelsOf = (side: Side): unknown[] => {
+		const raw = sides[side];
+		return isRecord(raw) && Array.isArray(raw.panels) ? raw.panels : [];
+	};
+	const all = SIDES.flatMap(panelsOf);
+	if (all.includes('sessions')) return input;
+	const from = MERGED_INTO_SESSIONS.find((id) => all.includes(id));
+	if (from === undefined) return input;
+	const merged = (id: unknown) => (MERGED_INTO_SESSIONS as readonly unknown[]).includes(id);
+
+	const nextSides: Record<string, unknown> = { ...sides };
+	for (const side of SIDES) {
+		const raw = sides[side];
+		if (!isRecord(raw) || !Array.isArray(raw.panels)) continue;
+		const panels = raw.panels.flatMap((id: unknown) => (id === from ? ['sessions'] : merged(id) ? [] : [id]));
+		nextSides[side] = { ...raw, panels };
+	}
+	const carry = (list: unknown): unknown => {
+		if (!Array.isArray(list)) return list;
+		const kept = list.filter((id) => !merged(id));
+		return list.includes(from) ? [...kept, 'sessions'] : kept;
+	};
+	let heights: unknown = input.heights;
+	if (isRecord(input.heights)) {
+		const next: Record<string, unknown> = {};
+		for (const [id, value] of Object.entries(input.heights)) if (!merged(id)) next[id] = value;
+		if (input.heights[from] !== undefined) next.sessions = input.heights[from];
+		heights = next;
+	}
+	return { ...input, sides: nextSides, hidden: carry(input.hidden), folded: carry(input.folded), heights };
+}
+
 /**
  * 保存値などの知らない値を配置に正す(契約2・AC-92-2・AC-92-3)。形が違う・版が違う → 既定。登録簿に無い id・
  * 重複は捨て、足りない id は既定の置き場の末尾へ(既定で表示しないものは hidden にも)。正しい値は変えない。
  */
-export function normalizeSideLayout(input: unknown, registry: PanelDefinition[]): SideLayout {
+export function normalizeSideLayout(raw: unknown, registry: PanelDefinition[]): SideLayout {
+	const input = migrateSessionsPanel(raw);
 	if (!isRecord(input) || input.version !== SIDE_LAYOUT_VERSION || !isRecord(input.sides)) {
 		return defaultSideLayout(registry);
 	}

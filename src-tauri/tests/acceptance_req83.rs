@@ -519,7 +519,7 @@ fn dashboard_label_appears_exactly_once_in_menu_rs() {
 }
 
 /// 6. ほかのメニュー(Vellis / File / Edit / View / Window)と Appearance は `dashboard_item` も `DASHBOARD_ITEM_ID` も持たない。
-///    メニューバーは 6 つのまま(Help なし)。
+///    メニューバーは Dashboard のために増えない(要件74 で Format・要件130 で Help が足された)。
 #[test]
 fn other_menus_do_not_hold_dashboard_and_the_bar_stays_six() {
     let code = menu_rs_code();
@@ -528,7 +528,8 @@ fn other_menus_do_not_hold_dashboard_and_the_bar_stays_six() {
     for expected in ["Vellis", "File", "Edit", "View", "Go", "Window", "Appearance"] {
         assert!(labels.contains(&expected), "menu.rs must build a submenu labelled {expected:?} (found {labels:?})");
     }
-    assert!(!labels.contains(&"Help"), "no Help menu (requirement #67)");
+    // 要件130 で改めた(2026-12-22・仕様の変更に合わせる。根拠= req-130.md 契約1 の 1): Help がある(Dashboard は持たない=下の繰り返しで見る)。
+    assert!(labels.contains(&"Help"), "the Help menu (要件130; found {labels:?})");
     for (label, call) in &calls {
         let idents = submenu_item_idents(call);
         if *label == "Go" {
@@ -547,8 +548,9 @@ fn other_menus_do_not_hold_dashboard_and_the_bar_stays_six() {
     let bar_idents = submenu_item_idents(bar);
     assert_eq!(
         bar_idents,
-        ["app_menu", "file_menu", "edit_menu", "format_menu", "view_menu", "go_menu", "window_menu"],
-        "the menu bar stays Vellis / File / Edit / Format / View / Go / Window (契約 18・要件#74 契約8)"
+        // 要件130 で改めた(2026-12-22・仕様の変更に合わせる。根拠= req-130.md 契約1 の 1): 最後に Help。
+        ["app_menu", "file_menu", "edit_menu", "format_menu", "view_menu", "go_menu", "window_menu", "help_menu"],
+        "the menu bar is Vellis / File / Edit / Format / View / Go / Window / Help (契約 18・要件#74 契約8・要件130)"
     );
 }
 

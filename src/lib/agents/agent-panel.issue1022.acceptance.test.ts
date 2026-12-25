@@ -55,20 +55,23 @@ describe('Issue #1022: the folder cell of a remote row in a worktree', () => {
 		expect(agentPanelFolderView('~/w/proj108/src', '~/w/proj108', undefined)).toEqual({ text: 'src', worktree: false });
 	});
 
+	// 要件111 で改めた(B・期待は同じ。2026-12-18): Agents のパネルは Sessions のパネル(SessionsPanel.svelte)に替わり、フォルダの欄は
+	// 行の純関数 buildSessionRows(session-rows.ts)が agentPanelFolderView(row.cwd, rootDisplay, worktrees?.[row.key]) で作る
+	// (src/lib/sessions/session-rows.req111.acceptance.test.ts)。部品はその純関数に答えの worktrees を、ssh の root の答えも分けずに渡す。
+	//   前: AgentSessionsPanel.svelte の agentPanelFolderView(…) の呼び出しが listing.worktrees?.[row.key] を渡す
+	//   後: SessionsPanel.svelte の buildSessionRows({ … }) の呼び出しの中に worktrees があり、remote で分けない
 	it('the panel hands every listing’s worktrees to the folder cell, an ssh root’s too (no branch that drops them)', () => {
-		const panel = withoutComments(read('components/AgentSessionsPanel.svelte'));
-		const calls = panel.match(/agentPanelFolderView\([^)]*\)/g) ?? [];
-		expect(calls.length).toBeGreaterThan(0);
+		const panel = withoutComments(read('components/SessionsPanel.svelte'));
+		const calls = panel.match(/buildSessionRows\(\s*\{[\s\S]*?\}\s*\)/g) ?? [];
+		expect(calls.length, 'SessionsPanel builds its rows with buildSessionRows({ … })').toBeGreaterThan(0);
 		for (const call of calls) {
-			expect(call).toMatch(/listing\.worktrees\?\.\[row\.key\]/);
+			expect(call).toMatch(/\bworktrees\b/);
 			expect(call).not.toMatch(/remote/);
 		}
 		// The answer's worktrees are kept as Rust sent them: the only listing the page makes with empty worktrees is the one
 		// line of a failure (no rows there).
-		const at = panel.indexOf('function remoteFailureListing');
-		expect(at).toBeGreaterThanOrEqual(0);
-		const failureBody = balancedBraces(panel, at);
 		const emptied = (src: string) => (src.match(/worktrees\s*:\s*\{\s*\}/g) ?? []).length;
-		expect(emptied(panel)).toBe(emptied(failureBody));
+		const at = panel.indexOf('function remoteFailureListing');
+		expect(emptied(panel)).toBe(at >= 0 ? emptied(balancedBraces(panel, at)) : 0);
 	});
 });

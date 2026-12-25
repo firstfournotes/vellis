@@ -33,6 +33,8 @@ pub mod program_status;
 pub mod relay;
 pub mod remote;
 mod state;
+pub mod subagents;
+pub mod subagents_remote;
 pub mod table;
 pub mod usage;
 pub mod usage_log;
@@ -42,7 +44,7 @@ pub mod usage_window;
 pub mod window;
 pub mod window_state;
 
-pub use state::{read_claude_sessions_now, start_poller, wake_agents_poller, AgentsState};
+pub use state::{read_claude_sessions_now, start_poller, wake_agents_poller, windows_changed, AgentsState};
 pub(crate) use state::{home_string, publish};
 
 use std::time::Duration;

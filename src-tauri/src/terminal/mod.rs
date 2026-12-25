@@ -10,6 +10,7 @@
 //! (契約16-3). The internal API ([`session::SpawnSpec`]) does take a program,
 //! so tests can start `/bin/sh`.
 
+pub mod remote_drop;
 pub mod session;
 pub mod ssh_host;
 
@@ -306,6 +307,19 @@ pub fn validate_terminal_cwd(root: &str, cwd: &str) -> Result<PathBuf, String> {
     let root_path = file_uri_path(root)?;
     let cwd_path = file_uri_path(cwd)?;
     cwd_path_within(&root_path, &cwd_path, cwd, root)
+}
+
+/// requirements.md #111 契約8: the `file://` folder `cwd` if it is the local
+/// root `root` (a path, as the window holds it) or under it — the rules of
+/// [`validate_terminal_cwd`] (no `..`, `/a/notes-other` is not under
+/// `/a/notes`, a trailing slash and percent-encoding make no difference).
+/// Anything that is not a `file://` URI with an absolute path is refused.
+pub fn file_cwd_within_root(root: &Path, cwd: &str) -> Result<PathBuf, String> {
+    let root_text = root.to_string_lossy();
+    let trimmed = root_text.trim_end_matches('/');
+    let root_path = if trimmed.is_empty() { "/" } else { trimmed };
+    let cwd_path = file_uri_path(cwd)?;
+    cwd_path_within(root_path, &cwd_path, cwd, &root_text)
 }
 
 /// How a terminal of an `ssh://` root starts (契約6): the local login shell

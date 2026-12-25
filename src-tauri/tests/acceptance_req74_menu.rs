@@ -552,7 +552,7 @@ fn ac74_7_frontend_ids_and_event_names_match() {
 // AC-74-7 — menu.rs(ソース走査)
 // ---------------------------------------------------------------------------
 
-/// 5. メニューバーは Vellis / File / Edit / Format / View / Go / Window(Format は Edit と View の間=契約8)。
+/// 5. メニューバーは Vellis / File / Edit / Format / View / Go / Window / Help(Format は Edit と View の間=契約8)。
 #[test]
 fn ac74_7_menu_bar_holds_format_between_edit_and_view() {
     let code = menu_rs_code();
@@ -565,8 +565,9 @@ fn ac74_7_menu_bar_holds_format_between_edit_and_view() {
     let idents = slice_idents(bar);
     assert_eq!(
         idents,
-        ["app_menu", "file_menu", "edit_menu", "format_menu", "view_menu", "go_menu", "window_menu"],
-        "the menu bar must be Vellis / File / Edit / Format / View / Go / Window (契約8)"
+        // 要件130 で改めた(2026-12-22・仕様の変更に合わせる。根拠= req-130.md 契約1 の 1): 最後に Help。
+        ["app_menu", "file_menu", "edit_menu", "format_menu", "view_menu", "go_menu", "window_menu", "help_menu"],
+        "the menu bar must be Vellis / File / Edit / Format / View / Go / Window / Help (契約8・要件130)"
     );
     let format = submenu_call_with_label(&code, "Format").expect("menu.rs must build a \"Format\" submenu");
     assert_eq!(

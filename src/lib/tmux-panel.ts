@@ -1,12 +1,12 @@
 /**
- * tmux のパネル(要件95)の定数と純関数。部品は `src/components/TmuxPanel.svelte`、一覧を作るのは Rust(`tmux_list`)。
+ * tmux のパネル(要件95)の定数と純関数。部品は `src/components/SessionsPanel.svelte`(要件111)、一覧を作るのは Rust(`tmux_list`)。
  *
  * - 文言は英語(要件51)。Rust の `src-tauri/src/tmux/mod.rs` と同じ値(acceptance_req95.rs が両側を見る)
  * - 「全部を出す」は localStorage の 1 キーに控える(要件92 の配置の保存値とは別=契約4 の 2)
  * - ホイール(契約6 の 6): 端末がマウスの報告を求めていないとき、xterm.js に渡さずに tmux の copy-mode でスクロールする
  */
 
-import type { RemotePhase } from './agents/snapshot';
+import type { AgentRow, RemotePhase } from './agents/snapshot';
 
 /** 契約4 の 5: パネルが表に出ている間に一覧を取り直す間隔。 */
 export const TMUX_REFRESH_INTERVAL_MS = 2000;
@@ -65,7 +65,7 @@ export const END_SESSION_CANCEL = 'Cancel';
 
 /** 契約5 の 3: 作るときに起動するもの(Rust の TmuxLaunch と同じ 3 値)。 */
 export type TmuxLaunch = 'shell' | 'claude' | 'codex';
-export const TMUX_LAUNCH_LABELS: Record<TmuxLaunch, string> = { shell: 'Shell', claude: 'Claude Code', codex: 'Codex' };
+export const TMUX_LAUNCH_LABELS: Record<TmuxLaunch, string> = { shell: 'Terminal', claude: 'Claude Code', codex: 'Codex' };
 
 /** 契約4 の 3: 開いている所(この Vellis のタブ・ほか・どこでもない)。 */
 export type TmuxOpened = 'here' | 'elsewhere' | 'none';
@@ -79,6 +79,10 @@ export interface TmuxSessionRow {
 	opened: TmuxOpened;
 	activity: number;
 	age: string;
+	/** 要件111 契約14: 前面のペインの今のフォルダ(絶対パス。ペインが無ければセッションのフォルダ)。Copy Folder Path に使う。 */
+	path?: string;
+	/** 要件111 契約2・3: このセッションのペインで動くエージェントの行(Rust が結ぶ。無ければキーごと無い)。 */
+	agents?: AgentRow[];
 }
 
 /** `tmux_list` の答え。 */
@@ -95,6 +99,8 @@ export interface TmuxListing {
 	home?: string;
 	/** 要件98 ステージ2・要件108 契約8: そのマシンを読めなかった理由(要件94 の `RemotePhase`)。 */
 	remoteFailure?: RemotePhase;
+	/** Issue #1047・要件111 契約14: 行のエージェントの key → 生の cwd(表示の値と違うものだけ)。Copy Folder Path が使う。 */
+	paths?: Record<string, string>;
 }
 
 /** 開いている所の記号と語(色だけに頼らない)。どこでもなければ null。 */

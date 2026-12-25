@@ -113,6 +113,9 @@ export type WaveformExtraction =
 	| { state: 'unsupported-codec' }
 	| { state: 'unreadable' };
 
+/** 音声を読まずに返った。`bytes`= 読む量。聞かずに読んでよい量(`limit`)を渡したときだけ来る(要件133 契約14)。 */
+export type WaveformNeedsConfirm = { state: 'needs-confirm'; bytes: number };
+
 /** 動画 URI → mov の抽出結果(実体は Tauri コマンドの invoke)。 */
 export type WaveformExtract = (videoUri: string) => Promise<WaveformExtraction>;
 
@@ -319,9 +322,14 @@ export function waveformPlan(
  * 動画の実体が読めないのは異常事態で、サイドカーの不在(要件#40)とは層が違う。
  */
 export async function loadWaveformSource(videoUri: string): Promise<WaveformSource> {
+	return await fetchWaveformSource(toAssetUri(videoUri));
+}
+
+/** `loadWaveformSource` の、URL を渡す形(リモートでは読み取りの id を付ける=`remote-waveform.svelte.ts`)。 */
+export async function fetchWaveformSource(url: string): Promise<WaveformSource> {
 	let response: Response;
 	try {
-		response = await fetch(toAssetUri(videoUri));
+		response = await fetch(url);
 	} catch {
 		return { state: 'unreadable' };
 	}
@@ -608,15 +616,17 @@ export async function decodeWaveformAudio(bytes: ArrayBuffer): Promise<WaveformA
  * 拒否のメッセージが運び、**知らない理由はすべて `unreadable`** に倒す(fail-open)。
  * 抽出(mov)と解析(wav)で写し方が同じなので、受け取りはここ1箇所に閉じる。
  */
-async function invokeWaveformBytes(
+export async function invokeWaveformBytes(
 	command: string,
-	args: Record<string, string>,
-): Promise<WaveformExtraction> {
+	args: { uri: string; load?: string; limit?: number | null },
+): Promise<WaveformExtraction | WaveformNeedsConfirm> {
 	let raw: ArrayBuffer | ArrayBufferView;
 	try {
 		raw = await invoke<ArrayBuffer | ArrayBufferView>(command, args);
 	} catch (err) {
 		const reason = String(err ?? '');
+		const asked = /^needs-confirm:(\d+)$/.exec(reason);
+		if (asked) return { state: 'needs-confirm', bytes: Number(asked[1]) };
 		if (reason.includes('no-audio')) return { state: 'no-audio' };
 		if (reason.includes('too-large')) return { state: 'too-large' };
 		if (reason.includes('unsupported-codec')) return { state: 'unsupported-codec' };
@@ -633,14 +643,20 @@ async function invokeWaveformBytes(
 	return { state: 'unreadable' };
 }
 
+/** 量を聞かない呼び方(`limit` を渡さないので `needs-confirm` は来ない)。 */
+async function invokeWithoutLimit(command: string, uri: string): Promise<WaveformExtraction> {
+	const answer = await invokeWaveformBytes(command, { uri });
+	return answer.state === 'needs-confirm' ? { state: 'unreadable' } : answer;
+}
+
 /** mov の音声抽出(契約③改訂の配線)。 */
 export async function extractWaveformAudio(videoUri: string): Promise<WaveformExtraction> {
-	return await invokeWaveformBytes('extract_waveform_audio', { uri: videoUri });
+	return await invokeWithoutLimit('extract_waveform_audio', videoUri);
 }
 
 /** wav の解析(要件#50 契約⑯の配線)。写し方は抽出経路と同じ。 */
 export async function analyzeWavWaveform(uri: string): Promise<WavWaveformAnalysis> {
-	return await invokeWaveformBytes('analyze_wav_waveform', { uri });
+	return await invokeWithoutLimit('analyze_wav_waveform', uri);
 }
 
 /**
@@ -946,6 +962,8 @@ export async function analyzeWaveform(
 		 * 専用経路へ寄せた意味が消える)。
 		 */
 		analyzeWav?: WaveformAnalyzeWav;
+		/** fetch 経路の取得。省略すると `loadWaveformSource`(リモートでは差し替える。要件133 契約14)。 */
+		loadSource?: WaveformExtract;
 		buckets?: number;
 		/**
 		 * 生標本を保持してよい総数(要件#47 契約⑦)。既定は
@@ -985,7 +1003,7 @@ export async function analyzeWaveform(
 		if (extraction.bytes.byteLength > WAVEFORM_MAX_SOURCE_BYTES) return { state: 'too-large' };
 		bytes = extraction.bytes;
 	} else {
-		const source = await loadWaveformSource(videoUri);
+		const source = await (input.loadSource ?? loadWaveformSource)(videoUri);
 		if (source.state !== 'ok') return { state: source.state };
 		bytes = source.bytes;
 	}

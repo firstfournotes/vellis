@@ -347,12 +347,12 @@ const EXPECTED_VIEW: [&str; 23] = [
 
 // 要件95 段階1 で改めた(2026-12-05 由谷承認・docs/requirements/req-95.md 契約1 の 2): Search の後に tmux。5 → 6(Marks は今までどおり flag の下で insert)。
 // 要件102 ステージ1 で改めた(2026-12-10 由谷承認 1・docs/requirements/req-102.md 契約1): Search の後・tmux の前に Agents。6 → 7。
-const EXPECTED_PANELS: [&str; 7] = [
+// 要件111 ステージ1 で改めた(2026-12-18・仕様の変更に合わせる。根拠= req-111.md (a)・契約1・AC-111-1): Agents と tmux を Sessions 1 つに。7 → 6。前= …panel_search_item, panel_agents_item, panel_tmux_item, panels_sep…
+const EXPECTED_PANELS: [&str; 6] = [
     "panel_explorer_item",
     "panel_recent_files_item",
     "panel_search_item",
-    "panel_agents_item",
-    "panel_tmux_item",
+    "panel_sessions_item",
     "panels_sep",
     "reset_panel_layout_item",
 ];
@@ -378,7 +378,8 @@ fn ac92_18_constants_are_fixed() {
     assert_eq!(SIDE_LAYOUT_STATE_EVENT, "side_layout_state");
     // 要件95 段階1 で改めた(2026-12-05 由谷承認・docs/requirements/req-95.md 契約1): 5 行目 tmux。
     // 要件102 ステージ1 で改めた(2026-12-10 由谷承認 1・docs/requirements/req-102.md 契約1): tmux の前に agents。
-    assert_eq!(PANEL_IDS, ["explorer", "recent-files", "find-in-folder", "marks", "agents", "tmux"]);
+    // 要件111 ステージ1 で改めた(2026-12-18・仕様の変更に合わせる。根拠= req-111.md (a)・契約1・AC-111-1): agents・tmux を sessions 1 つに。前= …marks, agents, tmux。
+    assert_eq!(PANEL_IDS, ["explorer", "recent-files", "find-in-folder", "marks", "sessions"]);
 
     let code = menu_rs_code();
     for (name, value) in [
@@ -413,7 +414,8 @@ fn ac92_18_panel_item_ids_round_trip_for_the_registry_only() {
     }
     let ids: BTreeSet<String> = PANEL_IDS.iter().map(|p| panel_item_id(p)).collect();
     // 要件102 ステージ1 で改めた(2026-12-10 由谷承認 1・docs/requirements/req-102.md 契約1): agents を足して 6。
-    assert_eq!(ids.len(), 6, "the six ids are distinct");
+    // 要件111 ステージ1 で改めた(2026-12-18・仕様の変更に合わせる。根拠= req-111.md (a)・契約1・AC-111-1): sessions 1 つで 5。前= 6。
+    assert_eq!(ids.len(), 5, "the five ids are distinct");
     assert!(!ids.contains(RESET_PANEL_LAYOUT_ITEM_ID));
     assert!(!ids.contains(PANELS_MENU_ID));
 }
@@ -425,7 +427,10 @@ fn ac92_18_panel_menu_labels_and_default_shown_follow_the_table() {
     assert_eq!(panel_menu_label("recent-files"), Some("Recent Files"));
     assert_eq!(panel_menu_label("find-in-folder"), Some("Search"));
     assert_eq!(panel_menu_label("marks"), Some("Marks"));
-    assert_eq!(panel_menu_label("tmux"), Some("tmux")); // 要件95(契約1 の 2)
+    // 要件111 ステージ1 で改めた(2026-12-18・仕様の変更に合わせる。根拠= req-111.md (a)・契約1・AC-111-1): tmux・agents の項目は無く、Sessions 1 つ。前= panel_menu_label("tmux") == Some("tmux")。
+    assert_eq!(panel_menu_label("sessions"), Some("Sessions"));
+    assert_eq!(panel_menu_label("tmux"), None);
+    assert_eq!(panel_menu_label("agents"), None);
     assert_eq!(panel_menu_label("outline"), None);
     assert_eq!(panel_menu_label(""), None);
     for panel in PANEL_IDS {
@@ -435,7 +440,10 @@ fn ac92_18_panel_menu_labels_and_default_shown_follow_the_table() {
     assert!(panel_default_shown("recent-files"));
     assert!(!panel_default_shown("find-in-folder"));
     assert!(!panel_default_shown("marks"));
-    assert!(panel_default_shown("tmux")); // 要件95(契約1 の 1: 既定で表示)
+    // 要件111 ステージ1 で改めた(2026-12-18・仕様の変更に合わせる。根拠= req-111.md (a)・契約1・AC-111-1): 前= panel_default_shown("tmux") が真。後= sessions が既定で表示・tmux と agents は表に無い(偽)。
+    assert!(panel_default_shown("sessions"));
+    assert!(!panel_default_shown("tmux"));
+    assert!(!panel_default_shown("agents"));
     assert!(!panel_default_shown("outline"));
 }
 
@@ -553,12 +561,13 @@ fn ac92_18_panels_submenu_is_built_with_its_id_and_the_five_entries() {
     let args = arguments(panels);
     assert_eq!(args.get(1), Some(&"PANELS_MENU_ID"), "the id is the constant: {args:?}");
     let idents = submenu_item_idents(panels);
-    assert_eq!(idents, EXPECTED_PANELS, "Panels must hold exactly these 7 entries in this order: found {idents:?}");
+    assert_eq!(idents, EXPECTED_PANELS, "Panels must hold exactly these 6 entries in this order: found {idents:?}");
     assert!(separator_bindings(&code).contains("panels_sep"), "`panels_sep` must be a separator binding");
     let use_pos = panels.as_ptr() as usize - code.as_ptr() as usize;
     assert_eq!(let_binding_before(&code, use_pos, "Panels submenu"), "panels_menu");
 
-    for (binding, panel) in [("panel_explorer_item", "explorer"), ("panel_recent_files_item", "recent-files"), ("panel_search_item", "find-in-folder"), ("panel_agents_item", "agents"), ("panel_tmux_item", "tmux")] {
+    for (binding, panel) in [("panel_explorer_item", "explorer"), ("panel_recent_files_item", "recent-files"), ("panel_search_item", "find-in-folder"), ("panel_sessions_item", "sessions")] {
+        // 要件111 ステージ1 で改めた(2026-12-18・仕様の変更に合わせる。根拠= req-111.md (a)・契約1・AC-111-1): 前= ("panel_agents_item", "agents")・("panel_tmux_item", "tmux")。
         let needle = format!("let {binding} = panel_item(app, \"{panel}\")");
         assert!(squash(&code).contains(&squash(&needle)), "menu.rs must bind `{needle}?;`");
     }
@@ -617,7 +626,8 @@ fn ac92_18_labels_are_english_literals_spelled_once() {
         assert_eq!(literals.iter().filter(|s| s.as_str() == label).count(), 1, "one label literal for {label:?}");
         assert!(is_ascii_english(label));
     }
-    for label in ["Explorer", "Recent Files", "Search", "Marks", "tmux"] {
+    // 要件111 ステージ1 で改めた(2026-12-18・仕様の変更に合わせる。根拠= req-111.md (a)・契約1・AC-111-1): 前= …"Marks", "tmux"。後= …"Marks", "Sessions"。
+    for label in ["Explorer", "Recent Files", "Search", "Marks", "Sessions"] {
         assert!(literals.iter().any(|s| s.as_str() == label), "panel_menu_label carries {label:?}");
     }
 }

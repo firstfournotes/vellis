@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { isDeepStrictEqual } from 'node:util';
 import {
 	assertIpcInterceptionWorks,
 	clearCapturedIpc,
@@ -13,6 +14,7 @@ import {
 	explorerRowUriByName,
 	installGateRecorder,
 	invokeFromPage,
+	pixelAt,
 	readCapturedIpc,
 	readGateRecord,
 	report,
@@ -20,6 +22,7 @@ import {
 	setIpcBlock,
 	setIpcCapture,
 	shot,
+	shotBitmap,
 	waitForAppMounted,
 	waitForExplorerRow,
 	type CapturedIpc,
@@ -43,14 +46,19 @@ const repoRoot = path.resolve(__dirname, '..', '..', '..');
  *  - #18 ⑦  tree operations on an ssh root (expand / collapse / open / re-list;
  *            no live refresh inside subfolders is the documented limit)
  *  - #16 ⑤  images (PNG, SVG with a <script>) over ssh
- *  - #22 ④  overwrite / delete of the shown image is followed (2 s poll)
+ *  - #22 ④  overwrite of the shown image is followed (2 s poll); a delete raises the
+ *            "deleted outside the app" banner on its tab, which stays open until
+ *            the banner's Close (requirements.md #92 契約13 の 1)
  *  - #30 ⑦  Japanese (and space) file names over ssh
- *  - #28 ⑤ / #39 g7 / #40 g10  video over ssh = placeholder only, no button,
- *            no controls, no Sources button
- *  - #29 ⑦  PDF over ssh = placeholder only
+ *  - #28 ⑤ / #39 g7 / #40 g10  video over ssh = played in the app like a local one
+ *            (要件133 契約11・13; it was a placeholder until then). mkv / avi = the
+ *            one-line notice only, no button (契約15)
+ *  - #29 ⑦  PDF over ssh = drawn in the app's own viewer like a local one (要件133 契約6;
+ *            it was a placeholder until then)
  *  - #48 ⑥  Edit does nothing on an ssh document (read-only)
- *  - #19 ⑦  context menu: Finder / default app / Open With greyed, Copy Path
- *            puts the ssh URI (the clipboard is stubbed, never written)
+ *  - #19 ⑦  context menu: Finder / default app / Open With / Open on Web / Open in
+ *            Browser greyed, Copy Path puts the ssh URI (the clipboard is stubbed,
+ *            never written)
  *  - #66 g3  Aa / ab / .* in Find in Folder on the ssh root
  *  - #65 g3  files.exclude / search.exclude take effect on the ssh root
  *  - #34 ④  Duplicate Window from an ssh root
@@ -117,6 +125,47 @@ function writePng(file: string, w: number, h: number): void {
 	fs.renameSync(tmp, file);
 }
 
+/** A real one-page PDF: the page is filled with magenta and carries one line of text (要件133). */
+function onePagePdf(): string {
+	const content = '1 0 1 rg 0 0 400 400 re f\n0 g BT /F1 28 Tf 40 200 Td (Paper over ssh) Tj ET';
+	const objects = [
+		'<< /Type /Catalog /Pages 2 0 R >>',
+		'<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+		'<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 400] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>',
+		`<< /Length ${content.length} >>\nstream\n${content}\nendstream`,
+		'<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+	];
+	let pdf = '%PDF-1.4\n';
+	const offsets = objects.map((body, i) => {
+		const at = pdf.length;
+		pdf += `${i + 1} 0 obj\n${body}\nendobj\n`;
+		return at;
+	});
+	const xref = pdf.length;
+	pdf += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
+	pdf += offsets.map((at) => `${String(at).padStart(10, '0')} 00000 n \n`).join('');
+	return `${pdf}trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+}
+
+/** A 16-bit stereo wav at 44.1 kHz with `length` bytes of a square wave. */
+function stereoWav(length: number): Buffer {
+	const wav = Buffer.alloc(44 + length);
+	wav.write('RIFF', 0, 'latin1');
+	wav.writeUInt32LE(36 + length, 4);
+	wav.write('WAVEfmt ', 8, 'latin1');
+	wav.writeUInt32LE(16, 16);
+	wav.writeUInt16LE(1, 20);
+	wav.writeUInt16LE(2, 22);
+	wav.writeUInt32LE(44_100, 24);
+	wav.writeUInt32LE(44_100 * 4, 28);
+	wav.writeUInt16LE(4, 32);
+	wav.writeUInt16LE(16, 34);
+	wav.write('data', 36, 'latin1');
+	wav.writeUInt32LE(length, 40);
+	for (let at = 0; at + 4 <= length; at += 4) wav.writeInt32LE(Math.floor(at / 400) % 2 ? 0x20002000 : -0x20002000, 44 + at);
+	return wav;
+}
+
 function buildFixture(): void {
 	fs.rmSync(gateDir, { recursive: true, force: true });
 	fs.mkdirSync(path.join(gateDir, 'search'), { recursive: true });
@@ -139,10 +188,22 @@ function buildFixture(): void {
 		'<svg xmlns="http://www.w3.org/2000/svg" width="40" height="30">' +
 			"<script>alert('svg script')</script><rect width=\"40\" height=\"30\" fill=\"#3366cc\"/></svg>\n",
 	);
-	// The bytes of video / PDF files are never read over ssh (the placeholder is
-	// decided by the scheme), so a stub is enough.
-	for (const name of ['clip.mp4', 'clip.mkv', 'clip.avi']) fs.writeFileSync(path.join(gateDir, name), Buffer.alloc(64));
-	fs.writeFileSync(path.join(gateDir, 'paper.pdf'), '%PDF-1.4\n% stub\n');
+	// A real movie (4 s, 25 fps, no sound; ffmpeg puts its moov at the end). The mkv / avi are never read
+	// (the notice is decided by the name), so a stub is enough.
+	execFileSync(
+		'ffmpeg',
+		['-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=s=320x180:r=25:d=4', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', path.join(gateDir, 'clip.mp4')],
+		{ stdio: ['ignore', 'ignore', 'pipe'] },
+	);
+	for (const name of ['clip.mkv', 'clip.avi']) fs.writeFileSync(path.join(gateDir, name), Buffer.alloc(64));
+	// For the waveform and the spectrum (要件133 契約14): a movie with sound (stereo, 1 kHz left / 3 kHz right), the same sound as a wav,
+	// and a wav of 60 MB (over the 50 MB that are read without asking).
+	const tones = ['-f', 'lavfi', '-i', 'aevalsrc=0.5*sin(2*PI*1000*t)|0.5*sin(2*PI*3000*t):s=44100:d=4'];
+	const ffmpeg = (args: string[]) => execFileSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', ...args], { stdio: ['ignore', 'ignore', 'pipe'] });
+	ffmpeg(['-f', 'lavfi', '-i', 'testsrc2=s=320x180:r=25:d=4', ...tones, '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', path.join(gateDir, 'sound.mp4')]);
+	ffmpeg([...tones, '-c:a', 'pcm_s16le', path.join(gateDir, 'tone.wav')]);
+	fs.writeFileSync(path.join(gateDir, 'long.wav'), stereoWav(60 * 1024 * 1024 - 44));
+	fs.writeFileSync(path.join(gateDir, 'paper.pdf'), onePagePdf());
 	fs.writeFileSync(path.join(gateDir, 'plain.txt'), 'plain text over ssh\nsecond line\n');
 
 	fs.writeFileSync(path.join(gateDir, JA_DIR, JA_MD), '# 帳票のご案内\n\n日本語の本文。\n');
@@ -288,6 +349,34 @@ async function waitImage(pred: (s: ImageState) => boolean, timeout = 20_000): Pr
 		throw new Error(`${String(e)} (now: ${JSON.stringify(last)})`);
 	}
 	return last!;
+}
+
+interface TabState {
+	/** The tab is still in a tab strip. */
+	tab: boolean;
+	/** Its pane still holds an image viewer with an `<img class="image">`. */
+	image: boolean;
+	/** Text of the "deleted outside the app" banner in its pane (RemovedBanner.svelte); null = no banner. */
+	banner: string | null;
+}
+
+/** The id of the tab whose pane shows the image viewer. */
+async function imageTabId(): Promise<string | null> {
+	return browser.execute(
+		() => document.querySelector('.image-viewer')?.closest<HTMLElement>('.viewer-main')?.dataset.tabId ?? null,
+	);
+}
+
+async function tabState(tabId: string): Promise<TabState> {
+	return browser.execute((id) => {
+		const pane = document.querySelector(`.viewer-main[data-tab-id="${id}"]`);
+		const text = pane?.querySelector('[data-testid="external-removed-banner"] .external-change-text')?.textContent;
+		return {
+			tab: !!document.querySelector(`[data-testid="tab-${id}"]`),
+			image: !!pane?.querySelector('.image-viewer img.image'),
+			banner: text == null ? null : text.replace(/\s+/g, ' ').trim(),
+		};
+	}, tabId);
 }
 
 /**
@@ -675,7 +764,7 @@ describe('ssh root gates (#16 ⑤ #17 ⑥ #18 ⑦ #19 ⑦ #22 ④ #28 ⑤ #29 �
 		expect((await readGateRecord()).dialogs).toEqual([]);
 	});
 
-	it('#16 ⑤ / #22 ④: a PNG over ssh is drawn through vellis-asset://ssh/…; overwrite and delete are followed; an SVG with a <script> draws without running it', async () => {
+	it('#16 ⑤ / #22 ④: a PNG over ssh is drawn through vellis-asset://ssh/…; overwrites are followed, a delete raises the removed banner and the tab stays until its Close; an SVG with a <script> draws without running it', async () => {
 		await ensureExpanded(uri(gateDir), uri(path.join(gateDir, 'photo.png')));
 		const photo = path.join(gateDir, 'photo.png');
 		await clickExplorerRow(uri(photo));
@@ -688,7 +777,9 @@ describe('ssh root gates (#16 ⑤ #17 ⑥ #18 ⑦ #19 ⑦ #22 ④ #28 ⑤ #29 �
 
 		// #22 ④: overwrite twice (different sizes) — each should arrive as
 		// `binary_file_changed` (2 s poll) and show up as a new version query on
-		// the src — then delete, which should close the viewer via `file_removed`.
+		// the src — then delete: `file_removed` raises the removed banner on the
+		// tab, which is not closed by itself (要件92 契約13 の 1), and the banner's
+		// Close closes it.
 		// Failures here are recorded (with the events the page received) and
 		// asserted after the SVG part, so one gate's miss does not hide the other.
 		await listenEvents(['binary_file_changed', 'file_removed', 'file_changed']);
@@ -742,17 +833,42 @@ describe('ssh root gates (#16 ⑤ #17 ⑥ #18 ⑦ #19 ⑦ #22 ④ #28 ⑤ #29 �
 		change.styles = results;
 		change.stateAfterOverwrites = await imageState();
 		let deleteFailure: string | null = null;
+		const photoTab = await imageTabId();
 		const t3 = Date.now();
 		fs.rmSync(photo, { force: true });
 		try {
-			await browser.waitUntil(async () => !(await browser.execute(() => !!document.querySelector('.image-viewer'))), {
+			if (photoTab === null) throw new Error('no tab shows the image before the delete');
+			await browser.waitUntil(async () => (await tabState(photoTab)).banner !== null, {
 				timeout: 30_000,
-				timeoutMsg: 'image viewer did not close after the remote file was deleted',
+				timeoutMsg: 'the removed banner did not appear on the image tab after the remote file was deleted',
 			});
-			change.msUntilClosedAfterDelete = Date.now() - t3;
+			change.msUntilBannerAfterDelete = Date.now() - t3;
+			const atBanner = await tabState(photoTab);
+			// One more poll round: the tab must not close by itself afterwards either.
+			await browser.pause(3_000);
+			const later = await tabState(photoTab);
+			change.tabAfterDelete = { atBanner, later };
+			await shot('ssh-22-removed-banner');
+			const kept: TabState = { tab: true, image: true, banner: 'This file was deleted outside the app.' };
+			expect(atBanner).toEqual(kept);
+			expect(later).toEqual(kept);
+
+			const t5 = Date.now();
+			await browser.execute(
+				(id) =>
+					document
+						.querySelector<HTMLButtonElement>(`.viewer-main[data-tab-id="${id}"] [data-testid="external-removed-close"]`)!
+						.click(),
+				photoTab,
+			);
+			await browser.waitUntil(
+				async () => !(await tabState(photoTab)).tab && !(await browser.execute(() => !!document.querySelector('.image-viewer'))),
+				{ timeout: 5_000, timeoutMsg: "the banner's Close did not close the image tab" },
+			);
+			change.msUntilTabClosedByBanner = Date.now() - t5;
 		} catch (e) {
 			deleteFailure = String(e);
-			change.stateAfterDelete = await imageState();
+			change.stateAfterDelete = { image: await imageState(), tab: photoTab === null ? null : await tabState(photoTab) };
 		}
 		change.events = await readEvents();
 		await shot('ssh-22-after-overwrite-and-delete');
@@ -839,15 +955,113 @@ describe('ssh root gates (#16 ⑤ #17 ⑥ #18 ⑦ #19 ⑦ #22 ④ #28 ⑤ #29 �
 		expect('status' in fetched && fetched.status).toBe(200);
 	});
 
-	it('#28 ⑤ / #39 g7 / #40 g10: video over ssh is a placeholder — no <video>, no button, no controls, no Sources button (mp4 / mkv / avi)', async () => {
+	// 要件133 で改めた(2026-12-24・仕様の変更に合わせる。根拠= req-133.md 契約11・13・15・「テストの変更」の表): 前は 3 つとも
+	// 「Remote (ssh) videos cannot be played in the app …」のプレースホルダだけで、`<video>`・操作の帯・Sources のボタンが無かった。
+	it('#28 ⑤ / #39 g7 / #40 g10 / 要件133: an mp4 over ssh plays in the app — controls, frame number, Sources, seek; no autoplay', async () => {
 		await ensureExpanded(uri(gateDir), uri(path.join(gateDir, 'clip.mp4')));
-		const results: Record<string, unknown> = {};
-		for (const name of ['clip.mp4', 'clip.mkv', 'clip.avi']) {
-			await clickExplorerRow(uri(path.join(gateDir, name)));
-			await browser.waitUntil(async () => browser.execute(() => !!document.querySelector('.video-placeholder .video-message')), {
-				timeout: 15_000,
-				timeoutMsg: `${name}: no video placeholder appeared`,
+		await clickExplorerRow(uri(path.join(gateDir, 'clip.mp4')));
+		await browser.waitUntil(
+			async () => browser.execute(() => (document.querySelector<HTMLVideoElement>('video.video')?.readyState ?? 0) >= 2),
+			{ timeout: 15_000, timeoutMsg: 'the movie was not read' },
+		);
+		const read = () =>
+			browser.execute(() => {
+				const video = document.querySelector<HTMLVideoElement>('video.video');
+				return {
+					src: video?.getAttribute('src') ?? '',
+					duration: video?.duration ?? null,
+					width: video?.videoWidth ?? null,
+					time: video?.currentTime ?? null,
+					paused: video?.paused ?? null,
+					seeking: video?.seeking ?? null,
+					frame: document.querySelector('.video-frame')?.textContent?.trim() ?? null,
+					message: document.querySelector('.video-placeholder .video-message')?.textContent ?? null,
+					status: document.querySelector('.media-status')?.textContent?.trim() ?? null,
+					controls: !!document.querySelector('.video-controls'),
+					sourcesButton: !!document.querySelector('button[title="Show or hide the Sources (provenance) panel"]'),
+				};
 			});
+		await browser.waitUntil(async () => (await read()).frame === '#0', { timeout: 15_000, timeoutMsg: 'no frame number' });
+		const opened = await read();
+		await shot('ssh-28-video');
+		expect(opened.src).toMatch(/^vellis-asset:\/\/ssh\/.*clip\.mp4\?.*load=/);
+		expect(opened.duration).toBeCloseTo(4, 1);
+		expect(opened).toMatchObject({ width: 320, paused: true, message: null, status: null, controls: true, sourcesButton: true });
+
+		// Seek with the bar: the third second is frame 75.
+		await browser.execute(() => {
+			const bar = document.querySelector<HTMLInputElement>('input.video-seek')!;
+			bar.value = '3';
+			bar.dispatchEvent(new Event('input', { bubbles: true }));
+			bar.dispatchEvent(new Event('change', { bubbles: true }));
+		});
+		await browser.waitUntil(async () => (await read()).frame === '#75' && !(await read()).seeking, { timeout: 15_000, timeoutMsg: 'the seek did not end' });
+		const sought = await read();
+		expect(sought.paused).toBe(true);
+
+		await browser.execute(() => document.querySelector<HTMLButtonElement>('button.video-play')!.click());
+		await browser.waitUntil(async () => ((await read()).time ?? 0) > 3.4, { timeout: 15_000, timeoutMsg: 'the movie does not play' });
+		const played = await read();
+		report(REPORT, { gate: '28-5-39-7-40-10-video', opened, sought, played, dialogs: (await readGateRecord()).dialogs });
+		expect(played.message).toBeNull();
+	});
+
+	it('要件133 契約14: the waveform and the spectrum of ssh media — made at once up to 50 MB, above it by the button', async () => {
+		const read = () =>
+			browser.execute(() => {
+				const band = (el: Element | null, name: string) => ({
+					there: !!el,
+					button: el?.querySelector('button')?.textContent?.replace(/\s+/g, ' ').trim() ?? null,
+					note: el?.querySelector(`.${name}-note`)?.textContent?.trim() ?? null,
+					lanes: Array.from(el?.querySelectorAll(`.${name}-lane-label`) ?? []).map((l) => l.textContent),
+				});
+				return {
+					waveform: band(document.querySelector('.video-waveform, .audio-waveform'), 'waveform'),
+					spectrum: band(document.querySelector('[data-testid="audio-spectrum"]'), 'spectrum'),
+				};
+			});
+		const drawn = { there: true, button: null, note: null, lanes: ['L', 'R'] };
+		const open = async (name: string) => {
+			await clickExplorerRow(uri(path.join(gateDir, name)));
+			await browser.waitUntil(
+				async () => browser.execute((file) => document.querySelector('.video-name, .audio-name')?.textContent?.trim() === file, name),
+				{ timeout: 15_000, timeoutMsg: `${name} was not opened` },
+			);
+		};
+		// Not by JSON text: webdriver returns the keys in another order.
+		const isDrawn = async () => isDeepStrictEqual(await read(), { waveform: drawn, spectrum: drawn });
+		const results: Record<string, unknown> = {};
+
+		await ensureExpanded(uri(gateDir), uri(path.join(gateDir, 'tone.wav')));
+		for (const name of ['sound.mp4', 'tone.wav']) {
+			await open(name);
+			await browser.waitUntil(isDrawn, { timeout: 20_000, timeoutMsg: `${name}: no waveform or spectrum` });
+			await shot(`ssh-133-waveform-${name}`);
+			results[name] = await read();
+		}
+
+		await open('long.wav');
+		const asking = { there: true, button: 'Load waveform (60 MB)', note: null, lanes: [] };
+		await browser.waitUntil(async () => (await read()).waveform.button !== null, { timeout: 20_000, timeoutMsg: 'no button for the 60 MB file' });
+		await browser.pause(1_000);
+		results['long.wav before'] = await read();
+		await shot('ssh-133-waveform-button');
+		expect(results['long.wav before']).toEqual({ waveform: asking, spectrum: asking });
+		await browser.execute(() => document.querySelector<HTMLButtonElement>('.audio-waveform button')!.click());
+		await browser.waitUntil(isDrawn, { timeout: 60_000, timeoutMsg: 'long.wav: no waveform after the press' });
+		results['long.wav after'] = await read();
+		report(REPORT, { gate: '133-14-waveform', ...results, dialogs: (await readGateRecord()).dialogs });
+	});
+
+	it('#28 ⑤ / 要件133: mkv / avi over ssh are the one-line notice — no <video>, no button, no controls, no Sources button', async () => {
+		await ensureExpanded(uri(gateDir), uri(path.join(gateDir, 'clip.mkv')));
+		const results: Record<string, unknown> = {};
+		for (const name of ['clip.mkv', 'clip.avi']) {
+			await clickExplorerRow(uri(path.join(gateDir, name)));
+			await browser.waitUntil(
+				async () => browser.execute((file) => document.querySelector('.video-placeholder .video-message')?.textContent?.includes(file) ?? false, name),
+				{ timeout: 15_000, timeoutMsg: `${name}: no notice appeared` },
+			);
 			await browser.pause(500);
 			const state = await browser.execute(() => ({
 				message: document.querySelector('.video-placeholder .video-message')?.textContent?.replace(/\s+/g, ' ').trim() ?? '',
@@ -858,35 +1072,74 @@ describe('ssh root gates (#16 ⑤ #17 ⑥ #18 ⑦ #19 ⑦ #22 ④ #28 ⑤ #29 �
 				provenancePanel: !!document.querySelector('.provenance-panel'),
 			}));
 			results[name] = state;
-			if (name === 'clip.mp4') await shot('ssh-28-video-placeholder');
-			expect(state.message).toBe(`Remote (ssh) videos cannot be played in the app (${name}).`);
+			if (name === 'clip.mkv') await shot('ssh-28-video-notice');
+			expect(state.message).toBe(`This video format cannot be played in the app (${name}).`);
 			expect(state.video).toBe(false);
 			expect(state.placeholderButtons).toEqual([]);
 			expect(state.controls).toBe(false);
 			expect(state.sourcesButton).toBe(false);
 			expect(state.provenancePanel).toBe(false);
 		}
-		report(REPORT, { gate: '28-5-39-7-40-10-video', ...results, dialogs: (await readGateRecord()).dialogs });
+		report(REPORT, { gate: '28-5-video-notice', ...results, dialogs: (await readGateRecord()).dialogs });
 	});
 
-	it('#29 ⑦: PDF over ssh is a placeholder — no iframe, no button', async () => {
-		await ensureExpanded(uri(gateDir), uri(path.join(gateDir, 'paper.pdf')));
-		await clickExplorerRow(uri(path.join(gateDir, 'paper.pdf')));
-		await browser.waitUntil(async () => browser.execute(() => !!document.querySelector('.pdf-placeholder .pdf-message')), {
+	// 要件133 で改めた(2026-12-24・仕様の変更に合わせる。根拠= req-133.md 契約6・7・「テストの変更」の表): 前は「プレースホルダだけ・iframe なし・ボタンなし」。
+	it('#29 ⑦ / 要件133: a PDF over ssh is drawn in the app — in the iframe, read to the end, no message, no button', async () => {
+		const pdf = path.join(gateDir, 'paper.pdf');
+		await listenEvents(['asset_load_progress']);
+		await ensureExpanded(uri(gateDir), uri(pdf));
+		await clickExplorerRow(uri(pdf));
+		await browser.waitUntil(async () => browser.execute(() => !!document.querySelector('iframe.pdf-frame')), {
 			timeout: 15_000,
-			timeoutMsg: 'no PDF placeholder appeared',
+			timeoutMsg: 'no PDF iframe appeared',
 		});
-		await browser.pause(500);
-		const state = await browser.execute(() => ({
-			message: document.querySelector('.pdf-placeholder .pdf-message')?.textContent?.replace(/\s+/g, ' ').trim() ?? '',
-			iframe: !!document.querySelector('iframe.pdf-frame'),
-			buttons: Array.from(document.querySelectorAll('.pdf-placeholder button')).map((b) => b.textContent?.trim()),
-		}));
-		await shot('ssh-29-pdf-placeholder');
-		report(REPORT, { gate: '29-7-pdf', ...state, dialogs: (await readGateRecord()).dialogs });
-		expect(state.message).toBe('Remote (ssh) PDFs cannot be displayed in the app (paper.pdf).');
-		expect(state.iframe).toBe(false);
+		await browser.waitUntil(async () => browser.execute(() => !document.querySelector('.pdf-loading')), {
+			timeout: 15_000,
+			timeoutMsg: 'the PDF is still loading',
+		});
+		const state = await browser.execute(() => {
+			const frame = document.querySelector<HTMLIFrameElement>('iframe.pdf-frame');
+			const box = frame?.getBoundingClientRect();
+			return {
+				src: frame?.getAttribute('src') ?? '',
+				rect: box ? { x: box.x, y: box.y, width: box.width, height: box.height } : null,
+				message: document.querySelector('.pdf-placeholder .pdf-message')?.textContent ?? null,
+				buttons: Array.from(document.querySelectorAll('.pdf-placeholder button')).map((b) => b.textContent?.trim()),
+			};
+		});
+		expect(state.src).toMatch(/^vellis-asset:\/\/ssh\/.*paper\.pdf\?.*load=/);
+		expect(state.message).toBeNull();
 		expect(state.buttons).toEqual([]);
+
+		// The page really is on screen: the share of magenta pixels inside the iframe (WebKit draws it a moment after `load`).
+		let share = 0;
+		await browser.waitUntil(
+			async () => {
+				const { bmp, dpr } = await shotBitmap('ssh-29-pdf');
+				const rect = state.rect!;
+				let magenta = 0;
+				let seen = 0;
+				for (let y = rect.y + 2; y < rect.y + rect.height - 2; y += 4) {
+					for (let x = rect.x + 2; x < rect.x + rect.width - 2; x += 4) {
+						const [r, g, b] = pixelAt(bmp, Math.floor(x * dpr), Math.floor(y * dpr));
+						seen += 1;
+						if (r > 180 && g < 120 && b > 180) magenta += 1;
+					}
+				}
+				share = magenta / seen;
+				return share > 0.05;
+			},
+			{ timeout: 15_000, interval: 500, timeoutMsg: 'the page of the PDF was not drawn' },
+		);
+
+		const size = fs.statSync(pdf).size;
+		const notices = (await readEvents())
+			.filter((e) => e.event === 'asset_load_progress')
+			.map((e) => e.payload as { load: string; read: number; total: number | null; error: string | null });
+		report(REPORT, { gate: '29-7-pdf', ...state, share, notices, dialogs: (await readGateRecord()).dialogs });
+		expect(notices.length).toBeGreaterThan(0);
+		expect(notices.every((n) => n.error === null && state.src.includes(`load=${n.load}`))).toBe(true);
+		expect(notices.at(-1)).toMatchObject({ read: size, total: size });
 	});
 
 	// 要件74 2-5: Edit ▸ Edit (`menu_edit`) is gone; an ssh text opens as a read-only CodeMirror face (契約3・4: editable=false),
@@ -932,7 +1185,7 @@ describe('ssh root gates (#16 ⑤ #17 ⑥ #18 ⑦ #19 ⑦ #22 ④ #28 ⑤ #29 �
 		expect(rec.dialogs).toEqual([]);
 	});
 
-	it('#19 ⑦: context menu on ssh items — Reveal / Open with Default App / Open With… greyed, Copy Path gives the ssh URI (clipboard stubbed)', async () => {
+	it('#19 ⑦: context menu on ssh items — Reveal / Open with Default App / Open With… / Open on Web / Open in Browser greyed, Copy Path gives the ssh URI (clipboard stubbed)', async () => {
 		const file = uri(path.join(gateDir, 'plain.txt'));
 		const folder = `${rootUri}/docs`;
 		await ensureExpanded(uri(gateDir), file);
@@ -971,12 +1224,18 @@ describe('ssh root gates (#16 ⑤ #17 ⑥ #18 ⑦ #19 ⑦ #22 ④ #28 ⑤ #29 �
 			// `#48 ⑥` で plain.txt を開いたままなので有効=契約 9)、フォルダの行に Reload Folder(ssh でも
 			// 有効=(n))が Open in New Window の直後に増えた。
 			// 要件#83 契約 7(2026-11-05 承認 4 の要件側更新): Copy Path の直後に Pin to Bookmarks(ssh でも有効)。
+			// Issue #1162(仕様の変更に合わせる): ファイルの行の Open in New Tab の直後に Open to the Side(要件92 契約8 の 3)、
+			// 両方の行の Open in New Window の直後に Open on Web(要件93 契約2 の 5。ssh は灰色=契約12 の 3)と Open in Browser
+			// (要件131 契約1 の 3。ssh は灰色)、フォルダの行のその直後に Open in Terminal(要件76 AC-76-33。ssh でも有効)。
 			expect(fileItems).toEqual([
 				{ label: 'Reveal in Finder', disabled: true },
 				{ label: 'Open with Default App', disabled: true },
 				{ label: 'Open With…', disabled: true },
 				{ label: 'Open in New Tab', disabled: false },
+				{ label: 'Open to the Side', disabled: false },
 				{ label: 'Open in New Window', disabled: false },
+				{ label: 'Open on Web', disabled: true },
+				{ label: 'Open in Browser', disabled: true },
 				{ label: 'Reload File', disabled: false },
 				{ label: 'Copy Path', disabled: false },
 				{ label: 'Pin to Bookmarks', disabled: false },
@@ -985,6 +1244,9 @@ describe('ssh root gates (#16 ⑤ #17 ⑥ #18 ⑦ #19 ⑦ #22 ④ #28 ⑤ #29 �
 			expect(folderItems).toEqual([
 				{ label: 'Reveal in Finder', disabled: true },
 				{ label: 'Open in New Window', disabled: false },
+				{ label: 'Open on Web', disabled: true },
+				{ label: 'Open in Browser', disabled: true },
+				{ label: 'Open in Terminal', disabled: false },
 				{ label: 'Reload Folder', disabled: false },
 				{ label: 'Copy Path', disabled: false },
 				{ label: 'Pin to Bookmarks', disabled: false },

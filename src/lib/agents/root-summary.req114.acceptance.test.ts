@@ -39,7 +39,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
-import { rootHeading, rootSummary, type AgentRow, type ChildRow, type RootGroup, type RowStatus, type StatusDisplay } from './snapshot';
+import { rootHeading, rootSummary, type AgentRow, type RootGroup, type RowStatus, type StatusDisplay, type SubagentRow } from './snapshot';
 
 const REPO_ROOT = resolve(__dirname, '../../..');
 const VIEW_FILE = resolve(REPO_ROOT, 'src/components/agents/AgentsWindowView.svelte');
@@ -222,7 +222,22 @@ describe('AC-114-1 (契約2-5): every row unknown, or no row: nothing', () => {
 });
 
 describe('AC-114-1: the rows of the group are what is counted (the same rows as the count in the heading)', () => {
-	const child = (id: string, state: State): ChildRow => ({ id, status: state.status, display: state.display, title: id, msg: null });
+	// 要件122 で改めた(2026-12-21・期待を変えない整理): 子の形を 7501 の `ChildRow` から meta.json の `SubagentRow` に。子の状態を親に映すのは
+	// Rust(effective_status)で、TS のまとめは行の status だけを見る(この期待は変わらない)。
+	const child = (id: string, state: State): SubagentRow => ({
+		id,
+		state: 'running',
+		status: state.status,
+		display: state.display,
+		team: null,
+		agent_type: 'general-purpose',
+		description: id,
+		model: null,
+		started_at_ms: 0,
+		finished_at_ms: null,
+		children: [],
+		more: 0,
+	});
 
 	it('the sub-agents of a row (children) are not looked at', () => {
 		const idleParent = row('p1', S.idle, { children: [child('c1', S.permission), child('c2', S.working), child('c3', S.error)], active_children: 3 });

@@ -1,5 +1,6 @@
 pub mod agent_panel;
 pub mod agent_root;
+pub mod agent_windows;
 pub mod agents;
 pub mod annotation;
 pub mod audio_extract;
@@ -19,11 +20,14 @@ pub mod git_root;
 pub mod history;
 pub mod ipc;
 pub mod menu;
+pub mod menu_accelerators;
 pub mod print;
 pub mod recent_files;
+pub mod remote_folders;
 pub mod search;
 pub mod self_check;
 pub mod session;
+pub mod sessions;
 pub mod settings;
 pub mod spacemouse;
 pub mod terminal;
@@ -59,6 +63,7 @@ use commands::annotation::{
 };
 use commands::app::init_window;
 use commands::asset::handle_asset_for_window;
+use commands::asset_load::{answer_asset_load, asset_load_id, listen_asset_load_stop, waveform_load_id};
 use commands::build_info::get_build_info;
 use commands::dir_watch::{subscribe_dir, unsubscribe_dir};
 use commands::document::{
@@ -68,10 +73,12 @@ use commands::bookmarks::{add_bookmark, list_bookmarks, move_bookmark, remove_bo
 use commands::dashboard::{list_missing_paths, scan_recently_modified};
 use commands::history::{list_history, remove_history_entry};
 use commands::list::list_dir;
+use commands::remote_folders::list_remote_folders;
 use commands::print::{print_current_window, print_html, print_pdf, set_print_available};
 use commands::recent_files::{clear_recent_files, list_recent_files, record_displayed_file};
 use commands::root::{set_root, switch_root_confirmed};
 use commands::search::{search_in_folder, search_in_folder_page, search_in_folder_reset, SearchResults};
+use commands::shortcuts::keyboard_shortcuts;
 use commands::terminal::{
     terminal_ack, terminal_busy, terminal_kill, terminal_resize, terminal_spawn, terminal_write,
 };
@@ -202,11 +209,19 @@ pub(crate) fn run_app(
         .manage(agent_panel::end::EndingTargets::default())
         // What the Agents panels of ssh root windows last read of each machine (要件108 契約15).
         .manage(agent_panel::remote::RemotePanelReads::default())
+        // The sessions made on a machine's tmux to attach its background sessions (要件109 ステージ2).
+        .manage(agent_panel::remote::RemoteBackgroundAttaches::default())
         // The branch tree's startup hand-off per window and the install's quit gate (要件96).
         .manage(commands::branches::BranchesPending::default())
         .manage(commands::branches::InstallGateState::default())
         // The row a new window was opened for from the Agents window (要件103).
         .manage(agent_root::AgentRootPending::default())
+        // The upload each window has open from its Explorer (要件121).
+        .manage(commands::explorer_upload::ExplorerUploads::default())
+        // The remote files being read for a page that watches them (要件133).
+        .manage(commands::asset_load::AssetLoads::default())
+        // The list of ssh hosts each window's Machines sheet last read (Issue #1041).
+        .manage(settings::RemoteHostsBases::default())
         // A reloaded page has lost its terminals' state, so its sessions end
         // (要件76 契約7).
         .on_page_load(|webview, payload| {
@@ -225,6 +240,14 @@ pub(crate) fn run_app(
                 }
                 if let Some(attached) = webview.app_handle().try_state::<agent_panel::ClaudeAttachState>() {
                     attached.forget_owner(webview.label());
+                }
+                // ...and so does its Explorer's upload (要件121).
+                if let Some(uploads) = webview.app_handle().try_state::<commands::explorer_upload::ExplorerUploads>() {
+                    uploads.forget(webview.label());
+                }
+                // ...and so do the remote files it was reading (要件133 契約5).
+                if let Some(loads) = webview.app_handle().try_state::<commands::asset_load::AssetLoads>() {
+                    loads.stop_window(webview.label());
                 }
             }
         });
@@ -320,9 +343,21 @@ pub(crate) fn run_app(
                 if let Some(pending) = window.app_handle().try_state::<agent_root::AgentRootPending>() {
                     pending.forget(window.label());
                 }
+                // ...and so is its Explorer's upload, with no temporary file left (要件121).
+                if let Some(uploads) = window.app_handle().try_state::<commands::explorer_upload::ExplorerUploads>() {
+                    uploads.forget(window.label());
+                }
+                // ...and so are the remote files it was reading (要件133 契約5).
+                if let Some(loads) = window.app_handle().try_state::<commands::asset_load::AssetLoads>() {
+                    loads.stop_window(window.label());
+                }
                 // ...and so are its Web tabs (要件93 契約9 の 2: the child webviews go with the window).
                 if let Some(web_tabs) = window.app_handle().try_state::<web_tab::WebTabs>() {
                     web_tabs.forget_window(window.label());
+                }
+                // ...and so is the list of ssh hosts its Machines sheet read (Issue #1041).
+                if let Some(bases) = window.app_handle().try_state::<settings::RemoteHostsBases>() {
+                    bases.forget(window.label());
                 }
                 // ...and an install waiting for its answer goes on without it (要件96 契約6 の 3).
                 if let Some(gate) = window.app_handle().try_state::<commands::branches::InstallGateState>() {
@@ -350,6 +385,9 @@ pub(crate) fn run_app(
                             }
                             manager.window_count()
                         };
+                        // requirements.md #124 契約1 の 7: the closed window's root
+                        // leaves the Agents window now.
+                        agents::windows_changed(&app_handle);
                         // The destroyed window may still be listed while it goes
                         // away, so it is left out of the count.
                         let print_windows = app_handle
@@ -395,8 +433,15 @@ pub(crate) fn run_app(
                 // viewer's srcdoc frame): an ssh asset is served only from a
                 // host this window has open (要件#27 追補b 契約1・2).
                 let label = ctx.webview_label().to_string();
+                let app = ctx.app_handle().clone();
                 tauri::async_runtime::spawn(async move {
-                    let response = handle_asset_for_window(&state_ref, &label, req).await;
+                    // A request with an id is one the page watches or can stop (要件133 契約5・7・14).
+                    let url = req.uri().to_string();
+                    let response = if asset_load_id(&url).is_some() || waveform_load_id(&url).is_some() {
+                        answer_asset_load(&app, &label, req).await
+                    } else {
+                        handle_asset_for_window(&state_ref, &label, req).await
+                    };
                     responder.respond(response);
                 });
             },
@@ -433,10 +478,21 @@ pub(crate) fn run_app(
         new_window,
         retain_documents,
         commands::terminal_ssh::terminal_ssh_status,
+        commands::terminal_remote_drop::terminal_send_drop,
+        commands::terminal_remote_drop::terminal_send_local_drop,
+        commands::explorer_upload::explorer_upload_conflicts,
+        commands::explorer_upload::explorer_upload_begin,
+        commands::explorer_upload::explorer_upload_make_dir,
+        commands::explorer_upload::explorer_upload_file_start,
+        commands::explorer_upload::explorer_upload_chunk,
+        commands::explorer_upload::explorer_upload_file_end,
+        commands::explorer_upload::explorer_upload_abort,
+        commands::explorer_upload::explorer_upload_finish,
         search_in_folder,
         search_in_folder_page,
         search_in_folder_reset,
         list_dir,
+        list_remote_folders,
         subscribe_dir,
         unsubscribe_dir,
         add_mark,
@@ -450,6 +506,7 @@ pub(crate) fn run_app(
         revert_to_snapshot,
         get_build_info,
         get_theme,
+        keyboard_shortcuts,
         list_history,
         list_recent_files,
         record_displayed_file,
@@ -523,6 +580,8 @@ pub(crate) fn run_app(
         commands::usage::usage_limits,
         commands::usage::usage_report,
         commands::agent_end::agents_end_session,
+        commands::agent_windows::agents_show_root_window,
+        commands::agent_windows::agents_new_window,
         commands::test_helpers::__test_list_windows,
     ]));
     // 要件93 契約11 の 1: Web のタブ(web-*)からの呼び出しは、どの command にも届く前に断る。
@@ -543,10 +602,21 @@ pub(crate) fn run_app(
         new_window,
         retain_documents,
         commands::terminal_ssh::terminal_ssh_status,
+        commands::terminal_remote_drop::terminal_send_drop,
+        commands::terminal_remote_drop::terminal_send_local_drop,
+        commands::explorer_upload::explorer_upload_conflicts,
+        commands::explorer_upload::explorer_upload_begin,
+        commands::explorer_upload::explorer_upload_make_dir,
+        commands::explorer_upload::explorer_upload_file_start,
+        commands::explorer_upload::explorer_upload_chunk,
+        commands::explorer_upload::explorer_upload_file_end,
+        commands::explorer_upload::explorer_upload_abort,
+        commands::explorer_upload::explorer_upload_finish,
         search_in_folder,
         search_in_folder_page,
         search_in_folder_reset,
         list_dir,
+        list_remote_folders,
         subscribe_dir,
         unsubscribe_dir,
         add_mark,
@@ -560,6 +630,7 @@ pub(crate) fn run_app(
         revert_to_snapshot,
         get_build_info,
         get_theme,
+        keyboard_shortcuts,
         list_history,
         list_recent_files,
         record_displayed_file,
@@ -633,6 +704,8 @@ pub(crate) fn run_app(
         commands::usage::usage_limits,
         commands::usage::usage_report,
         commands::agent_end::agents_end_session,
+        commands::agent_windows::agents_show_root_window,
+        commands::agent_windows::agents_new_window,
     ]));
     // 要件93 契約11 の 1: Web のタブ(web-*)からの呼び出しは、どの command にも届く前に断る。
     #[cfg(not(feature = "webdriver"))]
@@ -699,6 +772,8 @@ pub(crate) fn run_app(
             menu::listen_side_layout_state(app.handle());
             // File の Web の項目と Find and Replace / Find in Folder の灰色は前面の窓の報告に合わせる(要件93 契約2・7 の 3)
             menu::listen_web_menu_state(app.handle());
+            // The page ends a remote read it no longer shows (要件133 契約5).
+            listen_asset_load_stop(app.handle());
             #[cfg(target_os = "macos")]
             let window_menu_owner = menu.clone();
             app.set_menu(menu)?;
@@ -707,6 +782,9 @@ pub(crate) fn run_app(
             // (requirements.md #17).
             #[cfg(target_os = "macos")]
             menu::attach_windows_menu_to_nsapp(&window_menu_owner);
+            // Help も同じ順の決まり(要件130 契約1。項目の検索の欄は macOS が付ける)
+            #[cfg(target_os = "macos")]
+            menu::attach_help_menu_to_nsapp(&window_menu_owner);
             app.on_menu_event(|app_handle, event| match event.id().as_ref() {
                 id if id == menu::CHECK_FOR_UPDATES_ITEM_ID => {
                     menu::handle_check_for_updates_click(app_handle);
@@ -736,28 +814,25 @@ pub(crate) fn run_app(
                 id if id == menu::OPEN_REPOSITORY_ON_WEB_ITEM_ID => {
                     menu::handle_menu_open_click(app_handle, menu::MENU_OPEN_REPOSITORY_ON_WEB_EVENT);
                 }
+                id if id == menu::OPEN_REPOSITORY_IN_BROWSER_ITEM_ID => {
+                    menu::handle_menu_open_click(app_handle, menu::MENU_OPEN_REPOSITORY_IN_BROWSER_EVENT);
+                }
                 id if id == menu::OPEN_FILE_ON_WEB_ITEM_ID => {
                     menu::handle_menu_open_click(app_handle, menu::MENU_OPEN_FILE_ON_WEB_EVENT);
+                }
+                id if id == menu::OPEN_FILE_IN_BROWSER_ITEM_ID => {
+                    menu::handle_menu_open_click(app_handle, menu::MENU_OPEN_FILE_IN_BROWSER_EVENT);
                 }
                 id if id == menu::OPEN_URL_ITEM_ID => {
                     menu::handle_menu_open_click(app_handle, menu::MENU_OPEN_URL_EVENT);
                 }
-                id if id == menu::NEW_TERMINAL_TAB_ITEM_ID => {
-                    // ターミナルのタブも窓の中の部品なので、フォーカス中の窓へ投げて任せる
-                    // (要件76 読み替え 3)。
-                    menu::handle_menu_open_click(app_handle, menu::MENU_NEW_TERMINAL_TAB_EVENT);
-                }
-                id if id == menu::NEW_TMUX_SESSION_ITEM_ID => {
-                    // tmux のパネルも窓の中の部品なので、フォーカス中の窓へ投げて任せる(要件95 契約2)。
-                    menu::handle_menu_open_click(app_handle, menu::MENU_NEW_TMUX_SESSION_EVENT);
+                id if id == menu::NEW_SESSION_ITEM_ID => {
+                    // Sessions のパネルも窓の中の部品なので、フォーカス中の窓へ投げて任せる(要件111 契約7)。
+                    menu::handle_menu_open_click(app_handle, menu::MENU_NEW_SESSION_EVENT);
                 }
                 id if id == menu::SSH_MACHINES_ITEM_ID => {
                     // SSH のマシンのシートも窓の中の部品なので、フォーカス中の窓へ投げて任せる(要件98 契約11)。
                     menu::handle_menu_open_click(app_handle, menu::MENU_SSH_MACHINES_EVENT);
-                }
-                id if id == menu::NEW_AGENT_SESSION_ITEM_ID => {
-                    // Agents のパネルも窓の中の部品なので、フォーカス中の窓へ投げて任せる(要件102 契約2)。
-                    menu::handle_menu_open_click(app_handle, menu::MENU_NEW_AGENT_SESSION_EVENT);
                 }
                 id if id == menu::CLOSE_TAB_ITEM_ID => {
                     // どのタブが今のタブか・未保存の確認は窓の側にしかないので、フォーカス中の
@@ -790,6 +865,10 @@ pub(crate) fn run_app(
                 id if id == menu::BRANCHES_ITEM_ID => {
                     // View ▸ Branches は前面の窓にブランチのツリーのタブを開かせる(要件96 契約1)。
                     menu::handle_menu_open_click(app_handle, menu::MENU_BRANCHES_EVENT);
+                }
+                id if id == menu::KEYBOARD_SHORTCUTS_ITEM_ID => {
+                    // Help ▸ Keyboard Shortcuts は文書の窓 1 つに一覧のタブを開かせる(要件130 契約1・2)。
+                    menu::handle_keyboard_shortcuts_click(app_handle);
                 }
                 id if let Some(n) = menu::focus_group_of_item_id(id) => {
                     // Window ▸ Focus Group N は N を payload に前面の窓へ(要件92 契約11 の 6)。

@@ -228,6 +228,8 @@ function withDependencies(text: string, decls: Map<string, string>, depth = 3): 
 
 /** タブの種類がターミナル(`kind === 'terminal'`。`!==` で外す形も)かを確かめている。 */
 const CHECKS_TERMINAL_KIND = /\.kind\s*[!=]==?\s*['"]terminal['"]|['"]terminal['"]\s*[!=]==?\s*[\w$?.]*\.kind\b/;
+/** 要件111 (m)・契約11: セッションのタブ(`kind === 'tmux'`)も同じ判定に入れている。 */
+const CHECKS_TMUX_KIND = /\.kind\s*[!=]==?\s*['"]tmux['"]|['"]tmux['"]\s*[!=]==?\s*[\w$?.]*\.kind\b/;
 
 /** focusChanged を呼ぶところ(関数の中ならその関数)と、それを走らせる $effect の組。 */
 function focusChangedSites(src: string): Array<{ region: string; effect: string }> {
@@ -251,18 +253,20 @@ function focusChangedSites(src: string): Array<{ region: string; effect: string 
 }
 
 describe('AC-107-4 契約3 の 1: 窓のタイトルの判定はターミナルのタブ(kind `terminal`)だけ・root を切り替えると知らせ直す', () => {
-	test('focusChanged に渡すセッションの番号は、表のタブが kind `terminal` のときだけ(tmux・claude-attach などのタブ・Dashboard の間は null)', () => {
+	// 要件111 ステージ1 で改めた(2026-12-18・仕様の変更に合わせる。根拠= req-111.md (m)・契約11・AC-111-11): セッションのタブ(kind `tmux`)にも
+	// 要件107 を当てる。前= kind `terminal` のときだけ(tmux のタブは null)・後= kind `terminal` か `tmux` のとき(claude-attach・Dashboard は null)。
+	test('focusChanged に渡すセッションの番号は、表のタブが kind `terminal` か `tmux` のときだけ(claude-attach などのタブ・Dashboard の間は null)', () => {
 		const src = page();
 		const decls = pageDeclarations(src);
 		const sites = focusChangedSites(src);
 		expect(sites.length, 'focusChanged is called from a $effect (directly or through a function)').toBeGreaterThanOrEqual(1);
 		const ok = sites.some(({ region, effect }) => {
 			const text = withDependencies(`${effect}\n${region}`, decls);
-			return CHECKS_TERMINAL_KIND.test(text) && /rootPicker\.open|dashboard/i.test(text);
+			return CHECKS_TERMINAL_KIND.test(text) && CHECKS_TMUX_KIND.test(text) && /rootPicker\.open|dashboard/i.test(text);
 		});
 		expect(
 			ok,
-			"the session passed to focusChanged is the front tab's only when its kind is 'terminal' (a tmux / claude-attach tab and the Dashboard pass null)"
+			"the session passed to focusChanged is the front tab's only when its kind is 'terminal' or 'tmux' (a claude-attach tab and the Dashboard pass null)"
 		).toBe(true);
 	});
 
@@ -306,8 +310,10 @@ describe('AC-107-4 契約3 の 1・2: 帯の ssh の部分(フォーカスのタ
 		return withDependencies(hostExpr, pageDeclarations(src));
 	}
 
-	test('帯に足すホストは、表のタブが kind `terminal` のときだけ(tmux・claude-attach などのタブでは付けない)', () => {
-		expect(bandHost(), "the band's ssh part is the front tab's host only when its kind is 'terminal'").toMatch(CHECKS_TERMINAL_KIND);
+	// 要件111 ステージ1 で改めた(2026-12-18・根拠= 同上): 前= kind `terminal` のときだけ・後= kind `terminal` か `tmux` のとき。
+	test('帯に足すホストは、表のタブが kind `terminal` か `tmux` のときだけ(claude-attach などのタブでは付けない)', () => {
+		expect(bandHost(), "the band's ssh part is the front tab's host only when its kind is 'terminal' or 'tmux'").toMatch(CHECKS_TERMINAL_KIND);
+		expect(bandHost(), "a session tab (kind 'tmux') counts too (要件111 (m))").toMatch(CHECKS_TMUX_KIND);
 	});
 
 	test('Dashboard(rootPicker.open)の間は帯に ssh の部分を付けない(フォーカスのホストが null)', () => {

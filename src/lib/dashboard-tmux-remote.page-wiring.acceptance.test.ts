@@ -29,6 +29,13 @@
  * - シートは 1 つの部品(契約11): `AgentsWindowView.svelte` は `./MachinesSheet.svelte` を import して `<MachinesSheet` を描く。
  *   `data-testid="machines-sheet"` を書く .svelte は `components/agents/MachinesSheet.svelte` だけ
  *
+ * ## 要件129 で改めた(2026-12-22・仕様の変更に合わせる=機能を削った。根拠= req-129.md 契約3 の 1〜3)
+ * Dashboard の区画 TMUX を外したので、`<Dashboard>` の `remoteHosts`・`onAddSshMachine`・`onOpenRemoteTmux`・`onRevealRemoteTmux`・
+ * `onOpenTmux`・`onRevealLocalTmux`・`tmuxActive` と、Dashboard.svelte が `$lib/dashboard-tmux` の区画の定数・`$lib/agents/snapshot` の
+ * 見出しの文言を使う試験を外した(外したことの固定は `req129.page-wiring.acceptance.test.ts`)。リモートの tmux のタブを開く道
+ * (Agents のパネルが使う `openRemoteTmuxTab`)・File ▸ SSH Machines…・`<MachinesSheet>`・TerminalView の host・ストアの
+ * `newRemoteTmuxTab` は残すので、その試験は残す(`onOpenRemoteTmux` の試験は `openRemoteTmuxTab` の本体を見るように付け替えた)。
+ *
  * ## 判断の記録(test-writer 2026-12-10)
  * - 受け口の文字面は、属性の式と、そこから名指しする関数の本体(3 段まで)を合わせて見る(関数の分け方は縛らない=ステージ1 と同じ)
  * - 書類の窓は既存の `agents_ssh_hosts`・`agents_set_remote_hosts` をそのまま呼ぶ(新しい command を作らない=オーケストレーターの方針 1。
@@ -47,7 +54,6 @@ const read = (rel: string) => {
 	}
 };
 const page = () => withoutComments(read('routes/+page.svelte'));
-const dashboard = () => withoutComments(read('components/Dashboard.svelte'));
 
 function withoutComments(src: string): string {
 	return src
@@ -142,34 +148,23 @@ const FIND_WITH_HOST = /\bfindTmuxTab\(\s*[^,()]+,\s*[^,()]+,\s*[^,()]+\)/;
 const NEW_WITH_HOST = /\bnewRemoteTmuxTab\(\s*[^,()]+,\s*[^,()]+\)/;
 const REVEAL_WITH_HOST = /invoke(?:<[^>]*>)?\(\s*'tmux_reveal'\s*,\s*\{[^}]*\bhost\b[^}]*\}/;
 
-describe('AC-98-9・契約14: ページがリモートの行の押し方を受ける', () => {
-	test('<Dashboard> に remoteHosts・onAddSshMachine・onOpenRemoteTmux・onRevealRemoteTmux', () => {
-		const tag = openTag(page(), 'Dashboard');
-		for (const name of ['remoteHosts', 'onAddSshMachine', 'onOpenRemoteTmux', 'onRevealRemoteTmux']) {
-			const expr = attribute(tag, name);
-			expect(expr, `<Dashboard> gets ${name}`).not.toBeNull();
-			expect(expr!.trim(), `${name} is wired, not a fixed value`).not.toMatch(/^\[\s*\]$|^undefined$|^null$/);
-		}
-		for (const name of ['onOpenTmux', 'onRevealLocalTmux', 'tmuxActive']) {
-			expect(attribute(tag, name), `stage 1's ${name} stays`).not.toBeNull();
-		}
-	});
+describe('AC-98-9・契約14: ページがリモートの tmux のタブを開く道(要件129 の後は Agents のパネルが使う)', () => {
+	// 要件129 で外した(2026-12-22・仕様の変更に合わせる=機能を削った。根拠= req-129.md 契約3 の 1・3): 「<Dashboard> に remoteHosts・
+	// onAddSshMachine・onOpenRemoteTmux・onRevealRemoteTmux(と要件98 ステージ1 の onOpenTmux・onRevealLocalTmux・tmuxActive)」の試験。
+	// 前= <Dashboard> がこの 7 つを受ける・後= どれも受けない(req129.page-wiring.acceptance.test.ts が固定する)。
 
-	test('onOpenRemoteTmux: マシンも見て探し(findTmuxTab の 3 つ目)・tmux_reveal に host・無ければ newRemoteTmuxTab(session, host)', () => {
+	// 要件129 で改めた(2026-12-22・仕様の変更に合わせる。根拠= req-129.md 契約3 の 1・2): 前= <Dashboard> の onOpenRemoteTmux の式から
+	// 辿る・後= 同じ道の本体 openRemoteTmuxTab(Agents のパネルのリモートの行が使う。残す)から辿る。求める 3 つの形は同じ。
+	test('openRemoteTmuxTab: マシンも見て探し(findTmuxTab の 3 つ目)・tmux_reveal に host・無ければ newRemoteTmuxTab(session, host)', () => {
 		const src = page();
-		const text = expand(src, attribute(openTag(src, 'Dashboard'), 'onOpenRemoteTmux') ?? '');
+		const text = expand(src, 'openRemoteTmuxTab');
 		expect(text).toMatch(FIND_WITH_HOST);
 		expect(text).toMatch(REVEAL_WITH_HOST);
 		expect(text).toMatch(NEW_WITH_HOST);
 	});
 
-	test('onRevealRemoteTmux: マシンも見て探し、あれば Dashboard を閉じて表に', () => {
-		const src = page();
-		const text = expand(src, attribute(openTag(src, 'Dashboard'), 'onRevealRemoteTmux') ?? '');
-		expect(text).toMatch(FIND_WITH_HOST);
-		expect(text).toMatch(/\b(closeDashboard|handleDashboardTrigger)\(/);
-		expect(text).not.toMatch(/'tmux_reveal'/);
-	});
+	// 要件129 で外した(同上): 「onRevealRemoteTmux: マシンも見て探し、あれば Dashboard を閉じて表に」。前= Dashboard のリモートの行が
+	// 押されたらこの窓のタブを表にする・後= Dashboard にリモートの行が無い。
 
 	test('TerminalView の tmux に host(リモートのタブは ssh で attach)', () => {
 		const src = page();
@@ -202,11 +197,8 @@ describe('AC-98-7・契約10・11: File ▸ SSH Machines… と Add SSH Machine�
 		expect(expand(src, call)).toMatch(/invoke(?:<[^>]*>)?\(\s*'agents_ssh_hosts'/);
 	});
 
-	test('Add SSH Machine…(onAddSshMachine)も同じく agents_ssh_hosts を読んでシートを開く', () => {
-		const src = page();
-		const text = expand(src, attribute(openTag(src, 'Dashboard'), 'onAddSshMachine') ?? '');
-		expect(text).toMatch(/invoke(?:<[^>]*>)?\(\s*'agents_ssh_hosts'/);
-	});
+	// 要件129 で外した(同上): 「Add SSH Machine…(onAddSshMachine)も同じく agents_ssh_hosts を読んでシートを開く」。前= Dashboard の
+	// 区画の見出しの Add SSH Machine… も同じシートを開く・後= その入口が無い(File ▸ SSH Machines… と Agents の窓の Machines… は残す)。
 
 	test('書類の窓に <MachinesSheet>(Agents の窓と同じ部品)。onSetRemoteHosts は agents_set_remote_hosts({ hosts }) → 読み直す', () => {
 		const src = page();
@@ -239,23 +231,6 @@ describe('AC-98-7・契約10・11: File ▸ SSH Machines… と Add SSH Machine�
 	});
 });
 
-describe('契約12・13: Dashboard.svelte は定数と要件94 の文言を使い回す', () => {
-	test('$lib/dashboard-tmux の定数と関数を import して使う', () => {
-		const src = dashboard();
-		for (const name of ['REMOTE_TMUX_REFRESH_INTERVAL_MS', 'REMOTE_TMUX_NOT_INSTALLED_MESSAGE', 'ADD_SSH_MACHINE_LABEL', 'dashboardRemoteTmuxRoots', 'sshMachineHomeUri']) {
-			expect(importsFrom(src, name, '$lib/dashboard-tmux'), `Dashboard.svelte imports ${name} from $lib/dashboard-tmux`).toBe(true);
-		}
-		expect(src).not.toMatch(/['"`]tmux is not installed on this machine\.['"`]/);
-		expect(src).not.toMatch(/Add SSH Machine…/);
-		expect(src).not.toMatch(/\b10_?000\b/);
-	});
-
-	test('見出しの 1 行と ssh の印は $lib/agents/snapshot の machineNote・remoteReason・SSH_BADGE', () => {
-		const src = dashboard();
-		for (const name of ['machineNote', 'remoteReason', 'SSH_BADGE']) {
-			expect(importsFrom(src, name, '$lib/agents/snapshot'), `Dashboard.svelte imports ${name} from $lib/agents/snapshot`).toBe(true);
-		}
-		expect(src).not.toMatch(/['"`]Can't connect['"`]/);
-		expect(src).not.toMatch(/as of /);
-	});
-});
+// 要件129 で外した(同上): 「契約12・13: Dashboard.svelte は定数と要件94 の文言を使い回す」の 2 件(Dashboard.svelte が
+// REMOTE_TMUX_REFRESH_INTERVAL_MS・REMOTE_TMUX_NOT_INSTALLED_MESSAGE・ADD_SSH_MACHINE_LABEL・dashboardRemoteTmuxRoots・sshMachineHomeUri と
+// machineNote・remoteReason・SSH_BADGE を import して使う)。前= Dashboard がマシンの見出しと 10 秒ごとの取り直しを描く・後= 区画が無い。

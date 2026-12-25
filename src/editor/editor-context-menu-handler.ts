@@ -4,9 +4,11 @@
  * Option + 右クリックと読み取り専用の面は既定のまま(WebKit のメニュー/`+page` の本文のメニュー)。それ以外は既定の
  * メニューを止め、祖先(`+page` の `handleViewerContextMenu`)にも届かせず、ネイティブのメニューを出す。
  */
+import { openUrl } from '@tauri-apps/plugin-opener';
 import { popupMenu } from '$lib/native-menu';
 import { requestReloadFile } from '$lib/reload-file';
 import { openableLinkUri } from '$lib/context-menu';
+import { isGitHostLink } from '$lib/external-link';
 import { openFileFailedMessage, openForDisplay } from '$lib/open-document';
 import { workspace } from '../stores/workspace.svelte';
 import { addBookmark, bookmarkSaveFailedMessage, isBookmarked, removeBookmark } from '$lib/bookmarks';
@@ -17,6 +19,7 @@ import type { FileEditorHandle, MarkdownEditorHandle } from './file-editor';
 import { selectionTableCell } from './table-commands';
 import {
 	buildEditorContextMenu,
+	EDITOR_MENU_OPEN_IN_BROWSER,
 	EDITOR_MENU_OPEN_IN_NEW_TAB,
 	EDITOR_MENU_PIN,
 	EDITOR_MENU_RELOAD_FILE,
@@ -48,14 +51,15 @@ async function openLinkInNewTab(link: string): Promise<void> {
 
 /**
  * 右クリックした場所の閉じた `<a>`(面の中)の行き先(要件92 追補b 契約 3)。Vellis の中で開けないリンク・リンクでない
- * ところは null(`openableLinkUri`)。
+ * ところは null(`openableLinkUri`)。Git のホストのリンクは URL の原文(要件131 契約2 の 4)。
  */
 function linkTargetOf(event: MouseEvent, docUri: string): string | null {
 	const a = event.target instanceof Element ? event.target.closest('a[href]') : null;
 	if (a === null) return null;
 	const host = event.currentTarget;
 	if (host instanceof Node && !host.contains(a)) return null;
-	return openableLinkUri(a.getAttribute('href'), docUri);
+	const href = a.getAttribute('href') ?? '';
+	return openableLinkUri(href, docUri) ?? (isGitHostLink(href) ? href : null);
 }
 
 /** 項目を押したとき。Bookmark の失敗は本文のメニュー(ContextMenu.svelte)と同じく 1 回知らせる。 */
@@ -67,6 +71,10 @@ async function runEditorMenuAction(
 ): Promise<void> {
 	if (id === EDITOR_MENU_OPEN_IN_NEW_TAB) {
 		if (link !== null) await openLinkInNewTab(link);
+		return;
+	}
+	if (id === EDITOR_MENU_OPEN_IN_BROWSER) {
+		if (link !== null) await openUrl(link).catch((err) => console.warn(`Failed to open ${link} in the browser:`, err));
 		return;
 	}
 	// 第3段 3-4: Format ▸ / Table ▸ の項目はメニューバーの Format と同じ経路(変換中は確定後に 1 回)

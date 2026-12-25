@@ -29,7 +29,7 @@ use std::time::Instant;
 
 use portable_pty::{native_pty_system, CommandBuilder, MasterPty, PtySize};
 
-use super::ssh_host::{ssh_host_from_process, SshHost};
+use super::ssh_host::{ssh_destination_unclear, ssh_host_from_process, SshHost};
 use super::{
     FlowAction, FlowControl, BATCH_INTERVAL, BATCH_MAX_BYTES, KILL_GRACE, MAX_WRITE_BYTES,
     READ_CHUNK_BYTES,
@@ -137,6 +137,23 @@ fn alive_in_session(pid: i32, sid: i32) -> bool {
 /// (its effective and real uid are getuid — 契約4 の 1) before its name and
 /// arguments are read.
 fn foreground_ssh_host(leader: i32, sid: i32) -> Option<SshHost> {
+    let (name, argv) = foreground_process(leader, sid)?;
+    ssh_host_from_process(&name, &argv)
+}
+
+/// [`foreground_ssh_host`] only when the arguments change where it connects
+/// ([`ssh_destination_unclear`]; requirements.md #120 契約1 ③).
+fn foreground_ssh_unclear_host(leader: i32, sid: i32) -> Option<SshHost> {
+    let (name, argv) = foreground_process(leader, sid)?;
+    if !ssh_destination_unclear(&argv) {
+        return None;
+    }
+    ssh_host_from_process(&name, &argv)
+}
+
+/// The name and arguments of the foreground process group `leader` of the
+/// terminal session `sid`, under the same checks as [`foreground_ssh_host`].
+fn foreground_process(leader: i32, sid: i32) -> Option<(String, Vec<String>)> {
     if leader <= 0 || !alive_in_session(leader, sid) {
         return None;
     }
@@ -146,7 +163,24 @@ fn foreground_ssh_host(leader: i32, sid: i32) -> Option<SshHost> {
     if uid != me || ruid != me {
         return None;
     }
-    ssh_host_from_process(&name, &crate::agents::process::args_of(leader))
+    Some((name, crate::agents::process::args_of(leader)))
+}
+
+/// requirements.md #111 契約11 (m): the ssh host of the foreground of a tmux
+/// pane whose process (the session leader of the pane's terminal) is
+/// `pane_pid` — the way of requirements.md #107 ([`foreground_ssh_host`]) on
+/// the pane's terminal.
+pub fn pane_ssh_host(pane_pid: i32) -> Option<SshHost> {
+    let leader = crate::agents::process::terminal_foreground_pgid_of(pane_pid)?;
+    foreground_ssh_host(leader, pane_pid)
+}
+
+/// The host of [`pane_ssh_host`] only when that ssh's arguments change where
+/// it connects (requirements.md #120 契約1 ③: `ssh -p 2222 dev` is not `dev`
+/// as Vellis connects); `None` for a clear destination or anything else.
+pub fn pane_ssh_unclear_host(pane_pid: i32) -> Option<SshHost> {
+    let leader = crate::agents::process::terminal_foreground_pgid_of(pane_pid)?;
+    foreground_ssh_unclear_host(leader, pane_pid)
 }
 
 fn signal_group(pgid: i32, sig: libc::c_int) {
@@ -501,17 +535,32 @@ impl TerminalManager {
     /// of the `ssh` that holds the terminal's foreground (requirements.md #107
     /// 契約1 の 1). Sessions whose foreground is anything else are left out.
     pub fn ssh_hosts_of(&self, owner: &str) -> HashMap<u32, SshHost> {
-        let leaders: Vec<(u32, i32, i32)> = self
-            .sessions
+        self.foreground_leaders(owner)
+            .into_iter()
+            .filter_map(|(id, leader, sid)| foreground_ssh_host(leader, sid).map(|host| (id, host)))
+            .collect()
+    }
+
+    /// The hosts of the window `owner`'s foreground ssh (seen as in
+    /// [`Self::ssh_hosts_of`]) whose arguments change where it connects
+    /// ([`ssh_destination_unclear`]; requirements.md #120 契約1 ③). In no
+    /// particular order.
+    pub fn ssh_unclear_hosts_of(&self, owner: &str) -> Vec<SshHost> {
+        self.foreground_leaders(owner)
+            .into_iter()
+            .filter_map(|(_, leader, sid)| foreground_ssh_unclear_host(leader, sid))
+            .collect()
+    }
+
+    /// Session id, foreground process group and shell pid of the window
+    /// `owner`'s live sessions that have a foreground group.
+    fn foreground_leaders(&self, owner: &str) -> Vec<(u32, i32, i32)> {
+        self.sessions
             .lock()
             .unwrap()
             .iter()
             .filter(|(_, s)| s.owner == owner && !s.reaped.load(Ordering::SeqCst))
             .filter_map(|(id, s)| s.foreground_pgid().map(|fg| (*id, fg, s.shell_pid)))
-            .collect();
-        leaders
-            .into_iter()
-            .filter_map(|(id, leader, sid)| foreground_ssh_host(leader, sid).map(|host| (id, host)))
             .collect()
     }
 

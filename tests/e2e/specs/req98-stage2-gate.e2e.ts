@@ -23,6 +23,17 @@ import {
  * The SSH machine is the disposable sshd on 127.0.0.1 (scripts/e2e-sshd.sh, alias `vellis-e2e`); the app runs in that
  * sshd's fake home.
  *
+ * 要件129 で改めた(2026-12-22・仕様の変更に合わせる=機能を削った。根拠= docs/requirements/req-129.md 契約3 の 1・2): the Dashboard's
+ * tmux section (and its SSH machines, rows, machine headings and Add SSH Machine…) is gone; File ▸ SSH Machines… stays.
+ * Before: G1 judged the section with its Add SSH Machine… button, G2〜G5 and G7 the machines in the section and the
+ * presses on them, G6 that File ▸ SSH Machines… and Add SSH Machine… open the same sheet. After: G1 keeps the machine
+ * list (agents.remoteHosts) and judges that the Dashboard has no tmux section and no Add SSH Machine…; G6 keeps File ▸
+ * SSH Machines… (the menu item, the sheet with the shared list, Done) and judges that there is no Add SSH Machine… to
+ * press; G2〜G5 and G7 are gone. The lines below describe the gate before 要件129 (kept for the history of the fixtures).
+ *
+ * 要件111 ステージ1 で改めた(区分 A・仕様の変更に合わせる。根拠= req-111.md (e)・契約7・AC-111-6): in G6, File ▸ SSH Machines… comes
+ * right after New Session… (it was right after New Agent Session…; New tmux Session and New Agent Session… are gone).
+ *
  * What is judged (one JSON line per judgement in `$VELLIS_GATE_OUT/req98s2-report.jsonl`; `pass` true / false, a line
  * without `pass` is a fact):
  *  - G1 (契約10) the argument-less launch shows the Dashboard; the app reads the machine list from `agents.remoteHosts`
@@ -52,7 +63,7 @@ import {
  *       d) the remote twin row again: the remote twin tab comes to the front (not This Mac's), no set_root / tmux_open
  *  - G5 (契約15) the machine heading of vellis-e2e (its title = `ssh://vellis-e2e<home>`, the home the listing told):
  *       pressed, the Dashboard closes and the root becomes that URI (`set_root`, once); no tmux_open
- *  - G6 (契約11) File ▸ SSH Machines… (read by AX when it can be: right after New Agent Session…, which is right after New tmux Session, no shortcut; pressed by
+ *  - G6 (契約11) File ▸ SSH Machines… (read by AX when it can be: right after New Session…, which is right after Duplicate Window, no shortcut; pressed by
  *       AX when it can be, else its event `menu_ssh_machines` is emitted) opens the Machines sheet
  *       (`data-testid="machines-sheet"`) with the shared list checked (vellis-e2e and the unreachable one); Done closes
  *       it; the Dashboard's Add SSH Machine… opens the same sheet (one sheet, the same entries and checks); Done again
@@ -141,10 +152,12 @@ const CANT_CONNECT = "Can't connect";
 /** src-tauri/src/menu.rs: the File menu's items. */
 const FILE_MENU = 'File';
 const SSH_MACHINES_ITEM = 'SSH Machines…';
-const NEW_TMUX_SESSION_ITEM = 'New tmux Session';
-const NEW_AGENT_SESSION_ITEM = 'New Agent Session…'; // 要件102: right after New tmux Session; SSH Machines… follows it (2026-12-12 由谷承認)
-/** $lib/layout/tab-content tmuxTabTitle. */
-const tmuxTabTitle = (session: string) => `tmux: ${session}`;
+// 要件111 で改めた(区分 A。根拠= req-111.md (e)・契約7): 前= SSH Machines… は New Agent Session… の直後(その前が New tmux
+// Session)。後= New Session…(Control + Shift + T)の直後(その前が Duplicate Window)。
+const NEW_SESSION_ITEM = 'New Session…';
+const DUPLICATE_WINDOW_ITEM = 'Duplicate Window';
+/** $lib/layout/tab-content tmuxTabTitle: the name only (要件111 契約11 (j); it was `tmux: <name>`). */
+const tmuxTabTitle = (session: string) => session;
 /** Go ▸ Dashboard's event ($lib/dashboard MENU_DASHBOARD_EVENT) and File ▸ New Tab's ($lib/new-tab MENU_NEW_TAB_EVENT). */
 const MENU_DASHBOARD_EVENT = 'menu_dashboard';
 const MENU_NEW_TAB_EVENT = 'menu_new_tab';
@@ -517,12 +530,14 @@ async function anotherTabInFront(gate: string, tabId: string): Promise<void> {
 	if (!other.ok) environment(gate, 'File ▸ New Tab’s event did not put another tab in front', { tabs: other.value });
 }
 
+/** 要件129: whether the Dashboard shows an “Add SSH Machine…” anywhere (not only in a tmux section). */
+async function dashboardHasAddSshMachine(): Promise<boolean> {
+	return browser.execute((dash, label) => ((document.querySelector<HTMLElement>(dash)?.innerText ?? '').includes(label)), DASH, ADD_SSH_MACHINE);
+}
+
 // =======================================================================================
-describe('要件98 ステージ2 AC-98-10 gate: an SSH machine’s tmux sessions on the Dashboard, a press that opens the ssh root and attaches a tmux tab over ssh -t', function () {
+describe('要件98 ステージ2 AC-98-10 gate, after 要件129: the machine list and File ▸ SSH Machines…; no tmux section on the Dashboard', function () {
 	this.timeout(600_000);
-	let g2ok = false;
-	let projSubTab: TabInfo | null = null;
-	let remoteTwinTab: TabInfo | null = null;
 
 	before(async function () {
 		if (!DEVICE) this.skip();
@@ -577,236 +592,19 @@ describe('要件98 ステージ2 AC-98-10 gate: an SSH machine’s tmux sessions
 			answer: hosts.value,
 			error: hosts.error,
 		});
-		const v = await waitFor(readTmux, (x) => x.present, 15_000);
-		must('G1', 'section.dashboard-tmux is on the Dashboard', v.ok);
-		judge('G1', `the tmux section has the button “${ADD_SSH_MACHINE}”`, v.value.addButton.present && v.value.addButton.inSection && v.value.addButton.text === ADD_SSH_MACHINE, { addButton: v.value.addButton });
+		// 要件129 で改めた(2026-12-22・根拠= req-129.md 契約3 の 1): 前= section.dashboard-tmux があり、その中に Add SSH Machine…・
+		// 後= どちらも無い(6 秒待つ=前の 2 秒ごとの取り直しの 3 回分)。
+		await pause(6_000);
+		const v = await readTmux();
+		judge('G1', 'no section.dashboard-tmux on the Dashboard (要件129)', !v.present, { section: v });
+		judge('G1', `no “${ADD_SSH_MACHINE}” on the Dashboard (要件129)`, !v.addButton.present && !(await dashboardHasAddSshMachine()), { addButton: v.addButton });
 		await shot('req98s2-g1-dashboard').catch(() => undefined);
 	});
 
-	it('G2: This Mac, then vellis-e2e (ssh) and the unreachable machine; under vellis-e2e its sessions in root groups (契約12)', async () => {
-		// The first read of the machine (ssh + the fixed command), or a later one (every 10 s).
-		const r = await waitFor(
-			readTmux,
-			(v) => same(sessionsOf(machineOf(v, X.alias)), X.remote_sessions) && sessionsOf(machineOf(v, null)).includes(S_TWIN),
-			90_000,
-			500,
-		);
-		const v = r.value;
-		await shot('req98s2-g2-machines').catch(() => undefined);
-		fact('G2', 'the tmux section as read', { view: v, waited_ok: r.ok });
-		judge('G2', `the machine headings in order: ${THIS_MAC}, ${X.alias}, ${X.dead_host} (the registered order after This Mac)`, JSON.stringify(v.order) === JSON.stringify([THIS_MAC, X.alias, X.dead_host]), { order: v.order });
-		const m = machineOf(v, X.alias);
-		must('G2', `the machine ${X.alias} lists the four sessions of its tmux server (read over the sshd)`, r.ok, { machine: m });
-		judge('G2', `${X.alias}’s heading: the host name with the small “${SSH_BADGE}”, no Connecting / Can’t note, no reason line, not faded`, m!.name === X.alias && m!.badge === SSH_BADGE && m!.note === null && m!.reason === null && !m!.stale, {
-			machine: { ...m, groups: undefined },
-		});
-		const proj = m!.groups.filter((g) => g.root === sshUri(X.proj));
-		judge('G2', 'the remote root of history.json (ssh://vellis-e2e…/w/proj98) holds the sessions made in proj98 and in proj98/sub (the deepest known root)', proj.length === 1 && same(proj[0]!.sessions, [S_PROJ, S_PROJ_SUB, S_TWIN]) && proj[0]!.name === 'proj98', {
-			proj,
-			expected_root: sshUri(X.proj),
-		});
-		judge('G2', 'that group’s heading path is written from the machine’s home: ~/w/proj98', proj[0]?.path === '~/w/proj98', { path: proj[0]?.path });
-		const loose = m!.groups.filter((g) => g.sessions.includes(S_LOOSE));
-		judge(
-			'G2',
-			'the session in a folder under no root of the machine is a group of its own whose root is ssh://vellis-e2e<that folder> (This Mac’s file:// Recent Folder of the same place is not used)',
-			loose.length === 1 && loose[0]!.root === sshUri(X.loose_remote) && same(loose[0]!.sessions, [S_LOOSE]) && loose[0]!.name === 'work',
-			{ loose, expected_root: sshUri(X.loose_remote), not: [fileUri(X.loose_local_root), sshUri(X.loose_local_root)] },
-		);
-		const all = sessionsOf(m);
-		judge('G2', `exactly two groups under ${X.alias}, each session once, every row marked data-host=${X.alias}`, m!.groups.length === 2 && all.length === X.remote_sessions.length && X.remote_sessions.every((s) => all.filter((x) => x === s).length === 1) && m!.groups.every((g) => g.hosts.every((h) => h === X.alias)), {
-			groups: m!.groups,
-		});
-		const mac = machineOf(v, null);
-		judge('G2', `${THIS_MAC} lists only its own server’s session (${S_TWIN} in ${X.twin_local}); none of the machine’s sessions is under ${THIS_MAC}`, !!mac && same(sessionsOf(mac), [S_TWIN]) && mac.groups.length === 1 && mac.groups[0]!.root === fileUri(X.twin_local) && mac.groups[0]!.hosts.every((h) => h === null), {
-			thisMac: mac,
-		});
-		g2ok = r.ok;
-	});
+	// 要件129 で外した(2026-12-22・根拠= req-129.md 契約3 の 1): G2(区画のマシンと組)・G3(リモートの行で ssh の root と tmux のタブ)・
+	// G4(同じ行・同じ名前のこの Mac のセッション)・G5(マシンの見出しでホームを開く)。Dashboard にマシンも行も無い。
 
-	it('G3: a press on a remote row opens ssh://vellis-e2e<root> and attaches a `tmux: <name>` tab through ssh -t (契約14)', async () => {
-		if (!g2ok) throw new Error('G2 did not list the machine’s sessions');
-		const id = sessionIdOf('remote', S_PROJ_SUB);
-		if (!id) environment('G3', `the machine’s server has no id for ${S_PROJ_SUB}`);
-		const before = await tabs();
-		const mark = (await captured()).length;
-		const logMark = sshLog().length;
-		const localBefore = clientsOf('local', S_TWIN);
-		must('G3', `the remote row of ${S_PROJ_SUB} (under ${X.alias}) is pressed`, await pressRow(X.alias, S_PROJ_SUB));
-		const closed = await waitFor(dashboardOpen, (v) => !v, 20_000);
-		judge('G3', 'the Dashboard closes', closed.ok);
-		const title = tmuxTabTitle(S_PROJ_SUB);
-		const t = await waitFor(tabs, (list) => list.some((x) => x.title === title), 20_000);
-		const ipc = await waitFor(
-			() => ipcAfter(mark),
-			(list) => list.some((c) => c.cmd === 'tmux_open' && c.body !== null),
-			30_000,
-		);
-		const after = ipc.value;
-		fact('G3', 'the IPC after the press', { ipc: brief(after) });
-		const roots = after.filter((c) => c.cmd === 'set_root');
-		judge('G3', `the window’s root becomes ${sshUri(X.proj)}: one set_root with that URI, answered`, roots.length === 1 && argOf(roots[0]!, 'uri') === sshUri(X.proj) && roots[0]!.ok, {
-			set_root: brief(roots),
-			expected: sshUri(X.proj),
-		});
-		const made = titled(t.value, title);
-		projSubTab = made[0] ?? null;
-		judge('G3', `exactly one tab titled “${title}” after the press, and none before`, made.length === 1 && titled(before, title).length === 0, {
-			before,
-			after: t.value,
-			replacedEmptyTab: made.length === 1 && before.some((x) => x.id === made[0]!.id),
-		});
-		const front = await waitFor(tabs, (list) => frontTab(list)?.title === title, 10_000);
-		judge('G3', 'that tab is in front', front.ok, { front: frontTab(front.value) });
-		const opens = after.filter((c) => c.cmd === 'tmux_open');
-		const firstRoot = roots[0]?.seq ?? Number.POSITIVE_INFINITY;
-		judge('G3', `tmux_open asks for ${S_PROJ_SUB} on host ${X.alias} after set_root, and answers`, opens.length >= 1 && opens.every((c) => argOf(c, 'session') === S_PROJ_SUB && argOf(c, 'host') === X.alias) && opens[0]!.ok && opens[0]!.seq > firstRoot, {
-			tmux_open: brief(opens),
-		});
-		const clients = await waitFor(async () => clientsOf('remote', S_PROJ_SUB), (c) => c.length >= 1, 30_000);
-		judge('G3', `the machine’s throwaway server has a client on ${S_PROJ_SUB} (tmux list-clients -t, attached over the sshd)`, clients.ok, { clients: clients.value });
-		const lines = await waitFor(async () => sshLog().slice(logMark), (l) => l.some((x) => x.includes('attach-session')), 10_000);
-		const attach = lines.value.filter((x) => x.includes('attach-session'));
-		// The wrapper logs "$*": `-t`, the host, and the remote command as one word: '<tmux>' -u attach-session -t '<ID>'.
-		const prefix = `-t ${X.alias} '/`;
-		const suffix = `' -u attach-session -t '${id}'`;
-		judge(
-			'G3',
-			`the terminal’s login shell ran ssh -t ${X.alias} '<the absolute tmux the listing found>' -u attach-session -t '${id}' (through the disposable ssh config; the ID single-quoted for the remote shell; no -d)`,
-			attach.length === 1 && attach[0]!.startsWith(prefix) && attach[0]!.endsWith(suffix) && !attach[0]!.slice(prefix.length - 1, -suffix.length).includes("'"),
-			{ ssh_log: lines.value, id, expected_tmux: X.remote_tmux },
-		);
-		const localAfter = clientsOf('local', S_TWIN);
-		judge('G3', `${THIS_MAC}’s throwaway server got no client (the attach went over ssh)`, localAfter.length === localBefore.length, { before: localBefore, after: localAfter });
-		const tree = await waitFor(() => explorerHasRow(sshUri(path.join(X.proj, 'notes.md'))), (v) => v, 15_000);
-		fact('G3', 'the Explorer lists proj98/notes.md over ssh (the root is the ssh root)', { listed: tree.value });
-		await shot('req98s2-g3-remote-tmux-tab').catch(() => undefined);
-	});
-
-	it('G4: the same remote row brings that tab to the front; a This Mac session of the same name gets its own tab (契約14・契約7 の 1)', async () => {
-		if (!projSubTab) throw new Error('G3 made no tmux tab');
-		const tabId = projSubTab.id;
-
-		// a) the same remote row again
-		await anotherTabInFront('G4', tabId);
-		await showDashboard('G4', X.alias, S_PROJ_SUB);
-		let before = await tabs();
-		let clientsBefore = clientsOf('remote', S_PROJ_SUB);
-		let mark = (await captured()).length;
-		must('G4', `a) the remote row of ${S_PROJ_SUB} is pressed again`, await pressRow(X.alias, S_PROJ_SUB));
-		judge('G4', 'a) the Dashboard closes', (await waitFor(dashboardOpen, (v) => !v, 15_000)).ok);
-		const front = await waitFor(tabs, (list) => frontTab(list)?.id === tabId, 10_000);
-		judge('G4', 'a) the tmux tab made by G3 is in front', front.ok, { front: frontTab(front.value), tmux_tab: tabId });
-		await pause(2_500); // anything late (a second tab, a second attach) would show by now
-		let after = await tabs();
-		judge('G4', 'a) no tab is made (the same tabs as before the press)', after.length === before.length && before.every((b) => after.some((a) => a.id === b.id)) && titled(after, tmuxTabTitle(S_PROJ_SUB)).length === 1, { before, after });
-		let ipc = await ipcAfter(mark);
-		judge('G4', 'a) no set_root and no tmux_open', !ipc.some((c) => c.cmd === 'set_root' || c.cmd === 'tmux_open'), { ipc: brief(ipc) });
-		let clientsAfter = clientsOf('remote', S_PROJ_SUB);
-		judge('G4', 'a) no new client on the machine’s session', clientsAfter.length >= 1 && clientsAfter.length <= clientsBefore.length, { before: clientsBefore, after: clientsAfter });
-
-		// b) the remote twin (This Mac has a session of the same name, not open anywhere yet)
-		await showDashboard('G4', X.alias, S_TWIN);
-		before = await tabs();
-		mark = (await captured()).length;
-		const localTwinBefore = clientsOf('local', S_TWIN);
-		must('G4', `b) the remote row of ${S_TWIN} is pressed`, await pressRow(X.alias, S_TWIN));
-		const twinTitle = tmuxTabTitle(S_TWIN);
-		const tb = await waitFor(tabs, (list) => titled(list, twinTitle).length >= 1, 20_000);
-		ipc = (await waitFor(() => ipcAfter(mark), (list) => list.some((c) => c.cmd === 'tmux_open' && c.body !== null), 30_000)).value;
-		fact('G4', 'b) the IPC after the press (the root is proj98 already: no set_root is needed)', { ipc: brief(ipc) });
-		const twinMade = titled(tb.value, twinTitle);
-		remoteTwinTab = twinMade[0] ?? null;
-		judge('G4', `b) exactly one tab titled “${twinTitle}”, made by the press`, twinMade.length === 1 && titled(before, twinTitle).length === 0, { before, after: tb.value });
-		const opensB = ipc.filter((c) => c.cmd === 'tmux_open');
-		judge('G4', `b) tmux_open asks for ${S_TWIN} on host ${X.alias}`, opensB.length >= 1 && opensB.every((c) => argOf(c, 'session') === S_TWIN && argOf(c, 'host') === X.alias) && opensB[0]!.ok, { tmux_open: brief(opensB) });
-		const remoteTwin = await waitFor(async () => clientsOf('remote', S_TWIN), (c) => c.length >= 1, 30_000);
-		judge('G4', `b) the machine’s server has a client on ${S_TWIN}; ${THIS_MAC}’s twin got none`, remoteTwin.ok && clientsOf('local', S_TWIN).length === localTwinBefore.length, {
-			remote: remoteTwin.value,
-			local: clientsOf('local', S_TWIN),
-		});
-
-		// c) This Mac's twin: must not be taken for the remote tab of the same name
-		await showDashboard('G4', null, S_TWIN);
-		const remoteTwinCount = clientsOf('remote', S_TWIN).length;
-		mark = (await captured()).length;
-		must('G4', `c) ${THIS_MAC}’s row of ${S_TWIN} is pressed`, await pressRow(null, S_TWIN));
-		judge('G4', 'c) the Dashboard closes', (await waitFor(dashboardOpen, (v) => !v, 15_000)).ok);
-		ipc = (await waitFor(() => ipcAfter(mark), (list) => list.some((c) => c.cmd === 'tmux_open' && c.body !== null), 30_000)).value;
-		fact('G4', 'c) the IPC after the press', { ipc: brief(ipc) });
-		const rootsC = ipc.filter((c) => c.cmd === 'set_root');
-		judge('G4', `c) the root becomes ${THIS_MAC}’s folder of that session (set_root ${fileUri(X.twin_local)}, once) — the remote tab was not taken for it`, rootsC.length === 1 && argOf(rootsC[0]!, 'uri') === fileUri(X.twin_local) && rootsC[0]!.ok, {
-			set_root: brief(rootsC),
-		});
-		const opensC = ipc.filter((c) => c.cmd === 'tmux_open');
-		judge('G4', `c) tmux_open asks for ${S_TWIN} without a host (${THIS_MAC})`, opensC.length >= 1 && opensC.every((c) => argOf(c, 'session') === S_TWIN && (argOf(c, 'host') === undefined || argOf(c, 'host') === null)) && opensC[0]!.ok, {
-			tmux_open: brief(opensC),
-		});
-		const localTwin = await waitFor(async () => clientsOf('local', S_TWIN), (c) => c.length >= 1, 30_000);
-		judge('G4', `c) ${THIS_MAC}’s server has a client on ${S_TWIN}; the machine’s twin keeps its client count`, localTwin.ok && clientsOf('remote', S_TWIN).length === remoteTwinCount, {
-			local: localTwin.value,
-			remote: clientsOf('remote', S_TWIN),
-			remoteBefore: remoteTwinCount,
-		});
-		const fc = await waitFor(tabs, (list) => frontTab(list)?.title === twinTitle, 10_000);
-		judge('G4', `c) the tab in front is a “${twinTitle}” tab that is not the remote one`, fc.ok && !!remoteTwinTab && frontTab(fc.value)?.id !== remoteTwinTab.id, {
-			front: frontTab(fc.value),
-			remote_tab: remoteTwinTab,
-			twin_tabs: titled(fc.value, twinTitle),
-		});
-		const localTwinTab = frontTab(fc.value);
-
-		// d) the remote twin again: its tab (not This Mac's) comes to the front
-		after = await tabs();
-		if (!remoteTwinTab || !after.some((t) => t.id === remoteTwinTab!.id)) {
-			fact('G4', 'd) not judged: the remote twin tab is not in this window after the root switch (要件92 carries the tabs over; recorded)', { tabs: after, remote_tab: remoteTwinTab });
-			return;
-		}
-		await showDashboard('G4', X.alias, S_TWIN);
-		before = await tabs();
-		clientsBefore = clientsOf('remote', S_TWIN);
-		mark = (await captured()).length;
-		must('G4', `d) the remote row of ${S_TWIN} is pressed again`, await pressRow(X.alias, S_TWIN));
-		judge('G4', 'd) the Dashboard closes', (await waitFor(dashboardOpen, (v) => !v, 15_000)).ok);
-		const fd = await waitFor(tabs, (list) => frontTab(list)?.id === remoteTwinTab!.id, 10_000);
-		judge('G4', `d) the remote twin tab comes to the front (not ${THIS_MAC}’s)`, fd.ok, { front: frontTab(fd.value), remote_tab: remoteTwinTab, local_tab: localTwinTab });
-		await pause(2_500);
-		after = await tabs();
-		ipc = await ipcAfter(mark);
-		judge('G4', 'd) no tab is made, no set_root and no tmux_open', after.length === before.length && !ipc.some((c) => c.cmd === 'set_root' || c.cmd === 'tmux_open'), { before, after, ipc: brief(ipc) });
-		clientsAfter = clientsOf('remote', S_TWIN);
-		judge('G4', 'd) no new client on the machine’s twin', clientsAfter.length >= 1 && clientsAfter.length <= clientsBefore.length, { before: clientsBefore, after: clientsAfter });
-		await shot('req98s2-g4-twins').catch(() => undefined);
-	});
-
-	it('G5: the machine heading opens the machine’s home as the root (契約15)', async () => {
-		if (!g2ok) throw new Error('G2 did not list the machine');
-		await showDashboard('G5', X.alias, S_PROJ);
-		const homeUri = sshUri(X.home);
-		const v = await readTmux();
-		const m = machineOf(v, X.alias);
-		judge('G5', `the heading of ${X.alias} opens ${homeUri} (its title; the home the listing told)`, m?.title === homeUri, { title: m?.title, expected: homeUri });
-		const before = await tabs();
-		const mark = (await captured()).length;
-		must('G5', `the heading of ${X.alias} is pressed`, await pressMachineHeading(X.alias));
-		judge('G5', 'the Dashboard closes', (await waitFor(dashboardOpen, (x) => !x, 15_000)).ok);
-		await waitFor(() => ipcAfter(mark), (list) => list.some((c) => c.cmd === 'set_root' && c.body !== null), 20_000);
-		await pause(2_000);
-		const ipc = await ipcAfter(mark);
-		fact('G5', 'the IPC after the press', { ipc: brief(ipc) });
-		const roots = ipc.filter((c) => c.cmd === 'set_root');
-		judge('G5', `the window’s root becomes ${homeUri}: one set_root with that URI, answered`, roots.length === 1 && argOf(roots[0]!, 'uri') === homeUri && roots[0]!.ok, { set_root: brief(roots) });
-		const after = await tabs();
-		judge('G5', 'no tmux tab is made (no tmux_open; no new tmux tab)', !ipc.some((c) => c.cmd === 'tmux_open') && after.filter((t) => t.title.startsWith('tmux: ')).every((t) => before.some((b) => b.id === t.id)), {
-			before,
-			after,
-		});
-		const tree = await waitFor(() => explorerHasRow(sshUri(path.join(X.home, 'home98.md'))), (x) => x, 15_000);
-		fact('G5', 'the Explorer lists home98.md of the machine’s home', { listed: tree.value });
-		await shot('req98s2-g5-home').catch(() => undefined);
-	});
-
-	it('G6: File ▸ SSH Machines… and Add SSH Machine… open the same Machines sheet (契約11)', async () => {
+	it('G6: File ▸ SSH Machines… opens the Machines sheet; the Dashboard has no Add SSH Machine… (契約11・要件129)', async () => {
 		const settingsBefore = fs.readFileSync(X.settings, 'utf8');
 		const mark = (await captured()).length;
 		const pid = appPid();
@@ -815,7 +613,7 @@ describe('要件98 ステージ2 AC-98-10 gate: an SSH machine’s tmux sessions
 		if (items) {
 			const titles = items.map((i) => i.title);
 			const at = titles.indexOf(SSH_MACHINES_ITEM);
-			judge('G6', `File has “${SSH_MACHINES_ITEM}” right after “${NEW_AGENT_SESSION_ITEM}” (which is right after “${NEW_TMUX_SESSION_ITEM}”), enabled, without a shortcut (AX)`, at > 1 && titles[at - 1] === NEW_AGENT_SESSION_ITEM && titles[at - 2] === NEW_TMUX_SESSION_ITEM && items[at]!.enabled && !items[at]!.cmd_char, {
+			judge('G6', `File has “${SSH_MACHINES_ITEM}” right after “${NEW_SESSION_ITEM}” (which is right after “${DUPLICATE_WINDOW_ITEM}”), enabled, without a shortcut (AX; 要件111 (e))`, at > 1 && titles[at - 1] === NEW_SESSION_ITEM && titles[at - 2] === DUPLICATE_WINDOW_ITEM && items[at]!.enabled && !items[at]!.cmd_char, {
 				titles,
 				item: items[at],
 			});
@@ -838,17 +636,9 @@ describe('要件98 ステージ2 AC-98-10 gate: an SSH machine’s tmux sessions
 		must('G6', 'Done is pressed', await pressSheetDone());
 		judge('G6', 'Done closes the sheet', (await waitFor(readSheet, (s) => s.count === 0, 10_000)).ok);
 
-		await showDashboard('G6', X.alias, S_PROJ);
-		must('G6', `${ADD_SSH_MACHINE} is pressed`, await pressAddSshMachine());
-		const s2 = await waitFor(readSheet, (s) => s.count > 0 && s.checks.length >= 2, 15_000);
-		await shot('req98s2-g6-sheet-dashboard').catch(() => undefined);
-		must('G6', `${ADD_SSH_MACHINE} opens the Machines sheet, one of it`, s2.ok && s2.value.count === 1, { sheet: s2.value });
-		judge('G6', `it is the same sheet as File ▸ ${SSH_MACHINES_ITEM}: the same frame, the same parts (data-testid) and the same checks`, s2.value.inFrame === s1.value.inFrame && JSON.stringify(s2.value.testids) === JSON.stringify(s1.value.testids) && JSON.stringify(s2.value.checks) === JSON.stringify(s1.value.checks), {
-			menu: s1.value,
-			dashboard: s2.value,
-		});
-		must('G6', 'Done is pressed again', await pressSheetDone());
-		judge('G6', 'Done closes the sheet again', (await waitFor(readSheet, (s) => s.count === 0, 10_000)).ok);
+		// 要件129 で改めた(2026-12-22・根拠= req-129.md 契約3 の 1・2): 前= Dashboard の Add SSH Machine… も同じシートを開く・
+		// 後= Dashboard にそのボタンが無い(File ▸ SSH Machines… と Agents の窓の Machines… は残る)。
+		judge('G6', `the Dashboard has no “${ADD_SSH_MACHINE}” to press (要件129)`, (await dashboardOpen()) && !(await dashboardHasAddSshMachine()));
 		fact('G6', 'opening and closing the sheet without a change', {
 			agents_set_remote_hosts: brief((await ipcAfter(mark)).filter((c) => c.cmd === 'agents_set_remote_hosts')),
 			settings_unchanged: fs.readFileSync(X.settings, 'utf8') === settingsBefore,
@@ -856,18 +646,8 @@ describe('要件98 ステージ2 AC-98-10 gate: an SSH machine’s tmux sessions
 		});
 	});
 
-	it('G7: the unreachable machine says Can’t connect under its heading; vellis-e2e is not affected (契約13)', async () => {
-		if (!(await dashboardOpen())) await showDashboard('G7', X.alias, S_PROJ);
-		const r = await waitFor(readTmux, (v) => (machineOf(v, X.dead_host)?.note ?? '').startsWith(`(${CANT_CONNECT}`), 60_000, 500);
-		const dead = machineOf(r.value, X.dead_host);
-		await shot('req98s2-g7-cant-connect').catch(() => undefined);
-		fact('G7', 'the unreachable machine as read', { machine: dead, waited_ok: r.ok });
-		judge('G7', `the heading of ${X.dead_host} has the small “${SSH_BADGE}” and the note “(${CANT_CONNECT}…)”`, !!dead && dead.name === X.dead_host && dead.badge === SSH_BADGE && r.ok, { note: dead?.note });
-		judge('G7', 'the reason line is under it', !!dead && !!dead.reason && dead.reason.length > 0, { reason: dead?.reason });
-		judge('G7', 'no rows under it', !!dead && sessionsOf(dead).length === 0, { groups: dead?.groups });
-		const m = machineOf(r.value, X.alias);
-		judge('G7', `${X.alias} still lists its sessions with no note`, !!m && m.note === null && same(sessionsOf(m), X.remote_sessions), { machine: m && { ...m, groups: m.groups.map((g) => g.sessions) } });
-	});
+	// 要件129 で外した(同上): G7(つながらないマシンの見出しの Can't connect)。Dashboard にマシンの見出しが無い
+	// (Agents の窓の見出しの Can't connect は要件94・要件125 のゲートが見る)。
 
 	it('verdict: every judgement passed', function () {
 		if (!DEVICE) this.skip();

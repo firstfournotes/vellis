@@ -601,20 +601,17 @@ fn ac84_4_file_and_edit_slices_are_unchanged() {
             "new_window_item",
             "new_tab_item",
             "duplicate_window_item",
-            // 要件76 段階1 で改めた(2026-12-01 由谷承認・契約2): File ▸ New Terminal Tab(Control + Shift + Backquote)を Duplicate Window の
-            // 直後に(docs/requirements/req-76.md 契約2)。14 → 15。
-            "new_terminal_tab_item",
-            // 要件95 段階1 で改めた(2026-12-05 由谷承認・docs/requirements/req-95.md 契約2 の 1): New Terminal Tab の直後に New tmux Session。19 → 20。
-            "new_tmux_session_item",
-            // 要件102 ステージ1 で改めた(2026-12-10 由谷承認 2・docs/requirements/req-102.md 契約2 の 1): New tmux Session の直後に New Agent Session…。20 → 21。
-            "new_agent_session_item",
-            // 要件98 ステージ2 で改めた(2026-12-10 由谷承認・docs/requirements/req-98.md 契約11): New tmux Session の近く(要件102 の New Agent Session… の直後)に SSH Machines…。21 → 22。
+            // 要件111 ステージ1 で改めた(2026-12-18・仕様の変更に合わせる。根拠= req-111.md (e)・契約7・9・AC-111-6): New Terminal Tab・New tmux Session・New Agent Session… を New Session… 1 つ(Duplicate Window の直後)にし、SSH Machines… はその直後。22 → 20。前= …duplicate_window_item, new_terminal_tab_item, new_tmux_session_item, new_agent_session_item, ssh_machines_item…
+            "new_session_item",
             "ssh_machines_item",
             // 要件93 段階1 で改めた(2026-12-03 由谷承認・docs/requirements/req-93.md 契約2 の 4): New Terminal Tab の直後に区切りと
             // File ▸ Open Repository on Web / Open File on Web / Open URL…(ショートカットなし)。15 → 19。
             "web_sep",
+            // 要件131 で改めた(2026-12-23・仕様の変更に合わせる。根拠= docs/requirements/req-131.md 契約1 の 1・2): Open Repository on Web・Open File on Web の直後に、それぞれ Open Repository in Browser・Open File in Browser。22 → 24。
             "open_repository_on_web_item",
+            "open_repository_in_browser_item",
             "open_file_on_web_item",
+            "open_file_in_browser_item",
             "open_url_item",
             "new_window_sep",
             "open_file_item",
@@ -631,7 +628,7 @@ fn ac84_4_file_and_edit_slices_are_unchanged() {
             "save_sep",
             "print_item",
         ],
-        "the File slice must stay as built (+ save_as_item after save_item, 要件89; + close_tab_item / close_window_item / close_sep, 要件92; + web_sep / open_repository_on_web_item / open_file_on_web_item / open_url_item after new_terminal_tab_item, 要件93 段階1); Save is removed after building (契約4)"
+        "the File slice must stay as built (+ save_as_item after save_item, 要件89; + close_tab_item / close_window_item / close_sep, 要件92; + web_sep / open_repository_on_web_item / open_file_on_web_item / open_url_item after new_terminal_tab_item, 要件93 段階1; + open_repository_in_browser_item / open_file_in_browser_item, 要件131); Save is removed after building (契約4)"
     );
     let edit = submenu_call_with_label(&code, "Edit").expect("menu.rs must build the Edit submenu");
     assert_eq!(
@@ -968,7 +965,15 @@ fn ac84_6_generate_handler_lists_are_unchanged() {
     // 要件107 で改めた(2026-12-12 由谷承認 R1): ssh の接続先を見る command `terminal_ssh_status` を retain_documents の直後に 1 つ足す。95 → 96(webdriver 版は 97)。
     // 要件104 で改めた(2026-12-13・docs/requirements/req-104.md「要件側更新の承認」3): Usage の窓の command 3 つを agent_root_pending の直後に足す。96 → 99(webdriver 版は 100)。
     // 要件110 で改めた(2026-12-14・仕様の変更に合わせる。根拠= req-110.md 契約1 (h)・契約3)。main への取り込み(2026-12-15)で要件104 に合わせた: 行を終わらせる command `agents_end_session` を要件104 の 3 つの直後(末尾)に足す。99 → 100(webdriver 版は 101)。
-    const COMMON: [&str; 100] = [
+    // 要件120 で改めた(2026-12-20・仕様の変更に合わせる。根拠= req-120.md 契約1・2・9): リモートのターミナルへの落とし込みの command 2 つ(terminal_send_drop・terminal_send_local_drop)を terminal_ssh_status の直後にこの順で足す。100 → 102(webdriver 版は 103)。
+    // 要件121 で改めた(2026-12-20・仕様の変更に合わせる。根拠= req-121.md 契約3・5・6): Explorer の送りの command 8 つ(explorer_upload_conflicts・begin・make_dir・file_start・chunk・file_end・abort・finish)を terminal_send_local_drop の直後にこの順で足す。102 → 110(webdriver 版は 111)。
+    // 要件124 で改めた(2026-12-21・仕様の変更に合わせる。根拠= req-124.md 契約3 の 4・5): 窓だけの組の窓を前に出す command `agents_show_root_window` を agents_end_session の直後(末尾)に足す。100 → 101(webdriver 版は 102)。
+    // 取り込み(2026-12-22): main(要件120・121)の固定に要件124 の agents_show_root_window の 1 本を合わせる。
+    // 要件125 で改めた(2026-12-21・仕様の変更に合わせる。根拠= req-125.md 契約3 の 1): New Window の command `agents_new_window` を agents_show_root_window の直後(末尾)に足す。101 → 102(webdriver 版は 103)。
+    // 取り込み(2026-12-22): main(要件120・121・124)の固定に要件125 の agents_new_window の 1 本を合わせる。
+    // 要件129 で改めた(2026-12-22・仕様の変更に合わせる。根拠= req-129.md 契約2 の 5): マシンに結びついた Dashboard のリモートのフォルダの一覧の command `list_remote_folders` を list_dir の直後に足す。102 → 103(webdriver 版は 104)。
+    // 取り込み(2026-12-22): main(要件120・121・124・125)の固定に要件129 の list_remote_folders の 1 本を合わせる。
+    const COMMON: [&str; 114] = [
         "init_window",
         "open_document",
         "open_binary_document",
@@ -980,10 +985,24 @@ fn ac84_6_generate_handler_lists_are_unchanged() {
         "retain_documents",
         // 要件107(2026-12-12 由谷承認 R1): ターミナルのタブの ssh の接続先と窓のタイトル(中身の固定は acceptance_req107.rs)。
         "terminal_ssh_status",
+        // 要件120(2026-12-20・仕様の変更に合わせる。根拠= req-120.md 契約1・2・9): リモートのターミナルへの落とし込み(中身の固定は acceptance_req120_command.rs)。
+        "terminal_send_drop",
+        "terminal_send_local_drop",
+        // 要件121(2026-12-20・仕様の変更に合わせる。根拠= req-121.md 契約3・5・6): ssh の root の窓の Explorer へ落としたものを送る(中身の固定は acceptance_req121_command.rs)。
+        "explorer_upload_conflicts",
+        "explorer_upload_begin",
+        "explorer_upload_make_dir",
+        "explorer_upload_file_start",
+        "explorer_upload_chunk",
+        "explorer_upload_file_end",
+        "explorer_upload_abort",
+        "explorer_upload_finish",
         "search_in_folder",
         "search_in_folder_page",
         "search_in_folder_reset",
         "list_dir",
+        // 要件129 で改めた(2026-12-22・仕様の変更に合わせる。根拠= req-129.md 契約2 の 5): リモートのフォルダを選ぶシートの一覧(中身の固定は acceptance_req129.rs)。
+        "list_remote_folders",
         "subscribe_dir",
         "unsubscribe_dir",
         "add_mark",
@@ -997,6 +1016,8 @@ fn ac84_6_generate_handler_lists_are_unchanged() {
         "revert_to_snapshot",
         "get_build_info",
         "get_theme",
+        // 要件130 で改めた(2026-12-22・仕様の変更に合わせる。根拠= req-130.md 契約3 の 1): メニューの一覧を返す command。
+        "keyboard_shortcuts",
         "list_history",
         "list_recent_files",
         "record_displayed_file",
@@ -1086,13 +1107,20 @@ fn ac84_6_generate_handler_lists_are_unchanged() {
         "usage_report",
         // 要件110 で改めた(2026-12-14・仕様の変更に合わせる。根拠= req-110.md 契約1 (h)・契約3): Agents のパネル・Agents の窓の行を終わらせる(中身の固定は acceptance_req110a.rs)。
         "agents_end_session",
+        // 要件124 で改めた(2026-12-21・仕様の変更に合わせる。根拠= req-124.md 契約3 の 4・5): Agents の窓の組の Show Window(中身の固定は acceptance_req124b.rs)。
+        "agents_show_root_window",
+        // 要件125 で改めた(2026-12-21・仕様の変更に合わせる。根拠= req-125.md 契約3 の 1): Agents の窓のマシンの見出しの New Window(中身の固定は acceptance_req125.rs)。
+        "agents_new_window",
     ];
     let lists = generate_handler_lists(&lib_rs_code());
     assert_eq!(lists.len(), 2, "lib.rs builds the invoke handler twice (webdriver / not)");
     let mut webdriver: Vec<&str> = COMMON.to_vec();
     webdriver.push("__test_list_windows");
-    assert_eq!(lists[0], webdriver, "webdriver list: 101 commands (51, 要件76 + 要件92; + terminal_dropped_paths, #908; + 13 web_tab commands, 要件93 段階1; + 7 tmux commands, 要件95; + 5 branches commands, 要件96; + 9 agents commands, 要件94; + tmux_pane_path, 要件76 ステージ2; + 5 agent panel commands, 要件102; + 3 agent root commands, 要件103; + terminal_ssh_status, 要件107; + 3 usage commands, 要件104; + agents_end_session, 要件110)");
-    assert_eq!(lists[1], COMMON.to_vec(), "default list: 100 commands (50, 要件76 + 要件92; + terminal_dropped_paths, #908; + 13 web_tab commands, 要件93 段階1; + 7 tmux commands, 要件95; + 5 branches commands, 要件96; + 9 agents commands, 要件94; + tmux_pane_path, 要件76 ステージ2; + 5 agent panel commands, 要件102; + 3 agent root commands, 要件103; + terminal_ssh_status, 要件107; + 3 usage commands, 要件104; + agents_end_session, 要件110)");
+    // 取り込み(2026-12-22): main(要件120・121)の固定に要件124 の agents_show_root_window の 1 本を合わせる。
+    // 取り込み(2026-12-22): main(要件120・121・124)の固定に要件125 の agents_new_window の 1 本を合わせる。
+    // 取り込み(2026-12-22): main(要件120・121・124・125)の固定に要件129 の list_remote_folders の 1 本を合わせる。
+    assert_eq!(lists[0], webdriver, "webdriver list: 115 commands (+ keyboard_shortcuts, 要件130; 51, 要件76 + 要件92; + terminal_dropped_paths, #908; + 13 web_tab commands, 要件93 段階1; + 7 tmux commands, 要件95; + 5 branches commands, 要件96; + 9 agents commands, 要件94; + tmux_pane_path, 要件76 ステージ2; + 5 agent panel commands, 要件102; + 3 agent root commands, 要件103; + terminal_ssh_status, 要件107; + 3 usage commands, 要件104; + agents_end_session, 要件110; + 2 drop commands, 要件120; + 8 explorer upload commands, 要件121; + agents_show_root_window, 要件124; + agents_new_window, 要件125; + list_remote_folders, 要件129)");
+    assert_eq!(lists[1], COMMON.to_vec(), "default list: 114 commands (+ keyboard_shortcuts, 要件130; 50, 要件76 + 要件92; + terminal_dropped_paths, #908; + 13 web_tab commands, 要件93 段階1; + 7 tmux commands, 要件95; + 5 branches commands, 要件96; + 9 agents commands, 要件94; + tmux_pane_path, 要件76 ステージ2; + 5 agent panel commands, 要件102; + 3 agent root commands, 要件103; + terminal_ssh_status, 要件107; + 3 usage commands, 要件104; + agents_end_session, 要件110; + 2 drop commands, 要件120; + 8 explorer upload commands, 要件121; + agents_show_root_window, 要件124; + agents_new_window, 要件125; + list_remote_folders, 要件129)");
 }
 
 // ---------------------------------------------------------------------------

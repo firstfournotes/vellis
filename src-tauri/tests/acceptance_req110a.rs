@@ -1505,8 +1505,13 @@ fn ac110_3_the_command_checks_the_window_and_looks_the_row_up_again() {
     assert!(gate < plan, "the caller is checked before anything is looked up");
     assert!(body.contains("is_agents_window("), "the Agents window is told apart: {body}");
     assert!(body.contains("local_rows("), "the Agents window ends This Mac's rows only: {body}");
-    assert!(body.contains("window_root(") && body.contains("panel_rows("), "a document window ends the rows of its panel (its root): {body}");
-    assert!(body.contains("Root::Remote") || code.contains("Root::Remote"), "an ssh root's window is told apart (ステージ2: nothing)");
+    // 要件111 で改めた(2026-12-18・仕様の変更に合わせる。根拠= req-111.md 契約6・14・(h)): 文書の窓も、Sessions のパネルの Show All で
+    // 出た行を終わらせられるよう、この Mac の行(`local_rows(`)で引く(ssh の root の窓は今のまま何もしない)。前の期待= 文書の窓は
+    // `panel_rows(`(root の範囲)。
+    // (「今のまま何もしない」はステージ1 の間。ステージ2 の ssh の root の窓は、その窓のマシンで終わらせる=acceptance_req110e.rs・
+    // acceptance_req111c.rs の p1_end_session_of_an_ssh_root_ends_the_row_found_by_key。下のアサートの期待は変えず、文言だけ改めた)
+    assert!(body.contains("window_root(") && !body.contains("panel_rows("), "a document window ends This Mac's rows too (a row shown by Show All): {body}");
+    assert!(body.contains("Root::Remote") || code.contains("Root::Remote"), "an ssh root's window is told apart (ステージ2: ended on its machine)");
     assert!(body.contains(".sessions()"), "the id comes from the last agents list: {body}");
     // 仕上げ 3 回目: 計画は、終わらせている途中の的の集まりを通して 1 本ずつ動かす(acceptance_req110c.rs)
     let run = body.find("run_end_plan_once(").unwrap_or_else(|| panic!("{COMMAND} runs the plan (once per target): {body}"));
@@ -1522,9 +1527,17 @@ fn ac110_3_nothing_ends_a_whole_session_or_runs_a_process_of_its_own() {
     for rel in [COMMAND_FILE, END_FILE] {
         let code = code_of(rel);
         assert!(!code.is_empty(), "{rel} exists");
-        for needle in ["kill_session", "kill-session", ".end_session(", "kill_server", "kill-server", "Command::new(", "process::Command", "run_remote(", "ssh_root_target("] {
+        for needle in ["kill_session", "kill-session", ".end_session(", "kill_server", "kill-server", "Command::new(", "process::Command"] {
             assert!(!code.contains(needle), "{rel}: must not contain {needle:?}");
         }
+    }
+    // ステージ2(2026-12-19・区分=仕様の変更に合わせる。根拠= req-110.md 契約9・AC-110-7): 前= COMMAND_FILE と END_FILE の両方で
+    // `run_remote(`・`ssh_root_target(` を禁じていた(ステージ1 はリモートの行に何も起動しない)。後= command は ssh の root の窓の
+    // ホストを窓の root から決め(`ssh_root_target(`)、要件108 と同じ接続(`run_remote(`)で決まった形のコマンドを動かしてよい。
+    // 計画と動かし方(END_FILE)は `RemoteMachine` を通すだけで、今までどおり ssh に直に触れない。リモートの道の確かめは acceptance_req110e.rs。
+    let end_code = code_of(END_FILE);
+    for needle in ["run_remote(", "ssh_root_target("] {
+        assert!(!end_code.contains(needle), "{END_FILE}: must not contain {needle:?} (the remote is reached through RemoteMachine)");
     }
     let tmux = code_of("src/tmux/mod.rs");
     for name in ["kill_pane_of_tty", "kill_pane_of_pid"] {
@@ -1567,7 +1580,16 @@ fn ac110_3_the_command_is_registered_once_in_both_lists_after_agent_root_pending
         let anchor = list.iter().position(|n| n == "usage_report").expect("usage_report");
         assert_eq!(list.get(anchor + 1).map(String::as_str), Some(COMMAND), "{which}: {COMMAND} follows 要件104's usage_report");
     }
-    assert_eq!((lists[0].len(), lists[1].len()), (101, 100), "one command is added (要件110) after 要件104's three");
+    // 要件120 で改めた(2026-12-20・仕様の変更に合わせる。根拠= req-120.md 契約1・2・9): リモートのターミナルへの落とし込みの command 2 つ(terminal_send_drop・terminal_send_local_drop)を両方の一覧の terminal_ssh_status の直後に足して 103 / 102(並び・名前のほかの assert は変えない)。
+    // 要件121 で改めた(2026-12-20・仕様の変更に合わせる。根拠= req-121.md 契約3・5・6): Explorer の送りの command 8 つ(explorer_upload_conflicts・begin・make_dir・file_start・chunk・file_end・abort・finish)を両方の一覧の terminal_send_local_drop の直後に足して 111 / 110(並び・名前のほかの assert は変えない)。
+    // 要件124 で改めた(2026-12-21・仕様の変更に合わせる。根拠= req-124.md 契約3 の 5): agents_end_session の直後に agents_show_root_window を 1 つ足して 102 / 101。
+    // 取り込み(2026-12-22): main(要件120・121)の固定に要件124 の agents_show_root_window の 1 本を合わせる。
+    // 要件125 で改めた(2026-12-21・仕様の変更に合わせる。根拠= req-125.md 契約3 の 1): Agents の窓の New Window の command `agents_new_window` を両方の一覧の agents_show_root_window の直後(webdriver 版は __test_list_windows の前)に 1 つ足して 103 / 102。
+    // 取り込み(2026-12-22): main(要件120・121・124)の固定に要件125 の agents_new_window の 1 本を合わせる。
+    // 要件129 で改めた(2026-12-22・仕様の変更に合わせる。根拠= req-129.md 契約2 の 5): リモートのフォルダの一覧の command `list_remote_folders` を両方の一覧の list_dir の直後に 1 つ足して 104 / 103(並び・名前のほかの assert は変えない)。
+    // 取り込み(2026-12-22): main(要件120・121・124・125)の固定に要件129 の list_remote_folders の 1 本を合わせる。
+    // 要件130 で改めた(2026-12-22・仕様の変更に合わせる。根拠= req-130.md 契約3 の 1): メニューの一覧を返す command(keyboard_shortcuts)が get_theme の直後に入り 115 / 114。
+    assert_eq!((lists[0].len(), lists[1].len()), (115, 114), "one command is added (要件110) + 2 remote drop commands (要件120) + 8 explorer upload commands (要件121) after 要件104's three + keyboard_shortcuts (要件130)");
     assert_eq!(lists[0].last().map(String::as_str), Some("__test_list_windows"), "the webdriver helper stays last");
     assert_eq!(
         squash(&lib).matches("commands::agent_end::agents_end_session,").count(),

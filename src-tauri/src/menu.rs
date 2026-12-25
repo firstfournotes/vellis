@@ -6,7 +6,7 @@ use crate::cli_install::InstallCliResult;
 use crate::print::{PrintAvailability, PrintItemState};
 use crate::settings::{known_terminal_theme, TERMINAL_THEMES};
 use crate::update_check::ManualCheckOutcome;
-use tauri::menu::{AboutMetadataBuilder, CheckMenuItem, IsMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
+use tauri::menu::{AboutMetadataBuilder, CheckMenuItem, IsMenuItem, Menu, MenuItem, Submenu};
 use tauri::{AppHandle, Emitter, Listener, Manager, Runtime, Wry};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 use tauri_plugin_opener::OpenerExt;
@@ -162,38 +162,20 @@ pub const QUIT_ACCELERATOR: &str = "CmdOrCtrl+Q";
 /// `src/lib/layout/tab-state.ts`.
 pub const TAB_STATE_EVENT: &str = "tab_state";
 
-/// Stable identifier for the "New Terminal Tab" menu item (requirements.md
-/// #76 契約2・読み替え 3).
-pub const NEW_TERMINAL_TAB_ITEM_ID: &str = "new-terminal-tab";
-
-/// Event emitted to the focused window when "New Terminal Tab" is clicked
-/// (requirements.md #76 読み替え 3): the window makes a terminal tab in its
-/// focused group. Name must stay in sync with `MENU_NEW_TERMINAL_TAB_EVENT`
-/// in `src/lib/layout/tab-menu.ts`.
-pub const MENU_NEW_TERMINAL_TAB_EVENT: &str = "menu_new_terminal_tab";
-
-/// Stable identifier for File ▸ New tmux Session (requirements.md #95 契約2).
-pub const NEW_TMUX_SESSION_ITEM_ID: &str = "new-tmux-session";
-/// Event emitted to the focused window when "New tmux Session" is clicked: the
-/// window shows its tmux panel and opens the name field. Same spelling as
-/// `MENU_NEW_TMUX_SESSION_EVENT` in `src/lib/layout/tab-menu.ts`.
-pub const MENU_NEW_TMUX_SESSION_EVENT: &str = "menu_new_tmux_session";
-/// Accelerator for New tmux Session: Control + Shift + T (requirements.md #95 契約2 の 1).
-pub const NEW_TMUX_SESSION_ACCELERATOR: &str = "Ctrl+Shift+T";
-
-/// Stable identifier for File ▸ New Agent Session… (requirements.md #102 契約2).
-pub const NEW_AGENT_SESSION_ITEM_ID: &str = "new-agent-session";
-/// Event emitted to the focused window when "New Agent Session…" is clicked:
-/// the window shows its Agents panel and opens the kind menu (Claude Code /
-/// Codex). Same spelling as `MENU_NEW_AGENT_SESSION_EVENT` in
+/// Stable identifier for File ▸ New Session… (requirements.md #111 契約7): the
+/// one way to make a session (Claude Code / Codex / Terminal, always in tmux).
+pub const NEW_SESSION_ITEM_ID: &str = "new-session";
+/// Event emitted to the focused window when "New Session…" is clicked: the
+/// window shows its Sessions panel and opens the kind menu (Claude Code /
+/// Codex / Terminal). Same spelling as `MENU_NEW_SESSION_EVENT` in
 /// `src/lib/layout/tab-menu.ts`.
-pub const MENU_NEW_AGENT_SESSION_EVENT: &str = "menu_new_agent_session";
-/// Accelerator for New Agent Session…: Control + Shift + A (requirements.md
-/// #102 契約2 の 1; Shift + Command + A stays Window ▸ Agents).
-pub const NEW_AGENT_SESSION_ACCELERATOR: &str = "Ctrl+Shift+A";
+pub const MENU_NEW_SESSION_EVENT: &str = "menu_new_session";
+/// Accelerator for New Session…: Control + Shift + T (requirements.md #111 (e);
+/// Shift + Command + A stays Window ▸ Agents).
+pub const NEW_SESSION_ACCELERATOR: &str = "Ctrl+Shift+T";
 
 /// Stable identifier for File ▸ SSH Machines… (requirements.md #98 契約11):
-/// near New tmux Session (after New Agent Session…), no shortcut.
+/// right after New Session… (requirements.md #111), no shortcut.
 pub const SSH_MACHINES_ITEM_ID: &str = "ssh-machines";
 /// Event emitted to the focused window when "SSH Machines…" is clicked: the
 /// window opens the Machines sheet (the one of the Agents window, 要件94).
@@ -203,26 +185,29 @@ pub const MENU_SSH_MACHINES_EVENT: &str = "menu_ssh_machines";
 /// File ▸ Open Repository on Web (requirements.md #93 契約2 の 1): the root's
 /// remote's top page in a new Web tab. No shortcut (契約2 の 4).
 pub const OPEN_REPOSITORY_ON_WEB_ITEM_ID: &str = "open-repository-on-web";
+/// File ▸ Open Repository in Browser (requirements.md #131 契約1 の 1): the same
+/// page in the default browser. Enabled together with the on Web item.
+pub const OPEN_REPOSITORY_IN_BROWSER_ITEM_ID: &str = "open-repository-in-browser";
 /// File ▸ Open File on Web (requirements.md #93 契約2 の 2): the current
 /// document's page in a new Web tab.
 pub const OPEN_FILE_ON_WEB_ITEM_ID: &str = "open-file-on-web";
+/// File ▸ Open File in Browser (requirements.md #131 契約1 の 2): the same page
+/// in the default browser. Enabled together with the on Web item.
+pub const OPEN_FILE_IN_BROWSER_ITEM_ID: &str = "open-file-in-browser";
 /// File ▸ Open URL… (requirements.md #93 契約2 の 3): an empty Web tab with the
 /// focus in its URL field.
 pub const OPEN_URL_ITEM_ID: &str = "open-url";
-/// Events to the focused window for the three items (same spelling as
+/// Events to the focused window for the five items (same spelling as
 /// `src/lib/web-tab/menu.ts`).
 pub const MENU_OPEN_REPOSITORY_ON_WEB_EVENT: &str = "menu_open_repository_on_web";
+pub const MENU_OPEN_REPOSITORY_IN_BROWSER_EVENT: &str = "menu_open_repository_in_browser";
 pub const MENU_OPEN_FILE_ON_WEB_EVENT: &str = "menu_open_file_on_web";
+pub const MENU_OPEN_FILE_IN_BROWSER_EVENT: &str = "menu_open_file_in_browser";
 pub const MENU_OPEN_URL_EVENT: &str = "menu_open_url";
 /// Window → Rust: what the Web items and Find and Replace / Find in Folder
 /// may do for the window's front tab (see [`listen_web_menu_state`]). Same
 /// spelling as `WEB_MENU_STATE_EVENT` in `src/lib/web-tab/menu.ts`.
 pub const WEB_MENU_STATE_EVENT: &str = "web_menu_state";
-
-/// Accelerator for the New Terminal Tab item (requirements.md #76 (f)):
-/// Control + Shift + Backquote. A constant for the same reason as
-/// `NEW_TAB_ACCELERATOR`.
-pub const NEW_TERMINAL_TAB_ACCELERATOR: &str = "Ctrl+Shift+Backquote";
 
 /// Stable identifiers for the Window menu's "Show Previous Tab" / "Show Next
 /// Tab" items (requirements.md #62 契約7・#92 契約7 の 4).
@@ -844,7 +829,7 @@ pub const MENU_RESET_PANEL_LAYOUT_EVENT: &str = "menu_reset_panel_layout";
 pub const SIDE_LAYOUT_STATE_EVENT: &str = "side_layout_state";
 /// The panels of the registry (requirements.md #92 契約3), in the table's order. Same as `PANEL_IDS` of
 /// `src/lib/layout/panel-registry.ts`.
-pub const PANEL_IDS: [&str; 6] = ["explorer", "recent-files", "find-in-folder", "marks", "agents", "tmux"];
+pub const PANEL_IDS: [&str; 5] = ["explorer", "recent-files", "find-in-folder", "marks", "sessions"];
 
 /// The id of the check item of `panel` in View ▸ Panels.
 pub fn panel_item_id(panel: &str) -> String {
@@ -864,20 +849,36 @@ pub fn panel_menu_label(panel: &str) -> Option<&'static str> {
         "recent-files" => Some("Recent Files"),
         "find-in-folder" => Some("Search"),
         "marks" => Some("Marks"),
-        "agents" => Some("Agents"),
-        "tmux" => Some("tmux"),
+        "sessions" => Some("Sessions"),
         _ => None,
     }
 }
 
 /// Whether `panel` is shown by default (契約3), i.e. its check at build time.
 pub fn panel_default_shown(panel: &str) -> bool {
-    matches!(panel, "explorer" | "recent-files" | "agents" | "tmux")
+    matches!(panel, "explorer" | "recent-files" | "sessions")
 }
 
 /// Stable identifier for the Window submenu, so it can be found again after
 /// the menu is installed (see [`attach_windows_menu_to_nsapp`]).
 pub const WINDOW_MENU_ID: &str = "window-menu";
+
+/// Stable identifier for the Help submenu (requirements.md #130 契約1), looked
+/// up after `set_menu` to hand it to NSApp as *the* Help menu.
+pub const HELP_MENU_ID: &str = "help-menu";
+
+/// Stable identifier for Help ▸ Keyboard Shortcuts (requirements.md #130 契約1).
+pub const KEYBOARD_SHORTCUTS_ITEM_ID: &str = "keyboard-shortcuts";
+
+/// Accelerator for Keyboard Shortcuts: Command + / (requirements.md #130
+/// 契約1 の 2). A code editor with the focus takes the key first, for its line
+/// comments (`src/editor/code-keymap.ts`).
+pub const KEYBOARD_SHORTCUTS_ACCELERATOR: &str = "CmdOrCtrl+/";
+
+/// Event sent to one document window when Keyboard Shortcuts is clicked: it
+/// opens the tab with the list. No payload. Same spelling as
+/// `MENU_KEYBOARD_SHORTCUTS_EVENT` in `src/lib/layout/tab-menu.ts`.
+pub const MENU_KEYBOARD_SHORTCUTS_EVENT: &str = "menu_keyboard_shortcuts";
 
 /// The payload of [`WEB_MENU_STATE_EVENT`] (`src/lib/web-tab/menu.ts` の
 /// `WebMenuState`): whether the sending window can open its repository / its
@@ -892,9 +893,9 @@ struct WebMenuState {
     find_in_folder: bool,
 }
 
-/// Keep File ▸ Open Repository on Web / Open File on Web and Edit ▸ Find and
-/// Replace / Find in Folder on the front window's report (requirements.md #93
-/// 契約2 の 1・2・契約7 の 3). Only the front window's report applies, as with
+/// Keep File ▸ Open Repository on Web / Open File on Web (and their in Browser
+/// twins, requirements.md #131 契約1) and Edit ▸ Find and Replace / Find in
+/// Folder on the front window's report (requirements.md #93 契約2 の 1・2・契約7 の 3). Only the front window's report applies, as with
 /// [`listen_tab_state`]. Find…, the zoom items and Print keep their own paths.
 pub fn listen_web_menu_state(app: &AppHandle<Wry>) {
     let handle = app.clone();
@@ -915,7 +916,9 @@ pub fn listen_web_menu_state(app: &AppHandle<Wry>) {
         };
         for (id, enabled) in [
             (OPEN_REPOSITORY_ON_WEB_ITEM_ID, state.open_repository_on_web),
+            (OPEN_REPOSITORY_IN_BROWSER_ITEM_ID, state.open_repository_on_web),
             (OPEN_FILE_ON_WEB_ITEM_ID, state.open_file_on_web),
+            (OPEN_FILE_IN_BROWSER_ITEM_ID, state.open_file_on_web),
             (FIND_REPLACE_ITEM_ID, state.find_replace),
             (FIND_IN_FOLDER_ITEM_ID, state.find_in_folder),
         ] {
@@ -931,6 +934,10 @@ pub fn listen_web_menu_state(app: &AppHandle<Wry>) {
 
 /// Build the application's native menu bar.
 pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
+    // Same items as `tauri::menu` makes, with their accelerators written down
+    // for Help ▸ Keyboard Shortcuts (requirements.md #130 契約3 の 1).
+    use crate::menu_accelerators::{CheckMenuItem, MenuItem, PredefinedMenuItem};
+
     // macOS の muda About ダイアログは `<version> (<short_version>)` の順で
     // 連結して表示する (NSApp 標準の `Version X (Y)` 慣習と field の対応は逆)。
     // 主表示の semver を `version` に、build 識別子を `short_version` に入れる。
@@ -1036,30 +1043,21 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
         true,
         Some("CmdOrCtrl+Shift+N"),
     )?;
-    // New Terminal Tab closes the "new" group, right after Duplicate Window
-    // (requirements.md #76 契約2).
-    let new_terminal_tab_item = MenuItem::with_id(
-        app,
-        NEW_TERMINAL_TAB_ITEM_ID,
-        "New Terminal Tab",
-        true,
-        Some(NEW_TERMINAL_TAB_ACCELERATOR),
-    )?;
-    // New tmux Session right after New Terminal Tab (requirements.md #95 契約2 の 1).
-    let new_tmux_session_item =
-        MenuItem::with_id(app, NEW_TMUX_SESSION_ITEM_ID, "New tmux Session", true, Some(NEW_TMUX_SESSION_ACCELERATOR))?;
-    // New Agent Session… right after New tmux Session (requirements.md #102 契約2 の 1).
-    let new_agent_session_item =
-        MenuItem::with_id(app, NEW_AGENT_SESSION_ITEM_ID, "New Agent Session…", true, Some(NEW_AGENT_SESSION_ACCELERATOR))?;
-    // SSH Machines… near New tmux Session, after New Agent Session… (requirements.md #98 契約11 / (g);
-    // 要件102 が New tmux Session の直後を先に取った). No shortcut.
+    // New Session… closes the "new" group, right after Duplicate Window (requirements.md #111 契約7: the one
+    // entry for Claude Code / Codex / Terminal sessions, always in tmux).
+    let new_session_item = MenuItem::with_id(app, NEW_SESSION_ITEM_ID, "New Session…", true, Some(NEW_SESSION_ACCELERATOR))?;
+    // SSH Machines… right after New Session… (requirements.md #98 契約11 / (g)). No shortcut.
     let ssh_machines_item = MenuItem::with_id(app, SSH_MACHINES_ITEM_ID, "SSH Machines…", true, None::<&str>)?;
-    // 要件93 契約2 の 4: New Terminal Tab の直後に区切りを置いて Web の項目をまとめる(ショートカットなし)。
+    // 要件93 契約2 の 4: 作る項目の後に区切りを置いて Web の項目をまとめる(ショートカットなし)。
     // 灰色は前面の窓の報告で決める(listen_web_menu_state)。
     let web_sep = PredefinedMenuItem::separator(app)?;
     let open_repository_on_web_item =
         MenuItem::with_id(app, OPEN_REPOSITORY_ON_WEB_ITEM_ID, "Open Repository on Web", true, None::<&str>)?;
+    let open_repository_in_browser_item =
+        MenuItem::with_id(app, OPEN_REPOSITORY_IN_BROWSER_ITEM_ID, "Open Repository in Browser", true, None::<&str>)?;
     let open_file_on_web_item = MenuItem::with_id(app, OPEN_FILE_ON_WEB_ITEM_ID, "Open File on Web", true, None::<&str>)?;
+    let open_file_in_browser_item =
+        MenuItem::with_id(app, OPEN_FILE_IN_BROWSER_ITEM_ID, "Open File in Browser", true, None::<&str>)?;
     let open_url_item = MenuItem::with_id(app, OPEN_URL_ITEM_ID, "Open URL…", true, None::<&str>)?;
     let new_window_sep = PredefinedMenuItem::separator(app)?;
     let open_file_item = MenuItem::with_id(
@@ -1109,13 +1107,13 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
             &new_window_item,
             &new_tab_item,
             &duplicate_window_item,
-            &new_terminal_tab_item,
-            &new_tmux_session_item,
-            &new_agent_session_item,
+            &new_session_item,
             &ssh_machines_item,
             &web_sep,
             &open_repository_on_web_item,
+            &open_repository_in_browser_item,
             &open_file_on_web_item,
+            &open_file_in_browser_item,
             &open_url_item,
             &new_window_sep,
             &open_file_item,
@@ -1359,12 +1357,11 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
     let panel_explorer_item = panel_item(app, "explorer")?;
     let panel_recent_files_item = panel_item(app, "recent-files")?;
     let panel_search_item = panel_item(app, "find-in-folder")?;
-    // Agents between Search and tmux (requirements.md #102 契約2 の 3).
-    let panel_agents_item = panel_item(app, "agents")?;
-    let panel_tmux_item = panel_item(app, "tmux")?;
+    // Sessions after Search (requirements.md #111 契約1: the tmux and Agents panels became one).
+    let panel_sessions_item = panel_item(app, "sessions")?;
     let panels_sep = PredefinedMenuItem::separator(app)?;
     let reset_panel_layout_item = MenuItem::with_id(app, RESET_PANEL_LAYOUT_ITEM_ID, "Reset Panel Layout", true, None::<&str>)?;
-    let panels_menu = Submenu::with_id_and_items(app, PANELS_MENU_ID, "Panels", true, &[&panel_explorer_item, &panel_recent_files_item, &panel_search_item, &panel_agents_item, &panel_tmux_item, &panels_sep, &reset_panel_layout_item])?;
+    let panels_menu = Submenu::with_id_and_items(app, PANELS_MENU_ID, "Panels", true, &[&panel_explorer_item, &panel_recent_files_item, &panel_search_item, &panel_sessions_item, &panels_sep, &reset_panel_layout_item])?;
     insert_marks_panel_item(app, &panels_menu)?;
     let view_sidebar_sep = PredefinedMenuItem::separator(app)?;
     // Requirement #92 stage 3a: split the focused group of the Main Area (契約11 の 1). Greyed out by the window's
@@ -1572,6 +1569,11 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
         &[&go_to_item, &recent_files_item, &go_dashboard_sep, &dashboard_item],
     )?;
 
+    // Help comes last, the usual place on macOS (requirements.md #130 契約1).
+    let keyboard_shortcuts_item =
+        MenuItem::with_id(app, KEYBOARD_SHORTCUTS_ITEM_ID, "Keyboard Shortcuts", true, Some(KEYBOARD_SHORTCUTS_ACCELERATOR))?;
+    let help_menu = Submenu::with_id_and_items(app, HELP_MENU_ID, "Help", true, &[&keyboard_shortcuts_item])?;
+
     let menu = Menu::with_items(
         app,
         &[
@@ -1582,6 +1584,7 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
             &view_menu,
             &go_menu,
             &window_menu,
+            &help_menu,
         ],
     )?;
     Ok(menu)
@@ -1620,7 +1623,7 @@ fn alert_kind_item<R: Runtime>(app: &AppHandle<R>, kind: &str) -> tauri::Result<
 /// accelerator. The single place the panel items are made.
 /// Window ▸ Focus Group `n` (requirements.md #92 契約11 の 6): Command + N.
 fn focus_group_item<R: Runtime>(app: &AppHandle<R>, n: u8) -> tauri::Result<MenuItem<R>> {
-    MenuItem::with_id(app, focus_group_item_id(n), format!("Focus Group {n}"), true, Some(focus_group_accelerator(n)))
+    crate::menu_accelerators::MenuItem::with_id(app, focus_group_item_id(n), format!("Focus Group {n}"), true, Some(focus_group_accelerator(n)))
 }
 
 fn panel_item<R: Runtime>(app: &AppHandle<R>, panel: &str) -> tauri::Result<CheckMenuItem<R>> {
@@ -1869,6 +1872,130 @@ pub fn attach_windows_menu_to_nsapp<R: Runtime>(menu: &Menu<R>) {
     if let Err(e) = window_menu.set_as_windows_menu_for_nsapp() {
         tracing::warn!("failed to set the Window menu as NSApp's windows menu: {}", e);
     }
+}
+
+/// Hand the Help submenu to NSApp as *the* Help menu (requirements.md #130
+/// 契約1 の 1): macOS then puts its search field for menu items in it. Runs
+/// after `set_menu`, for the reason given at [`attach_windows_menu_to_nsapp`].
+#[cfg(target_os = "macos")]
+pub fn attach_help_menu_to_nsapp<R: Runtime>(menu: &Menu<R>) {
+    let Some(help_menu) = menu.get(HELP_MENU_ID).and_then(|kind| kind.as_submenu().cloned()) else {
+        tracing::warn!("Help submenu '{}' not found in the app menu", HELP_MENU_ID);
+        return;
+    };
+    if let Err(e) = help_menu.set_as_help_menu_for_nsapp() {
+        tracing::warn!("failed to set the Help menu as NSApp's help menu: {}", e);
+    }
+}
+
+/// The items of one menu of the menu bar that have a shortcut (requirements.md
+/// #130 契約3 の 1). Same shape as `MenuShortcutGroup` in `src/lib/shortcuts`.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct MenuShortcutGroup {
+    /// The menu's name (`File`).
+    pub title: String,
+    pub items: Vec<MenuShortcut>,
+}
+
+/// One menu item and its shortcut.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct MenuShortcut {
+    /// The item's text, after the names of the submenus it sits in
+    /// (`Alerts ▸ Show All Alerts`).
+    pub label: String,
+    /// In Tauri's spelling (`CmdOrCtrl+Shift+N`). The page writes it out.
+    pub accelerator: String,
+}
+
+/// The items of `menu` that have a shortcut, one group for each menu of the
+/// menu bar, in the order of the menu (requirements.md #130 契約3 の 1). A menu
+/// without such an item has no group.
+pub fn menu_shortcuts<R: Runtime>(menu: &Menu<R>) -> Vec<MenuShortcutGroup> {
+    let mut groups = Vec::new();
+    for kind in menu.items().unwrap_or_default() {
+        let Some(submenu) = kind.as_submenu() else { continue };
+        let mut items = Vec::new();
+        collect_shortcuts(submenu, "", &mut items);
+        if !items.is_empty() {
+            groups.push(MenuShortcutGroup { title: submenu.text().unwrap_or_default(), items });
+        }
+    }
+    groups
+}
+
+/// The items of `submenu` that have a shortcut, those of its own submenus
+/// included. `prefix` is what goes before their names.
+fn collect_shortcuts<R: Runtime>(submenu: &Submenu<R>, prefix: &str, out: &mut Vec<MenuShortcut>) {
+    for kind in submenu.items().unwrap_or_default() {
+        if let Some(inner) = kind.as_submenu() {
+            let name = plain_menu_text(&inner.text().unwrap_or_default());
+            collect_shortcuts(inner, &format!("{prefix}{name} ▸ "), out);
+            continue;
+        }
+        let Some(accelerator) = crate::menu_accelerators::accelerator_of(kind.id()) else { continue };
+        let text = if let Some(item) = kind.as_menuitem() {
+            item.text()
+        } else if let Some(item) = kind.as_check_menuitem() {
+            item.text()
+        } else if let Some(item) = kind.as_predefined_menuitem() {
+            item.text()
+        } else {
+            continue;
+        };
+        out.push(MenuShortcut { label: format!("{prefix}{}", plain_menu_text(&text.unwrap_or_default())), accelerator });
+    }
+}
+
+/// A menu text without the `&` that marks its access key (muda's standard
+/// items have one off macOS); `&&` is a plain `&`.
+fn plain_menu_text(text: &str) -> String {
+    text.split("&&").map(|part| part.replace('&', "")).collect::<Vec<_>>().join("&")
+}
+
+/// The window that opens the list of shortcuts (requirements.md #130 契約1 の
+/// 3・契約2 の 1). `windows` is `(label, focused)` for every window,
+/// `focus_order` the labels from the one used last.
+///
+/// The front window when it is a document window. Otherwise (the Agents, the
+/// Usage or a print window is in front, or none is) the document window used
+/// last, or else the first one. `None` without a document window: the click
+/// does nothing.
+pub fn keyboard_shortcuts_target(windows: &[(&str, bool)], focus_order: &[String]) -> Option<String> {
+    let documents: Vec<(&str, bool)> = windows
+        .iter()
+        .copied()
+        .filter(|&(label, _)| {
+            !crate::print::is_print_window(label) && !crate::agents::is_agents_window(label) && !crate::agents::is_usage_window(label)
+        })
+        .collect();
+    let front = documents.iter().find(|&&(_, focused)| focused).map(|&(label, _)| label);
+    let last_used = || focus_order.iter().map(String::as_str).find(|used| documents.iter().any(|(label, _)| label == used));
+    front.or_else(last_used).or_else(|| documents.first().map(|&(label, _)| label)).map(str::to_string)
+}
+
+/// Handle Help ▸ Keyboard Shortcuts (requirements.md #130 契約1): bring the
+/// window of [`keyboard_shortcuts_target`] to the front when another one is
+/// there, and tell that window alone to open the tab.
+pub fn handle_keyboard_shortcuts_click(app: &AppHandle<Wry>) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let focus_order = {
+            let state = app.state::<crate::commands::AppState>();
+            let manager = state.window_manager.lock().await;
+            manager.focus_order()
+        };
+        let windows = app.windows();
+        let focus: Vec<(&str, bool)> = windows.values().map(|w| (w.label(), w.is_focused().unwrap_or(false))).collect();
+        let Some(label) = keyboard_shortcuts_target(&focus, &focus_order) else {
+            return;
+        };
+        if !focus.contains(&(label.as_str(), true)) {
+            crate::commands::agent_root::bring_to_front(&app, &label);
+        }
+        if let Err(e) = app.emit_to(label.as_str(), MENU_KEYBOARD_SHORTCUTS_EVENT, ()) {
+            tracing::warn!("failed to send {} to '{}': {}", MENU_KEYBOARD_SHORTCUTS_EVENT, label, e);
+        }
+    });
 }
 
 /// The window a menu click applies to: the focused one, or — when no window

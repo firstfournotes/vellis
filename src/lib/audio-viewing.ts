@@ -9,30 +9,22 @@
  * 契約(2026-09-10 由谷承認。検討記録 docs/archives/audio-playback.md):
  * - 再生は `<audio src="vellis-asset:…">` の1経路のみ。デコードは WebKit に任せる
  * - 対象拡張子(wav / mp3 / m4a)はすべて再生できる前提なので、`videoViewMode` の
- *   `unsupported-container` にあたる枝を持たない=2値(契約②)
- * - ssh リモートは再生対象外。判別は URI スキームのみで、パスの中身では分岐しない
+ *   `unsupported-container` にあたる枝を持たない(契約②)
+ * - ssh リモートも同じ(要件133 契約11。前は再生対象外)
  */
 import { toAssetUri } from './uri';
 import type { WaveformResult } from './audio-waveform';
 import { clampWaveformHeight } from './waveform-resize';
 
-/**
- * 表示形態。`inline` = アプリ内で再生・`remote` = ssh のプレースホルダ(導線なし。
- * 要件#19 で ssh の「既定アプリで開く」が disabled なのと同じ理由)。
- */
-export type AudioViewMode = 'inline' | 'remote';
-
-/** ssh リモートか(判別は URI スキームのみ=契約②)。 */
-function isRemote(uri: string): boolean {
-	return /^ssh:/i.test(uri);
-}
+/** 表示形態。`inline` = アプリ内で再生。 */
+export type AudioViewMode = 'inline';
 
 /**
  * この音声をどう見せるか。呼ぶのは `detectFileType` が `audio` と答えた URI だけ
  * (= `DisplayResult.audioSrc` が付いている文書)。
  */
-export function audioViewMode(uri: string): AudioViewMode {
-	return isRemote(uri) ? 'remote' : 'inline';
+export function audioViewMode(_uri: string): AudioViewMode {
+	return 'inline';
 }
 
 /**

@@ -15,6 +15,9 @@
 	 *
 	 * 文言は英語(要件#51)。
 	 */
+	import { isImeKey } from '$lib/ime-key';
+	import { isShortcut } from '$lib/shortcuts';
+
 	let {
 		query,
 		count,
@@ -58,8 +61,8 @@
 
 	/** 置換の入力欄の Return=Replace(IME の変換確定の Return は送らない)。 */
 	function handleReplaceKeydown(e: KeyboardEvent) {
-		if (e.isComposing) return;
-		if (e.key !== 'Enter') return;
+		if (isImeKey(e)) return;
+		if (!isShortcut({ key: e.key }, 'find.replace')) return;
 		e.preventDefault();
 		onReplace?.();
 	}
@@ -73,10 +76,12 @@
 	 * 使わない(要件#48/#49/#52/#53 と同じ規約)。
 	 */
 	function handleKeydown(e: KeyboardEvent) {
-		if (e.isComposing) return;
-		if (e.key !== 'Enter') return;
+		if (isImeKey(e)) return;
+		const pressed = { key: e.key, shiftKey: e.shiftKey };
+		const previous = isShortcut(pressed, 'find.previous');
+		if (!previous && !isShortcut(pressed, 'find.next')) return;
 		e.preventDefault();
-		if (e.shiftKey) onPrev();
+		if (previous) onPrev();
 		else onNext();
 	}
 </script>

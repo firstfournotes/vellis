@@ -11,6 +11,8 @@
  * ```ts
  * export const END_AGENT_SESSION_TITLE = 'End Agent Session?';                 // 確かめのシートの題
  * export const END_SESSION_REMOTE_UNAVAILABLE = 'Ending a session on another machine is not available yet.'; // ステージ2 までのリモートの理由
+ *   (ステージ2 で廃した= req-110.md 契約9。リモートの行も手元と同じ決まり。この節の `options.remote` の行は当時のもの。今の決まりは
+ *   agent-end.req110s2.acceptance.test.ts)
  * export function cannotEndMessage(place: string): string;   // `Running in ${place} — it can't be ended here.`(U+2014。Rust の cannot_end_message と同じ文)
  * export interface AgentEndState { enabled: boolean; reason: string | null }
  * export function agentEndState(row: AgentRow, options?: { remote?: boolean }): AgentEndState;
@@ -136,7 +138,6 @@ import {
 	CANNOT_END_OTHER_MESSAGE,
 	END_AGENT_SESSION_TITLE,
 	END_SESSION_IN_PROGRESS,
-	END_SESSION_REMOTE_UNAVAILABLE,
 	agentEndState,
 	cannotEndMessage,
 	endAgentRow,
@@ -311,10 +312,12 @@ describe('AC-110-6: which rows can be ended, and why the others cannot (契約3�
 		expect(cannotEndMessage('Orca')).toBe(rustText);
 	});
 
-	it('a row of another machine (stage 2) is greyed whatever its place, with its own reason', () => {
-		expect(END_SESSION_REMOTE_UNAVAILABLE).toBe('Ending a session on another machine is not available yet.');
+	// ステージ2 で改めた(2026-12-19・区分=仕様の変更に合わせる。根拠= req-110.md 契約9・AC-110-7): 前= リモートの行は場所に
+	// かかわらず灰色で、理由は END_SESSION_REMOTE_UNAVAILABLE('Ending a session on another machine is not available yet.')。
+	// 後= リモートの行も手元と同じ決まり(tmux・Background は押せる。tmux の外の対話は灰色と同じ理由)。値の固定は agent-end.req110s2.acceptance.test.ts。
+	it('a row of another machine (stage 2) follows the same rules as a row of this Mac', () => {
 		for (const r of [...ENDABLE, ...NOT_ENDABLE]) {
-			expect(agentEndState(r, { remote: true }), r.key).toEqual({ enabled: false, reason: END_SESSION_REMOTE_UNAVAILABLE });
+			expect(agentEndState(r, { remote: true }), r.key).toEqual(agentEndState(r));
 		}
 	});
 
@@ -491,9 +494,16 @@ describe('AC-110-6: a greyed row starts nothing, even when endAgentRow is called
 		expect(endCalls()).toHaveLength(0);
 	});
 
-	it('a row of another machine (stage 2): no sheet, no invoke', async () => {
+	// ステージ2 で改めた(2026-12-19・区分=仕様の変更に合わせる。根拠= req-110.md 契約9・AC-110-7): 前= リモートの行はシートも invoke も
+	// 無い。後= 手元の行と同じシートを出し、End Session のときだけ key だけを送る(tmux の外の対話のリモートの行は今までどおり何も無い)。
+	it('a row of another machine (stage 2): the same sheet, and only the key goes to Rust', async () => {
 		dialog.mockResolvedValue(END_SESSION_BUTTON);
 		for (const r of ENDABLE) await endAgentRow(r, handlers().all, { remote: true });
+		expect(dialog).toHaveBeenCalledTimes(ENDABLE.length);
+		expect(endCalls()).toEqual(ENDABLE.map((r) => ['agents_end_session', { key: r.key }]));
+		invoke.mockClear();
+		dialog.mockClear();
+		for (const r of NOT_ENDABLE) await endAgentRow(r, handlers().all, { remote: true });
 		expect(dialog).not.toHaveBeenCalled();
 		expect(endCalls()).toHaveLength(0);
 	});
@@ -709,8 +719,9 @@ describe('仕上げ 2 回目(C): while a row is being ended, its End Session… 
 			expect(isEndingAgentRow(r.key), r.key).toBe(false);
 			expect(agentEndState(r), r.key).toEqual({ enabled: true, reason: null });
 		}
-		// リモートの行の理由は今までどおり(リモートの行は終わらせないので、途中にもならない)
-		expect(agentEndState(TMUX, { remote: true })).toEqual({ enabled: false, reason: END_SESSION_REMOTE_UNAVAILABLE });
+		// ステージ2 で改めた(2026-12-19・区分=仕様の変更に合わせる。根拠= req-110.md 契約9): 前= リモートの行の理由は
+		// END_SESSION_REMOTE_UNAVAILABLE のまま(リモートの行は終わらせない)。後= リモートの行も終わらせている途中は同じ灰色と理由
+		expect(agentEndState(TMUX, { remote: true })).toEqual({ enabled: false, reason: END_SESSION_IN_PROGRESS });
 
 		gate.resolve({ action: 'ended' });
 		await first;
@@ -810,7 +821,8 @@ describe('仕上げ 2 回目(C): while a row is being ended, its End Session… 
 describe('契約1: one door to agents_end_session, the same functions in both windows', () => {
 	const AGENT_END = 'lib/agents/agent-end.ts';
 	const ROW_MENU = 'lib/agents/agent-row-menu.ts';
-	const PANEL = 'components/AgentSessionsPanel.svelte';
+	// 要件111 で改めた(B): Agents のパネルは Sessions のパネル(SessionsPanel.svelte)に替わった(契約1)。前= components/AgentSessionsPanel.svelte。
+	const PANEL = 'components/SessionsPanel.svelte';
 	const VIEW = 'components/agents/AgentsWindowView.svelte';
 
 	it("'agents_end_session' is written once in the front-end code, in agent-end.ts", () => {
@@ -833,11 +845,34 @@ describe('契約1: one door to agents_end_session, the same functions in both wi
 	it('both windows draw their row menu from agentRowMenuItems and end through endAgentRow (no sheet or invoke of their own)', () => {
 		for (const rel of [PANEL, VIEW]) {
 			const src = code(rel);
-			expect(src).toMatch(/import\s*\{[^}]*\bagentRowMenuItems\b[^}]*\}\s*from\s*'\$lib\/agents\/agent-row-menu'/);
+			expect(src, `${rel} must exist`).not.toBe('');
+			// 要件111 で改めた(B): Sessions のパネルは子の行に agentRowMenuItems を、tmux の外の行には sessionRowMenuItems(それが
+			// agentRowMenuItems を呼ぶ=session-rows.ts)を使う。前= 部品が agentRowMenuItems を import して呼ぶ・後= PANEL は
+			// agentRowMenuItems か sessionRowMenuItems のどちらかを import して呼ぶ(VIEW は今のまま agentRowMenuItems)。
+			if (rel === PANEL) {
+				expect(src).toMatch(/import\s*\{[^}]*\b(agentRowMenuItems|sessionRowMenuItems)\b[^}]*\}\s*from\s*'\$lib\/(agents\/agent-row-menu|sessions\/session-rows)'/);
+				expect(src, `${rel} calls sessionRowMenuItems( or agentRowMenuItems(`).toMatch(/\b(agentRowMenuItems|sessionRowMenuItems)\(/);
+			} else {
+				expect(src).toMatch(/import\s*\{[^}]*\bagentRowMenuItems\b[^}]*\}\s*from\s*'\$lib\/agents\/agent-row-menu'/);
+				expect(src, `${rel} calls agentRowMenuItems(`).toMatch(/\bagentRowMenuItems\(/);
+			}
 			expect(src).toMatch(/import\s*\{[^}]*\bendAgentRow\b[^}]*\}\s*from\s*'\$lib\/agents\/agent-end'/);
-			expect(src, `${rel} calls agentRowMenuItems(`).toMatch(/\bagentRowMenuItems\(/);
 			expect(src, `${rel} calls endAgentRow(`).toMatch(/\bendAgentRow\(/);
-			expect(src, `${rel} shows no sheet of its own`).not.toMatch(/from\s*'@tauri-apps\/plugin-dialog'/);
+			if (rel === PANEL) {
+				// 要件111 で改めた(2026-12-18・仕様の変更に合わせる。根拠= req-111.md 契約1・14・追補a の 3): Sessions のパネルは tmux の
+				// セッションの行の End Session…(kill-session。要件95 契約9 のシート)も持つので、plugin-dialog の message は読んでよい。
+				// ただしシートは tmux のセッションの行の 1 枚(endSessionMessage)だけで、エージェントの行のシートは endAgentRow のもの。
+				//   前: 部品は plugin-dialog を import しない・後: import するのは message だけで、message( の本文はどれも endSessionMessage(
+				const dialogImports = [...src.matchAll(/import\s*\{([^}]*)\}\s*from\s*'@tauri-apps\/plugin-dialog'/g)].flatMap((m) =>
+					m[1]!.split(',').map((name) => name.trim()).filter(Boolean)
+				);
+				expect(dialogImports.every((name) => name === 'message'), `${rel} imports only message from plugin-dialog: ${dialogImports}`).toBe(true);
+				for (const m of src.matchAll(/\bmessage\s*\(/g)) {
+					expect(balanced(src, m.index!), `${rel}: the only sheet of its own is the tmux session's`).toMatch(/^\(\s*endSessionMessage\(/);
+				}
+			} else {
+				expect(src, `${rel} shows no sheet of its own`).not.toMatch(/from\s*'@tauri-apps\/plugin-dialog'/);
+			}
 			expect(src).not.toContain('agents_end_session');
 		}
 		const menu = code(ROW_MENU);
@@ -881,15 +916,27 @@ describe('契約1 (h): Open and Detach Others from the Agents window reaches the
 	});
 });
 
-describe('契約3: after the Agents panel ends a row, the tmux panel of the window reads its list again', () => {
-	it('the document page hands the Agents panel onSessionEnded, which asks the tmux panel to read again (refreshSessions)', () => {
-		const page = code('routes/+page.svelte');
-		const at = page.search(/<AgentSessionsPanel\b/);
+// 要件111 ステージ1 第2周a で改めた(2026-12-18・仕様の変更に合わせる。根拠= req-111.md 契約1): Agents のパネルと tmux のパネルは
+// Sessions のパネル 1 つになったので、ページを通して隣のパネルに知らせる道は無い。
+//   前: ページが <AgentSessionsPanel onSessionEnded={() => tmuxPanel?.refreshSessions()}> を渡し、TmuxPanel が refreshSessions() を外に出す
+//   後: Sessions のパネルが endAgentRow の onRefresh で自分の 2 つの一覧を読み直す(ページは onSessionEnded を渡さない)。refreshSessions() は
+//       外に出したまま(ページが作った直後に読み直す口)
+describe('契約3: after the Sessions panel ends a row, the same panel reads its lists again', () => {
+	it('the panel hands endAgentRow an onRefresh that reads again; the page passes no onSessionEnded', () => {
+		const panel = code('components/SessionsPanel.svelte');
+		expect(panel, 'components/SessionsPanel.svelte must exist').not.toBe('');
+		const at = panel.search(/\bendAgentRow\(/);
 		expect(at).toBeGreaterThan(-1);
-		const tag = page.slice(at, page.indexOf('/>', at));
-		expect(tag, '<AgentSessionsPanel onSessionEnded={…}>').toMatch(/\bonSessionEnded=\{/);
-		expect(tag).toMatch(/tmuxPanel\s*\?\.\s*refreshSessions\(\s*\)/);
-		expect(code('components/TmuxPanel.svelte')).toMatch(/export\s+function\s+refreshSessions\s*\(\s*\)\s*:\s*void/);
+		const call = balanced(panel, at);
+		expect(call, 'endAgentRow(row, { …, onRefresh: … })').toMatch(/\bonRefresh\s*:/);
+		expect(call.slice(call.search(/\bonRefresh\s*:/)), 'onRefresh reads the lists again').toMatch(/\brefresh\w*\(/);
+		expect(panel).toMatch(/export\s+function\s+refreshSessions\s*\(\s*\)\s*:\s*void/);
+		const page = code('routes/+page.svelte');
+		const tagAt = page.search(/<SessionsPanel\b/);
+		expect(tagAt).toBeGreaterThan(-1);
+		const tag = page.slice(tagAt, page.indexOf('/>', tagAt));
+		expect(tag).not.toMatch(/\bonSessionEnded=/);
+		expect(page).not.toMatch(/<AgentSessionsPanel\b|<TmuxPanel\b/);
 	});
 });
 

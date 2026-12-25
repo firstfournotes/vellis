@@ -74,7 +74,8 @@ const sshDir: ContextMenuEntry = { uri: `${SSH_ROOT}/docs`, name: 'docs', kind: 
 
 // main の取り込み(2026-12-04): 要件93 の open-on-web(Open in New Window の直後・webOpenable を渡さなければ灰色・フォルダにも)を足して、ファイル 11 項目・フォルダ 7 項目。
 describe('契約8 の 3: buildContextMenu — ファイル・symlink の行に "Open to the Side"(Open in New Tab の直後・Open in New Window の直前)', () => {
-	test('local ファイル: 11 項目。open-in-new-tab の直後・open-in-new-window の直前に 1 つ。ラベル "Open to the Side"・有効', () => {
+	// 要件131 で改めた(2026-12-23・仕様の変更に合わせる。根拠= docs/requirements/req-131.md 契約1 の 3): open-on-web の直後に open-in-browser(灰色の条件は open-on-web と同じ)。ファイル 11 → 12 項目・フォルダ 8 → 9 項目。
+	test('local ファイル: 12 項目。open-in-new-tab の直後・open-in-new-window の直前に 1 つ。ラベル "Open to the Side"・有効', () => {
 		// webOpenable=true は要件93 の open-on-web を有効にするためだけ(「すべて有効」の判定を保つ)。
 		const items = buildContextMenu(localFile, localFile.uri, false, true);
 		expect(ids(items)).toEqual([
@@ -85,6 +86,7 @@ describe('契約8 の 3: buildContextMenu — ファイル・symlink の行に "
 			'open-to-the-side',
 			'open-in-new-window',
 			'open-on-web',
+			'open-in-browser',
 			'reload-file',
 			'copy-path',
 			'pin-to-bookmarks',
@@ -104,11 +106,11 @@ describe('契約8 の 3: buildContextMenu — ファイル・symlink の行に "
 	});
 
 	// 要件76 ステージ2 で改めた(2026-12-01 由谷承認・契約19): フォルダの行に open-in-terminal が増えて 7 → 8 項目。
-	test('フォルダには出さない(local / ssh とも 8 項目のまま=要件93 の open-on-web と要件76 の open-in-terminal だけが増えた)', () => {
+	test('フォルダには出さない(local / ssh とも 9 項目のまま=要件93 の open-on-web・要件131 の open-in-browser・要件76 の open-in-terminal だけが増えた)', () => {
 		expect(ids(buildContextMenu(localDir))).not.toContain('open-to-the-side');
 		expect(ids(buildContextMenu(sshDir))).not.toContain('open-to-the-side');
-		expect(buildContextMenu(localDir)).toHaveLength(8);
-		expect(buildContextMenu(sshDir)).toHaveLength(8);
+		expect(buildContextMenu(localDir)).toHaveLength(9);
+		expect(buildContextMenu(sshDir)).toHaveLength(9);
 	});
 
 	test('ssh のファイル / symlink でも有効(アプリの中で完結する=Open in New Tab と同じ理由)。reveal / open / open-with の無効は変わらない', () => {
@@ -121,12 +123,13 @@ describe('契約8 の 3: buildContextMenu — ファイル・symlink の行に "
 			'open-to-the-side',
 			'open-in-new-window',
 			'open-on-web',
+			'open-in-browser',
 			'reload-file',
 			'copy-path',
 			'pin-to-bookmarks',
 			'duplicate-window',
 		]);
-		expect(items.map((i) => i.enabled)).toEqual([false, false, false, true, true, true, false, false, true, true, true]); // open-on-web(7 番目)は ssh では灰色(要件93)
+		expect(items.map((i) => i.enabled)).toEqual([false, false, false, true, true, true, false, false, false, true, true, true]); // open-on-web(7 番目=要件93)と open-in-browser(8 番目=要件131)は ssh では灰色
 		expect(buildContextMenu({ ...sshFile, kind: 'symlink' }).find((i) => (i.id as string) === 'open-to-the-side')?.enabled).toBe(true);
 	});
 

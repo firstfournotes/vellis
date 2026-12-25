@@ -1007,17 +1007,19 @@ for (const T of THEMES) {
 
 // AC-119-5 のグループの外に重ねる枠(.kept-panel)の種類ごとの濃さ(reviewer 1 回目の R2 の抜けを埋める。2026-12-20)
 
-type FloatKind = 'terminal' | 'tmux' | 'claude-attach' | 'branches' | 'web';
+// 要件130 で改めた(2026-12-22・仕様の変更に合わせる。根拠= req-130.md 契約2 の 1・2): Keyboard Shortcuts のタブも Branches・Web と同じく薄くする。
+type FloatKind = 'terminal' | 'tmux' | 'claude-attach' | 'branches' | 'shortcuts' | 'web';
 const FLOAT_CONTENT: Record<FloatKind, TabContent> = {
 	terminal: { kind: 'terminal', folder: '/Users/a/notes' },
 	tmux: tmuxContent('main'),
 	'claude-attach': { kind: 'claude-attach', sessionId: 'sess-1', name: 'agent' },
 	branches: { kind: 'branches' },
+	shortcuts: { kind: 'shortcuts' },
 	web: { kind: 'web', url: 'https://example.com/' },
 };
 /** ターミナルの画面(薄くしない)と、薄くする種類。 */
 const TERMINAL_KINDS: FloatKind[] = ['terminal', 'tmux', 'claude-attach'];
-const DIMMED_FLOAT_KINDS: FloatKind[] = ['branches', 'web'];
+const DIMMED_FLOAT_KINDS: FloatKind[] = ['branches', 'shortcuts', 'web'];
 
 /**
  * 1 つ目のグループ(上か左)に文書とその種類のタブ(表)・2 つ目のグループ(下か右)に文書 2 つ(フォーカス)。
@@ -1054,7 +1056,7 @@ const keptPanelOf = (tabId: string) => {
 for (const T of THEMES) {
 	describe(`[${T.name}] AC-119-5(契約5・(b)): グループの外に重ねる枠の濃さ — ターミナルの画面は 1・ブランチと Web はフォーカスしていないグループで ${T.dim}`, () => {
 		beforeEach(() => useTheme(T));
-		it('前提: 5 つの種類のタブは、どれもグループの外の .kept-panel に描かれ、そのグループの表になっている', () => {
+		it('前提: 6 つの種類のタブは、どれもグループの外の .kept-panel に描かれ、そのグループの表になっている', () => {
 			for (const kind of [...TERMINAL_KINDS, ...DIMMED_FLOAT_KINDS]) {
 				const { ws, first, second, tabId } = floatInFirst(kind);
 				expect(ws.groups[first].active, `${kind}: the tab is selected in the first group`).toBe(tabId);

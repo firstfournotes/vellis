@@ -25,6 +25,8 @@
  *   要素はすべて持つ(Tauri の drag.js は mousedown の target 自身の属性だけを見るので、空いたところを埋める要素は全部に付ける)。
  *   タイトルの文字とボタン(とその子孫)は持たない
  * - `showSidebarToggles={false}`(Dashboard=契約7): ボタンは無い。帯・文字・drag-region は出る
+ *   → 要件127 で改めた(2026-12-21): 右端の並びは Agents → Left → Right、Dashboard の間は Agents のボタンだけ残る
+ *   (Agents のボタンの判定は TitleBar.req127.wiring.test.ts)
  * - `<style>` に `@media print { .title-bar { display: none } }`(契約10。print.css は触らない=AC-56-16 の SHA を保つ)
  * - `<style>` に色の直書き(#hex)が無い(要件56 契約2。`src/components/layout/` は横断の検査(AC-56-3)の対象外なのでここで見る)
  * - 文言(aria-label・title 属性)は英語(要件51)。localStorage / sessionStorage に触れない
@@ -38,6 +40,8 @@
  * ## スタブの設計
  * - TitleBar は Tauri を呼ばない(フルスクリーンの検知はページの持ち場)。`$lib/ipc` だけは Icon.svelte 経由の import を成立させるため
  *   念のためモックする
+ *   → 要件127 から TitleBar は Agents の窓の待ちの数を購読し、Agents のボタンで `agents_show_window` を呼ぶ。ここでは購読を差し替えない
+ *   (Tauri の外では購読が失敗し、待ちの印が出ないだけ=Sidebar の切り替えの判定に関わらない)
  *
  * ## 実装前に赤になる理由
  * - `./TitleBar.svelte` が無い(import で落ちる)
@@ -175,12 +179,15 @@ describe('契約6: 空いたところは data-tauri-drag-region・ボタンと�
 	});
 });
 
-describe('契約7: Dashboard の間(showSidebarToggles=false)は帯だけ出してボタンは出さない', () => {
-	it('ボタンは無く、header・文字・drag-region はある', () => {
+// 要件127 で改めた(2026-12-21・仕様の変更に合わせる。根拠= req-127.md 契約1 の 3・AC-127-1): Dashboard の間も Agents のボタン
+// (`title-bar-agents`)だけは右端に残る。前=「帯の中に <button> が 0 個」→ 後=「帯の中の <button> は title-bar-agents の 1 個だけ」。
+// Sidebar の切り替えのボタンが無いことはそのまま。
+describe('契約7: Dashboard の間(showSidebarToggles=false)は Sidebar の切り替えのボタンを出さない(Agents のボタンだけ残る=要件127)', () => {
+	it('Sidebar の切り替えのボタンは無く(帯の <button> は Agents の 1 個だけ)、header・文字・drag-region はある', () => {
 		mount({ showSidebarToggles: false });
 		expect(left()).toBeNull();
 		expect(right()).toBeNull();
-		expect(bar().querySelectorAll('button')).toHaveLength(0);
+		expect([...bar().querySelectorAll('button')].map((b) => b.getAttribute('data-testid'))).toEqual(['title-bar-agents']);
 		expect(titleEl().textContent).toBe('notes');
 		expect(bar().hasAttribute(DRAG)).toBe(true);
 	});

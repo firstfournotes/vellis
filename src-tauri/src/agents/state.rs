@@ -11,10 +11,13 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use tauri::{AppHandle, Emitter, Manager, Runtime};
+
+use crate::fs::uri::Uri;
 
 use super::attached::{attach_background_clients, read_pane_titles, BackgroundClientsInput};
 use super::claude_cli::{
@@ -25,6 +28,8 @@ use super::claude_cli::{
 use super::poll::{poll_decision, should_search_again, shown_for_polling, PollContext, PollDecision};
 use super::process::{all_pids, cwd_of, facts_of, pid_alive, tty_of, ProcessFacts, TerminalShell};
 use super::program_status::{prune_transient_records, root_record, ProgramStatusRecord, RecordState};
+use super::subagents::{attach_subagents, claude_projects_dir, RealFs, SubagentReader};
+use super::subagents_remote::attach_remote_subagents;
 use super::remote::{facts_from_ps, remote_phase_of, remote_rows_with_facts, RemoteFailure, RemoteRead, RemoteRowsInput};
 use super::table::{
     all_machines_of, apply_failure, attach_roots, attach_tmux_sessions, display, merge_rows, sort_rows,
@@ -39,7 +44,11 @@ use crate::agent_panel::{
     attach_codex_relays, local_rows, process_started_ms, read_relayed, seen_background_keys, tmux_server_of,
     ClaudeAttachState, RelayTarget,
 };
+use crate::agent_windows::{attach_windows, window_root_place, SshRootCache, WindowGroup, WindowRootPlace};
+use crate::commands::agent_windows::window_groups_now;
+use crate::commands::AppState;
 use crate::git_root::{read_git_entry, root_of_cwd_skipping_claude_home, RootCache};
+use crate::window::for_root::WindowRoot;
 use crate::terminal::session::TerminalManager;
 use crate::terminal::{account_shell, resolve_login_shell};
 use crate::tmux::{TmuxClient, TmuxPaneTitle, TmuxState};
@@ -69,6 +78,9 @@ enum ClaudeLookup {
 /// same as This Mac's, per host).
 #[derive(Default)]
 struct RemoteTracking {
+    /// The host's `$HOME` as its last good read said (requirements.md #125
+    /// 契約2 の 2: the root of New Window on that machine).
+    home: Option<String>,
     previous: HashMap<String, (Option<SessionStatus>, Option<BackgroundState>)>,
     unread: HashSet<String>,
     changed: HashMap<String, (RowStatus, u64)>,
@@ -114,6 +126,16 @@ struct Inner {
     /// 契約16: this Mac's roots by cwd (the same cwd is not walked again
     /// while a row has it).
     root_cache: RootCache,
+    /// requirements.md #124 契約1: the document windows and the groups they
+    /// go in (set by [`windows_changed`]).
+    window_groups: Vec<WindowGroup>,
+    /// Which read of the windows `window_groups` was decided from: a slower
+    /// read that began earlier does not overwrite a newer one.
+    window_groups_read: u64,
+    /// requirements.md #122 契約2: the reader of the sessions' subagents,
+    /// kept so an unchanged `meta.json` is not read again (made at the first
+    /// snapshot).
+    subagents: Option<SubagentReader<RealFs>>,
     /// requirements.md #102 契約3 の 2: the document windows that show the
     /// Agents panel.
     panel_windows: HashSet<String>,
@@ -166,6 +188,13 @@ fn track_completions(
 #[derive(Default)]
 pub struct AgentsState {
     inner: Mutex<Inner>,
+    /// requirements.md #124 契約1 の 4: the git repositories of the ssh
+    /// windows' roots, read once per root over Vellis's own connection.
+    /// Held only to look up or take in a result: the reads over ssh are
+    /// done outside it.
+    ssh_roots: tokio::sync::Mutex<SshRootCache>,
+    /// Counts the reads of the windows (see `Inner::window_groups_read`).
+    window_reads: AtomicU64,
     wake: Condvar,
     /// Told when a read of the agents list ends (or `claude` is not found).
     read_ended: Condvar,
@@ -200,6 +229,13 @@ pub(crate) fn home_string() -> String {
         .filter(|h| !h.is_empty())
         .or_else(|| dirs::home_dir().map(|h| h.to_string_lossy().into_owned()))
         .unwrap_or_default()
+}
+
+/// requirements.md #122 契約1: the reader of the subagents, in the folder
+/// [`claude_projects_dir`] names (`CLAUDE_CONFIG_DIR` is followed).
+fn new_subagent_reader(home: &str) -> SubagentReader<RealFs> {
+    let config_dir = std::env::var_os("CLAUDE_CONFIG_DIR");
+    SubagentReader::new(RealFs, claude_projects_dir(Path::new(home), config_dir.as_deref()))
 }
 
 fn clip(text: &str) -> String {
@@ -386,6 +422,7 @@ impl AgentsState {
         };
         let now = now_ms();
         let tracking = inner.remote_tracking.entry(host.to_string()).or_default();
+        tracking.home = read.home.clone();
         track_completions(&mut tracking.previous, &mut tracking.unread, &read.sessions);
         let unread = &tracking.unread;
         let completed_unread = |s: &ClaudeSession| unread.contains(&session_ident(s));
@@ -401,6 +438,10 @@ impl AgentsState {
             },
             &facts,
         );
+        // requirements.md #122 contract 10: the subagents of the run's own
+        // report (never this Mac's files), before the state's time is
+        // matched (contract 7 may make an idle row working).
+        attach_remote_subagents(&mut rows, &read.subagents, now);
         // A row keeps the time its state began.
         for row in rows.iter_mut() {
             if let Some((status, since)) = tracking.changed.get(&row.key) {
@@ -685,6 +726,16 @@ impl AgentsState {
                 now_ms: now,
             },
         );
+        // requirements.md #122 契約1〜7: each Claude Code row's subagents
+        // (from their `meta.json`; only the sessions of the rows are read),
+        // and the parent working while one runs. Before the groups, which
+        // sort and sum by that state.
+        {
+            let reader = inner.subagents.get_or_insert_with(|| new_subagent_reader(&home));
+            attach_subagents(&mut rows, &mut |sid: &str| reader.scan_at(sid, now), now);
+            let sessions: HashSet<&str> = rows.iter().filter_map(|r| r.session_id.as_deref()).collect();
+            reader.retain_sessions(|sid| sessions.contains(sid));
+        }
         // 契約16: each row's root, from the .git files up its cwd (only
         // `<dir>/.git` is looked at), remembered by cwd. A cwd in the home's
         // Claude Code folder is its own root: nothing there is read (契約12).
@@ -720,7 +771,9 @@ impl AgentsState {
         inner.last_rows = last_rows;
         // The groups sort their own rows, after the times above are set:
         // This Mac first, then the remote machines (契約15 (s4)).
-        let machines = all_machines_of(rows, &inner.remotes);
+        let mut machines = all_machines_of(rows, &inner.remotes);
+        // requirements.md #124 契約1: the roots of the document windows.
+        attach_windows(&mut machines, &inner.window_groups, Some(home.as_str()));
         // 契約10・契約15 (s8): every machine's waiting rows, not the faded ones.
         let waiting = waiting_count_of_machines(&machines);
         let mut snapshot = AgentsSnapshot {
@@ -857,6 +910,113 @@ pub fn publish<R: Runtime>(app: &AppHandle<R>) {
     state.lock().last_published = Some(snapshot.clone());
     if let Err(e) = app.emit(AGENTS_SNAPSHOT_EVENT, snapshot.as_ref()) {
         tracing::warn!("agents: failed to send the list: {}", e);
+    }
+}
+
+/// requirements.md #124 契約1 の 7: a document window opened, closed or
+/// switched its root — the window groups are decided again and the list goes
+/// out now, not at the next read. Without the states (tests, early start) it
+/// does nothing.
+pub fn windows_changed(app: &AppHandle) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move { refresh_window_groups(&app).await });
+}
+
+impl AgentsState {
+    /// 要件125: keep `home` as the home of `host` (a host in Machines only).
+    /// `None` keeps the home already known.
+    pub fn apply_remote_home(&self, host: &str, home: Option<String>) {
+        let Some(home) = home else {
+            return;
+        };
+        let mut inner = self.lock();
+        let inner = &mut *inner;
+        if !inner.remotes.iter().any(|m| m.host == host) {
+            return;
+        }
+        inner.remote_tracking.entry(host.to_string()).or_default().home = Some(home);
+    }
+
+    /// The remote machines of the list now and their homes (requirements.md
+    /// #125 契約3 の 2): the hosts of Machines, then the ssh hosts that are
+    /// headings of their own for their windows (requirements.md #124), by
+    /// `known_machines`. A home not read yet is `None`.
+    pub fn remote_machines_with_home(&self) -> Vec<(String, Option<String>)> {
+        let inner = self.lock();
+        let registered: Vec<(String, Option<String>)> = inner
+            .remotes
+            .iter()
+            .map(|m| (m.host.clone(), inner.remote_tracking.get(&m.host).and_then(|t| t.home.clone())))
+            .collect();
+        crate::agent_windows::known_machines(&registered, &inner.window_groups)
+    }
+
+    /// What has been read of the ssh windows' roots.
+    pub(crate) async fn ssh_roots_known(&self) -> SshRootCache {
+        self.ssh_roots.lock().await.clone()
+    }
+}
+
+/// The ssh windows' (host, root) among `windows`.
+fn ssh_window_roots(windows: &[WindowRoot]) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = Vec::new();
+    for window in windows.iter().filter(|w| crate::terminal::terminal_allowed(&w.label)) {
+        if let Some(WindowRootPlace::Ssh { authority, path }) = window.root.as_deref().and_then(window_root_place) {
+            if !out.iter().any(|(a, p)| *a == authority && *p == path) {
+                out.push((authority, path));
+            }
+        }
+    }
+    out
+}
+
+/// Read the windows as they are now, decide their groups and keep them
+/// unless a read that began later was kept first. The windows read.
+async fn keep_window_groups(app_state: &AppState, agents: &AgentsState) -> Vec<WindowRoot> {
+    // Numbered under the manager's lock: the numbers follow the reads.
+    let (windows, read) = {
+        let manager = app_state.window_manager.lock().await;
+        (manager.window_roots(), agents.window_reads.fetch_add(1, Ordering::SeqCst) + 1)
+    };
+    match window_groups_now(windows.clone(), agents).await {
+        Ok(groups) => {
+            let mut inner = agents.lock();
+            if read > inner.window_groups_read {
+                inner.window_groups = groups;
+                inner.window_groups_read = read;
+            }
+        }
+        Err(e) => tracing::warn!("agents: {}", e),
+    }
+    windows
+}
+
+async fn refresh_window_groups(app: &AppHandle) {
+    let (Some(app_state), Some(agents)) = (app.try_state::<AppState>(), app.try_state::<AgentsState>()) else {
+        return;
+    };
+    let windows = keep_window_groups(&app_state, &agents).await;
+    publish(app);
+    // The ssh roots not read yet: read over the window's connection, then
+    // the list goes out again. The shared cache is locked only to look up
+    // and to take the results in, not while reading over ssh.
+    let wanted = ssh_window_roots(&windows);
+    let missing: Vec<(String, String)> = {
+        let mut cache = agents.ssh_roots.lock().await;
+        cache.retain(|authority, path| wanted.iter().any(|(a, p)| a == authority && p == path));
+        wanted.into_iter().filter(|(authority, path)| cache.known(authority, path).is_none()).collect()
+    };
+    let mut read = SshRootCache::new();
+    let mut read_any = false;
+    for (authority, path) in &missing {
+        let Ok(uri) = Uri::parse(&format!("ssh://{authority}{path}")) else { continue };
+        let Ok(provider) = app_state.fs_registry.resolve(&uri) else { continue };
+        read_any |= read.resolve(provider.as_ref(), authority, path).await.is_some();
+    }
+    if read_any {
+        agents.ssh_roots.lock().await.merge(read);
+        keep_window_groups(&app_state, &agents).await;
+        publish(app);
     }
 }
 

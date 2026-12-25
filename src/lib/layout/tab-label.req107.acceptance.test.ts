@@ -16,6 +16,10 @@
  * export function tabLabels(tabs: readonly Tab[], sshHosts?: Readonly<Record<TabId, SshHost>>): Record<TabId, TabLabel>;
  * ```
  * `TERMINAL_TAB_TITLE` は `Terminal` のまま(terminal-tab.acceptance.test.ts は書き換えない)。
+ *
+ * 要件111 ステージ1(2026-12-18・仕様の変更に合わせる。根拠= req-111.md (m)・契約11・AC-111-11): tmux のタブ(この Mac のセッションの
+ * タブ。host なし)も sshHosts にあれば title = `${session} · ${sshTabTitle(h)}`・tooltip = sshTabTooltip(h)・hint = null。
+ * 文書・空・Web などのタブは今のまま。全文の契約は session-tabs.req111.acceptance.test.ts の冒頭。
  */
 import { describe, expect, test } from 'vitest';
 import type { Tab, TabId } from './tabs';
@@ -71,17 +75,28 @@ describe('AC-107-3 契約2 の 1・2: ssh が前面のターミナルのタブ�
 	});
 });
 
-describe('AC-107-3 契約2 の 3・契約5 の 1: tmux のタブ・文書のタブ・ほかのタブは変わらない', () => {
-	test('sshHosts に入っていても、ターミナルでないタブの見出しは今のまま', () => {
-		const tmux = tmuxTab('work');
+describe('AC-107-3 契約2 の 3・契約5 の 1: 文書のタブ・ほかのタブは変わらない(tmux のタブは要件111 で当てる)', () => {
+	// 要件111 ステージ1 で改めた(2026-12-18・仕様の変更に合わせる。根拠= req-111.md (m)・契約11・AC-111-11): セッションのタブ(kind `tmux`)にも
+	// 要件107 を当てる。
+	//   前: sshHosts に入っていても tmux のタブは今のまま(`tmux: work`)
+	//   後: tmux のタブは sshHosts になければ名前だけ(`work`)、あれば `work · ssh: mini`(このファイルの下の describe と
+	//       session-tabs.req111.acceptance.test.ts)。文書・空のタブは今のまま
+	test('sshHosts に入っていても、ターミナル・セッションでないタブの見出しは今のまま', () => {
 		const doc = docTab('file:///p/docs/index.md');
 		const empty = emptyTab();
-		const tabs = [tmux, doc, empty];
+		const tabs = [doc, empty];
 		const before = tabLabels(tabs);
-		const after = tabLabels(tabs, { [tmux.id]: host('mini'), [doc.id]: host('mini'), [empty.id]: host('mini') });
+		const after = tabLabels(tabs, { [doc.id]: host('mini'), [empty.id]: host('mini') });
 		expect(after).toEqual(before);
-		expect(after[tmux.id].title).toBe('tmux: work');
 		expect(after[doc.id].title).toBe('index.md');
+	});
+
+	test('要件111: tmux のタブは sshHosts になければ名前だけ、あれば `<名前> · ssh: <ホスト>`(hint なし)', () => {
+		const tmux = tmuxTab('work');
+		expect(tabLabels([tmux])[tmux.id].title).toBe('work');
+		const after = tabLabels([tmux], { [tmux.id]: host('mini') });
+		expect(after[tmux.id].title).toBe('work · ssh: mini');
+		expect(after[tmux.id].hint).toBeNull();
 	});
 
 	test('文書の区別の hint は sshHosts があっても今のまま', () => {

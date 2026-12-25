@@ -272,6 +272,8 @@ export async function analyzeSpectrumSource(
 		decode: WaveformDecode;
 		extract: WaveformExtract;
 		loadWav?: WaveformExtract;
+		/** Fetches everything else in place of `loadWaveformSource` (a remote file, requirement #133 contract 14). */
+		loadSource?: WaveformExtract;
 	},
 ): Promise<SpectrumSource> {
 	try {
@@ -296,7 +298,7 @@ export async function analyzeSpectrumSource(
 			}
 			bytes = extraction.bytes;
 		} else {
-			const source = await loadWaveformSource(uri);
+			const source = await (input.loadSource ?? loadWaveformSource)(uri);
 			if (source.state !== 'ok') return { state: source.state };
 			bytes = source.bytes;
 		}

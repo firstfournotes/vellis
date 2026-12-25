@@ -54,6 +54,8 @@
  *   薄い行(`data-stale`)も同じ。押すと今の選ぶ動き(`selectedKey`・`onMarkRead(row.key)`・Copy が出る)の後に `onOpenRoot?.(row.key)` を 1 回
  *   (渡すのは key だけ)。行の中のボタン(キーボードの入口)を押しても 1 回。サブエージェントの行(`agent-children-list-<key>` の中)は親の行と同じ。
  *   `+N` と Copy は今までどおり行のクリックにしない
+ *   → 要件122 で改めた(2026-12-21・仕様の変更に合わせる。根拠=要件122 契約5・8): `+N` は無くなった。サブエージェントの行は
+ *   `agent-subagents-<key>` の中の `subagent-row-<id>` で、押すと親の行と同じ。行の頭の開閉の印(`agent-twisty-<key>`)は行のクリックにしない
  * - Vellis の組の行(`agent-open-<key>`)は今のまま `onFocusSession(session_id)`。root の無い行(Other のカード)は今のまま既読だけ
  * - 外の行に `data-testid="agent-open-<key>"` を付けない(要件94 の既存のテストが無いことを見ている)
  * - 説明: root のある外の行の**最初のボタン(今の `button.agent-main`)**の `title` に `rootRowHint(group.name, openRootKeys.includes(row.key))`。
@@ -183,7 +185,8 @@ const REPO = resolve(SRC, '..');
 const AGENTS_PAGE = 'routes/agents/+page.svelte';
 const DOCUMENT_PAGE = 'routes/+page.svelte';
 const VIEW = 'components/agents/AgentsWindowView.svelte';
-const PANEL = 'components/AgentSessionsPanel.svelte';
+// 要件111 で改めた(B): Agents のパネルは Sessions のパネル(SessionsPanel.svelte)に替わった(契約1)。前= components/AgentSessionsPanel.svelte。
+const PANEL = 'components/SessionsPanel.svelte';
 const ROOT_MODULE = 'lib/agents/agent-root.ts';
 const OPENER = 'lib/agents/agent-panel-open.ts';
 
@@ -476,7 +479,6 @@ describe('AC-103-6 / AC-103-5: the Agents window hands Rust the row key and noth
 			for (const needle of [
 				'ssh://',
 				'file://',
-				'new_window',
 				'set_root',
 				'agent_panel_open',
 				'agent_root_pending',
@@ -489,6 +491,10 @@ describe('AC-103-6 / AC-103-5: the Agents window hands Rust the row key and noth
 			]) {
 				expect(src, `${rel} must not contain ${JSON.stringify(needle)}`).not.toContain(needle);
 			}
+			// 要件125 で改めた(2026-12-21・仕様の変更に合わせる。根拠= req-125.md 契約3 の 1・AC-125-3): Agents の窓の New Window が呼ぶ
+			// `agents_new_window` が入ったので、文書の窓の command `new_window` の禁止を部分文字列から「語の前が英数字・_ でない new_window」に改めた
+			// (前= 'new_window' を含まない → 後= 前に英数字・_ の無い new_window を含まない。文書の窓の new_window を禁じる意図は同じ)。
+			expect(src, `${rel} must not reach for the document windows' new_window`).not.toMatch(/(?<![A-Za-z0-9_])new_window/);
 		}
 	});
 
@@ -538,7 +544,8 @@ describe('AC-103-4: the document window shows the row through the one function o
 		expect(body!).toMatch(/openAgentRow\(\s*key\s*,\s*detachOthers\s*,/);
 		expect(body!, 'the menu still closes on a press').toMatch(/menu\s*=\s*null/);
 		expect(panel).toMatch(/export\s+function\s+showNotice\s*\(\s*text\s*:\s*string\s*\)/);
-		expect(panel, 'File ▸ New Agent Session… keeps its door').toMatch(/export\s+function\s+openLaunchMenu\s*\(/);
+		// 要件111 で改めた(根拠= req-111.md 契約7): 入口は File ▸ New Session…(同じ openLaunchMenu で 3 種類のメニューを開く)。
+		expect(panel, 'File ▸ New Session… keeps its door').toMatch(/export\s+function\s+openLaunchMenu\s*\(/);
 	});
 
 	it("the page: openRowFromAgentsWindow leaves a Dashboard it can return from, guards the window, then calls openAgentRow with the page's own openers", () => {
@@ -602,11 +609,12 @@ describe('AC-103-4: the document window shows the row through the one function o
 		expect(body).not.toBeNull();
 		// 1 行を出す所は、本体の中に書いても、名前を付けた関数(`function` の宣言)に出してもよい。タブを開く 2 つの関数と revealPanel 自身は辿らない。
 		const text = withNamedFunctions(page, body!, ['openRowFromAgentsWindow', 'openTmuxTab', 'openClaudeAttachTab', 'revealPanel', 'openAgentRow']);
-		const reveal = text.search(/revealPanel\(\s*'agents'\s*\)/);
-		expect(reveal, "the notice reveals the panel: revealPanel('agents')").toBeGreaterThan(-1);
+		// 要件111 で改めた(2026-12-18・仕様の変更に合わせる。根拠= req-111.md 契約1): 1 行を出すパネルは Sessions のパネル。前= revealPanel('agents')・agentsPanel?.showNotice・後= revealPanel('sessions')・sessionsPanel?.showNotice。
+		const reveal = text.search(/revealPanel\(\s*'sessions'\s*\)/);
+		expect(reveal, "the notice reveals the panel: revealPanel('sessions')").toBeGreaterThan(-1);
 		const rest = text.slice(reveal);
-		const show = rest.search(/agentsPanel\s*\??\.\s*showNotice\(/);
-		expect(show, 'then the panel shows the line: agentsPanel?.showNotice(…)').toBeGreaterThan(-1);
+		const show = rest.search(/sessionsPanel\s*\??\.\s*showNotice\(/);
+		expect(show, 'then the panel shows the line: sessionsPanel?.showNotice(…)').toBeGreaterThan(-1);
 		expect(rest.slice(0, show), 'the panel is drawn in between (await tick())').toMatch(/\btick\(\s*\)/);
 		// 利用者が隠したパネルは、1 行を見せる必要が無いのに出さない: openAgentRow を呼ぶ前にパネルに触れない。
 		const before = body!.slice(0, body!.indexOf('openAgentRow('));
@@ -728,7 +736,7 @@ describe('AC-103-4 (周回4): a row the window of its root cannot show (a worktr
 		expect(count(nothing!, /\bshowAgentsNotice\s*\(/g), 'it tells one line').toBe(1);
 		expect(nothing!, 'showAgentsNotice(NOT_UNDER_THIS_FOLDER_NOTICE): the words of the constant, the way of a notice').toMatch(/\bshowAgentsNotice\(\s*NOT_UNDER_THIS_FOLDER_NOTICE\s*\)/);
 		// No words of its own, no way of its own to a tab, to Rust or to the panel, and the key goes nowhere.
-		for (const needle of ["'", '"', '`', 'openTmuxTab', 'openClaudeAttachTab', 'invoke', 'workspace.', 'closeDashboard', 'revealPanel(', 'showNotice(', 'agentsPanel']) {
+		for (const needle of ["'", '"', '`', 'openTmuxTab', 'openClaudeAttachTab', 'invoke', 'workspace.', 'closeDashboard', 'revealPanel(', 'showNotice(', 'sessionsPanel', 'agentsPanel']) {
 			expect(nothing!, `the "nothing" door must not contain ${JSON.stringify(needle)}`).not.toContain(needle);
 		}
 		expect(nothing!, 'the line does not carry the key').not.toMatch(/\bkey\b/);
@@ -748,11 +756,12 @@ describe('AC-103-4 (周回4): a row the window of its root cannot show (a worktr
 		expect(param, '+page.svelte declares function showAgentsNotice(text: string)').toBeDefined();
 		const body = functionBody(page, 'showAgentsNotice');
 		expect(body).not.toBeNull();
-		const reveal = body!.search(/revealPanel\(\s*'agents'\s*\)/);
-		expect(reveal, "revealPanel('agents'): a hidden panel is shown for the line").toBeGreaterThan(-1);
+		// 要件111 で改めた(2026-12-18・仕様の変更に合わせる。根拠= req-111.md 契約1): 1 行を出すパネルは Sessions のパネル。前= revealPanel('agents')・agentsPanel?.showNotice・後= revealPanel('sessions')・sessionsPanel?.showNotice。
+		const reveal = body!.search(/revealPanel\(\s*'sessions'\s*\)/);
+		expect(reveal, "revealPanel('sessions'): a hidden panel is shown for the line").toBeGreaterThan(-1);
 		const rest = body!.slice(reveal);
-		const show = rest.search(new RegExp(`agentsPanel\\s*\\??\\.\\s*showNotice\\(\\s*${param}\\s*\\)`));
-		expect(show, 'then agentsPanel?.showNotice(<the text it was given>)').toBeGreaterThan(-1);
+		const show = rest.search(new RegExp(`sessionsPanel\\s*\\??\\.\\s*showNotice\\(\\s*${param}\\s*\\)`));
+		expect(show, 'then sessionsPanel?.showNotice(<the text it was given>)').toBeGreaterThan(-1);
 		expect(rest.slice(0, show), 'the panel is drawn in between (await tick())').toMatch(/\btick\(\s*\)/);
 		expect(body!, 'the function knows no words: the text is its argument').not.toContain('NOT_UNDER_THIS_FOLDER_NOTICE');
 		for (const needle of ["revealPanel('tmux')", 'invoke(', 'invoke<', 'workspace.', 'openTmuxTab(', 'openClaudeAttachTab(']) {

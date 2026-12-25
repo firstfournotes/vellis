@@ -68,8 +68,7 @@ use std::time::{Duration, Instant};
 
 use muda::accelerator::Accelerator;
 use vellis_lib::menu::{
-    MENU_NEW_TERMINAL_TAB_EVENT, MOVE_TAB_TO_NEW_WINDOW_ITEM_ID, NEW_TAB_ACCELERATOR, NEW_TERMINAL_TAB_ACCELERATOR,
-    NEW_TERMINAL_TAB_ITEM_ID, QUIT_ACCELERATOR, QUIT_ITEM_ID, TAB_STATE_EVENT,
+    MOVE_TAB_TO_NEW_WINDOW_ITEM_ID, NEW_TAB_ACCELERATOR, QUIT_ACCELERATOR, QUIT_ITEM_ID, TAB_STATE_EVENT,
 };
 use vellis_lib::terminal::session::{SpawnSpec, TerminalManager};
 use vellis_lib::terminal::{
@@ -399,17 +398,22 @@ fn wait_until(timeout: Duration, mut cond: impl FnMut() -> bool) -> bool {
 // 要件95 段階1 で改めた(2026-12-05 由谷承認・docs/requirements/req-95.md 契約2 の 1): New Terminal Tab の直後に New tmux Session。19 → 20。
 // 要件102 ステージ1 で改めた(2026-12-10 由谷承認 2・docs/requirements/req-102.md 契約2 の 1): New tmux Session の直後に New Agent Session…。20 → 21。
 // 要件98 ステージ2 で改めた(2026-12-10 由谷承認・docs/requirements/req-98.md 契約11): New tmux Session の近く(要件102 の New Agent Session… の直後)に SSH Machines…。21 → 22。
+// 要件111 ステージ1 で改めた(2026-12-18・仕様の変更に合わせる。根拠= req-111.md (e)・契約7・9・AC-111-6): New Terminal Tab・New tmux Session・
+// New Agent Session… を New Session… 1 つ(Duplicate Window の直後)にし、SSH Machines… はその直後。22 → 20。
+// 前= …duplicate_window_item, new_terminal_tab_item, new_tmux_session_item, new_agent_session_item, ssh_machines_item…
+// 要件131 で改めた(2026-12-23・仕様の変更に合わせる。根拠= docs/requirements/req-131.md 契約1 の 1・2): Open Repository on Web・Open File on Web の直後に、それぞれ Open Repository in Browser・Open File in Browser。22 → 24(要件111 と合わせて 22)。
+// main の取り込みで合わせた(2026-12-24・仕様の変更に合わせる): 要件111 の New Session…(22 → 20)に、要件131 の 2 項目が入り 20 → 22。
 const EXPECTED_FILE: [&str; 22] = [
     "new_window_item",
     "new_tab_item",
     "duplicate_window_item",
-    "new_terminal_tab_item",
-    "new_tmux_session_item",
-    "new_agent_session_item",
+    "new_session_item",
     "ssh_machines_item",
     "web_sep",
     "open_repository_on_web_item",
+    "open_repository_in_browser_item",
     "open_file_on_web_item",
+    "open_file_in_browser_item",
     "open_url_item",
     "new_window_sep",
     "open_file_item",
@@ -424,58 +428,12 @@ const EXPECTED_FILE: [&str; 22] = [
     "print_item",
 ];
 
-/// 1. 定数は値固定・`pub const … &str` で menu.rs に宣言。TS 側(`src/lib/layout/tab-menu.ts`)のイベント名と同じ綴り。
-#[test]
-fn ac76_15_constants_are_fixed_and_match_the_ts_side() {
-    assert_eq!(NEW_TERMINAL_TAB_ITEM_ID, "new-terminal-tab");
-    assert_eq!(MENU_NEW_TERMINAL_TAB_EVENT, "menu_new_terminal_tab");
-    assert_eq!(NEW_TERMINAL_TAB_ACCELERATOR, "Ctrl+Shift+Backquote");
-    let code = menu_rs_code();
-    for (name, value) in [
-        ("NEW_TERMINAL_TAB_ITEM_ID", "new-terminal-tab"),
-        ("MENU_NEW_TERMINAL_TAB_EVENT", "menu_new_terminal_tab"),
-        ("NEW_TERMINAL_TAB_ACCELERATOR", "Ctrl+Shift+Backquote"),
-    ] {
-        assert_eq!(str_const(&code, name), Some(value), "menu.rs must declare `pub const {name}: &str = \"{value}\"`");
-    }
-    let ts = read_source("../src/lib/layout/tab-menu.ts");
-    assert_eq!(ts_string_const(&ts, "MENU_NEW_TERMINAL_TAB_EVENT"), MENU_NEW_TERMINAL_TAB_EVENT);
-}
-
-/// 2. Control + Shift + バッククォートが muda で parse でき(失敗は黙って消える=要件#36 の教訓)、New Tab(Command + T)と別。
-#[test]
-fn ac76_15_accelerator_parses_and_differs_from_new_tab() {
-    let acc = Accelerator::from_str(NEW_TERMINAL_TAB_ACCELERATOR)
-        .unwrap_or_else(|e| panic!("'{NEW_TERMINAL_TAB_ACCELERATOR}' must parse: {e:?}"));
-    assert_ne!(acc, Accelerator::from_str(NEW_TAB_ACCELERATOR).expect("Command + T parses"));
-    // menu.rs の `+` を含む文字列リテラルのうち、この鍵はちょうど 1 つ(重複なしは acceptance_req92b の 4 が全組で見る)。
-    let code = menu_rs_code();
-    let same = string_literals(&code)
-        .into_iter()
-        .filter(|s| s.contains('+'))
-        .filter_map(|s| Accelerator::from_str(&s).ok())
-        .filter(|a| *a == acc)
-        .count();
-    assert_eq!(same, 1, "Control + Shift + Backquote is registered exactly once in menu.rs");
-}
-
-/// 3. `MenuItem::with_id(app, NEW_TERMINAL_TAB_ITEM_ID, "New Terminal Tab", true, Some(NEW_TERMINAL_TAB_ACCELERATOR))`。
-///    ラベルは英語・リテラルは 1 つ・束縛は `new_terminal_tab_item`。
-#[test]
-fn ac76_15_menu_item_carries_the_english_label_and_the_constants() {
-    let code = menu_rs_code();
-    let call = item_call_using(&code, "MenuItem", "NEW_TERMINAL_TAB_ITEM_ID")
-        .expect("menu.rs must build MenuItem::with_id(… NEW_TERMINAL_TAB_ITEM_ID …)");
-    assert!(call.starts_with("MenuItem::with_id("), "a plain MenuItem: {call}");
-    assert_eq!(first_string_literal(call), Some("New Terminal Tab"));
-    assert!(is_ascii_english("New Terminal Tab"));
-    assert!(squash(call).contains(",true,"), "enabled: {call}");
-    assert_eq!(last_argument(call), "Some(NEW_TERMINAL_TAB_ACCELERATOR)", "the accelerator is the constant: {call}");
-    assert_eq!(item_binding(&code, "MenuItem", "NEW_TERMINAL_TAB_ITEM_ID"), "new_terminal_tab_item");
-    assert_eq!(string_literals(&code).iter().filter(|s| s.as_str() == "New Terminal Tab").count(), 1, "one label literal");
-}
+// 要件111 ステージ1 第2周a で消した(2026-12-18・仕様の変更に合わせる。根拠= req-111.md 契約7・9・AC-111-6・8): File ▸ New Terminal Tab
+// (tmux を使わないターミナルを作る入口)は無くなった。前= ac76_15 の 4 件(定数・Control + Shift + ` の parse・項目・lib.rs の振り分け)・
+// 後= acceptance_req111b.rs の ac111_6_*(NEW_TERMINAL_TAB_* と New Terminal Tab が無いこと)。
 
 /// 4. File は 19 項目で、New Terminal Tab は Duplicate Window の直後(契約2)。
+///    要件111 で改めた(2026-12-18・根拠= req-111.md 契約7・9): New Terminal Tab は無くなり、Duplicate Window の直後は New Session…(20 項目)。
 ///    New Tab は New Window と Duplicate Window の間のまま(AC-62-5 は無改変で緑)。
 ///    要件93 段階1 で改めた(2026-12-03 由谷承認・req-93.md 契約2 の 4): New Terminal Tab と `new_window_sep` の間に
 ///    `web_sep` と Web の 3 項目が入る(15 → 19)。
@@ -516,26 +474,9 @@ fn ac76_15_no_terminal_menu_and_no_other_placement() {
             "{label} must not hold new_terminal_tab_item"
         );
     }
-    assert_eq!(
-        code.matches("new_terminal_tab_item").count(),
-        2,
-        "new_terminal_tab_item is bound once and placed once (in File)"
-    );
-}
-
-/// 6. on_menu_event: `menu::NEW_TERMINAL_TAB_ITEM_ID` の arm が `menu::handle_menu_open_click(app_handle, menu::MENU_NEW_TERMINAL_TAB_EVENT)`
-///    (前面の窓へ emit=New Tab と同じ分担)。定数は宣言と dispatch で 2 回以上現れる。
-#[test]
-fn ac76_15_lib_rs_dispatches_new_terminal_tab_to_the_focused_window() {
-    let lib = lib_rs_code();
-    let block = on_menu_event_block(&lib);
-    let arm = menu_arm_body(block, "menu::NEW_TERMINAL_TAB_ITEM_ID");
-    let expected = "menu::handle_menu_open_click(app_handle, menu::MENU_NEW_TERMINAL_TAB_EVENT)";
-    assert!(squash(arm).contains(&squash(expected)), "the NEW_TERMINAL_TAB_ITEM_ID arm must call {expected}: {arm}");
-    assert_eq!(block.matches("menu::NEW_TERMINAL_TAB_ITEM_ID").count(), 1, "dispatched exactly once");
-    let menu = menu_rs_code();
-    let uses = menu.matches("MENU_NEW_TERMINAL_TAB_EVENT").count() + lib.matches("MENU_NEW_TERMINAL_TAB_EVENT").count();
-    assert!(uses >= 2, "MENU_NEW_TERMINAL_TAB_EVENT must be declared and dispatched (found {uses} uses)");
+    // 要件111 で改めた(2026-12-18・仕様の変更に合わせる。根拠= req-111.md 契約7・9): New Terminal Tab は無くなった。
+    //   前: new_terminal_tab_item がちょうど 2 回(束縛 1・File に 1)・後: 0 回。
+    assert_eq!(code.matches("new_terminal_tab_item").count(), 0, "New Terminal Tab is gone (要件111 契約7・9)");
 }
 
 /// 7. 読み替え 3: New Terminal Tab は窓へのイベントで足し、Tauri command は足さない(本文の `new_terminal_tab(root, expandedDirs)` は無効)。

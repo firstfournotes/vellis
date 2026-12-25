@@ -69,7 +69,7 @@ vi.mock('@tauri-apps/plugin-dialog', () => ({
 }));
 
 import AgentsWindowView from './AgentsWindowView.svelte';
-import { END_AGENT_SESSION_TITLE, END_SESSION_IN_PROGRESS, END_SESSION_REMOTE_UNAVAILABLE, endAgentSessionMessage } from '$lib/agents/agent-end';
+import { END_AGENT_SESSION_TITLE, END_SESSION_IN_PROGRESS, endAgentSessionMessage } from '$lib/agents/agent-end';
 import { FOLDER_PATH_UNKNOWN, agentRowMenuItems } from '$lib/agents/agent-row-menu';
 import type { AgentRow, AgentsSnapshot, MachineGroup, Origin, PlaceGroup, RemoteInfo, RootGroup, RowRoot } from '$lib/agents/snapshot';
 import { END_SESSION_BUTTON, END_SESSION_CANCEL } from '$lib/tmux-panel';
@@ -420,8 +420,9 @@ describe('AC-110-6: End Session… of a row that cannot be ended is greyed, with
 		['another app (iTerm)', ITERM, "Running in iTerm — it can't be ended here."],
 		['a Vellis tab', VELLIS, "Running in Vellis — it can't be ended here."],
 		['elsewhere (Other)', NO_ROOT, "Running outside tmux in another app's terminal — it can't be ended here."],
-		['another machine (tmux)', REMOTE_TMUX, END_SESSION_REMOTE_UNAVAILABLE],
-		['another machine (Background)', REMOTE_BG, END_SESSION_REMOTE_UNAVAILABLE],
+		// ステージ2 で改めた(2026-12-19・区分=仕様の変更に合わせる。根拠= req-110.md 契約9・AC-110-7): 前= ここに
+		// ['another machine (tmux)', REMOTE_TMUX, END_SESSION_REMOTE_UNAVAILABLE]・['another machine (Background)', REMOTE_BG, …] の 2 行
+		// (リモートの行は灰色)。後= この 2 行を外し、下の「another machine (stage 2)」で押せること・key だけを送ることを確かめる。
 	])('%s', async (_label, r, reason) => {
 		const { onSessionEnded, onOpenRoot, onFocusSession, onMarkRead } = renderView();
 		await rightClick(r.key);
@@ -447,6 +448,53 @@ describe('AC-110-6: End Session… of a row that cannot be ended is greyed, with
 			expect(end.getAttribute('title') ?? '', r.key).toBe('');
 			await closeMenu();
 		}
+	});
+});
+
+// ---------------------------------------------------------------------------
+// AC-110-7(ステージ2): リモートのマシンの行の End Session…
+// ---------------------------------------------------------------------------
+
+describe('AC-110-7: End Session… of another machine’s rows works as on this Mac; only the key goes to Rust', () => {
+	beforeEach(() => dialog.mockResolvedValue(END_SESSION_BUTTON));
+
+	it('another machine’s tmux and Background rows are not greyed and carry no reason', async () => {
+		renderView();
+		for (const r of [REMOTE_TMUX, REMOTE_BG]) {
+			await rightClick(r.key);
+			const end = menuItem(END);
+			expect(isGreyed(end), r.key).toBe(false);
+			expect(end.getAttribute('title') ?? '', r.key).toBe('');
+			await closeMenu();
+		}
+	});
+
+	it.each([
+		['another machine (tmux)', REMOTE_TMUX],
+		['another machine (Background)', REMOTE_BG],
+	])('%s: the same sheet, then invoke("agents_end_session", { key }) only, then onSessionEnded', async (_label, r) => {
+		const { onSessionEnded, onOpenRoot, onFocusSession } = renderView();
+		await rightClick(r.key);
+		await fireEvent.click(menuItem(END));
+		await waitFor(() => expect(dialog).toHaveBeenCalledTimes(1));
+		expect(dialog.mock.calls[0]![0]).toBe(endAgentSessionMessage(r));
+		await waitFor(() => expect(endCalls()).toHaveLength(1));
+		expect(endCalls()[0]).toEqual(['agents_end_session', { key: r.key }]);
+		await waitFor(() => expect(onSessionEnded).toHaveBeenCalledTimes(1));
+		await settled();
+		expect(invoke.mock.calls.map(([cmd]) => cmd)).toEqual(['agents_end_session']);
+		expect(onOpenRoot).not.toHaveBeenCalled();
+		expect(onFocusSession).not.toHaveBeenCalled();
+	});
+
+	it('another machine: a failure is one line in the window, and the list is read again', async () => {
+		endAnswer = { action: 'notice', text: 'Could not connect to mac-mini.' };
+		const { onSessionEnded } = renderView();
+		await rightClick(REMOTE_BG.key);
+		await fireEvent.click(menuItem(END));
+		await waitFor(() => expect(screen.getByTestId('agents-end-notice').textContent?.trim()).toBe('Could not connect to mac-mini.'));
+		expect(screen.getAllByTestId('agents-end-notice')).toHaveLength(1);
+		await waitFor(() => expect(onSessionEnded).toHaveBeenCalledTimes(1));
 	});
 });
 

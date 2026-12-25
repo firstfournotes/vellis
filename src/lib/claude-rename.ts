@@ -1,5 +1,5 @@
 /**
- * Req 116 contract 6: after Rename Session… (the tmux panel, the Agents panel, the Agents window), Rust tells every
+ * Req 116 contract 6: after Rename Session… (the Sessions panel, the Agents window), Rust tells every
  * window when the Claude Code of some pane was left with its old name, and why. The surface that renamed shows one line
  * on its row for a few seconds. Rust decides the reasons; the words live here.
  */
@@ -55,13 +55,13 @@ export function claudeRenameHeldMessage(held: readonly { reason: string }[] | nu
 export const CLAUDE_RENAME_FOLLOW_WAIT_MS = 60_000;
 
 /**
- * The lines of one surface (the tmux panel, the Agents panel, the Agents window). Before it sends
+ * The lines of one surface (the Sessions panel, the Agents window). Before it sends
  * `tmux_rename_session`, the surface `remember`s the name it renames from (and the row it renamed, when rows are not
  * one per session), and `forget`s it when the rename failed; `receive` takes the held event (`subscribe` listens to it),
  * which every window gets, and keeps a line only for a rename this surface made and only when a pane was held.
- * `lineFor` is reactive. A rename that named a row (the Agents panel and window, whose rows come from a list read again
+ * `lineFor` is reactive. A rename that named a row (an agent's row, in the panel or the window: those rows come from a list read again
  * a little after the rename) finds its line by that row's key, which the rename does not change, so the line shows
- * while the row still has the old name. A rename without a row (the tmux panel, one row per session) finds it by the
+ * while the row still has the old name. A rename without a row (a tmux session's row in the panel, one per session) finds it by the
  * new name, so an event that comes before the rename answers shows once the row has it. Each line goes
  * CLAUDE_RENAME_HELD_MS after its event.
  */

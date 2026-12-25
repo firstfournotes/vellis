@@ -16,6 +16,9 @@
 //! rows of the repository's worktrees outside it too, and the answer names
 //! their worktree folders, both from that read (the machine's own report of
 //! `.git`, never this Mac's files), the way of 要件106 on This Mac.
+//! requirements.md #109 ステージ2: a background session of that machine not
+//! attached from any of its panes is attached inside a new session of the
+//! machine's tmux (its fixed command), never in a `claude-attach` tab first.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -30,17 +33,18 @@ use tauri::{AppHandle, Manager, State, Window};
 use super::agents::agents_focus_session;
 use super::terminal::TerminalStarted;
 use super::tmux::{
-    blocking, client, home_dir, login_shell, new_remote_session, remote_root_folder_name, run_remote, window_root, Root,
-    TmuxCreated,
+    blocking, client, home_dir, login_shell, new_remote_session, run_remote, window_root, Root, TmuxCreated,
 };
 use super::AppState;
 use crate::agent_panel::codex::find_codex;
 use crate::agent_panel::remote::{
-    remote_agent_pane_pid, remote_attach_key, remote_claude_attach_args, remote_open_plan, remote_pane_selected, remote_panel_read,
-    remote_panel_rows_and_worktrees, remote_root_display, remote_select_pane_command, RemotePanelOpenPlan, RemotePanelRead, RemotePanelReads,
+    remote_agent_pane_pid, remote_attach_key, remote_attach_press, remote_claude_attach_args, remote_open_plan,
+    remote_pane_not_read_message, remote_panel_read_with_panes, remote_panel_row, remote_panel_rows_and_worktrees,
+    remote_root_display, remote_select_pane, RemoteBackgroundAttaches, RemoteMachine, RemotePaneSelection,
+    RemotePanelOpenPlan, RemotePanelRead, RemotePanelReads, RemoteTmuxFacts,
 };
 use crate::agent_panel::{
-    claude_attach_args, claude_attach_check, create_agent_session, mark_pressed_read, panel_rows, plan_for_key,
+    claude_attach_args, claude_attach_check, create_agent_session, local_rows, mark_pressed_read, panel_rows, plan_for_key,
     with_real_paths, worktree_folders, AgentLaunchKind, AgentPanelListAnswer, AgentPanelListing, AgentPanelOpen,
     AgentPanelOpenAnswer, BackgroundTmuxAttaches, ClaudeAttachState, PanelOpenPlan, AGENT_PANE_NOT_FOUND_MESSAGE,
 };
@@ -54,7 +58,7 @@ use crate::terminal::session::{SpawnSpec, TerminalManager};
 use crate::terminal::{
     apple_locale, available_locales, default_lang, local_host_name, terminal_allowed, terminal_env, TerminalEnvContext,
 };
-use crate::tmux::remote::ssh_root_target;
+use crate::tmux::remote::{remote_root_folder_name, ssh_root_target};
 use crate::tmux::{
     default_tmux_session_name, sanitize_tmux_session_name, TmuxState, TMUX_EMPTY_NAME_MESSAGE, TMUX_NOT_INSTALLED_MESSAGE,
 };
@@ -68,7 +72,7 @@ fn caller(window: &Window) -> Result<String, String> {
     }
 }
 
-pub(super) fn home_string() -> String {
+fn home_string() -> String {
     home_dir().to_string_lossy().into_owned()
 }
 
@@ -82,7 +86,9 @@ pub(super) async fn claude_lookup(app: &AppHandle) -> Result<(Option<PathBuf>, S
 /// 要件108 契約11・14: one run of 要件94's `REMOTE_COMMAND` on `host` (the
 /// window's own SSH machine), read and kept for the presses and the attaches
 /// of the panels. A failure forgets what was kept (no old row is pressed).
-async fn read_ssh_root(host: &str, reads: &RemotePanelReads) -> Result<Arc<RemotePanelRead>, RemoteFailure> {
+/// requirements.md #109 ステージ2: what the run tells of the machine's tmux
+/// comes with it (not kept), for a press that decides by it.
+pub(super) async fn read_ssh_root(host: &str, reads: &RemotePanelReads) -> Result<(Arc<RemotePanelRead>, RemoteTmuxFacts), RemoteFailure> {
     // Numbered before it runs: a read begun earlier that ends later does not
     // overwrite (or forget) what a later one kept (/code-review 指摘4).
     let seq = reads.begin(host);
@@ -90,9 +96,11 @@ async fn read_ssh_root(host: &str, reads: &RemotePanelReads) -> Result<Arc<Remot
     // Dated when the read ended: its age is measured from what it saw
     // (/code-review 2 回目 指摘3).
     let read_at = now_ms();
-    let read = stdout.and_then(|stdout| remote_panel_read(host, &stdout, read_at)).map(Arc::new);
+    let read = stdout
+        .and_then(|stdout| remote_panel_read_with_panes(host, &stdout, read_at))
+        .map(|(read, tmux)| (Arc::new(read), tmux));
     match &read {
-        Ok(read) => reads.keep(host, seq, read.clone(), read_at),
+        Ok((read, _)) => reads.keep(host, seq, read.clone(), read_at),
         Err(_) => reads.forget(host, seq),
     }
     read
@@ -105,7 +113,7 @@ async fn read_ssh_root(host: &str, reads: &RemotePanelReads) -> Result<Arc<Remot
 /// or read the machine is an answer too: its one line, no rows (契約8).
 async fn list_ssh_root(root_uri: &str, reads: &RemotePanelReads) -> Result<AgentPanelListAnswer, String> {
     let (host, root_path) = ssh_root_target(root_uri)?;
-    let read = read_ssh_root(&host, reads).await;
+    let read = read_ssh_root(&host, reads).await.map(|(read, _)| read);
     let home = read.as_ref().ok().and_then(|read| read.home.as_deref());
     let folder = remote_root_folder_name(&root_path, home);
     let (rows, worktrees, taken, failure): (_, _, Vec<&str>, _) = match &read {
@@ -145,8 +153,13 @@ async fn list_ssh_root(root_uri: &str, reads: &RemotePanelReads) -> Result<Agent
 /// what the "+" menu can start. 要件106: the window of a repository lists
 /// the rows of its worktrees outside it too, and the answer names the
 /// worktree folder of each row that runs in one.
+///
+/// 要件111 契約6・(h): with `show_all` (Show All of the Sessions panel),
+/// every row of This Mac instead. An ssh root's window has no Show All.
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn agent_panel_list(
+    show_all: Option<bool>,
     window: Window,
     state: State<'_, AppState>,
     agents: State<'_, AgentsState>,
@@ -176,8 +189,9 @@ pub async fn agent_panel_list(
             // and `.git` files are looked at on a blocking thread (要件106
             // 契約6 の 2).
             let (snapshot, path, home) = (snapshot.clone(), path.clone(), home.clone());
+            let show_all = show_all == Some(true);
             let (rows, root_display, worktrees) = blocking(move || {
-                let rows = panel_rows(&snapshot, &path, &home);
+                let rows = if show_all { local_rows(&snapshot) } else { panel_rows(&snapshot, &path, &home) };
                 let (rows, root_display) = with_real_paths(rows, &path, &home);
                 let worktrees = worktree_folders(&rows, &home, &read_git_entry);
                 Ok((rows, root_display, worktrees))
@@ -222,40 +236,80 @@ pub fn agent_panel_set_shown(shown: bool, window: Window, agents: State<'_, Agen
     Ok(())
 }
 
-/// 要件108 契約11・12b: the row `key` among the panel's rows of the machine
-/// `host` under `root_path` (Issue #1022: the range the list gives, the
-/// repository's worktrees outside it included), and the read it came from:
-/// the kept read first while it is fresh; an old read or a key not there is
-/// read again once (a window the Agents window has just opened has not read
-/// yet).
-async fn remote_row_of(host: &str, root_path: &str, key: &str, reads: &RemotePanelReads) -> Option<(Arc<RemotePanelRead>, AgentRow)> {
-    let find = |read: &RemotePanelRead| {
-        remote_panel_rows_and_worktrees(&read.rows, root_path, read.home.as_deref()).into_iter().find(|row| row.key == key)
-    };
+/// 要件108 契約12b・要件111 (P1): the row `key` among every row of the
+/// machine `host` (a child row of a tmux session of the Sessions panel may run
+/// outside the root), and the read it came from: the kept read first while it
+/// is fresh; an old read or a key not there is read again once (a window the
+/// Agents window has just opened has not read yet). Read, but the key is not
+/// there → `Ok(None)`; the machine could not be read → its failure.
+/// requirements.md #110 ステージ2: End Session… on a row of an ssh root's
+/// window looks it up here too (`commands/agent_end.rs`).
+pub(super) async fn remote_row_of(
+    host: &str,
+    key: &str,
+    reads: &RemotePanelReads,
+) -> Result<Option<(Arc<RemotePanelRead>, AgentRow)>, RemoteFailure> {
+    let find = |read: &RemotePanelRead| remote_panel_row(read, host, key);
     if let Some(read) = reads.fresh(host, now_ms()) {
         if let Some(row) = find(&read) {
-            return Some((read, row));
+            return Ok(Some((read, row)));
         }
     }
-    let read = read_ssh_root(host, reads).await.ok()?;
-    let row = find(&read)?;
-    Some((read, row))
+    let (read, _) = read_ssh_root(host, reads).await?;
+    let row = find(&read);
+    Ok(row.map(|row| (read, row)))
 }
 
-/// 要件108 契約12: select, on `host`, the window and the pane whose pid is
-/// `pane_pid`; whether one was selected.
-async fn select_remote_pane(host: &str, pane_pid: i32) -> bool {
-    let Ok(command) = remote_select_pane_command(pane_pid) else {
-        return false;
-    };
-    run_remote(host, &command).await.is_ok_and(|stdout| remote_pane_selected(&stdout))
+/// requirements.md #109 ステージ2 (reviewer 差し戻し): the machine of an ssh
+/// root's window that a press talks to ([`remote_select_pane`],
+/// [`remote_attach_press`]; requirements.md #110 ステージ2: End Session… on
+/// its rows and on the Agents window's rows of a machine): its reads are the
+/// panel's ([`read_ssh_root`]), its commands the fixed ones over ssh
+/// ([`run_remote`]; `claude rm` within its own limit: [`run_remote_within`]).
+pub(super) struct SshRootMachine<'a> {
+    pub(super) host: &'a str,
+    pub(super) reads: &'a RemotePanelReads,
+}
+
+impl RemoteMachine for SshRootMachine<'_> {
+    async fn read(&self) -> Result<(Arc<RemotePanelRead>, RemoteTmuxFacts), RemoteFailure> {
+        read_ssh_root(self.host, self.reads).await
+    }
+
+    async fn run(&self, command: &str) -> Result<String, RemoteFailure> {
+        run_remote(self.host, command).await
+    }
+
+    async fn run_within(&self, command: &str, timeout: std::time::Duration) -> Result<String, RemoteFailure> {
+        run_remote_within(self.host, command, timeout).await
+    }
+}
+
+/// [`run_remote`] cut off after `timeout` instead (requirements.md #110
+/// ステージ2 見直しの指摘1: `claude rm` on the machine takes
+/// [`crate::agents::claude_cli::CLAUDE_RM_TIMEOUT`]). Kept here, not in
+/// `commands/tmux.rs`, whose names of the agents module 要件102 AC-15 fixes.
+async fn run_remote_within(host: &str, command: &str, timeout: std::time::Duration) -> Result<String, RemoteFailure> {
+    #[cfg(feature = "provider-ssh")]
+    {
+        let pool = crate::agents::remote::shared_exec_pool();
+        crate::agents::remote::run_fixed_command_within(&pool, host, command, timeout).await
+    }
+    #[cfg(not(feature = "provider-ssh"))]
+    {
+        let _ = (host, command, timeout);
+        Err(RemoteFailure::Unreachable("this build has no ssh".to_string()))
+    }
 }
 
 /// 要件108 契約12・12b: a press on the row `key` of the panel of an ssh root's
-/// window (`root_uri`). A tmux row: its pane is selected on the machine and
-/// its session handed to the page with the host; a background session: its
-/// `claude-attach` tab is brought to the front, else its id handed to the page;
-/// any other place: one line. Never starts a terminal.
+/// window (`root_uri`). A tmux row (requirements.md #109 ステージ2: a
+/// background session attached from a pane, and an `agent view`, too): its
+/// pane is selected on the machine and its session handed to the page with
+/// the host; a background session: its `claude-attach` tab is brought to the
+/// front, else it is attached inside the machine's tmux
+/// ([`remote_attach_press`]); any other place: one line. Never starts a
+/// terminal.
 async fn open_ssh_root_row(
     root_uri: &str,
     key: &str,
@@ -263,23 +317,29 @@ async fn open_ssh_root_row(
     terminals: State<'_, TerminalManager>,
     attached: &ClaudeAttachState,
     reads: &RemotePanelReads,
+    made: &RemoteBackgroundAttaches,
 ) -> Result<AgentPanelOpenAnswer, String> {
+    // 要件111 (P1): the row is looked up among every row of the machine; the
+    // root's path is where a background session is attached (要件109 ステージ2).
     let (host, root_path) = ssh_root_target(root_uri)?;
-    let Some((read, row)) = remote_row_of(&host, &root_path, key, reads).await else {
+    let Ok(Some((read, row))) = remote_row_of(&host, key, reads).await else {
         return Ok(AgentPanelOpen::Nothing.into());
     };
+    let machine = SshRootMachine { host: &host, reads };
     let parent_of = |pid: i32| read.parents.get(&pid).copied();
     let pane_pid = row.pid.and_then(|pid| remote_agent_pane_pid(pid, &parent_of, &read.tmux_panes));
-    let open = match remote_open_plan(&row, &read.sessions, pane_pid) {
+    // Issue #1143: the session is opened by the name tmux gave it, not by the row's (cleaned for show).
+    // Issue #1156: the plan is made from that name too: one with nothing to show would be taken for no session.
+    let plan = remote_open_plan(&read.row_with_raw_session(&row), &read.sessions, pane_pid).map(|plan| read.with_raw_session(plan));
+    let open = match plan {
         None => AgentPanelOpen::Nothing,
-        Some(RemotePanelOpenPlan::TmuxPane { session, pane_pid }) => {
-            if select_remote_pane(&host, pane_pid).await {
-                AgentPanelOpen::Tmux { session }
-            } else {
-                AgentPanelOpen::Notice { text: AGENT_PANE_NOT_FOUND_MESSAGE.to_string() }
-            }
-        }
-        Some(RemotePanelOpenPlan::Attach { id, name }) => {
+        Some(RemotePanelOpenPlan::TmuxPane { session, pane_pid }) => match remote_select_pane(&machine, pane_pid).await {
+            RemotePaneSelection::Selected => AgentPanelOpen::Tmux { session },
+            RemotePaneSelection::NoPane => AgentPanelOpen::Notice { text: AGENT_PANE_NOT_FOUND_MESSAGE.to_string() },
+            // 仕上げの 3 回目の見直し (C): tmux did not answer, or the connection failed.
+            RemotePaneSelection::NotRead => AgentPanelOpen::Notice { text: remote_pane_not_read_message(&host) },
+        },
+        Some(RemotePanelOpenPlan::Attach { id, .. }) => {
             // A tab closed since it attached is not "already attached".
             attached.retain_terminals(|owner, terminal_id| terminals.shell_pid(owner, terminal_id).is_ok());
             match attached.locate(&remote_attach_key(&host, &id)) {
@@ -287,7 +347,8 @@ async fn open_ssh_root_row(
                     agents_focus_session(terminal_id, app.clone(), terminals)?;
                     AgentPanelOpen::Shown
                 }
-                None => AgentPanelOpen::Attach { id, name },
+                // requirements.md #109 ステージ2 (契約8・4).
+                None => remote_attach_press(&machine, &host, &root_path, &id, read, made, Instant::now()).await,
             }
         }
         Some(RemotePanelOpenPlan::Notice { text }) => AgentPanelOpen::Notice { text },
@@ -317,20 +378,20 @@ pub async fn agent_panel_open(
     tmux: State<'_, TmuxState>,
     attached: State<'_, ClaudeAttachState>,
     remote_reads: State<'_, RemotePanelReads>,
+    remote_attaches: State<'_, RemoteBackgroundAttaches>,
 ) -> Result<AgentPanelOpenAnswer, String> {
     let label = caller(&window)?;
     let root = match window_root(&state, &label).await {
         Root::Local(root) => root,
         // 要件108 契約12: a row of the ssh root's machine.
         Root::Remote(root_uri) => {
-            return open_ssh_root_row(&root_uri, &key, &app, terminals, &attached, &remote_reads).await;
+            return open_ssh_root_row(&root_uri, &key, &app, terminals, &attached, &remote_reads, &remote_attaches).await;
         }
         Root::None => return Ok(AgentPanelOpen::Nothing.into()),
     };
-    // The same range as the list (要件106 契約1 の 4), its real paths compared
-    // on a blocking thread (契約6 の 2).
-    let (snapshot, home, range_root) = (agents.snapshot(&terminals), home_string(), root.clone());
-    let rows = blocking(move || Ok(panel_rows(&snapshot, &range_root, &home))).await?;
+    // 要件111 契約6・14: This Mac's rows (the Agents window's range), so a row
+    // the list showed with Show All is found too; the root's range is in it.
+    let rows = local_rows(&agents.snapshot(&terminals));
     let sessions = agents.sessions().unwrap_or_default();
     let Some(plan) = plan_for_key(&rows, &key, &sessions) else {
         return Ok(AgentPanelOpen::Nothing.into());
@@ -418,11 +479,11 @@ pub struct AgentPanelCreated {
 
 /// 要件108 契約13: a new session named `name` (cleaned) on the machine of the
 /// window's ssh root `root_uri`, in the root's folder, running `kind` — the
-/// way of the tmux panel's "+" (要件108 契約5).
+/// way of the Sessions panel's "+" (要件108 契約5).
 async fn new_ssh_root_session(root_uri: &str, kind: AgentLaunchKind, name: &str) -> Result<AgentPanelCreated, String> {
     let (host, _) = ssh_root_target(root_uri)?;
     let clean = sanitize_tmux_session_name(name).ok_or_else(|| TMUX_EMPTY_NAME_MESSAGE.to_string())?;
-    let created = new_remote_session(root_uri, clean, kind.tmux_launch()).await?;
+    let created = new_remote_session(root_uri, clean, kind.tmux_launch(), None).await?;
     Ok(AgentPanelCreated { created, host: Some(host) })
 }
 
@@ -469,7 +530,7 @@ async fn remote_attach(root_uri: &str, id: &str, reads: &RemotePanelReads) -> Re
     let listed = |read: &RemotePanelRead| claude_attach_check(id, Some(&read.sessions)).is_ok();
     let read = match reads.fresh(&host, now_ms()) {
         Some(read) if listed(&read) => Ok(read),
-        _ => read_ssh_root(&host, reads).await,
+        _ => read_ssh_root(&host, reads).await.map(|(read, _)| read),
     };
     // A machine that cannot be read is not "gone": its own line.
     claude_attach_check(id, read.as_ref().ok().map(|read| read.sessions.as_slice()))?;

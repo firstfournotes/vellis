@@ -1093,3 +1093,29 @@ export async function deleteMdFaceTail(count: number): Promise<boolean> {
 		count,
 	);
 }
+
+/**
+ * File ▸ New Session… ▸ Terminal (要件111 契約7・9: a terminal is a tmux session; the tmux-less terminal tab is gone).
+ * Returns null once Terminal was chosen, else why not. Refused unless TMUX_TMPDIR is the throwaway folder under
+ * VELLIS_GATE_TMUX_BASE (run-gate-spec.sh), so the app never makes a session on the user's tmux server. The Sessions
+ * panel opens the menu only once tmux answered its first read, so the event is sent again until the menu is up.
+ */
+export async function chooseNewTerminalSession(): Promise<string | null> {
+	const base = process.env.VELLIS_GATE_TMUX_BASE ?? '';
+	const tmuxTmp = process.env.TMUX_TMPDIR ?? '';
+	if (!base || !tmuxTmp.startsWith(`${base}/`)) return `TMUX_TMPDIR (${tmuxTmp}) is not the gate's throwaway folder; refusing to make a tmux session`;
+	const menuShown = () => browser.execute(() => document.querySelector('.sessions-menu-launch[role="menu"]') !== null);
+	const deadline = Date.now() + 20_000;
+	while (!(await menuShown())) {
+		if (Date.now() > deadline) return 'File ▸ New Session… did not open the Sessions panel’s kind menu (is tmux installed?)';
+		await emitMenu('menu_new_session'); // src/lib/layout/tab-menu.ts MENU_NEW_SESSION_EVENT
+		await browser.pause(700);
+	}
+	const chosen = await browser.execute(() => {
+		const items = Array.from(document.querySelectorAll<HTMLButtonElement>('.sessions-menu-launch[role="menu"] [role="menuitem"]'));
+		const item = items.find((b) => b.textContent?.trim() === 'Terminal' && !b.disabled); // src/lib/tmux-panel.ts TMUX_LAUNCH_LABELS.shell
+		item?.click();
+		return !!item;
+	});
+	return chosen ? null : 'the kind menu has no Terminal item to choose';
+}

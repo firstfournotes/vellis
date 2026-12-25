@@ -60,8 +60,11 @@
 //! ほかの結合テストのファイルは巻き込まれない)。名前だけを足して中身が今のままなら、値で赤になるもの=下の「最初から緑」に挙げていないテスト全部
 //! (たとえば `panel_rows` が今のまま `rows_in_root` を通すなら AC-106-1・2 の `panel_rows` のテストが値で赤)。
 //! 実装の前から成り立つこと(コンパイルが通れば緑= 変えない動きの守り)は 8 本: `ac106_1_test_setup_the_roots_are_the_ones_of_req94`・
-//! `ac106_1_rows_in_root_answers_as_before`・`ac106_2_the_window_of_a_worktree_folder_still_does_nothing_for_the_rows_outside_it`・
-//! `ac106_2_a_remote_row_and_a_key_that_is_not_in_the_list_still_do_nothing`・`ac106_2_the_open_command_looks_the_row_up_in_the_same_range_as_the_list`・
+//! `ac106_1_rows_in_root_answers_as_before`・`ac106_2_the_list_of_a_worktree_folders_window_has_no_rows_outside_it`・
+//! `ac106_2_a_remote_row_and_a_key_that_is_not_in_the_list_are_not_found`・`ac106_2_the_open_command_looks_the_row_up_in_this_macs_rows_not_only_the_list`・
+//! (この 3 本は要件111 ステージ2 で名前を改めた〔期待は同じ=期待を変えない整理〕。前の名前= `…_still_does_nothing_for_the_rows_outside_it`・
+//! `…_still_do_nothing`・`…_in_the_same_range_as_the_list`。要件111 で押す側〔agent_panel_open〕が `local_rows(` で引くようになり、
+//! root の範囲の縛りは一覧〔パネルの行〕の段だけで、コマンドの段では効かない=req-111.md 判断の記録 ステージ1 の 18 の ④)
 //! `ac106_7_the_commands_take_the_key_only_and_no_command_is_added`・`ac106_7_the_rows_and_their_roots_keep_their_shape`・
 //! `ac106_7_a_new_session_is_still_made_in_the_windows_root`(どれも今ある関数と今のソースだけを見る。AC-106-2 の 2 本は「今までどおり `nothing`」の基準そのもの)。
 //!
@@ -828,8 +831,13 @@ fn ac106_2_the_repository_window_finds_a_tmux_row_and_a_background_row_of_a_work
     assert_eq!(plan_for_key(&before, "bg:nightly", &sessions), None);
 }
 
+/// 要件111 ステージ2 で名前と注記を改めた(2026-12-20・期待を変えない整理。根拠= req-111.md 判断の記録 ステージ1 の 18 の ④)。
+/// 前の名前= `ac106_2_the_window_of_a_worktree_folder_still_does_nothing_for_the_rows_outside_it`。見ているのは一覧の範囲
+/// (`panel_rows` と、その行から引く `plan_for_key`)で、期待は同じ。コマンドの段では、要件111 契約6・14 で `agent_panel_open` が
+/// この Mac のすべての行(`local_rows(`)から引くので、worktree のフォルダの窓からも外の行を key で開ける(パネルに行が出ないので画面からは
+/// 押せない。Show All の真偽は Web から来るので Rust で縛っても境界にならない=事後確認)。
 #[test]
-fn ac106_2_the_window_of_a_worktree_folder_still_does_nothing_for_the_rows_outside_it() {
+fn ac106_2_the_list_of_a_worktree_folders_window_has_no_rows_outside_it() {
     let t = tree();
     let sessions = vec![background_session(45898, "a1b2c3d4", &p(&t.base.join("proj-rel")))];
     let snap = snapshot_of(pressed_rows(&t), &[]);
@@ -846,8 +854,11 @@ fn ac106_2_the_window_of_a_worktree_folder_still_does_nothing_for_the_rows_outsi
     }
 }
 
+/// 要件111 ステージ2 で名前を改めた(2026-12-20・期待を変えない整理。根拠= req-111.md 判断の記録 ステージ1 の 18 の ④)。
+/// 前の名前= `ac106_2_a_remote_row_and_a_key_that_is_not_in_the_list_still_do_nothing`。見ているのは一覧(`panel_rows`)から引く
+/// `plan_for_key` で、期待は同じ。リモートのマシンの行はコマンドの段(`local_rows(`=この Mac の行だけ)でも引けない。
 #[test]
-fn ac106_2_a_remote_row_and_a_key_that_is_not_in_the_list_still_do_nothing() {
+fn ac106_2_a_remote_row_and_a_key_that_is_not_in_the_list_are_not_found() {
     let t = tree();
     let mut far = row("remote:mac-mini:pid:4101", Some(&p(&t.base.join("proj-feature"))), Origin::Tmux { tty: Some("ttys031".into()), session: None });
     far.root = Some(RowRoot { path: p(&t.base.join("proj")), display_path: p(&t.base.join("proj")) });
@@ -861,13 +872,24 @@ fn ac106_2_a_remote_row_and_a_key_that_is_not_in_the_list_still_do_nothing() {
     assert_eq!(plan_for_key(&rows, &p(&t.base.join("proj-feature")), &[]), None, "a key is never read as a path");
 }
 
+/// 要件111 ステージ2 で名前を改めた(2026-12-20・期待を変えない整理。根拠= req-111.md 判断の記録 ステージ1 の 18 の ④)。
+/// 前の名前= `ac106_2_the_open_command_looks_the_row_up_in_the_same_range_as_the_list`(要件111 ステージ1 で期待を改めたあとは、押す側は
+/// 一覧より広い `local_rows(` で引くので、名前が中身と合っていなかった)。期待は下のとおり同じ。
 #[test]
-fn ac106_2_the_open_command_looks_the_row_up_in_the_same_range_as_the_list() {
+fn ac106_2_the_open_command_looks_the_row_up_in_this_macs_rows_not_only_the_list() {
+    // 要件111 で改めた(2026-12-18・仕様の変更に合わせる。根拠= req-111.md 契約6・14・(h)): Sessions のパネルの Show All は
+    // この Mac のすべてのエージェントのセッションを出し、その行も押して開ける。一覧は Show All のとき `local_rows(`・ほかは今のまま
+    // `panel_rows(`(root と外の worktree の範囲)。押す側は、どちらで出た行も引けるよう `local_rows(`(Agents の窓と同じ。root の範囲は
+    // その中に入る)。前の期待= 一覧も押す側も `panel_rows(` を 1 回だけ・`local_rows(` は使わない。
     let code = code_of(PANEL_COMMANDS_FILE);
+    let list = fn_body(&code, "agent_panel_list");
+    assert_eq!(call_positions(&list, "panel_rows").len(), 1, "agent_panel_list takes the root's range from panel_rows( once: {list}");
+    assert_eq!(call_positions(&list, "local_rows").len(), 1, "… and with Show All every row of This Mac (local_rows( once): {list}");
+    let open = fn_body(&code, "agent_panel_open");
+    assert_eq!(call_positions(&open, "local_rows").len(), 1, "agent_panel_open looks the key up in This Mac's rows (local_rows( once), so a row of either list is found: {open}");
     for cmd in ["agent_panel_list", "agent_panel_open"] {
         let body = fn_body(&code, cmd);
-        assert_eq!(call_positions(&body, "panel_rows").len(), 1, "{cmd} takes its rows from panel_rows( once (one range for the list and for a press): {body}");
-        for narrower in ["rows_in_root", "rows_in_root_and_worktrees", "local_rows"] {
+        for narrower in ["rows_in_root", "rows_in_root_and_worktrees"] {
             assert!(call_positions(&body, narrower).is_empty(), "{cmd} does not build a range of its own ({narrower}): {body}");
         }
     }
@@ -1342,7 +1364,13 @@ fn ac106_3_the_list_command_answers_the_worktrees_of_the_rows_it_lists() {
 fn ac106_7_the_commands_take_the_key_only_and_no_command_is_added() {
     let code = code_of(PANEL_COMMANDS_FILE);
     let list = command_params(&code, "agent_panel_list");
-    assert_eq!(page_params(&list), Vec::<(String, String)>::new(), "agent_panel_list takes nothing from the page: {list}");
+    // 要件111 で改めた(2026-12-18・仕様の変更に合わせる。根拠= req-111.md 契約6・(h) の Show All): 一覧はページから Show All の
+    // 真偽だけを受ける。前の期待= 何も受けない。
+    assert_eq!(
+        page_params(&list),
+        vec![("show_all".to_string(), "Option<bool>".to_string())],
+        "agent_panel_list takes Show All only from the page: {list}"
+    );
     let open = command_params(&code, "agent_panel_open");
     assert_eq!(page_params(&open), vec![("key".to_string(), "String".to_string())], "agent_panel_open takes the row's key only: {open}");
     for cmd in ["agent_panel_list", "agent_panel_open"] {
@@ -1362,7 +1390,16 @@ fn ac106_7_the_commands_take_the_key_only_and_no_command_is_added() {
     // 要件107 で改めた(2026-12-12 由谷承認 R1): ssh の接続先を見る command `terminal_ssh_status` を両方の一覧の retain_documents の直後に 1 つ足して 97 / 96(並び・名前のほかの assert は変えない)。
     // 要件104 で改めた(2026-12-13・docs/requirements/req-104.md「要件側更新の承認」3): Usage の窓の command 3 つ(agents_open_usage・usage_limits・usage_report)を両方の一覧の agent_root_pending の直後に足して 100 / 99(並び・名前のほかの assert は変えない)。
     // 要件110 で改めた(2026-12-14・仕様の変更に合わせる。根拠= req-110.md 契約1 (h)・契約3)。main への取り込み(2026-12-15)で要件104 に合わせた: 行を終わらせる command `agents_end_session` を両方の一覧の要件104 の 3 つ(… usage_report)の直後(webdriver 版は __test_list_windows の前)に 1 つ足して 101 / 100(並び・名前のほかの assert は変えない)。
-    assert_eq!((lists[0].len(), lists[1].len()), (101, 100), "no command is added or taken away (要件103 + #989 + 要件107 の terminal_ssh_status + 要件104 の 3 つ + 要件110 の agents_end_session)");
+    // 要件120 で改めた(2026-12-20・仕様の変更に合わせる。根拠= req-120.md 契約1・2・9): リモートのターミナルへの落とし込みの command 2 つ(terminal_send_drop・terminal_send_local_drop)を両方の一覧の terminal_ssh_status の直後に足して 103 / 102(並び・名前のほかの assert は変えない)。
+    // 要件121 で改めた(2026-12-20・仕様の変更に合わせる。根拠= req-121.md 契約3・5・6): Explorer の送りの command 8 つ(explorer_upload_conflicts・begin・make_dir・file_start・chunk・file_end・abort・finish)を両方の一覧の terminal_send_local_drop の直後に足して 111 / 110(並び・名前のほかの assert は変えない)。
+    // 要件124 で改めた(2026-12-21・仕様の変更に合わせる。根拠= req-124.md 契約3 の 5): agents_show_root_window を両方の一覧の agents_end_session の直後に 1 つ足して 102 / 101(要件106 は足さない)。
+    // 取り込み(2026-12-22): main(要件120・121)の固定に要件124 の agents_show_root_window の 1 本を合わせる。
+    // 要件125 で改めた(2026-12-21・仕様の変更に合わせる。根拠= req-125.md 契約3 の 1): Agents の窓の New Window の command `agents_new_window` を両方の一覧の agents_show_root_window の直後(webdriver 版は __test_list_windows の前)に 1 つ足して 103 / 102。
+    // 取り込み(2026-12-22): main(要件120・121・124)の固定に要件125 の agents_new_window の 1 本を合わせる。
+    // 要件129 で改めた(2026-12-22・仕様の変更に合わせる。根拠= req-129.md 契約2 の 5): リモートのフォルダの一覧の command `list_remote_folders` を両方の一覧の list_dir の直後に 1 つ足して 104 / 103(並び・名前のほかの assert は変えない)。
+    // 取り込み(2026-12-22): main(要件120・121・124・125)の固定に要件129 の list_remote_folders の 1 本を合わせる。
+    // 要件130 で改めた(2026-12-22・仕様の変更に合わせる。根拠= req-130.md 契約3 の 1): メニューの一覧を返す command(keyboard_shortcuts)が get_theme の直後に入り 115 / 114。
+    assert_eq!((lists[0].len(), lists[1].len()), (115, 114), "no command is added or taken away (要件103 + #989 + 要件107 の terminal_ssh_status + 要件104 の 3 つ + 要件110 の agents_end_session + 要件120 の 2 つ + 要件121 の 8 つ) + keyboard_shortcuts (要件130)");
     for list in &lists {
         for cmd in ["agent_panel_list", "agent_panel_set_shown", "agent_panel_open", "agent_panel_new_session", "claude_attach_open"] {
             assert_eq!(list.iter().filter(|n| *n == cmd).count(), 1, "{cmd} is registered once");
@@ -1448,11 +1485,11 @@ fn ac106_7_the_real_paths_and_the_git_files_are_looked_at_on_a_blocking_thread()
              spawn_blocking( and never runs on an async worker (契約6 の 2): {list}"
         );
     }
+    // 要件111 で改めた(2026-12-18・仕様の変更に合わせる。根拠= req-111.md 契約6・14・(h)): 押す側は root の範囲(実のパスを比べる
+    // `panel_rows(`)でなく、この Mac の行(`local_rows(`。パスを見ない)で引くので、押す側の「blocking の中で panel_rows(」の確かめは外す。
+    // 前の期待= agent_panel_open の panel_rows( が blocking( の中。
     let open = fn_body(&code, "agent_panel_open");
-    assert!(
-        runs_on_a_blocking_thread(&code, &open, "panel_rows"),
-        "agent_panel_open: panel_rows( compares real paths, so it is written (once) inside the closure handed to blocking( / spawn_blocking( (契約6 の 2): {open}"
-    );
+    assert!(call_positions(&open, "panel_rows").is_empty(), "agent_panel_open compares no real paths (This Mac's rows): {open}");
     assert!(
         hands_its_argument_to_spawn_blocking(&code_of("src/commands/tmux.rs"), "blocking"),
         "commands/tmux.rs's blocking still hands its argument to tauri::async_runtime::spawn_blocking"

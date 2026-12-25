@@ -57,12 +57,14 @@ function ids(items: ReturnType<typeof buildContextMenu>) {
 }
 
 describe('AC-76-33 Open in Terminal はフォルダの行にだけある(契約2)', () => {
-	test('フォルダの行: Open on Web の直後・8 項目・ラベル Open in Terminal・有効', () => {
+	// 要件131 で改めた(2026-12-23・仕様の変更に合わせる。根拠= docs/requirements/req-131.md 契約1 の 3): フォルダの行の Open on Web と Open in Terminal の間に Open in Browser(8 → 9 項目)。ファイル・symlink は 11 → 12 項目。
+	test('フォルダの行: Open on Web・Open in Browser の直後・9 項目・ラベル Open in Terminal・有効', () => {
 		const items = buildContextMenu(localDir, null, false, true);
 		expect(ids(items)).toEqual([
 			'reveal',
 			'open-in-new-window',
 			'open-on-web',
+			'open-in-browser',
 			'open-in-terminal',
 			'reload-folder',
 			'copy-path',
@@ -78,6 +80,7 @@ describe('AC-76-33 Open in Terminal はフォルダの行にだけある(契約2
 			'reveal',
 			'open-in-new-window',
 			'open-on-web',
+			'open-in-browser',
 			'open-in-terminal',
 			'reload-folder',
 			'copy-path',
@@ -104,11 +107,11 @@ describe('AC-76-33 Open in Terminal はフォルダの行にだけある(契約2
 		}
 	});
 
-	test('ファイル・symlink の行には無い(local・ssh とも 11 項目のまま)', () => {
+	test('ファイル・symlink の行には無い(local・ssh とも 12 項目のまま)', () => {
 		for (const entry of [localFile, localSymlink, sshFile, sshSymlink]) {
 			const items = buildContextMenu(entry, entry.uri, false, true);
 			expect(ids(items), entry.uri).not.toContain('open-in-terminal');
-			expect(items, entry.uri).toHaveLength(11);
+			expect(items, entry.uri).toHaveLength(12);
 		}
 	});
 

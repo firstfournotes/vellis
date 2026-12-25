@@ -37,7 +37,10 @@ export type Origin =
 	 */
 	| { place: 'tmux'; tty: string | null; session?: string | null; background_id?: string; pane_pid?: number; client?: 'agent_view' }
 	| { place: 'app'; name: string; tty: string | null }
-	/** `outside_tmux` (req 109): a background session of this Mac that no tmux pane is attached to. */
+	/**
+	 * `outside_tmux` (req 109): a background session (of this Mac, or of an ssh root's machine) that no tmux pane of its
+	 * machine is attached to.
+	 */
 	| { place: 'background'; tty: string | null; outside_tmux?: boolean }
 	| { place: 'other'; tty: string | null };
 
@@ -99,6 +102,8 @@ export interface RootGroup {
 	parent_hint: string | null;
 	waiting: number;
 	rows: AgentRow[];
+	/** Req 124 contract 3 no 1: a document window has this root (Show Window). Absent in older lists: no window. */
+	has_window?: boolean;
 }
 
 /** The mark next to a remote machine's name (the same spelling as Rust's SSH_BADGE). */
@@ -114,7 +119,9 @@ export type RemotePhase =
 	| { kind: 'connecting' }
 	| { kind: 'ok' }
 	| { kind: 'cant_connect'; reason: string }
-	| { kind: 'cant_read'; reason: string };
+	| { kind: 'cant_read'; reason: string }
+	/** Req 124 contract 1 no 3: an ssh host not in Machines, shown for its windows only (no session is read). */
+	| { kind: 'windows_only' };
 
 /** What a remote machine's heading shows. `stale`: failing, with the last good rows kept (faded). */
 export interface RemoteInfo {
@@ -137,12 +144,28 @@ export interface SheetEntry {
 	inConfig: boolean;
 }
 
-export interface ChildRow {
+/** requirements.md #122: running / stalled? (the parent's list) / finished (shown for 3 minutes). */
+export type SubagentState = 'running' | 'stalled' | 'finished';
+
+/** One subagent line (the same names as Rust's `subagents::SubagentRow`). */
+export interface SubagentRow {
 	id: string;
+	state: SubagentState;
 	status: RowStatus;
 	display: StatusDisplay;
-	title: string | null;
-	msg: string | null;
+	/** The team member's name. */
+	team: string | null;
+	agent_type: string | null;
+	/** One line. */
+	description: string | null;
+	/** The short name (`Opus 5.5`). */
+	model: string | null;
+	/** null when not known (a finished one on a remote without creation times): no elapsed time. */
+	started_at_ms: number | null;
+	finished_at_ms: number | null;
+	children: SubagentRow[];
+	/** On the 3rd level only: how many are below it, not shown. */
+	more: number;
 }
 
 export interface SessionUsage {
@@ -165,7 +188,9 @@ export interface AgentRow {
 	started_at_ms: number | null;
 	changed_at_ms: number;
 	msg: string | null;
-	children: ChildRow[];
+	/** requirements.md #122: the session's subagents (a tree, in the order Rust made). */
+	children: SubagentRow[];
+	/** How many of them are running (not stalled, not finished). */
 	active_children: number;
 	usage: SessionUsage | null;
 	/** Contract 16: null = Other (no cwd). */
@@ -468,7 +493,7 @@ export function machineNote(remote: RemoteInfo | null | undefined): string | nul
 	if (!remote) return null;
 	const { phase } = remote;
 	if (phase.kind === 'connecting') return CONNECTING_NOTE;
-	if (phase.kind === 'ok') return null;
+	if (phase.kind === 'ok' || phase.kind === 'windows_only') return null;
 	const words = phase.kind === 'cant_connect' ? CANT_CONNECT_NOTE : CANT_READ_NOTE;
 	return remote.as_of_ms === null ? words : `${words} · as of ${formatClock(remote.as_of_ms)}`;
 }

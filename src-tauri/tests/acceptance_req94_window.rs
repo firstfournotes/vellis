@@ -540,6 +540,10 @@ fn ac94_2_app_command_allowed_by_window_label() {
             "agents_end_session",
             "agents_open_root",
             "agents_root_windows",
+            // 要件124 で改めた(2026-12-21・仕様の変更に合わせる。根拠= req-124.md 契約3 の 5): Agents の窓の Show Window の command を agents_root_windows の直後に足す。
+            "agents_show_root_window",
+            // 要件125 で改めた(2026-12-21・仕様の変更に合わせる。根拠= req-125.md 契約3 の 1): Agents の窓の New Window の command を agents_show_root_window の直後に足す。
+            "agents_new_window",
             // 要件104 で改めた(2026-12-13・docs/requirements/req-104.md「要件側更新の承認」3): 帯の棒から Usage の窓を開く command と、棒の元を返す command を末尾に足す。
             "agents_open_usage",
             "usage_limits",

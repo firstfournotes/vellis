@@ -9,7 +9,7 @@
 	 * (空白部と本文は entry を持たない)。Dashboard のタイルと行のメニュー(要件#83 契約 14)
 	 * も、Dashboard の中に置いたもう 1 つのこの部品が描く(項目の実行は `onDashboardItem`)。
 	 */
-	import { openPath, revealItemInDir } from '@tauri-apps/plugin-opener';
+	import { openPath, openUrl, revealItemInDir } from '@tauri-apps/plugin-opener';
 	import { open as openDialog } from '@tauri-apps/plugin-dialog';
 	import {
 		clampMenuPosition,
@@ -34,6 +34,7 @@
 		onReloadFile,
 		onReloadFolder,
 		onOpenOnWeb,
+		onOpenInBrowser,
 		onOpenInTerminal,
 		onDashboardItem
 	}: {
@@ -74,6 +75,8 @@
 		 * Web のタブで開くのはページ側の実行列。省略時は何もしない。
 		 */
 		onOpenOnWeb?: (uri: string, dir: boolean) => void;
+		/** 「Open in Browser」(要件131 契約1 の 3)。渡すものは Open on Web と同じで、開く先だけが既定のブラウザ。 */
+		onOpenInBrowser?: (uri: string, dir: boolean) => void;
 		/**
 		 * 「Open in Terminal」(要件76 契約2・5)。フォルダの行の URI(作業ディレクトリ)を渡すだけで、ターミナルのタブを
 		 * 開くのはページ側の実行列。省略時は何もしない。
@@ -128,6 +131,8 @@
 		if (entry !== null) return planContextAction(id, entry);
 		// 本文のメニューをリンクの上で開いたときの Open in New Tab(要件92 追補b 契約 3)= リンクの行き先。
 		if (id === 'open-in-new-tab' && linkUri !== null) return { command: 'new-tab', path: linkUri };
+		// Git のホストのリンクの上の Open in Browser(要件131 契約2 の 4)= URL を元のまま既定のブラウザへ。
+		if (id === 'open-link-in-browser' && linkUri !== null) return { command: 'open-url', url: linkUri };
 		if (id === 'duplicate-window') return { command: 'duplicate-window' };
 		if (id === 'reload-file') return { command: 'reload-file', uri: null };
 		if (id === 'reload-folder') return { command: 'reload-folder', uri: null };
@@ -190,6 +195,10 @@
 				onReloadFolder?.(action.uri);
 			} else if (action.command === 'open-on-web') {
 				onOpenOnWeb?.(action.uri, action.dir);
+			} else if (action.command === 'open-in-browser') {
+				onOpenInBrowser?.(action.uri, action.dir);
+			} else if (action.command === 'open-url') {
+				await openUrl(action.url);
 			} else if (action.command === 'open-in-terminal') {
 				onOpenInTerminal?.(action.cwd);
 			} else if (action.command === 'reveal_item_in_dir') {

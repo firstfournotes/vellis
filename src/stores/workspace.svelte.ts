@@ -33,7 +33,6 @@ import {
 	emptyWorkspace,
 	moveTab as moveTabIn,
 	newEmptyTab as newEmptyTabIn,
-	newTerminalTab as newTerminalTabIn,
 	newWebTab as newWebTabIn,
 	updateWebTab as updateWebTabIn,
 	nextTab as nextTabIn,
@@ -64,6 +63,7 @@ import { dropDocument as dropDocumentIn, dropTab as dropTabIn, type GroupDropTar
 import { newTmuxTab as newTmuxTabIn } from '$lib/layout/tmux-tabs';
 import { newClaudeAttachTab as newClaudeAttachTabIn } from '$lib/layout/claude-attach-tabs';
 import { openBranchesTab as openBranchesTabIn } from '$lib/layout/branches-tab';
+import { openShortcutsTab as openShortcutsTabIn } from '$lib/layout/shortcuts-tab';
 import { forgetViews, hideTabView, rememberView as rememberViewIn, type TabView, type TabViews } from '$lib/layout/tab-view';
 import { SvelteSet } from 'svelte/reactivity';
 import { invoke } from '$lib/ipc';
@@ -235,30 +235,6 @@ class WorkspaceStore {
 	}
 
 	/**
-	 * 要件76 読み替え 3(File ▸ New Terminal Tab): ターミナルのタブを今のタブの右隣に作って表にする(今のタブが空なら置き換える)。
-	 * 表のタブは文書でなくなるので、窓の今の文書を外す。
-	 */
-	newTerminalTab(): TabId {
-		this.#leave(this.activeTabId);
-		const { workspace, tabId } = newTerminalTabIn(this.state);
-		this.state = workspace;
-		windowState.clearDocument();
-		return tabId;
-	}
-
-	/**
-	 * 要件76 ステージ2(AC-76-33): ツリーのフォルダの右クリック Open in Terminal。そのフォルダ(URI のまま)を持った
-	 * ターミナルのタブを今のタブの右隣に作って表にする(今のタブが空なら置き換える)。root の配下かは Rust が確かめる。
-	 */
-	openInTerminal(folder: string): TabId {
-		this.#leave(this.activeTabId);
-		const { workspace, tabId } = newTerminalTabIn(this.state, folder);
-		this.state = workspace;
-		windowState.clearDocument();
-		return tabId;
-	}
-
-	/**
 	 * 要件95 契約6 の 1: tmux のタブを今のタブの右隣に作って表にする(今のタブが空なら置き換える)。表のタブは文書でなくなるので、
 	 * 窓の今の文書を外す。
 	 */
@@ -300,6 +276,18 @@ class WorkspaceStore {
 	openBranchesTab(): TabId {
 		const before = this.activeTabId;
 		const { workspace, tabId } = openBranchesTabIn(this.state);
+		if (tabId === before && workspace === this.state) return tabId;
+		this.#leave(before);
+		this.state = workspace;
+		windowState.clearDocument();
+		return tabId;
+	}
+
+	/** 要件130 契約2 の 1(Help ▸ Keyboard Shortcuts): ショートカットキーの一覧のタブを表にする。無ければ作る(openBranchesTab と同じ形)。 */
+	openShortcutsTab(): TabId {
+		const before = this.activeTabId;
+		const { workspace, tabId } = openShortcutsTabIn(this.state);
+		// 今のタブが空なら、同じ id のまま中身が替わる(id だけを比べると結果を捨ててしまう)。
 		if (tabId === before && workspace === this.state) return tabId;
 		this.#leave(before);
 		this.state = workspace;

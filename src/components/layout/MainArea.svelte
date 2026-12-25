@@ -757,12 +757,13 @@
 	}
 
 	/*
-	 * グループの外に重ねる枠のうち、ターミナルの画面でない種類(ブランチのツリー・Web の枠の DOM)も同じ濃さに。ターミナル
+	 * グループの外に重ねる枠のうち、ターミナルの画面でない種類(ブランチのツリー・Keyboard Shortcuts・Web の枠の DOM)も同じ濃さに。ターミナル
 	 * (terminal・tmux・claude-attach)は下のペインの出力を見ながら作業できるように薄くしない(起案時判断 (b))。Web のページの
 	 * 本体は子の Web ビュー(HTML の上に描く別の窓)なので CSS の濃さは効かない。kept の snippet の 3 つ目の引数で薄くされているかを
 	 * 渡し、WebTabView が同じ濃さをネイティブのビューに当てる(Issue #1091 の 6)。
 	 */
 	.kept-panel.dimmed[data-kind='branches'],
+	.kept-panel.dimmed[data-kind='shortcuts'],
 	.kept-panel.dimmed[data-kind='web'] {
 		opacity: var(--opacity-pane-dimmed);
 	}

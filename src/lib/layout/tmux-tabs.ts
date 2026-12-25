@@ -19,7 +19,7 @@ function withContent(ws: Workspace, tabId: TabId, content: TabContent): Workspac
 
 /**
  * 今のタブの右隣に content のタブを作って表にする。今のタブが空なら置き換える(newTerminalTab と同じ)。
- * tmux と claude-attach(要件102)のタブが使う。
+ * tmux・claude-attach(要件102)・Keyboard Shortcuts(要件130)のタブが使う。
  */
 export function newContentTab(ws: Workspace, content: TabContent): { workspace: Workspace; tabId: TabId } {
 	const current = activeTab(ws);

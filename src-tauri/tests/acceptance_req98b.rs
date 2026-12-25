@@ -127,7 +127,13 @@
 //!   ローカルの `$4` と取り違えないよう、ローカルの控えと分けて持つ)
 //! - ステージ1 の `ac98_3`(ソースの走査)は置き換えずに残す(迷ったら残す=オーケストレーターの方針 7)
 
-use std::collections::{BTreeSet, HashMap};
+//!
+//! ## 要件129 で改めた(2026-12-22・仕様の変更に合わせる=機能を削った。根拠= req-129.md 契約3 の 1・3)
+//! - Dashboard の tmux の区画を外したので、区画だけが使う `remote_known_roots`・`build_remote_dashboard_groups`・`tmux_list` の `host` の道
+//!   (`list_remote`)・`TmuxListing.groups` の試験を外した・改めた。File ▸ SSH Machines…(契約10・11)・リモートの一覧を読む決まった 1 本・
+//!   attach・TmuxState のリモートの控え・名前の変更の試験は残す(Agents のパネルと ssh の root のパネルが使う)
+
+use std::collections::BTreeSet;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -141,16 +147,14 @@ use vellis_lib::commands::tmux::TmuxListing;
 use vellis_lib::menu::{MENU_SSH_MACHINES_EVENT, SSH_MACHINES_ITEM_ID};
 use vellis_lib::settings::{read_remote_hosts, set_remote_hosts, REMOTE_HOSTS_KEY};
 use vellis_lib::tmux::remote::{
-    build_remote_dashboard_groups, is_tmux_session_name, parse_remote_tmux_output, remote_attach_args, remote_known_roots,
-    remote_tmux_failure_message, remote_tmux_host_check, remote_tmux_phase_of, RemoteTmuxRead, REMOTE_TMUX_COMMAND,
+    is_tmux_session_name, parse_remote_tmux_output, remote_attach_args, remote_tmux_failure_message, remote_tmux_host_check, remote_tmux_phase_of, RemoteTmuxRead, REMOTE_TMUX_COMMAND,
     REMOTE_TMUX_MARK_BEGIN, REMOTE_TMUX_MARK_END, REMOTE_TMUX_MARK_HOME, REMOTE_TMUX_MARK_PANES_BEGIN,
     REMOTE_TMUX_MARK_PANES_END, REMOTE_TMUX_MARK_PATH, REMOTE_TMUX_MARK_SESSIONS_BEGIN, REMOTE_TMUX_MARK_SESSIONS_END,
     REMOTE_TMUX_MAX_PANES, REMOTE_TMUX_MAX_SESSIONS, REMOTE_TMUX_NOT_INSTALLED_MESSAGE, REMOTE_TMUX_OUTPUT_MAX_BYTES,
 };
 use vellis_lib::tmux::remote::{TmuxRemoteSessionRenamed, TMUX_REMOTE_SESSION_RENAMED_EVENT};
 use vellis_lib::tmux::{
-    format_age, OpenedWhere, TmuxPaneInfo, TmuxRootGroup, TmuxSessionInfo, TmuxState, LIST_PANES_FORMAT,
-    LIST_SESSIONS_FORMAT,
+    TmuxPaneInfo, TmuxSessionInfo, TmuxState, LIST_PANES_FORMAT, LIST_SESSIONS_FORMAT,
 };
 
 // ---------------------------------------------------------------------------
@@ -552,23 +556,6 @@ fn pane(session_id: &str, path: &str, title: &str, active: bool) -> TmuxPaneInfo
     TmuxPaneInfo { session_id: session_id.into(), current_path: PathBuf::from(path), title: title.into(), active }
 }
 
-fn read_of(home: Option<&str>, sessions: Vec<TmuxSessionInfo>, panes: Vec<TmuxPaneInfo>) -> RemoteTmuxRead {
-    RemoteTmuxRead { tmux_path: Some("/usr/bin/tmux".to_string()), home: home.map(str::to_string), sessions, panes }
-}
-
-fn roots_of(groups: &[TmuxRootGroup]) -> Vec<String> {
-    groups.iter().map(|g| g.root.clone()).collect()
-}
-
-fn names_in<'a>(groups: &'a [TmuxRootGroup], root: &str) -> Vec<&'a str> {
-    let group = groups.iter().find(|g| g.root == root).unwrap_or_else(|| panic!("a group for {root}: {:?}", roots_of(groups)));
-    group.rows.iter().map(|r| r.name.as_str()).collect()
-}
-
-fn known(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
-    pairs.iter().map(|(u, p)| (u.to_string(), p.to_string())).collect()
-}
-
 // ===========================================================================
 // AC-98-7 マシンの一覧(契約10)と File ▸ SSH Machines…(契約11)
 // ===========================================================================
@@ -655,10 +642,11 @@ fn ac98_7_file_menu_places_ssh_machines_right_after_new_agent_session() {
     let code = menu_rs_code();
     let file = submenu_call_with_label(&code, "File").expect("menu.rs must build a \"File\" submenu");
     let idents = submenu_item_idents(file);
-    let tmux = idents.iter().position(|i| *i == "new_tmux_session_item").expect("new_tmux_session_item in File");
-    // 2026-12-12 由谷承認: 要件102 の New Agent Session… が New tmux Session の直後にあるので、その直後(New tmux Session の近く)
-    assert_eq!(idents.get(tmux + 1).copied(), Some("new_agent_session_item"), "New Agent Session… right after New tmux Session (要件102): {idents:?}");
-    assert_eq!(idents.get(tmux + 2).copied(), Some("ssh_machines_item"), "SSH Machines… right after New Agent Session…: {idents:?}");
+    // 要件111 ステージ1 で改めた(2026-12-18・仕様の変更に合わせる。根拠= req-111.md (e)・契約7): New tmux Session・New Agent Session… は
+    // New Session… 1 つになった。前= SSH Machines… は New tmux Session の 2 つ後(New Agent Session… の直後)・後= New Session… の直後
+    // (要件98 の「New tmux Session の近く」を、それを引き継いだ New Session… の近くとして読む)。
+    let session = idents.iter().position(|i| *i == "new_session_item").expect("new_session_item in File");
+    assert_eq!(idents.get(session + 1).copied(), Some("ssh_machines_item"), "SSH Machines… right after New Session…: {idents:?}");
     assert_eq!(idents.iter().filter(|i| **i == "ssh_machines_item").count(), 1);
     for label in ["View", "Window", "Edit", "Go", "Format"] {
         if let Some(call) = submenu_call_with_label(&code, label) {
@@ -948,7 +936,9 @@ fn ac98_8_an_unreadable_listing_says_tmux_sessions_and_drops_control_characters(
 /// `tmux_list` の答えの形(TS の `RemoteTmuxListing`)。ローカルの答えは今のまま(home・remoteFailure の鍵を出さない)。
 #[test]
 fn ac98_8_the_listing_carries_home_and_the_failure_only_when_there_is_one() {
-    let local = TmuxListing { available: true, remote: false, default_name: "x".into(), rows: vec![], groups: None, home: None, remote_failure: None };
+    // 要件129 で改めた(2026-12-22・仕様の変更に合わせる=機能を削った。根拠= req-129.md 契約3 の 3): TmuxListing の `groups`(Dashboard の組)を外した。
+    // 前= 3 つの値に `groups: None`・`groups: Some(vec![])` を入れ、読めた答えに `"groups": []` が出る・後= `groups` の欄が無く、どの答えにも `groups` の鍵が出ない。
+    let local = TmuxListing { available: true, remote: false, default_name: "x".into(), rows: vec![], home: None, remote_failure: None };
     let json = serde_json::to_value(&local).unwrap();
     let keys: BTreeSet<&str> = json.as_object().unwrap().keys().map(String::as_str).collect();
     assert_eq!(keys, ["available", "remote", "defaultName", "rows"].into_iter().collect(), "the panel's answer is unchanged");
@@ -958,167 +948,25 @@ fn ac98_8_the_listing_carries_home_and_the_failure_only_when_there_is_one() {
         remote: true,
         default_name: String::new(),
         rows: vec![],
-        groups: None,
         home: None,
         remote_failure: Some(RemotePhase::CantConnect { reason: "Connection timed out.".into() }),
     };
     let json = serde_json::to_value(&failing).unwrap();
     assert_eq!(json["remoteFailure"], serde_json::json!({ "kind": "cant_connect", "reason": "Connection timed out." }));
-    assert!(json.get("groups").is_none(), "no groups on a failure (the page keeps the last ones)");
+    assert!(json.get("groups").is_none(), "no groups (要件129: the Dashboard's groups are gone)");
 
-    let good = TmuxListing { available: true, remote: true, default_name: String::new(), rows: vec![], groups: Some(vec![]), home: Some("/home/alice".into()), remote_failure: None };
+    let good = TmuxListing { available: true, remote: true, default_name: String::new(), rows: vec![], home: Some("/home/alice".into()), remote_failure: None };
     let json = serde_json::to_value(&good).unwrap();
     assert_eq!(json["home"], "/home/alice");
-    assert_eq!(json["groups"], serde_json::json!([]));
+    assert!(json.get("groups").is_none(), "no groups (要件129)");
     assert!(json.get("remoteFailure").is_none());
 }
 
-// ---------------------------------------------------------------------------
-// 組(契約12: ルートへの寄せ方は契約3 と同じ・当てるのはそのマシンの ssh:// の Bookmarks・Recent Folders)
-// ---------------------------------------------------------------------------
-
-#[test]
-fn ac98_8_known_roots_keep_this_hosts_ssh_uris_only() {
-    let uris: Vec<String> = [
-        "ssh://work/srv/app",
-        "file:///Users/x/aurora",
-        "ssh://other/srv/app",
-        "ssh://alice@work/srv/app",
-        "ssh://work:2222/srv/app",
-        "ssh://work/home/me/",
-        "ssh://work/a%20b",
-        "ssh://work",
-        "ssh://workshop/srv",
-        "ssh://work/",
-    ]
-    .iter()
-    .map(|s| s.to_string())
-    .collect();
-    let got = remote_known_roots("work", &uris);
-    assert_eq!(
-        got,
-        known(&[("ssh://work/srv/app", "/srv/app"), ("ssh://work/home/me/", "/home/me/"), ("ssh://work/a%20b", "/a%20b"), ("ssh://work/", "/")]),
-        "the same authority only (not alice@work, work:2222, workshop), in order, as given, no percent decoding"
-    );
-    let got = remote_known_roots("alice@nas:2222", &["ssh://alice@nas:2222/home/alice/notes".to_string(), "ssh://nas/home/alice".to_string()]);
-    assert_eq!(got, known(&[("ssh://alice@nas:2222/home/alice/notes", "/home/alice/notes")]));
-    assert!(remote_known_roots("work", &[]).is_empty());
-}
-
-#[test]
-fn ac98_8_remote_sessions_are_grouped_by_the_deepest_known_root() {
-    let read = read_of(
-        Some("/home/alice"),
-        vec![
-            info("$1", "main", "/srv/elsewhere", 1, 100),
-            info("$2", "deep", "/home/alice", 0, 300),
-            info("$3", "nopane", "/home/alice/notes", 0, 200),
-            info("$4", "loose-a", "/opt/x", 0, 50),
-            info("$5", "loose-b", "/opt/x", 0, 60),
-            info("$6", "sibling", "/home/alice/notes-other", 0, 10),
-        ],
-        vec![
-            pane("$1", "/home/alice/notes", "✳ work\u{7}", true),
-            pane("$1", "/home/alice/notes/sub", "vim", false),
-            pane("$2", "/home/alice/notes/sub/deeper", "zsh", true),
-            pane("$3", "/elsewhere", "inactive", false),
-            pane("$4", "/opt/x", "", true),
-            pane("$5", "/opt/x", "", true),
-            pane("$6", "", "", true),
-        ],
-    );
-    let roots = known(&[("ssh://work/home/alice/notes", "/home/alice/notes"), ("ssh://work/home/alice/notes/sub/", "/home/alice/notes/sub/")]);
-    let mut clients = HashMap::new();
-    clients.insert("deep".to_string(), 1u32);
-    let now = 300 + 180;
-    let groups = build_remote_dashboard_groups("work", &read, &roots, now, &clients);
-    assert_eq!(
-        roots_of(&groups),
-        vec![
-            "ssh://work/home/alice/notes/sub/".to_string(),
-            "ssh://work/home/alice/notes".to_string(),
-            "ssh://work/opt/x".to_string(),
-            "ssh://work/home/alice/notes-other".to_string(),
-        ],
-        "by newest activity (300, 200, 60, 10); unmatched → ssh://<host><working folder>"
-    );
-    assert_eq!(names_in(&groups, "ssh://work/home/alice/notes/sub/"), ["deep"]);
-    assert_eq!(names_in(&groups, "ssh://work/home/alice/notes"), ["nopane", "main"], "rows newest first");
-    assert_eq!(names_in(&groups, "ssh://work/opt/x"), ["loose-b", "loose-a"]);
-    assert_eq!(names_in(&groups, "ssh://work/home/alice/notes-other"), ["sibling"], "/home/alice/notes is not an ancestor of notes-other");
-
-    let notes = groups.iter().find(|g| g.root == "ssh://work/home/alice/notes").unwrap();
-    assert_eq!(notes.name, "notes");
-    assert_eq!(notes.path, "~/notes", "from the remote's home");
-    let main = notes.rows.iter().find(|r| r.name == "main").unwrap();
-    assert_eq!(main.id, "$1");
-    assert_eq!(main.title.as_deref(), Some("✳ work"), "the active pane's title, control characters dropped");
-    assert_eq!(main.folder, ".");
-    assert_eq!(main.opened, OpenedWhere::Elsewhere);
-    assert_eq!(main.age, format_age(now, 100));
-    let nopane = notes.rows.iter().find(|r| r.name == "nopane").unwrap();
-    assert_eq!(nopane.folder, ".", "no active pane → the session's own path");
-    assert_eq!(nopane.opened, OpenedWhere::None);
-
-    let sub = groups.iter().find(|g| g.root == "ssh://work/home/alice/notes/sub/").unwrap();
-    assert_eq!(sub.name, "sub", "a trailing slash names the same folder");
-    assert_eq!(sub.path, "~/notes/sub");
-    assert_eq!(sub.rows[0].folder, "deeper");
-    assert_eq!(sub.rows[0].opened, OpenedWhere::Here, "a Vellis tab on this host holds it (looked up by name)");
-    assert_eq!(sub.rows[0].age, "3 min ago");
-
-    let loose = groups.iter().find(|g| g.root == "ssh://work/opt/x").unwrap();
-    assert_eq!(loose.name, "x");
-    assert_eq!(loose.path, "/opt/x", "outside the remote's home: absolute");
-}
-
-#[test]
-fn ac98_8_remote_roots_compare_by_components_and_never_match_dot_dot() {
-    let read = read_of(Some("/home/a"), vec![info("$1", "s", "/srv/notes/../notes/x", 0, 1), info("$2", "t", "/srv/notes/x", 0, 2)], vec![]);
-    let roots = known(&[("ssh://h/srv/notes", "/srv/notes")]);
-    let groups = build_remote_dashboard_groups("h", &read, &roots, 2, &HashMap::new());
-    assert_eq!(names_in(&groups, "ssh://h/srv/notes"), ["t"]);
-    assert!(!names_in(&groups, "ssh://h/srv/notes").contains(&"s"), "a working folder with `..` is never matched");
-    let skip = known(&[("ssh://h/srv/other/../notes", "/srv/other/../notes"), ("ssh://h/srv", "/srv")]);
-    let groups = build_remote_dashboard_groups("h", &read_of(None, vec![info("$2", "t", "/srv/notes/x", 0, 2)], vec![]), &skip, 2, &HashMap::new());
-    assert_eq!(roots_of(&groups), ["ssh://h/srv"], "a known root with `..` is skipped");
-    assert_eq!(groups[0].rows[0].folder, "notes/x");
-    assert_eq!(groups[0].path, "/srv", "no home known: absolute");
-}
-
-#[test]
-fn ac98_8_remote_ties_keep_the_first_known_root_and_sort_like_stage_1() {
-    let read = read_of(Some("/home/a"), vec![info("$1", "zz", "/w/p", 0, 100), info("$2", "aa", "/w/p", 0, 100), info("$3", "mm", "/w/q", 0, 100)], vec![]);
-    let roots = known(&[("ssh://h/w/p/", "/w/p/"), ("ssh://h/w/p", "/w/p"), ("ssh://h/w/q", "/w/q")]);
-    let groups = build_remote_dashboard_groups("h", &read, &roots, 100, &HashMap::new());
-    let mut want = vec!["ssh://h/w/p/".to_string(), "ssh://h/w/q".to_string()];
-    want.sort();
-    assert_eq!(roots_of(&groups), want, "the same folder twice → the first; same activity → by the root's string");
-    assert_eq!(names_in(&groups, "ssh://h/w/p/"), ["aa", "zz"]);
-}
-
-#[test]
-fn ac98_8_the_home_folder_itself_reads_tilde_and_the_root_slash_reads_slash() {
-    let read = read_of(Some("/home/a"), vec![info("$1", "home", "/home/a", 0, 2), info("$2", "top", "/", 0, 1)], vec![]);
-    let groups = build_remote_dashboard_groups("h", &read, &[], 2, &HashMap::new());
-    assert_eq!(roots_of(&groups), ["ssh://h/home/a", "ssh://h/"]);
-    assert_eq!(groups[0].path, "~");
-    assert_eq!(groups[0].name, "a");
-    assert_eq!(groups[1].path, "/");
-    assert_eq!(groups[1].name, "/");
-}
-
-#[test]
-fn ac98_8_remote_groups_serialize_like_the_local_ones() {
-    let read = read_of(Some("/h"), vec![info("$4", "vellis", "/h/n", 0, 10)], vec![]);
-    let groups = build_remote_dashboard_groups("work", &read, &[], 10, &HashMap::new());
-    let json = serde_json::to_value(&groups[0]).unwrap();
-    let keys: BTreeSet<&str> = json.as_object().unwrap().keys().map(String::as_str).collect();
-    assert_eq!(keys, ["root", "name", "path", "rows"].into_iter().collect());
-    let row_keys: BTreeSet<&str> = json["rows"][0].as_object().unwrap().keys().map(String::as_str).collect();
-    assert_eq!(row_keys, ["id", "name", "title", "folder", "opened", "activity", "age"].into_iter().collect());
-    assert_eq!(json["root"], "ssh://work/h/n");
-}
+// 要件129 で外した(2026-12-22・仕様の変更に合わせる=機能を削った。根拠= req-129.md 契約3 の 1・3): Dashboard の区画の SSH のマシンの組
+// (契約12)を作る `remote_known_roots`・`build_remote_dashboard_groups` を外したので、その試験 6 つ(ac98_8_known_roots_keep_this_hosts_ssh_uris_only・
+// ac98_8_remote_sessions_are_grouped_by_the_deepest_known_root・ac98_8_remote_roots_compare_by_components_and_never_match_dot_dot・
+// ac98_8_remote_ties_keep_the_first_known_root_and_sort_like_stage_1・ac98_8_the_home_folder_itself_reads_tilde_and_the_root_slash_reads_slash・
+// ac98_8_remote_groups_serialize_like_the_local_ones)を外した。
 
 // ---------------------------------------------------------------------------
 // 実機(sshd 無し): 決まったコマンドを /bin/sh -c で偽の tmux に対して動かす
@@ -1388,24 +1236,9 @@ fn remote_rs_code() -> String {
     strip_line_comments(&read_source_or_empty("src/tmux/remote.rs"))
 }
 
-#[test]
-fn ac98_9_tmux_list_takes_an_optional_host_and_lists_that_machine() {
-    let code = commands_tmux_code();
-    let remote = remote_rs_code();
-    let params = command_params(&code, "tmux_list");
-    assert!(params.contains("show_all: bool"), "{params}");
-    assert!(squash(&params).contains("roots:Option<Vec<String>>"), "{params}");
-    assert!(squash(&params).contains("host:Option<String>"), "tmux_list takes an optional host: {params}");
-    let body = fn_body(&code, "tmux_list");
-    let text = expanded_body(&code, &[&remote], "tmux_list", 3);
-    // 周回3(reviewer の (a)): 1 回の上限 15 秒(REMOTE_RUN_TIMEOUT)は要件94 の run_fixed_command が持つ。host の道がそこを通ること。
-    for needle in ["read_remote_hosts(", "remote_tmux_host_check(", "REMOTE_TMUX_COMMAND", "run_fixed_command(", "parse_remote_tmux_output(", "remote_known_roots(", "build_remote_dashboard_groups(", "remote_tmux_phase_of("] {
-        assert!(text.contains(needle), "tmux_list with a host reaches `{needle}`");
-    }
-    let host_at = body.find("host").expect("tmux_list uses `host`");
-    let client_at = body.find("client(&window").expect("tmux_list still finds this Mac's tmux for the panel");
-    assert!(host_at < client_at, "the host's way is decided before this Mac's tmux is looked for (a Mac without tmux still lists the machines)");
-}
+// 要件129 で外した(2026-12-22・仕様の変更に合わせる=機能を削った。根拠= req-129.md 契約3 の 1・3): Dashboard の区画が SSH のマシンを読む
+// `tmux_list` の `host`(と `roots`)を外したので、ac98_9_tmux_list_takes_an_optional_host_and_lists_that_machine を外した
+// (外したことの固定は acceptance_req129.rs の ac129_4_tmux_list_takes_show_all_only)。
 
 #[test]
 fn ac98_9_tmux_open_attaches_through_ssh_for_a_host() {

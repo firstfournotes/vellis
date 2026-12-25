@@ -139,21 +139,28 @@ describe('store: newTmuxTab(session)', () => {
 // +page.svelte — パネルと入口(契約1 の 2・契約2・契約4 の 5)
 // ---------------------------------------------------------------------------
 
-describe('AC-95-2・AC-95-5: パネルの配線と File ▸ New tmux Session の受け口', () => {
-	test('sidePanel の tmux の分岐で TmuxPanel を描き、rootUri・active・onOpen・bind:this を渡す', () => {
+describe('AC-95-2・AC-95-5: パネルの配線(要件111 で Sessions のパネルに)', () => {
+	// 要件111 ステージ1 で改めた(2026-12-18・仕様の変更に合わせる。根拠= req-111.md (a)・契約1): tmux のパネルは Sessions のパネルになった。
+	//   前: sidePanel の tmux の分岐で <TmuxPanel bind:this={tmuxPanel} onOpen={openTmuxTab}
+	//       active={shouldPollTmux({ shown: isPanelShown(…'tmux'), windowFocused })}>
+	//   後: sidePanel の sessions の分岐で <SessionsPanel bind:this={sessionsPanel} onOpenTmux={…openTmuxTab…} active={…isPanelShown(…'sessions')…}>。
+	//       窓が前面でないときに取り直さないことは、active に windowFocused を含めるか windowFocused={windowFocused} を渡すかのどちらか
+	//       (Agents のパネルの渡し方=要件108 と同じ形を許す)。rootUri の期待は同じ
+	test('sidePanel の sessions の分岐で SessionsPanel を描き、rootUri・active・windowFocused・onOpenTmux・bind:this を渡す', () => {
 		const p = page();
-		expect(p).toMatch(/import\s+TmuxPanel\s+from\s+'\.\.\/components\/TmuxPanel\.svelte'/);
-		const tmuxBranch = branch(p, "id === 'tmux'");
-		expect(tmuxBranch).toContain('<TmuxPanel');
-		const tag = openingTag(tmuxBranch, 'TmuxPanel');
-		expect(tag).toMatch(/bind:this=\{tmuxPanel\}/);
+		expect(p).toMatch(/import\s+SessionsPanel\s+from\s+'\.\.\/components\/SessionsPanel\.svelte'/);
+		expect(p).not.toMatch(/import\s+TmuxPanel\b/);
+		const sessionsBranch = branch(p, "id === 'sessions'");
+		expect(sessionsBranch).toContain('<SessionsPanel');
+		const tag = openingTag(sessionsBranch, 'SessionsPanel');
+		expect(tag).toMatch(/bind:this=\{sessionsPanel\}/);
 		expect(attrExpr(tag, 'rootUri')).toContain('windowState.root');
-		expect(attrExpr(tag, 'onOpen')).toContain('openTmuxTab');
+		expect(attrExpr(tag, 'onOpenTmux')).toContain('openTmuxTab');
 		const active = attrExpr(tag, 'active');
-		expect(active).toContain('shouldPollTmux(');
-		expect(active).toContain("isPanelShown(");
-		expect(active).toContain("'tmux'");
-		expect(active).toContain('windowFocused');
+		expect(active).toContain('isPanelShown(');
+		expect(active).toContain("'sessions'");
+		const focusedProp = /\bwindowFocused=\{\s*windowFocused\s*\}|\{\s*windowFocused\s*\}/.test(tag);
+		expect(focusedProp || active.includes('windowFocused'), 'the panel does not read again while the window is not in front').toBe(true);
 	});
 
 	test('windowFocused は $state で、onFocusChanged の受け手が更新する(前面でないときは取り直さない)', () => {
@@ -165,14 +172,10 @@ describe('AC-95-2・AC-95-5: パネルの配線と File ▸ New tmux Session の
 		expect(call).toMatch(/windowFocused\s*=\s*/);
 	});
 
-	test('MENU_NEW_TMUX_SESSION_EVENT の受け口: root の無い窓では何もせず、パネルを出して名前の入力欄を開く', () => {
-		const p = page();
-		expect(p).toMatch(/import\s*\{[^}]*\bMENU_NEW_TMUX_SESSION_EVENT\b[^}]*\}\s*from\s*'\$lib\/layout\/tab-menu'/);
-		const text = handlerText(p, listenArgs(p, 'MENU_NEW_TMUX_SESSION_EVENT'));
-		expect(text).toContain('windowState.root');
-		expect(text).toMatch(/revealPanel\(\s*'tmux'\s*\)/);
-		expect(text).toMatch(/tmuxPanel\??\.openNameInput\(\)/);
-	});
+	// 要件111 ステージ1 で消した(2026-12-18・仕様の変更に合わせる。根拠= req-111.md 契約7・AC-111-6): File ▸ New tmux Session は無くなった。
+	//   前: MENU_NEW_TMUX_SESSION_EVENT の受け口が revealPanel('tmux') の後 tmuxPanel?.openNameInput()
+	//   後: File ▸ New Session…(MENU_NEW_SESSION_EVENT)が revealPanel('sessions') の後 sessionsPanel?.openLaunchMenu()
+	//       = sessions-panel.page-wiring.req111.acceptance.test.ts
 });
 
 // ---------------------------------------------------------------------------

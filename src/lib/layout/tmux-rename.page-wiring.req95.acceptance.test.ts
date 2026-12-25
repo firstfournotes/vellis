@@ -131,10 +131,11 @@ describe('AC-95-15: tmux_session_renamed を listen し、開いているタブ�
 		expect(tag).not.toMatch(/\bkey\s*=/);
 	});
 
-	test('TmuxPanel には付け替えの口を足さない(経路は Rust のイベント 1 本)', () => {
+	// 要件111 で改めた(B・期待は同じ。2026-12-18): tmux のパネルは Sessions のパネル(sidePanel の sessions の分岐の SessionsPanel)に替わった。
+	test('SessionsPanel には付け替えの口を足さない(経路は Rust のイベント 1 本)', () => {
 		const p = page();
-		const tmuxBranch = branch(p, "id === 'tmux'");
-		const tag = openingTag(tmuxBranch, 'TmuxPanel');
+		const sessionsBranch = branch(p, "id === 'sessions'");
+		const tag = openingTag(sessionsBranch, 'SessionsPanel');
 		expect(tag).not.toMatch(/\bonRename\w*=/);
 	});
 });

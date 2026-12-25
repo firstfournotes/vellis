@@ -18,6 +18,8 @@
 	} from '$lib/playback-speed';
 	import { openPath } from '@tauri-apps/plugin-opener';
 	import { planOpenVideoExternally, videoViewMode } from '$lib/video-viewing';
+	import { isRemoteMedia } from '$lib/remote-media.svelte';
+	import { createRemotePlayback } from '$lib/remote-playback.svelte';
 	import {
 		LARGE_FRAME_STEP,
 		barCapabilities,
@@ -105,6 +107,7 @@
 		onPositionChange,
 		onDurationChange,
 		onDisplayed,
+		active = true,
 	}: {
 		/** 表示中のファイルの絶対 URI(file: / ssh:)。再生可否の判定と表示名に使う。 */
 		uri: string;
@@ -124,11 +127,13 @@
 		/** 実尺(秒)の持ち上げ。null =まだ判らない(鮮度の尺判定を止める=契約⑩)。 */
 		onDurationChange?: (sec: number | null) => void;
 		/**
-		 * 動画を表示できた(`<video>` の `loadedmetadata`)ときと、mkv/avi・ssh のプレースホルダを
+		 * 動画を表示できた(`<video>` の `loadedmetadata`)ときと、mkv/avi のプレースホルダを
 		 * 出したときに呼ぶ(要件#64 追補f 契約3・改訂 f-2)。再生の失敗(エラーの表示)では
 		 * 呼ばない。1 回開くごとに 1 回へ絞るのはページの側。
 		 */
 		onDisplayed?: () => void;
+		/** 要件92 契約14 の 2: このタブが表か。リモートの待ちの間に裏へ回ったら、読めても再生しない。 */
+		active?: boolean;
 	} = $props();
 
 	/** 長押しの初動までの待ち(ms)。押しっぱなしの意図が固まる程度に置く。 */
@@ -180,6 +185,8 @@
 
 	/** フレーム索引。null =この動画からは取れなかった(縮退・要件#37 契約⑦)。 */
 	let frameIndex = $state<FrameIndex | null>(null);
+	/** 索引を取り直した回数(Try Again。要件133)。 */
+	let frameIndexTries = $state(0);
 	let playing = $state(false);
 	let audioMuted = $state(false);
 	/**
@@ -245,6 +252,60 @@
 	 */
 	let stalledSeekRebuilt = false;
 
+	// --- リモート(ssh)の読み取り(要件133 契約5・11・12)。手元の動画では使わない ---
+	const playback = createRemotePlayback({
+		uri: () => uri,
+		src: () => src,
+		inline: () => mode === 'inline',
+		active: () => active,
+		element: () => video,
+		rebuild: (at) => {
+			if (at === null) videoGeneration += 1;
+			else rebuildStalledVideo(at);
+		},
+		// 1ms は、コマの時刻の丸めのずれ。
+		nextFrameTime: (time) =>
+			frameIndex ? (frameIndex.times[frameNumberForMediaTime(frameIndex, time + 0.001) + 1] ?? Infinity) : null,
+	});
+
+	const { player, analysis } = playback;
+	let remote = $derived(playback.remote);
+
+	function loadWaveform(event: MouseEvent): void {
+		// 帯のクリックはシーク。
+		event.stopPropagation();
+		// ボタンは消えるので、キー操作の受け口をペインに戻す。
+		pane?.focus();
+		analysis.confirm();
+	}
+
+	function tryAgain(): void {
+		loadFailed = false;
+		// 外れた要素の `pause` は届かない。止まった状態から、失敗した位置の絵を出す。
+		playing = false;
+		scrubbing = null;
+		requestedFrame = null;
+		stalledSeekRebuilt = false;
+		stalledSeekTarget = position > 0 && !initialSeekPending ? position : null;
+		if (stalledSeekTarget === null) initialSeekPending = true;
+		if (frameIndex === null) frameIndexTries += 1;
+		// 読めなかった波形も、再生と一緒にやり直す。
+		if (waveform?.state === 'unreadable') {
+			waveform = null;
+			analyzedSrc = null;
+		}
+		if (spectrumSource?.state === 'unreadable') {
+			spectrumSource = null;
+			spectrumAnalyzedSrc = null;
+		}
+		playback.retry();
+	}
+
+	/** 再生できなかった(要素の `error`)か、読めなかった。 */
+	let failed = $derived(loadFailed || player.failure !== null);
+	/** 再生のボタンが表すもの。待っている間は、読めたら再生するか。 */
+	let playIntended = $derived(player.held ? player.resumes : playing);
+
 	/** 解析結果。null =まだ解析していない(src が変わった直後・解析中)。 */
 	let waveform = $state<WaveformResult | null>(null);
 	let waveformAnalyzing = $state(false);
@@ -309,8 +370,12 @@
 	/** One peak-hold line per lane (contract 6). Reset by a seek; not drawn state. */
 	let peakHolds: PeakHold[] = [];
 	/** The movie's audio is read once per `src` for the waveform and the spectrum together (contract 9). */
-	const extractionShare = createExtractionShare(extractWaveformAudio);
+	const extractionShare = createExtractionShare((target) =>
+		isRemoteMedia(target) ? analysis.audioBytes(target) : extractWaveformAudio(target),
+	);
 	let spectrumNote = $derived(spectrumBandNote(spectrumSource, spectrumAnalyzing));
+	/** 読むか聞くボタンの文(要件133 契約14)。どちらの帯のボタンでも両方を作る。null= 出さない。 */
+	let spectrumLoadLabel = $derived(spectrumSource === null ? analysis.label : null);
 	/** The canvas height: the band minus the row of frequency labels under it. */
 	let spectrumCanvasHeight = $derived(Math.max(0, spectrumHeight - SPECTRUM_TICK_ROW_PX));
 	let spectrumLaneTotal = $derived(spectrumLaneCount(spectrumSource));
@@ -379,6 +444,7 @@
 	 * 純関数側に置き、ここは状態を渡すだけにする。
 	 */
 	let waveformNote = $derived(waveformBandNote(waveform, waveformAnalyzing));
+	let waveformLoadLabel = $derived(waveform === null ? analysis.label : null);
 	/**
 	 * ステレオのときだけ出す L/R ラベル(追補d)。縦位置はレーンの器と同じ値から取る。
 	 * 1段(mono・縮退)と縮退表示のときは出さない ―― 段が1つならラベルは何も足さない。
@@ -447,6 +513,7 @@
 		// まだ古い要素でありうる)。`video` は追跡しない ―― 追跡すると要素の差し替えの
 		// たびにこの effect が走り、再生状態や波形の控えまで捨ててしまう。
 		if (reopened) {
+			untrack(() => player.forgetPlay());
 			const el = untrack(() => video);
 			if (el) {
 				if (!el.paused) el.pause();
@@ -487,13 +554,13 @@
 		waveformWindowStart = 0;
 	});
 
-	// 設計どおりのプレースホルダ(ssh・mkv/avi)も、出した時点で「表示できた」に入れる
+	// 設計どおりのプレースホルダ(mkv/avi)も、出した時点で「表示できた」に入れる
 	// (要件#64 追補f 改訂 f-2)。追うのは uri だけ=その URI で作られた・URI が変わった時点で
 	// 呼ぶ。`loadFailed` は読まないので、再生の失敗(エラーの表示)の枝とは混ざらない。
 	// callback は追わない ―― 呼んだ先(ページ)の状態まで、この effect の依存に入れないため。
 	$effect(() => {
 		void uri;
-		if (mode === 'remote' || mode === 'unsupported-container') {
+		if (mode === 'unsupported-container') {
 			untrack(() => onDisplayed?.());
 		}
 	});
@@ -511,6 +578,7 @@
 	$effect(() => {
 		const target = uri;
 		void src;
+		void frameIndexTries;
 		if (mode !== 'inline') {
 			frameIndex = null;
 			return;
@@ -540,11 +608,13 @@
 	 * `loadedmetadata` を待ち、届いてから `detectAudioTrack` を引く(契約②)。
 	 *
 	 * 途中で打ち切られたら控えを戻す(次の実行が解析をやり直せるように)。
+	 *
+	 * リモートでは、再生が始められるようになってから読み、量が多ければ読む前に聞く(要件133 契約14)。
 	 */
 	$effect(() => {
 		const key = src;
-		const inline = mode === 'inline';
-		if (!inline || analyzedSrc === key) return;
+		const analyzable = playback.analyzable;
+		if (!analyzable || analyzedSrc === key) return;
 
 		const target = untrack(() => uri);
 		const el = untrack(() => video);
@@ -573,6 +643,7 @@
 				hasAudioTrack: detectAudioTrack(el),
 				decode: decodeWaveformAudio,
 				extract: seat.extract,
+				loadSource: remote ? seat.extract : undefined,
 			});
 			settled = true;
 			seat.leave();
@@ -600,9 +671,9 @@
 	 */
 	$effect(() => {
 		const key = src;
-		const inline = mode === 'inline';
+		const analyzable = playback.analyzable;
 		const wanted = spectrumShown;
-		if (!inline || !wanted || spectrumAnalyzedSrc === key) return;
+		if (!analyzable || !wanted || spectrumAnalyzedSrc === key) return;
 
 		const target = untrack(() => uri);
 		const el = untrack(() => video);
@@ -628,6 +699,7 @@
 				decode: decodeSpectrumAudio,
 				extract: seat.extract,
 				loadWav: extractWaveformAudio,
+				loadSource: remote ? seat.extract : undefined,
 			});
 			settled = true;
 			seat.leave();
@@ -1151,7 +1223,7 @@
 		let handle = 0;
 		let cancelled = false;
 		const onFrame = (_now: number, metadata: { mediaTime: number }) => {
-			report(metadata.mediaTime);
+			if (player.frameShown(metadata.mediaTime)) report(metadata.mediaTime);
 			if (!cancelled) handle = el.requestVideoFrameCallback(onFrame);
 		};
 		handle = el.requestVideoFrameCallback(onFrame);
@@ -1213,12 +1285,22 @@
 		const onStalled = () => {
 			timer = null;
 			if (!el.seeking || document.visibilityState !== 'visible') return;
+			if (remote) {
+				// 読めるのを待っているシークは、止まったのではない。再生中のシークも止まらない(直すのに作り直しは要らない)。
+				if (!el.paused) return;
+				if (player.status !== null) {
+					arm();
+					return;
+				}
+			}
 			// 1 つの行き先につき作り直しは 1 回まで(契約4)。作り直した要素でも止まったら、
 			// 利用者が新しくシークするまで何もしない。
 			if (stalledSeekRebuilt) return;
 			rebuildStalledVideo(el.currentTime);
 		};
 		const onSeeking = () => {
+			// リモートではシークが終わるまで長いことがある。その間、つまみを前の位置に戻さない。
+			if (remote) position = el.currentTime;
 			// 作り直しの戻し(`restoreStalledSeek`)は同じ行き先の続き。それ以外のシークは
 			// 新しいシークなので、作り直しの回数を 1 から数え直す(契約4)。
 			const restoring = stalledSeekRestoring;
@@ -1353,6 +1435,11 @@
 	}
 
 	function togglePlay(): void {
+		if (player.held) {
+			initialSeekPending = false;
+			player.togglePlay();
+			return;
+		}
 		const el = video;
 		if (!el) return;
 		initialSeekPending = false;
@@ -1432,6 +1519,7 @@
 
 		initialSeekPending = false;
 		if (!el.paused) el.pause();
+		player.forgetPlay();
 		const from = requestedFrame ?? frameNumberForMediaTime(index, position);
 		const target = stepFrame(index, from, frames);
 		requestedFrame = target;
@@ -1564,7 +1652,7 @@
 		onpointerdown={() => pane?.focus()}
 	>
 		<div class="video-stage" bind:this={stage}>
-			{#if mode === 'inline' && !loadFailed}
+			{#if mode === 'inline' && !failed}
 				<!--
 					src が変われば(別ファイル・ディスク上の変更による版数更新)プレーヤーごと
 					作り直す。前のファイルの再生位置や再生中の状態を持ち越さないため。作り直しの
@@ -1583,47 +1671,61 @@
 					内側の `{#key videoGeneration}` は、止まったシークの作り直し(要件#37 追補i)で
 					同じ `src` のまま要素だけを替えるためのもの。作り直した要素の `loadedmetadata` は
 					初期シークではなく、止まったシークの行き先へ戻す。
+
+					リモートでは、待ちの知らせを聞き始めてから、読み取りの id を付けた URL で置く
+					(webm は URL を渡さず、`player` が MediaSource をつなぐ。要件133 契約11)。
 				-->
-				{#key src}
-					{#key videoGeneration}
-						<!-- svelte-ignore a11y_media_has_caption -->
-						<!-- svelte-ignore a11y_click_events_have_key_events -->
-						<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-						<video
-							class="video"
-							bind:this={video}
-							{src}
-							preload="metadata"
-							muted={audioMuted}
-							onclick={togglePlay}
-							onloadedmetadata={(event) => {
-								const el = event.currentTarget;
-								applyPlaybackSpeed(el, playbackSpeed);
-								if (!restoreStalledSeek(el)) applyInitialSeek(el);
-								onDisplayed?.();
-							}}
-							onplay={() => (playing = true)}
-							onpause={() => (playing = false)}
-							onvolumechange={(event) => (audioMuted = event.currentTarget.muted)}
-							ondurationchange={(event) => {
-								const value = event.currentTarget.duration;
-								mediaDuration = Number.isFinite(value) ? value : 0;
-							}}
-							onerror={() => (loadFailed = true)}
-						></video>
+				{#if !remote || player.placed?.of === src}
+					{#key src}
+						{#key videoGeneration}
+							<!-- svelte-ignore a11y_media_has_caption -->
+							<!-- svelte-ignore a11y_click_events_have_key_events -->
+							<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+							<video
+								class="video"
+								bind:this={video}
+								src={remote ? player.placed?.src : src}
+								preload="metadata"
+								muted={audioMuted}
+								onclick={togglePlay}
+								onloadedmetadata={(event) => {
+									const el = event.currentTarget;
+									applyPlaybackSpeed(el, playbackSpeed);
+									if (!restoreStalledSeek(el)) applyInitialSeek(el);
+									onDisplayed?.();
+								}}
+								onplay={() => (playing = true)}
+								onpause={() => (playing = false)}
+								onvolumechange={(event) => (audioMuted = event.currentTarget.muted)}
+								ondurationchange={(event) => {
+									const value = event.currentTarget.duration;
+									mediaDuration = Number.isFinite(value) ? value : 0;
+								}}
+								onerror={() => {
+									if (!player.tookError()) loadFailed = true;
+								}}
+							></video>
+						{/key}
 					{/key}
-				{/key}
+				{/if}
+				{#if player.status !== null}
+					<!-- 要件133 契約12: リモートの読み取りを待っている。 -->
+					<p class="media-status" role="status">{player.status}</p>
+				{/if}
 			{:else}
 				<div class="video-placeholder">
 					<p class="video-message">
-						{#if mode === 'remote'}
-							Remote (ssh) videos cannot be played in the app ({fileName}).
+						{#if player.failure !== null}
+							Could not play this video ({fileName}). {player.failure}
 						{:else if loadFailed}
 							Could not play this video ({fileName}). The codec may be unsupported.
 						{:else}
 							This video format cannot be played in the app ({fileName}).
 						{/if}
 					</p>
+					{#if player.failure !== null}
+						<button type="button" class="toolbar-button" onclick={tryAgain}>Try Again</button>
+					{/if}
 					{#if externalPlan}
 						<button type="button" class="toolbar-button" onclick={openExternally}>
 							Open with Default App
@@ -1633,7 +1735,7 @@
 			{/if}
 		</div>
 
-		{#if mode === 'inline' && !loadFailed}
+		{#if mode === 'inline' && !failed}
 			<!--
 				自作コントロールバー(契約⑤)。音量スライダー・フルスクリーン・PiP・
 				AirPlay は置かない — 編集の下見に要るのは位置決めだけ。
@@ -1670,7 +1772,9 @@
 							style="height: {spectrumCanvasHeight}px"
 							aria-label="Audio spectrum at the playback position"
 						></canvas>
-						{#if spectrumNote}
+						{#if spectrumLoadLabel}
+							<button type="button" class="waveform-load" onclick={loadWaveform}>{spectrumLoadLabel}</button>
+						{:else if spectrumNote}
 							<span class="spectrum-note">{spectrumNote}</span>
 						{:else}
 							{#each spectrumLaneLabels as label (label.text)}
@@ -1763,7 +1867,9 @@
 							<div class="waveform-head" style="transform: translateX({waveformHeadX}px)"></div>
 						{/if}
 					</div>
-					{#if waveformNote}
+					{#if waveformLoadLabel}
+						<button type="button" class="waveform-load" onclick={loadWaveform}>{waveformLoadLabel}</button>
+					{:else if waveformNote}
 						<span class="waveform-note">{waveformNote}</span>
 					{:else}
 						<!--
@@ -1850,11 +1956,11 @@
 						<button
 							type="button"
 							class="video-button video-play"
-							title={playing ? 'Pause (Space)' : 'Play (Space)'}
+							title={playIntended ? 'Pause (Space)' : 'Play (Space)'}
 							onclick={togglePlay}
 						>
-							<Icon name={playing ? 'pause' : 'play'} size={26} />
-							<span class="control-label">{playing ? 'Pause' : 'Play'}</span>
+							<Icon name={playIntended ? 'pause' : 'play'} size={26} />
+							<span class="control-label">{playIntended ? 'Pause' : 'Play'}</span>
 						</button>
 
 						{#if capabilities.frameStepping}
@@ -2042,7 +2148,8 @@
 	 * 見出し行のボタン(Viewer の `.toolbar-button` と同じ= 24px・角丸 6px・縁は
 	 * border-strong・ホバーは地の上に `--color-bg-hover` を重ねる。要件#56 第2段)。
 	 */
-	.toolbar-button {
+	.toolbar-button,
+	.waveform-load {
 		height: 24px;
 		box-sizing: border-box;
 		padding: 0 10px;
@@ -2058,7 +2165,8 @@
 		white-space: nowrap;
 	}
 
-	.toolbar-button:hover {
+	.toolbar-button:hover,
+	.waveform-load:hover {
 		background-image: linear-gradient(var(--color-bg-hover), var(--color-bg-hover));
 	}
 
@@ -2123,6 +2231,7 @@
 		flex-direction: column;
 		align-items: center;
 		justify-content: center;
+		position: relative;
 		overflow: hidden;
 		padding: 16px;
 		background-color: var(--color-bg-base);
@@ -2139,6 +2248,27 @@
 		flex: 0 1 auto;
 		min-height: 0;
 		max-width: 100%;
+	}
+
+	/* リモートの読み取りの待ち(要件133 契約12)。再生面に重ねる。 */
+	.media-status {
+		position: absolute;
+		top: 50%;
+		left: 50%;
+		transform: translate(-50%, -50%);
+		max-width: calc(100% - 32px);
+		box-sizing: border-box;
+		margin: 0;
+		padding: 6px 12px;
+		border: 1px solid var(--color-border);
+		border-radius: 6px;
+		background-color: var(--color-bg-raised);
+		font-size: var(--text-sm);
+		color: var(--color-text-secondary);
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		pointer-events: none;
 	}
 
 	.video-placeholder {
@@ -2269,6 +2399,14 @@
 		font-size: var(--text-sm);
 		color: var(--color-text-muted);
 		pointer-events: none;
+	}
+
+	/* リモートの大きなファイルの波形を読むか聞くボタン(要件133 契約14)。見出し行・Try Again のボタンと同じ見た目で、帯の真ん中に置く。 */
+	.waveform-load {
+		position: absolute;
+		top: 50%;
+		left: 50%;
+		transform: translate(-50%, -50%);
 	}
 
 	.video-waveform {

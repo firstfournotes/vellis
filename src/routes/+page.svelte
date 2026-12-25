@@ -4,9 +4,9 @@
 	import ContextMenu from '../components/ContextMenu.svelte';
 	import FindInFolder from '../components/FindInFolder.svelte';
 	import RecentFiles from '../components/RecentFiles.svelte';
-	import TmuxPanel from '../components/TmuxPanel.svelte';
-	import AgentSessionsPanel from '../components/AgentSessionsPanel.svelte';
+	import SessionsPanel from '../components/SessionsPanel.svelte';
 	import BranchesView from '../components/BranchesView.svelte';
+	import KeyboardShortcutsView from '../components/KeyboardShortcutsView.svelte';
 	import GoToBar from '../components/GoToBar.svelte';
 	import StatusBar from '../components/StatusBar.svelte';
 	import InstructionDialog from '../components/InstructionDialog.svelte';
@@ -20,10 +20,13 @@
 	import Sidebar from '../components/layout/Sidebar.svelte';
 	import SideDivider from '../components/layout/SideDivider.svelte';
 	import MainArea from '../components/layout/MainArea.svelte';
+	import TabStrip from '../components/layout/TabStrip.svelte';
 	import WebTabView from '../components/WebTabView.svelte';
 	import { webOverlay, resetWebTabsOnce } from '$lib/web-tab/overlay.svelte';
 	import {
+		MENU_OPEN_FILE_IN_BROWSER_EVENT,
 		MENU_OPEN_FILE_ON_WEB_EVENT,
+		MENU_OPEN_REPOSITORY_IN_BROWSER_EVENT,
 		MENU_OPEN_REPOSITORY_ON_WEB_EVENT,
 		MENU_OPEN_URL_EVENT,
 		announceWebMenuState,
@@ -63,9 +66,7 @@
 	import {
 		MENU_CLOSE_TAB_EVENT,
 		MENU_MOVE_TAB_TO_NEW_WINDOW_EVENT,
-		MENU_NEW_TERMINAL_TAB_EVENT,
-		MENU_NEW_TMUX_SESSION_EVENT,
-		MENU_NEW_AGENT_SESSION_EVENT,
+		MENU_NEW_SESSION_EVENT,
 		MENU_NEXT_TAB_EVENT,
 		MENU_PREVIOUS_TAB_EVENT,
 		MENU_SPLIT_RIGHT_EVENT,
@@ -74,12 +75,13 @@
 		MENU_FOCUS_GROUP_DIRECTION_EVENT,
 		MENU_MAXIMIZE_GROUP_EVENT,
 		MENU_BRANCHES_EVENT,
+		MENU_KEYBOARD_SHORTCUTS_EVENT,
 		installFocusNeighborKey,
 		type TabMenuItemId
 	} from '$lib/layout/tab-menu';
 	import { canSplit, leafOrder, type NeighborDirection } from '$lib/layout/group-tree';
 	import { clearBell, ringBell, type BellMarks } from '$lib/layout/terminal-tabs';
-	import { terminalTargetOf, treeDropPaths, type GroupDropTarget } from '$lib/layout/drop';
+	import { sshUriHost, terminalTargetOf, treeDropPaths, type GroupDropTarget } from '$lib/layout/drop';
 	import { restoreScrollTops } from '$lib/layout/scroll-restore';
 	import type { DragPayload } from '../stores/drag.svelte';
 	import {
@@ -94,15 +96,17 @@
 	import {
 		TMUX_REMOTE_SESSION_RENAMED_EVENT,
 		TMUX_REVEAL_TAB_EVENT,
+		TMUX_NOT_INSTALLED_MESSAGE,
 		TMUX_SESSION_RENAMED_EVENT,
-		shouldPollTmux,
+		type TmuxLaunch,
 		type TmuxRemoteSessionRenamed,
 		type TmuxSessionRenamed
 	} from '$lib/tmux-panel';
 	import { announceTabState, registerTabStateReporter } from '$lib/layout/tab-state';
 	import { contentTitle, keepsMounted } from '$lib/layout/tab-content';
 	import { AGENTS_SHOW_TERMINAL_EVENT, type SshHostList } from '$lib/agents/snapshot';
-	import { MENU_SSH_MACHINES_EVENT } from '$lib/dashboard-tmux';
+	import { MENU_SSH_MACHINES_EVENT, REMOTE_TMUX_NOT_INSTALLED_MESSAGE } from '$lib/dashboard-tmux';
+	import type { DashboardMachine } from '$lib/remote-folders';
 	import { AGENTS_OPEN_ROW_EVENT, NOT_UNDER_THIS_FOLDER_NOTICE, type AgentsOpenRow } from '$lib/agents/agent-root';
 	import { openAgentRow } from '$lib/agents/agent-panel-open';
 	import { confirmClosingTerminals, handleCloseRequestedWithTerminals } from '$lib/terminal-close';
@@ -131,7 +135,7 @@
 		toDocumentUri
 	} from '$lib/html-link';
 	import { openUrl, revealItemInDir } from '@tauri-apps/plugin-opener';
-	import { openLinkInWebTab, setExternalLinkTarget } from '$lib/external-link';
+	import { isGitHostLink, openLinkInWebTab, setExternalLinkTarget } from '$lib/external-link';
 	import { imageSrcWithVersion } from '$lib/image-watch';
 	import { panelRegistry, type PanelId, type Side } from '$lib/layout/panel-registry';
 	import {
@@ -199,7 +203,9 @@
 	import type { NewWindowAction } from '$lib/context-menu';
 	import { MENU_FIND_EVENT } from '$lib/find-in-document';
 	import { MENU_FIND_IN_FOLDER_EVENT, shouldShowFindInFolder } from '$lib/find-in-folder';
+	import { isShortcut } from '$lib/shortcuts';
 	import { parentUri } from '$lib/uri';
+	import { sanitizeUntrustedMessage } from '$lib/untrusted-text';
 	import { MENU_GO_TO_EVENT, revealPath } from '$lib/go-to-path';
 	import {
 		MENU_RECENT_FILES_EVENT,
@@ -256,6 +262,7 @@
 	import { effectiveMode, registerUiChromeListeners, restoreUiChrome } from '$lib/ui-chrome';
 	import { loadAlertVisibility, registerAlertVisibilityListeners } from '$lib/alert-visibility';
 	import { loadSpectrumShown, registerSpectrumVisibilityListeners } from '$lib/spectrum-visibility';
+	import { isImeKey } from '$lib/ime-key';
 	import type { PageData } from './$types';
 	import '../styles/theme.css';
 	import '../styles/app.css';
@@ -422,6 +429,8 @@
 	// whenever Go ▸ Dashboard swaps the window's view for it. `returnable` = there is a
 	// root the user chose behind it to go back to (Go ▸ Dashboard / Escape, 契約4).
 	// The launch's, a failed init's and New Window's Dashboard cannot go back (w).
+	/** 要件129 契約1: この窓の Dashboard が結びついた ssh のマシン(init_window の答え)。root を開いたら null。 */
+	let dashboardMachine = $state<DashboardMachine | null>(null);
 	let rootPicker = $state<{
 		open: boolean;
 		returnable: boolean;
@@ -431,6 +440,16 @@
 	// (後ろで attach しない・閉じて表に出たときに付く/付け直す)。kept の snippet は rootPicker を直接見ない約束
 	// (terminal-tabs.page-wiring: Dashboard の間に TerminalView を外さない)なので、名前を分けてここで読む。
 	const tabsCovered = $derived(rootPicker.open);
+	/** 要件130: 戻れない Dashboard の窓で、Help ▸ Keyboard Shortcuts を選んだ(閉じる・Go ▸ Dashboard で下ろす)。 */
+	let shortcutsRequested = $state(false);
+	/**
+	 * 要件130 契約1 の 3: 戻れない Dashboard(root をまだ選んでいない窓)の代わりに、Keyboard Shortcuts のタブ 1 つだけを見せている間。
+	 * `rootPicker.open` は真のままなので、選んでいない仮の root は題・サイドバー・控えに出ない。`workspace` には触らない: 後ろには
+	 * reload の前のタブが文書を開かずに戻してあることがあり(`frontTabPending`)、root の無い窓で表にすると開けない文書を読みに行く。
+	 */
+	const shortcutsOverDashboard = $derived(rootPicker.open && !rootPicker.returnable && shortcutsRequested);
+	/** 要件130: Help ▸ Keyboard Shortcuts を選んだ回数。変わるたびに一覧の絞り込みの欄へフォーカスが入る。 */
+	let shortcutsFocusRequest = $state(0);
 	// 要件#14: 新版の告知バナー。null = 出ていない。ウインドウごとの state
 	// なので、閉じるのはこの窓のバナーだけ(他の窓は出たまま)。保存しない
 	// ので、次回起動時のチェックでまた出る。
@@ -854,8 +873,9 @@
 		if (!windowState.root || rootPicker.open) return;
 		// 要件76 契約1(P2-1): ターミナルのタブ(グループの外に平らに置く種類)の枠には Go to バーが描かれないので、右隣に空のタブを
 		// 作って表にし、そこでバーを開く(New Tab と同じ道。ターミナルは閉じない)。要件92 第3段b で文書も部品を持ち続ける
-		// (keepsMounted)ようになったので、ターミナルかどうかで見分ける。
-		if (activeTab(workspace.state).content.kind === 'terminal') {
+		// (keepsMounted)ようになったので、ターミナルかどうかで見分ける。要件111 契約9: セッションのタブ(tmux)も同じ。
+		const front = activeTab(workspace.state).content;
+		if (front.kind === 'terminal' || front.kind === 'tmux') {
 			workspace.newEmptyTab();
 			await tick();
 		}
@@ -1098,7 +1118,8 @@
 		if (!goToOpen) return;
 		const onKeyDown = (e: KeyboardEvent) => {
 			if (e.key !== 'Escape') return;
-			if (e.isComposing || goToComposing) return;
+			// Issue #1034: also the Escape that cancels a conversion (keyCode 229 after compositionend).
+			if (isImeKey(e) || goToComposing) return;
 			e.preventDefault();
 			e.stopImmediatePropagation();
 			closeGoTo();
@@ -1437,9 +1458,11 @@
 		if (mode !== 'app') return;
 		e.preventDefault();
 		// 要件92 追補b 契約 3: リンクの上なら、Vellis の中で開ける行き先を先頭の Open in New Tab に渡す(外の URL・`#…` は null)。
+		// 要件131 契約2 の 4: Git のホストの URL は原文のまま渡し、先頭が Open in Browser になる。
 		const docUri = windowState.currentDocument?.uri ?? null;
 		const anchor = target?.closest('a[href]') ?? null;
-		const linkUri = anchor !== null && docUri !== null ? openableLinkUri(anchor.getAttribute('href'), docUri) : null;
+		const href = anchor?.getAttribute('href') ?? '';
+		const linkUri = docUri === null ? null : (openableLinkUri(href, docUri) ?? (isGitHostLink(href) ? href : null));
 		contextMenu.openViewerAt(e.clientX, e.clientY, docUri, linkUri);
 	}
 
@@ -1494,6 +1517,8 @@
 		expanded_dirs: string[];
 		/** Move Tab to New Window で運ばれた Web のタブの URL(要件93 契約9 の 3)。それ以外の窓は null。 */
 		web_url: string | null;
+		/** 要件129 契約1: この窓の Dashboard が結びついた ssh のマシン(Agents の窓のマシンの New Window)。それ以外は null。 */
+		dashboard_machine: DashboardMachine | null;
 	};
 
 	type MarkFilterMode = 'all' | 'drift';
@@ -1542,6 +1567,8 @@
 	 * the same state.
 	 */
 	function applyRoot(res: RootPayload) {
+		// 要件129 契約1 の 4: root を開いたら普通の窓(Rust の側も set_root が窓の結びつきを消す)。
+		dashboardMachine = null;
 		windowState.applyRoot(res.root_uri, res.entries, res.document_retained);
 		rootPicker = { ...rootPicker, open: false, returnable: false, error: null };
 	}
@@ -1629,8 +1656,9 @@
 		rootPicker = { ...rootPicker, open: false, returnable: false, error: null };
 	}
 
-	/** Go ▸ Dashboard と Escape(契約4)。戻る先の無い Dashboard では何もしない((w))。 */
+	/** Go ▸ Dashboard と Escape(契約4)。戻る先の無い Dashboard では何もしない((w))。その上の Keyboard Shortcuts は下げる(要件130)。 */
 	function handleDashboardTrigger(trigger: 'menu' | 'escape') {
+		shortcutsRequested = false;
 		const next = toggleDashboard({ open: rootPicker.open, returnable: rootPicker.returnable }, trigger);
 		if (next.open === rootPicker.open) return;
 		if (next.open) openDashboard();
@@ -1827,10 +1855,11 @@
 
 	/**
 	 * File ▸ Close Tab(Command + W)= 今のタブを閉じる(契約10 の 1)。Dashboard の間は閉じるタブが画面に無いので、以前の
-	 * Command + W と同じく窓を閉じる(後ろのタブには当てない)。
+	 * Command + W と同じく窓を閉じる(後ろのタブには当てない)。Dashboard の代わりに Keyboard Shortcuts を見せている間は、それを閉じて Dashboard に戻る。
 	 */
 	function closeTabFromMenu() {
-		if (rootPicker.open) void closeWindowFromDashboard();
+		if (shortcutsOverDashboard) shortcutsRequested = false;
+		else if (rootPicker.open) void closeWindowFromDashboard();
 		else void closeTabsConfirmed([workspace.activeTabId]);
 	}
 
@@ -1932,10 +1961,15 @@
 		return sshHostsByTab(terminalSessions, sshHostsBySession);
 	});
 	/**
-	 * 表のタブがターミナル(kind `terminal`)か。tmux・claude-attach などのタブは ssh の判定に入れない(契約3 の 1)。
-	 * 真偽だけを $derived にし、タブの中身が変わっても種類が変わらなければ知らせ直さない。
+	 * 表のタブがターミナル(kind `terminal`)か、要件111 契約9 のこの Mac のセッションのタブ(kind `tmux`・host なし)か。
+	 * claude-attach などのタブと、ssh の root の窓のリモートの tmux のタブ(host あり。見出しの `tabLabels` と同じく外す)は
+	 * ssh の判定に入れない(要件107 契約3 の 1・要件111 P2)。真偽だけを $derived にし、タブの中身が変わっても種類が変わらなければ
+	 * 知らせ直さない。
 	 */
-	const frontTabIsTerminal = $derived(workspace.state.tabs[workspace.activeTabId]?.content.kind === 'terminal');
+	const frontTabContent = $derived(workspace.state.tabs[workspace.activeTabId]?.content);
+	const frontTabIsTerminal = $derived(
+		frontTabContent?.kind === 'terminal' || (frontTabContent?.kind === 'tmux' && frontTabContent.host === undefined)
+	);
 	/** フォーカスのタブのホスト(Dashboard の間・ターミナルのタブでない・ssh でなければ null)。帯の文字に足す。 */
 	const focusedSshHost = $derived(
 		(rootPicker.open || !frontTabIsTerminal ? null : sshHostsOfTabs[workspace.activeTabId]) ?? null
@@ -2025,21 +2059,13 @@
 	}
 
 	/**
-	 * File ▸ New Terminal Tab(Control + Shift + Backquote=読み替え 3): フォーカス中のグループの今のタブの右隣にターミナルの
-	 * タブを作る。root の無い窓(Dashboard の間)では何もしない。
-	 */
-	function openNewTerminalTab() {
-		if (rootPicker.open || !windowState.root) return;
-		workspace.newTerminalTab();
-	}
-
-	/**
-	 * 要件76 ステージ2(AC-76-33): ツリーのフォルダの右クリック Open in Terminal。そのフォルダで始まるターミナルのタブを今のタブの
-	 * 右隣に開く。root の無い窓(Dashboard の間)では何もしない。ssh の root でも同じ(root の配下かは Rust が確かめる=契約5)。
+	 * 要件76 ステージ2(AC-76-33): ツリーのフォルダの右クリック Open in Terminal。root の無い窓(Dashboard の間)では何もしない。
+	 * 要件111 契約9・19: どの root でも、そのフォルダで始まる Terminal のセッション(tmux)を作って開く(createSession)。ssh の root の
+	 * 窓では接続先の tmux に作る。root の配下かは Rust が確かめる(手元= new_session_cwd・ssh の root= new_remote_session_cwd)。
 	 */
 	function openFolderInTerminal(folder: string) {
 		if (rootPicker.open || !windowState.root) return;
-		workspace.openInTerminal(folder);
+		void createSession('shell', folder);
 	}
 
 	/**
@@ -2079,6 +2105,19 @@
 	function openBranchesTab() {
 		if (rootPicker.open || !windowState.root) return;
 		workspace.openBranchesTab();
+	}
+
+	/**
+	 * Help ▸ Keyboard Shortcuts(要件130 契約1・2): 一覧のタブを表にする。Dashboard が出ていても見せる: 戻れる Dashboard は閉じ、
+	 * 戻れない Dashboard は閉じずに、窓のタブとは別に一覧だけを代わりに見せる(`shortcutsOverDashboard`)。
+	 */
+	function openKeyboardShortcuts() {
+		shortcutsFocusRequest += 1;
+		shortcutsRequested = rootPicker.open && !rootPicker.returnable;
+		if (shortcutsRequested) return;
+		// 閉じる前にタブを替える: 離れる文書の表示の控えは openDashboard が取ってあり、Dashboard の間は取り直さない(rememberTabView)。
+		workspace.openShortcutsTab();
+		if (rootPicker.open && rootPicker.returnable) closeDashboard();
 	}
 
 	/**
@@ -2125,8 +2164,8 @@
 	// 中身の部品は terminal と同じ TerminalView(tmux の口で attach する)。閉じるときの確認と Command + Q の「実行中」は
 	// terminal だけ(terminalTabs は tmux を含まない=契約7 の 3)。
 
-	/** TMUX パネルの実体(File ▸ New tmux Session の名前の入力欄の口)。 */
-	let tmuxPanel = $state<ReturnType<typeof TmuxPanel> | undefined>(undefined);
+	/** Sessions のパネルの実体(要件111。File ▸ New Session… の種類のメニュー・作った後の読み直し・1 行の口)。 */
+	let sessionsPanel = $state<ReturnType<typeof SessionsPanel> | undefined>(undefined);
 
 	/** 窓が前面か(契約4 の 5: 前面でないあいだは一覧を取り直さない)。onFocusChanged が更新する。 */
 	let windowFocused = $state(true);
@@ -2169,7 +2208,7 @@
 				console.warn('tmux_reveal failed; opening a new tab', err);
 			}
 			if (revealed) return;
-			// 待つ間にこの窓でタブができていれば(File ▸ New tmux Session など)そちらを表にする。
+			// 待つ間にこの窓でタブができていれば(File ▸ New Session… など)そちらを表にする。
 			const opened = findTmuxTab(workspace.state, session);
 			if (opened !== null) {
 				void workspace.activate(opened);
@@ -2219,40 +2258,11 @@
 
 	/**
 	 * 要件108: tmux のセッションを開く。host があればその SSH のマシンのリモートの tmux のタブ(openRemoteTmuxTab)、無ければ
-	 * この Mac の openTmuxTab(TmuxPanel の onOpen・AgentSessionsPanel の onOpenTmux)。
+	 * この Mac の openTmuxTab(Sessions のパネルの onOpenTmux)。
 	 */
 	function openTmuxTabOn(session: string, detachOthers: boolean, host?: string) {
 		if (host) void openRemoteTmuxTab(host, session, detachOthers);
 		else void openTmuxTab(session, detachOthers);
-	}
-
-	/**
-	 * 要件98 契約7: Dashboard の tmux の行で root を開いた後(onOpened の後)に、その窓に tmux のタブを作る。onOpened が
-	 * Dashboard を閉じて root を替えたのを画面に反映してから(openTmuxTab は Dashboard の間は何もしない)。
-	 */
-	async function openTmuxFromDashboard(session: string, detachOthers: boolean) {
-		await tick();
-		await openTmuxTab(session, detachOthers);
-	}
-
-	/** 要件98 契約14: openTmuxFromDashboard の SSH のマシンの版(root は Dashboard が ssh:// に替えた後)。 */
-	async function openRemoteTmuxFromDashboard(host: string, session: string, detachOthers: boolean) {
-		await tick();
-		await openRemoteTmuxTab(host, session, detachOthers);
-	}
-
-	/**
-	 * 要件98 契約7 の 1: Dashboard の tmux の行を押したとき、この窓のタブがそのセッションを持っていれば(まだ attach して
-	 * いない=表にしていないタブも)Dashboard を閉じてそのタブを表にする(root は替えない)。持っていなければ false。
-	 */
-	function revealLocalTmuxFromDashboard(session: string, host?: string): boolean {
-		if (!rootPicker.returnable || !windowState.root) return false;
-		// 要件98 契約14: host を渡したときは、その SSH のマシンのセッションのタブだけ。
-		const tab = findTmuxTab(workspace.state, session, host);
-		if (tab === null) return false;
-		closeDashboard();
-		void workspace.activate(tab);
-		return true;
 	}
 
 	/** openTmuxTab / openRemoteTmuxTab が tmux_reveal の答えを待っているセッション名(SSH のマシンのものは host と名前)。 */
@@ -2262,7 +2272,7 @@
 
 	/** `agents_ssh_hosts` の答え(~/.ssh/config のホストと選んだマシン)。読めるまで null。 */
 	let sshHosts = $state<SshHostList | null>(null);
-	/** File ▸ SSH Machines… / Dashboard の Add SSH Machine… で開く Machines のシート。 */
+	/** File ▸ SSH Machines… で開く Machines のシート。 */
 	let machinesSheetOpen = $state(false);
 
 	function loadSshHosts() {
@@ -2273,7 +2283,7 @@
 			.catch((err) => console.warn('agents_ssh_hosts failed:', err));
 	}
 
-	/** File ▸ SSH Machines… と Add SSH Machine…: 同じシートを開き、一覧を読み直す。 */
+	/** File ▸ SSH Machines…: シートを開き、一覧を読み直す。 */
 	function openMachinesSheet() {
 		machinesSheetOpen = true;
 		loadSshHosts();
@@ -2292,11 +2302,6 @@
 			.finally(loadSshHosts);
 	}
 
-	// Dashboard が出るたびに一覧を読み直す(Agents の窓で変えた分も、その tmux を出すため)。
-	$effect(() => {
-		if (rootPicker.open) untrack(loadSshHosts);
-	});
-
 	/**
 	 * 契約8 の 2・3: 付け直せなかった(セッションが無い・tmux が無い)tmux のタブを空のタブに戻し、1 行で知らせる。
 	 * 要件98: リモートのタブは、つながらない・読めない・登録から外れただけなら残す(TerminalView が 1 行を書き、次に表に
@@ -2310,31 +2315,55 @@
 	}
 
 	/**
-	 * File ▸ New tmux Session(Control + Shift + T=契約2 の 2): TMUX パネルを出し(隠していれば出す・畳んでいれば開く)、名前の
-	 * 入力欄を開く。root の無い窓(Dashboard の間)では何もしない。
+	 * 要件111 契約7: File ▸ New Session…(Control + Shift + T): Sessions のパネルを出し(隠していれば出す・畳んでいれば開く)、
+	 * 種類のメニュー(Claude Code / Codex / Terminal)を開く。root の無い窓(Dashboard の間)では何もしない。
 	 */
-	async function openNewTmuxSession() {
+	async function openNewSessionMenu() {
 		if (rootPicker.open || !windowState.root) return;
-		revealPanel('tmux');
+		revealPanel('sessions');
 		await tick();
-		tmuxPanel?.openNameInput();
+		sessionsPanel?.openLaunchMenu();
 	}
 
-	// --- Agents のパネル(要件102) -----------------------------------------------------
-
-	/** AGENTS パネルの実体(File ▸ New Agent Session… の種類のメニューの口)。 */
-	let agentsPanel = $state<ReturnType<typeof AgentSessionsPanel> | undefined>(undefined);
+	/** 要件108: ssh の root(`ssh://<マシン>/<パス>`)のマシン(Rust の ssh_root_target と同じ切り方)。手元の root は null。 */
+	function sshRootMachine(root: string): string | null {
+		return sshUriHost(root);
+	}
 
 	/**
-	 * File ▸ New Agent Session…(Control + Shift + A=契約2 の 2): AGENTS パネルを出し(隠していれば出す・畳んでいれば開く)、
-	 * 種類のメニュー(Claude Code / Codex)を開く。root の無い窓(Dashboard の間)では何もしない(契約2 の 4)。
+	 * 要件111 契約7・9: 種類(Claude Code / Codex / Terminal)を選んだセッションを、名前を聞かずに既定の名前で作り(名前は Rust が
+	 * 決める=空で送る)、フォーカス中のグループの今のタブの右に開く。`folder`: Open in Terminal のフォルダ(そこで始める)。ssh の
+	 * root の窓では接続先の tmux に作り、そのマシンのタブで開く(要件108)。作れなかった(tmux が無い・root の外…)ときは Sessions の
+	 * パネルに 1 行を出し、タブは作らない(契約10)。root の無い窓では何もしない。
 	 */
-	async function openNewAgentSession() {
+	async function createSession(launch: TmuxLaunch, folder?: string) {
 		if (rootPicker.open || !windowState.root) return;
-		revealPanel('agents');
-		await tick();
-		agentsPanel?.openLaunchMenu();
+		// 要件108: 作り始めの root。ssh の root で作っている間に root が替わったら、答えが来てもタブも 1 行も出さない(手元の窓は対象外)。
+		const root = windowState.root;
+		const machine = sshRootMachine(windowState.root);
+		try {
+			const created = await invoke<{ id: string; name: string }>('tmux_new_session', { name: '', launch, folder });
+			sessionsPanel?.refreshSessions();
+			if (machine !== null && windowState.root !== root) return;
+			if (machine === null) await openTmuxTab(created.name, false);
+			else await openRemoteTmuxTab(machine, created.name, false);
+		} catch (err) {
+			if (machine !== null && windowState.root !== root) return;
+			// 契約10: 作れなかった 1 行は Sessions のパネルに出す(隠していれば出す)。tmux が無いときは、パネルが読み直して
+			// 自分の 2 行(tmux-notice)を出すので、同じ文を重ねない(要件111 P6)。
+			revealPanel('sessions');
+			await tick();
+			const msg = err instanceof Error ? err.message : String(err);
+			// 要件111 契約19: 接続先に tmux が無い(Rust の答えは REMOTE_TMUX_NOT_INSTALLED_MESSAGE)ときも同じく、パネルの 2 行に任せる。
+			if (msg === TMUX_NOT_INSTALLED_MESSAGE || msg === REMOTE_TMUX_NOT_INSTALLED_MESSAGE) {
+				sessionsPanel?.refreshSessions();
+			} else {
+				sessionsPanel?.showNotice(msg);
+			}
+		}
 	}
+
+	// --- Agents の行(要件102・103) -----------------------------------------------------
 
 	/**
 	 * 契約7 の 3: Background の行を押した(Rust が `claude agents --json` の id を返した)。この窓で既につないでいればそのタブを表にし、
@@ -2370,11 +2399,14 @@
 		});
 	}
 
-	/** 要件103 契約4 の 3: 開けなかった行の 1 行は AGENTS パネルに出す(隠していれば出す)。パネルを出すのはこのときだけ。 */
+	/**
+	 * 要件103 契約4 の 3: 開けなかった行の 1 行は Sessions のパネル(要件111)に出す(隠していれば出す)。パネルを出すのはこのときと
+	 * 作れなかったときだけ。
+	 */
 	async function showAgentsNotice(text: string) {
-		revealPanel('agents');
+		revealPanel('sessions');
 		await tick();
-		agentsPanel?.showNotice(text);
+		sessionsPanel?.showNotice(text);
 	}
 
 	/**
@@ -2488,23 +2520,45 @@
 		openNewWebTab(webRepository.webUrl);
 	}
 
-	/** File ▸ Open File on Web・ツリーの Open on Web(契約2 の 2・5・契約6 の 1): その文書 / フォルダのページ。 */
-	async function openOnWeb(uri: string, dir: boolean) {
-		if (rootPicker.open) return;
-		let page: WebPageUrl | null;
-		try {
-			page = await invoke<WebPageUrl | null>('web_tab_page_url', { uri, dir });
-		} catch {
-			page = null;
-		}
-		if (page === null) return;
-		openNewWebTab(page.url, page.notice);
+	/** File ▸ Open Repository in Browser(要件131 契約1 の 1): 同じページを既定のブラウザで開く。 */
+	function openRepositoryInBrowser() {
+		if (rootPicker.open || webRepository === null) return;
+		openPageInBrowser(webRepository.webUrl);
 	}
 
-	function openFileOnWeb() {
+	function openPageInBrowser(url: string) {
+		openUrl(url).catch((err) => console.warn(`Failed to open ${url} in the browser:`, err));
+	}
+
+	/** その文書 / フォルダのページの URL。作れない・root を選ぶ画面の間は null。 */
+	async function webPageOf(uri: string, dir: boolean): Promise<WebPageUrl | null> {
+		if (rootPicker.open) return null;
+		try {
+			return await invoke<WebPageUrl | null>('web_tab_page_url', { uri, dir });
+		} catch {
+			return null;
+		}
+	}
+
+	/** File ▸ Open File on Web・ツリーの Open on Web(契約2 の 2・5・契約6 の 1): その文書 / フォルダのページ。 */
+	async function openOnWeb(uri: string, dir: boolean) {
+		const page = await webPageOf(uri, dir);
+		if (page !== null) openNewWebTab(page.url, page.notice);
+	}
+
+	/**
+	 * File ▸ Open File in Browser・ツリーの Open in Browser(要件131 契約1 の 2・3)。既定のブランチに替わった知らせは、出す帯が
+	 * 無いので出さない(契約1 の 5)。
+	 */
+	async function openInBrowser(uri: string, dir: boolean) {
+		const page = await webPageOf(uri, dir);
+		if (page !== null) openPageInBrowser(page.url);
+	}
+
+	/** File の 2 項目: 表のタブの文書のページを `open`(openOnWeb か openInBrowser)で開く。文書でなければ何もしない。 */
+	function openFrontFile(open: typeof openOnWeb) {
 		const content = activeTab(workspace.state).content;
-		if (content.kind !== 'document') return;
-		void openOnWeb(content.uri, false);
+		if (content.kind === 'document') void open(content.uri, false);
 	}
 
 	/**
@@ -2657,7 +2711,7 @@
 			return;
 		}
 		if (payload.kind !== 'tree') return;
-		const terminalId = terminalTargetOf(workspace.state, target);
+		const terminalId = terminalTargetOf(workspace.state, target, payload.uri);
 		if (terminalId !== null) {
 			await workspace.focusGroup(target.groupId);
 			terminalViews[terminalId]?.insertDroppedPaths(treeDropPaths([payload.uri]));
@@ -2718,11 +2772,10 @@
 				if (!rootPicker.open) void workspace.nextTab();
 			}),
 			listen(MENU_MOVE_TAB_TO_NEW_WINDOW_EVENT, () => void moveTabToNewWindow(workspace.activeTabId)),
-			listen(MENU_NEW_TERMINAL_TAB_EVENT, () => openNewTerminalTab()),
-			listen(MENU_NEW_TMUX_SESSION_EVENT, () => void openNewTmuxSession()),
+			// 要件111 契約7: File ▸ New Session… は Sessions のパネルの種類のメニューを開く。
+			listen(MENU_NEW_SESSION_EVENT, () => void openNewSessionMenu()),
 			// 要件98 契約11: File ▸ SSH Machines… は前面の窓に Machines のシートを開く(Dashboard の Add SSH Machine… と同じ)。
 			listen(MENU_SSH_MACHINES_EVENT, () => openMachinesSheet()),
-			listen(MENU_NEW_AGENT_SESSION_EVENT, () => void openNewAgentSession()),
 			// 契約6 の 1: ほかの窓のクリックで、この窓のそのタブを表にする(Rust が窓を前に出した後に届く)。
 			// 要件98 契約7: Dashboard の下のタブは見えないので、Dashboard が開いていれば閉じてからタブを表にする(Dashboard の tmux の行から来たときも)。
 			listen<{ terminalId: number }>(TMUX_REVEAL_TAB_EVENT, (event) => {
@@ -2747,7 +2800,9 @@
 			}),
 			listen(MENU_OPEN_URL_EVENT, () => openNewWebTab('')),
 			listen(MENU_OPEN_REPOSITORY_ON_WEB_EVENT, () => openRepositoryOnWeb()),
-			listen(MENU_OPEN_FILE_ON_WEB_EVENT, () => openFileOnWeb()),
+			listen(MENU_OPEN_REPOSITORY_IN_BROWSER_EVENT, () => openRepositoryInBrowser()),
+			listen(MENU_OPEN_FILE_ON_WEB_EVENT, () => openFrontFile(openOnWeb)),
+			listen(MENU_OPEN_FILE_IN_BROWSER_EVENT, () => openFrontFile(openInBrowser)),
 			// 要件92 第3段a 契約11・21: View ▸ Split Right / Split Down(Dashboard の間は何もしない)。
 			listen(MENU_SPLIT_RIGHT_EVENT, () => {
 				if (!rootPicker.open) workspace.splitGroup('right');
@@ -2768,6 +2823,7 @@
 			}),
 			// 要件96 契約1 の 1: View ▸ Branches。
 			listen(MENU_BRANCHES_EVENT, () => openBranchesTab()),
+			listen(MENU_KEYBOARD_SHORTCUTS_EVENT, () => openKeyboardShortcuts()),
 			// 要件96 契約6 の 3: Install の終了の関門。この窓の保存していない文書を聞き、答えと控えを Rust へ返す。
 			listen<{ attempt: string }>(BRANCHES_INSTALL_GATE_EVENT, (e) => void answerInstallGateOfWindow(e.payload.attempt))
 		]).then((offs) => {
@@ -2784,10 +2840,11 @@
 	// 契約7 の 4: Control + Tab / Control + Shift + Tab(同じグループの次 / 前)。メニューの鍵は Shift + Command + [ / ]。
 	onMount(() => {
 		const onKeyDown = (event: KeyboardEvent) => {
-			if (event.key !== 'Tab' || !event.ctrlKey || event.metaKey || event.altKey) return;
+			const previous = isShortcut(event, 'tabs.previous');
+			if (!previous && !isShortcut(event, 'tabs.next')) return;
 			if (rootPicker.open) return;
 			event.preventDefault();
-			if (event.shiftKey) void workspace.previousTab();
+			if (previous) void workspace.previousTab();
 			else void workspace.nextTab();
 		};
 		document.addEventListener('keydown', onKeyDown, true);
@@ -2828,8 +2885,9 @@
 		return document.querySelector<HTMLElement>(`.main-area .tab-panel[data-tab-id="${tabId}"]`);
 	}
 
-	/** 離れる直前の控え(store が呼ぶ)。 */
+	/** 離れる直前の控え(store が呼ぶ)。Dashboard の間は文書の面が DOM に無いので、openDashboard が取った控えを残す(要件130)。 */
 	function rememberTabView(tabId: TabId) {
+		if (rootPicker.open) return;
 		const panel = panelOf(tabId);
 		const scroller = panel?.querySelector<HTMLElement>('article.viewer') ?? null;
 		const media = panel?.querySelector<HTMLMediaElement>('video, audio') ?? null;
@@ -3051,6 +3109,8 @@
 			// 起動時の初期値なので root 切替(windowState.applyRoot)ではない —
 			// 展開状態はまだ空で、捨てるものが無い。
 			const init = windowInit.init;
+			// 要件129 契約1 の 3: マシンに結びついた窓の Dashboard は `on <host>` とリモートの Select Folder…。
+			dashboardMachine = init.dashboard_machine ?? null;
 			windowState.root = init.root_uri;
 			windowState.entries = init.entries;
 			windowState.version = init.version;
@@ -3369,8 +3429,8 @@
 		return { uri: doc.uri, src: imageSrcWithVersion(windowState.renderedVideoSrc, version) };
 	});
 
-	// 素材パネルの対象はインライン再生する動画だけ(契約①)。mkv/avi・ssh の
-	// プレースホルダにはボタンもパネルも出さない。
+	// 素材パネルの対象はインライン再生する動画だけ(契約①。要件133 からは ssh も同じ)。
+	// mkv/avi のプレースホルダにはボタンもパネルも出さない。
 	let provenanceTarget = $derived(
 		videoDisplay && videoViewMode(videoDisplay.uri) === 'inline' ? videoDisplay : null
 	);
@@ -3515,6 +3575,7 @@
 	<!-- StatusBar の左右の端のサイド領域のボタン(要件92 契約6 の 1)。 -->
 	<symbol id="i-sidebar" viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="15" rx="2.5"/><path d="M9 4.5v15"/></symbol>
 	<symbol id="i-panel-r" viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="15" rx="2.5"/><path d="M15 4.5v15"/></symbol>
+	<symbol id="i-agents" viewBox="0 0 24 24"><circle cx="5.5" cy="12" r="2"/><path d="M11 7h9M11 12h9M11 17h9"/></symbol>
 	<symbol id="i-grip" viewBox="0 0 24 24"><circle cx="9" cy="6.5" r="1.4" fill="currentColor" stroke="none"/><circle cx="15" cy="6.5" r="1.4" fill="currentColor" stroke="none"/><circle cx="9" cy="12" r="1.4" fill="currentColor" stroke="none"/><circle cx="15" cy="12" r="1.4" fill="currentColor" stroke="none"/><circle cx="9" cy="17.5" r="1.4" fill="currentColor" stroke="none"/><circle cx="15" cy="17.5" r="1.4" fill="currentColor" stroke="none"/></symbol>
 	<!-- 動画と音声の操作部(要件101 契約1〜3)と、波形のズームの「全体を表示」。 -->
 	<symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5.2v13.6a.8.8 0 0 0 1.2.7l10.6-6.8a.8.8 0 0 0 0-1.4L9.2 4.5A.8.8 0 0 0 8 5.2z" fill="currentColor" stroke="none"/></symbol>
@@ -3574,24 +3635,16 @@
 				onClose={() => applySideLayout(hidePanel(sideLayout, 'marks'))}
 			/>
 		{/if}
-	{:else if id === 'agents'}
-		<!-- 要件102: root の下で動いているエージェント。表に出ている間は取り直しを 2 秒にする(契約3 の 2)。要件108: ssh の root の窓ではそのマシンのエージェントを、表に出ていて窓が前面の間 5 秒ごとに読み、onOpenTmux の host でそのマシンの tmux のタブを開く。 -->
-		<AgentSessionsPanel
-			bind:this={agentsPanel}
+	{:else if id === 'sessions'}
+		<!-- 要件111: root の下の tmux のセッションと tmux の外のエージェントのセッション。表に出ていて窓が前面の間は読み直す(手元 2 秒・ssh の root 5 秒=要件108)。「+」で選んだ種類は createSession が作る。ssh の root の窓では onOpenTmux の host でそのマシンの tmux のタブを開く。 -->
+		<SessionsPanel
+			bind:this={sessionsPanel}
 			rootUri={windowState.root}
-			active={isPanelShown(sideLayout, 'agents')}
+			active={isPanelShown(sideLayout, 'sessions')}
 			windowFocused={windowFocused}
 			onOpenTmux={openTmuxTabOn}
 			onOpenAttach={openClaudeAttachTab}
-			onSessionEnded={() => tmuxPanel?.refreshSessions()}
-		/>
-	{:else if id === 'tmux'}
-		<!-- 要件95: root の下の tmux のセッション。一覧を取り直すのは表に出ていて窓が前面のときだけ(契約4 の 5)。要件108: ssh の root の窓では onOpen の host でそのマシンの tmux のタブを開く。 -->
-		<TmuxPanel
-			bind:this={tmuxPanel}
-			rootUri={windowState.root}
-			active={shouldPollTmux({ shown: isPanelShown(sideLayout, 'tmux'), windowFocused })}
-			onOpen={openTmuxTabOn}
+			onCreate={(launch) => void createSession(launch)}
 		/>
 	{/if}
 {/snippet}
@@ -3701,22 +3754,29 @@
 	{/if}
 	<div class="app-body" bind:this={appBody}>
 		{#if rootPicker.open}
-			<Dashboard
-				error={rootPicker.error}
-				currentRoot={rootPicker.returnable ? windowState.root || null : null}
-				onOpened={handleDashboardOpened}
-				onClose={() => handleDashboardTrigger('escape')}
-				onPickFolder={selectFolderFromPicker}
-				onOpenFile={openFileFromDashboard}
-				tmuxActive={windowFocused}
-				onOpenTmux={openTmuxFromDashboard}
-				onRevealLocalTmux={revealLocalTmuxFromDashboard}
-				remoteHosts={sshHosts?.selected ?? []}
-				onAddSshMachine={openMachinesSheet}
-				sheetOpen={machinesSheetOpen}
-				onOpenRemoteTmux={openRemoteTmuxFromDashboard}
-				onRevealRemoteTmux={(host, session) => revealLocalTmuxFromDashboard(session, host)}
-			/>
+			{#if shortcutsOverDashboard}
+				<!-- 要件130: 戻れない Dashboard の代わりに見せる Keyboard Shortcuts。タブはこの 1 つだけ(窓のタブは下で隠れたまま)。 -->
+				<div class="viewer-stack" data-zoom-region="viewer">
+					<TabStrip
+						tabs={[{ id: 'shortcuts', title: contentTitle({ kind: 'shortcuts' }), hint: null, tooltip: null, dirty: false }]}
+						activeId="shortcuts"
+						onActivate={() => {}}
+						onClose={() => (shortcutsRequested = false)}
+					/>
+					<KeyboardShortcutsView active focusRequest={shortcutsFocusRequest} />
+				</div>
+			{:else}
+				<Dashboard
+					error={rootPicker.error}
+					currentRoot={rootPicker.returnable ? windowState.root || null : null}
+					onOpened={handleDashboardOpened}
+					onClose={() => handleDashboardTrigger('escape')}
+					onPickFolder={selectFolderFromPicker}
+					onOpenFile={openFileFromDashboard}
+					sheetOpen={machinesSheetOpen}
+					machine={dashboardMachine}
+				/>
+			{/if}
 		{:else}
 			<!--
 				要件92 第1段: 左・中央・右の 3 領域(契約1)。左右はサイド領域(Sidebar)、仕切りは SideDivider(幅のドラッグ・
@@ -3818,6 +3878,7 @@
 								folder={tab.content.folder}
 								front={isFront}
 								rootUri={windowState.root ?? undefined}
+								sshHost={sshHostsOfTabs[tab.id] ?? null}
 								onOpenLink={openLinkFromTerminal}
 								onClose={() => void workspace.close([tab.id])}
 								onBell={() => (terminalBells = ringBell(terminalBells, tab.id, workspace.activeTabId))}
@@ -3836,13 +3897,14 @@
 								tmux={{ session: tab.content.session, detachOthers: tmuxDetach[tab.id] ?? false, host: tab.content.host }}
 								front={isFrontUncovered}
 								rootUri={windowState.root ?? undefined}
+								sshHost={sshHostsOfTabs[tab.id] ?? null}
 								onOpenLink={openLinkFromTerminal}
 								onClose={() => void workspace.close([tab.id])}
 								onBell={() => (terminalBells = ringBell(terminalBells, tab.id, workspace.activeTabId))}
 								onStarted={(id) => {
 									rememberTerminalSession(tab.id, id);
-									// 要件108: SSH のマシンのタブが attach したら TMUX パネルを読み直す(開いた印 here をすぐ出す)。
-									if (tab.content.kind === 'tmux' && tab.content.host !== undefined) tmuxPanel?.tabAttached();
+									// 要件108: SSH のマシンのタブが attach したら Sessions のパネルを読み直す(開いた印 here をすぐ出す)。
+									if (tab.content.kind === 'tmux' && tab.content.host !== undefined) sessionsPanel?.tabAttached();
 								}}
 								onTmuxFailed={(message) => tmuxAttachFailed(tab.id, message)}
 								tabTitle={contentTitle(tab.content)}
@@ -3872,6 +3934,9 @@
 					{:else if tab.content.kind === 'branches'}
 						<!-- 要件96 契約1 の 3: ブランチのツリーのタブ。表に戻ったら(isFront)手元の情報を読み直す。 -->
 						<BranchesView rootUri={windowState.root} active={isFront} onOpenWeb={(url) => openNewWebTab(url)} />
+					{:else if tab.content.kind === 'shortcuts'}
+						<!-- 要件130 契約2: ショートカットキーの一覧。active=フォーカス中のグループの表のタブ。 -->
+						<KeyboardShortcutsView active={tab.id === workspace.activeTabId} focusRequest={shortcutsFocusRequest} />
 					{/if}
 				{/snippet}
 				<!--
@@ -3901,7 +3966,7 @@
 						<!-- 要件95 契約8 の 2・3・要件102 契約8 の 5: tmux・claude-attach のタブをつなげず空のタブに戻したときの 1 行。 -->
 						{#if tab.content.kind === 'empty' && tmuxNotices[tab.id]}
 							<div class="local-version-notice" role="status">
-								<span class="local-version-notice-text">{tmuxNotices[tab.id]}</span>
+								<span class="local-version-notice-text">{sanitizeUntrustedMessage(tmuxNotices[tab.id])}</span>
 								<button type="button" class="local-version-notice-close" onclick={() => delete tmuxNotices[tab.id]}>Dismiss</button>
 							</div>
 						{/if}
@@ -3976,6 +4041,7 @@
 				onReloadFile={reloadCurrentFile}
 				onReloadFolder={(uri) => void explorer?.reloadFolder(uri)}
 				onOpenOnWeb={(uri, dir) => void openOnWeb(uri, dir)}
+				onOpenInBrowser={(uri, dir) => void openInBrowser(uri, dir)}
 				onOpenInTerminal={openFolderInTerminal}
 			/>
 		{/if}

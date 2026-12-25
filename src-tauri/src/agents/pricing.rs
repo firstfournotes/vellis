@@ -29,6 +29,7 @@ const fn price(input: f64, cache_write_5m: f64, cache_read: f64, output: f64) ->
 }
 
 /// The table (2026-11-03): input, 5-minute cache write, cache read, output.
+/// The two 5.6 rows were taken on 2026-12-22 (Issue #1101).
 const PRICES: &[(&str, ModelPrice)] = &[
     ("claude-fable-5-2", price(8.0, 10.0, 0.20, 40.0)),
     ("claude-mythos-5-2", price(8.0, 10.0, 0.20, 40.0)),
@@ -36,11 +37,13 @@ const PRICES: &[(&str, ModelPrice)] = &[
     ("claude-mythos-5-1", price(10.0, 12.5, 0.25, 50.0)),
     ("claude-fable-5", price(10.0, 12.5, 1.00, 50.0)),
     ("claude-mythos-5", price(10.0, 12.5, 1.00, 50.0)),
+    ("claude-opus-5-6", price(4.0, 5.0, 0.20, 20.0)),
     ("claude-opus-5-5", price(4.0, 5.0, 0.20, 20.0)),
     ("claude-opus-5", price(5.0, 6.25, 0.50, 25.0)),
     ("claude-opus-4-8", price(5.0, 6.25, 0.50, 25.0)),
     ("claude-opus-4-7", price(5.0, 6.25, 0.50, 25.0)),
     ("claude-opus-4-6", price(5.0, 6.25, 0.50, 25.0)),
+    ("claude-sonnet-5-6", price(2.0, 2.5, 0.10, 10.0)),
     ("claude-sonnet-5-5", price(2.0, 2.5, 0.10, 10.0)),
     ("claude-sonnet-5", price(2.0, 2.5, 0.20, 10.0)),
     ("claude-sonnet-4-6", price(3.0, 3.75, 0.30, 15.0)),

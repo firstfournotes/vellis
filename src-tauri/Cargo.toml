@@ -1,6 +1,6 @@
 [package]
 name = "vellis"
-version = "0.7.19"
+version = "0.7.20"
 description = "A desktop viewer and text editor for AI-generated documents"
 authors = ["FirstFourNotes"]
 edition = "2021"
@@ -132,3 +132,16 @@ tauri = { version = "2", features = ["test"] }
 # (tauri 自身も default features 無効で参照・パーサに feature は不要)。
 muda = { version = "0.17", default-features = false }
 
+# 要件130 acceptance (tests/acceptance_req130_menu.rs)。muda のメニューは main
+# スレッドでしか作れず、libtest は各テストを別のスレッドで走らせるので、この
+# テストだけ自分の main を持つ(テストの登録だけ。依存は足さない)。
+[[test]]
+name = "acceptance_req130_menu"
+harness = false
+
+# Issue #1154 acceptance (tests/acceptance_issue1154.rs)。command に渡す本物の
+# `tauri::Window`(Wry)は macOS では main スレッドでしか作れないので、この
+# テストも自分の main を持つ(テストの登録だけ。依存は足さない)。
+[[test]]
+name = "acceptance_issue1154"
+harness = false

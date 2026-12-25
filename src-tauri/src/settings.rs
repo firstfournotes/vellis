@@ -26,9 +26,10 @@
 //! current editing is hidden, a save from another app that the theme watcher
 //! sees (requirements.md #84 契約8); every other read only logs them.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use serde_json::Value;
 
@@ -539,4 +540,74 @@ pub fn set_remote_hosts(path: &Path, hosts: &[String]) -> Result<(), String> {
         .map_err(|e| format!("Settings file could not be read ({e})"))?;
     let text = replace_remote_hosts(&current, hosts)?;
     std::fs::write(path, text).map_err(|e| format!("Settings file could not be written ({e})"))
+}
+
+/// What a window changed, applied to the latest list (Issue #1041): `hosts`
+/// is the list the window saves, `base` the list it read when its sheet
+/// opened, `latest` the list in the file now. The hosts removed (in `base`,
+/// not in `hosts`) leave `latest`, which otherwise keeps its order; the hosts
+/// added (in `hosts`, not in `base`) go after it in the order of `hosts`,
+/// never twice. What another window added or removed meanwhile stays as it
+/// is, and a reordering alone is not a change.
+pub fn apply_remote_hosts_change(latest: &[String], base: &[String], hosts: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = latest
+        .iter()
+        .filter(|h| hosts.contains(h) || !base.contains(h))
+        .cloned()
+        .collect();
+    for host in hosts {
+        if !base.contains(host) && !out.contains(host) {
+            out.push(host.clone());
+        }
+    }
+    out
+}
+
+/// The list of `agents.remoteHosts` each window last read (Issue #1041), by
+/// window label, so that a save writes only what that window changed. Only a
+/// read (`agents_ssh_hosts`) moves a window's base; a save never does. One
+/// lock covers the bases and every save (read, apply, write), so two windows
+/// saving at once both keep what they added. In memory only.
+#[derive(Default)]
+pub struct RemoteHostsBases {
+    bases: Mutex<HashMap<String, Vec<String>>>,
+}
+
+impl RemoteHostsBases {
+    fn lock(&self) -> MutexGuard<'_, HashMap<String, Vec<String>>> {
+        self.bases.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The window `label` read `selected`: its base from now on.
+    pub fn remember(&self, label: &str, selected: &[String]) {
+        self.lock().insert(label.to_string(), selected.to_vec());
+    }
+
+    /// The window `label` is gone: it has no base any more.
+    pub fn forget(&self, label: &str) {
+        self.lock().remove(label);
+    }
+
+    /// Save `hosts` for the window `label` to the file at `path`: the latest
+    /// list is read, the window's change against its base applied to it (a
+    /// window with no base saves `hosts` as the whole list, as before), the
+    /// result checked with `agents::remote::normalize_remote_hosts` and handed
+    /// to `write`. Answers the list written. On an `Err` nothing is written by
+    /// this function and the base stays as it was.
+    pub fn save(
+        &self,
+        path: &Path,
+        label: &str,
+        hosts: &[String],
+        write: impl FnOnce(&Path, &[String]) -> Result<(), String>,
+    ) -> Result<Vec<String>, String> {
+        let bases = self.lock();
+        let merged = match bases.get(label) {
+            Some(base) => apply_remote_hosts_change(&read_remote_hosts(path).hosts, base, hosts),
+            None => hosts.to_vec(),
+        };
+        let merged = crate::agents::remote::normalize_remote_hosts(&merged)?;
+        write(path, &merged)?;
+        Ok(merged)
+    }
 }
