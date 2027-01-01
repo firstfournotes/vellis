@@ -246,16 +246,19 @@ impl SpaceMouseHandle {
 /// SpaceMouse 入力を 1 経路だけ開始する。
 ///
 /// SDK を先に試し、成功したら raw は触らない(3DxWare 常駐環境で両方読むと
-/// 二重入力になる)。SDK が使えなかったときだけ raw HID を評価する —
+/// 二重入力になる)。SDK が使えなかったときだけ raw HID の読みを始める —
 /// 失敗しても「SpaceMouse が無いだけ」で、アプリの起動や 3D 表示には
 /// 一切影響させない。
+///
+/// HID が使えるかはここで確かめない(Issue #1251)。`HidApi::new` は macOS で
+/// 呼び出したスレッドの RunLoop を回す。ここは `setup` の中=tao が callback の
+/// ロックを持ったままのメインスレッドなので、窓の描画が割り込むと同じロックを
+/// 待って起動が固まる。確かめるのは読みスレッド(`reader_loop`)で、使えなければ
+/// そこで降りる。
 pub fn start<R: Runtime>(app: AppHandle<R>) -> SpaceMouseHandle {
     let sdk_client = sdk::try_start(app.clone());
-    // SDK が生きているときは raw を探しに行かない(select_source は
-    // sdk_available=true なら raw を見ないので、探索そのものを省ける)。
-    let raw_available = sdk_client.is_none() && raw_hid_available();
-
-    match select_source(sdk_client.is_some(), raw_available) {
+    // raw は「始められる」とみなし、HID が使えるかは読みスレッドに任せる。
+    match select_source(sdk_client.is_some(), true) {
         SpaceMouseSource::Sdk => {
             tracing::info!("SpaceMouse: using 3DconnexionClient framework (3DxWare present)");
             // 直前の is_some() で確定しているので取り出せる。
@@ -271,18 +274,6 @@ pub fn start<R: Runtime>(app: AppHandle<R>) -> SpaceMouseHandle {
         SpaceMouseSource::Disabled => {
             tracing::info!("SpaceMouse: no input source available — device input disabled");
             SpaceMouseHandle::Disabled
-        }
-    }
-}
-
-/// raw HID 経路を始められるか。デバイスが挿さっているかは問わない
-/// (後から挿す運用があるので、判定は HID サブシステムが使えるかどうかだけ)。
-fn raw_hid_available() -> bool {
-    match hidapi::HidApi::new() {
-        Ok(_) => true,
-        Err(e) => {
-            tracing::warn!("SpaceMouse: HID API unavailable ({e})");
-            false
         }
     }
 }

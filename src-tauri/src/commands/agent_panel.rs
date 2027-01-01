@@ -38,7 +38,7 @@ use super::tmux::{
 use super::AppState;
 use crate::agent_panel::codex::find_codex;
 use crate::agent_panel::remote::{
-    remote_agent_pane_pid, remote_attach_key, remote_attach_press, remote_claude_attach_args, remote_open_plan,
+    remote_agent_pane_pid, remote_attach_key, remote_attach_press, remote_background_panes, remote_claude_attach_args, remote_open_plan,
     remote_pane_not_read_message, remote_panel_read_with_panes, remote_panel_row, remote_panel_rows_and_worktrees,
     remote_root_display, remote_select_pane, RemoteBackgroundAttaches, RemoteMachine, RemotePaneSelection,
     RemotePanelOpenPlan, RemotePanelRead, RemotePanelReads, RemoteTmuxFacts,
@@ -87,8 +87,9 @@ pub(super) async fn claude_lookup(app: &AppHandle) -> Result<(Option<PathBuf>, S
 /// window's own SSH machine), read and kept for the presses and the attaches
 /// of the panels. A failure forgets what was kept (no old row is pressed).
 /// requirements.md #109 ステージ2: what the run tells of the machine's tmux
-/// comes with it (not kept), for a press that decides by it.
-pub(super) async fn read_ssh_root(host: &str, reads: &RemotePanelReads) -> Result<(Arc<RemotePanelRead>, RemoteTmuxFacts), RemoteFailure> {
+/// comes with it (not kept), for a press that decides by it. requirements.md
+/// #134: the panes attached to a background session are kept too, for the tabs.
+pub(crate) async fn read_ssh_root(host: &str, reads: &RemotePanelReads) -> Result<(Arc<RemotePanelRead>, RemoteTmuxFacts), RemoteFailure> {
     // Numbered before it runs: a read begun earlier that ends later does not
     // overwrite (or forget) what a later one kept (/code-review 指摘4).
     let seq = reads.begin(host);
@@ -96,14 +97,21 @@ pub(super) async fn read_ssh_root(host: &str, reads: &RemotePanelReads) -> Resul
     // Dated when the read ended: its age is measured from what it saw
     // (/code-review 2 回目 指摘3).
     let read_at = now_ms();
-    let read = stdout
-        .and_then(|stdout| remote_panel_read_with_panes(host, &stdout, read_at))
-        .map(|(read, tmux)| (Arc::new(read), tmux));
-    match &read {
-        Ok((read, _)) => reads.keep(host, seq, read.clone(), read_at),
-        Err(_) => reads.forget(host, seq),
+    let read = stdout.and_then(|stdout| {
+        let (read, tmux) = remote_panel_read_with_panes(host, &stdout, read_at)?;
+        Ok((Arc::new(read), tmux, remote_background_panes(&stdout)?))
+    });
+    match read {
+        Ok((read, tmux, background)) => {
+            reads.keep(host, seq, read.clone(), read_at);
+            reads.keep_background_panes(host, seq, background);
+            Ok((read, tmux))
+        }
+        Err(failure) => {
+            reads.forget(host, seq);
+            Err(failure)
+        }
     }
-    read
 }
 
 /// 要件108 契約11・14: the panel of the window whose root is `root_uri`

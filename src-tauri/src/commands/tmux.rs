@@ -646,7 +646,7 @@ fn spawn_client(
 
 /// 要件108 契約1・4: `host` is one of `agents.remoteHosts` (the machines of
 /// File ▸ SSH Machines…) or the host of the calling window's own ssh root.
-async fn check_remote_host(host: &str, state: &AppState, label: &str) -> Result<(), String> {
+pub(crate) async fn check_remote_host(host: &str, state: &AppState, label: &str) -> Result<(), String> {
     let own = match window_root(state, label).await {
         Root::Remote(root_uri) => ssh_root_target(&root_uri).ok().map(|(host, _)| host),
         _ => None,

@@ -12,7 +12,7 @@
 //!
 //! Nothing here changes the user's tmux configuration (契約12 の 4).
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Output, Stdio};
@@ -106,6 +106,10 @@ pub const PANE_SESSIONS_FORMAT: &str = "#{pane_pid} #{session_name}";
 /// pane's process, the name of its session and its title, by tabs. The title
 /// comes last: it may hold tabs.
 pub const PANE_TITLES_FORMAT: &str = "#{pane_pid}\t#{session_name}\t#{pane_title}";
+/// `list-panes -a -F` for the tabs (requirements.md #134 契約1): whether the
+/// pane is the selected one (the active pane of the active window), its
+/// process and the name of its session, by tabs.
+pub const SELECTED_PANES_FORMAT: &str = "#{window_active}\t#{pane_active}\t#{pane_pid}\t#{session_name}";
 /// `list-panes -a -F` for the Agents panel (requirements.md #102 契約7 の 2):
 /// a pane's terminal and the ids of its session, window and pane.
 pub const PANE_TTYS_FORMAT: &str = "#{pane_tty} #{session_id} #{window_id} #{pane_id}";
@@ -357,6 +361,23 @@ pub fn parse_pane_titles(out: &str) -> HashMap<i32, TmuxPaneTitle> {
         .collect()
 }
 
+/// One line of [`SELECTED_PANES_FORMAT`]: whether the pane is selected, its
+/// process and its session's name. `None` for another shape.
+pub(crate) fn selected_pane_line(line: &str) -> Option<(bool, i32, String)> {
+    let fields: Vec<&str> = line.split('\t').collect();
+    let [window_active, pane_active, pid, name] = fields.as_slice() else {
+        return None;
+    };
+    let pid = pid.parse::<i32>().ok()?;
+    (!name.is_empty()).then(|| (*window_active == "1" && *pane_active == "1", pid, unescape_tmux_name(name)))
+}
+
+/// The output of `list-panes -a -F SELECTED_PANES_FORMAT`: each session's name
+/// → the process of its selected pane. A line of another shape is skipped.
+fn parse_selected_panes(out: &str) -> HashMap<String, i32> {
+    out.lines().filter_map(selected_pane_line).filter(|(selected, ..)| *selected).map(|(_, pid, name)| (name, pid)).collect()
+}
+
 /// The pane of an agent, selected in its window (requirements.md #102 契約7
 /// の 2): the session to open, and where in it the agent runs.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -584,13 +605,14 @@ pub(crate) fn session_row(
     }
 }
 
-/// 要件111 (P8): the folder handed to Copy Folder Path — empty when it has a
-/// control character (`char::is_control`: C0, DEL and C1, the rule of #1047's
-/// `copy_paths`), so none reaches the clipboard (the menu shows the folder as
-/// unknown).
+/// 要件111 (P8)・Issue #1222: the folder handed to Copy Folder Path — empty
+/// when it has a character [`sanitize_untrusted_text`] drops (control,
+/// direction and invisible characters, joiners outside emoji and joining
+/// scripts), so none reaches the clipboard (the menu shows the folder as
+/// unknown). Never the path without the character: that folder may not exist.
 fn copyable_path(path: &Path) -> String {
     let path = path.to_string_lossy();
-    if path.chars().any(char::is_control) {
+    if sanitize_untrusted_text(&path) != path {
         String::new()
     } else {
         path.into_owned()
@@ -1098,6 +1120,12 @@ impl TmuxClient {
         self.list_or_empty(&["list-panes", "-a", "-F", PANE_TITLES_FORMAT], parse_pane_titles)
     }
 
+    /// requirements.md #134 契約1: each session's name → the process of its
+    /// selected pane. No server → empty.
+    pub fn list_selected_panes(&self) -> Result<HashMap<String, i32>, String> {
+        self.list_or_empty(&["list-panes", "-a", "-F", SELECTED_PANES_FORMAT], parse_selected_panes)
+    }
+
     /// requirements.md #111 契約2・3: every pane's process → its session's id
     /// ([`PANE_SESSION_IDS_FORMAT`]). No server → empty.
     pub fn list_pane_session_ids(&self) -> Result<HashMap<i32, String>, String> {
@@ -1448,6 +1476,9 @@ pub struct TmuxState {
     /// (window, terminal) → that session. Kept apart from `attached`: a
     /// remote id (`$4`) means nothing to this Mac's tmux server.
     remote: Mutex<HashMap<(String, u32), RemoteAttached>>,
+    /// requirements.md #134: window → the machines of its tmux tabs, as its
+    /// page told them last ([`TmuxState::tab_machines_of`]).
+    tab_machines: Mutex<HashMap<String, (bool, Vec<String>)>>,
 }
 
 impl TmuxState {
@@ -1481,6 +1512,7 @@ impl TmuxState {
     pub fn forget_owner(&self, owner: &str) {
         self.attached.forget_owner(owner);
         self.remote.lock().unwrap().retain(|(o, _), _| o != owner);
+        self.tab_machines.lock().unwrap().remove(owner);
     }
 
     /// Keep only the terminals for which `alive(owner, id)` holds.
@@ -1510,6 +1542,12 @@ impl TmuxState {
             .unwrap()
             .get(&(owner.to_string(), terminal_id))
             .map(|tab| (tab.host.clone(), tab.session_id.clone()))
+    }
+
+    /// requirements.md #134: a terminal of window `owner` is attached to a
+    /// session of `host` (as it was opened: the host was checked then).
+    pub fn has_terminal_on(&self, owner: &str, host: &str) -> bool {
+        self.remote.lock().unwrap().iter().any(|((o, _), tab)| o == owner && tab.host == host)
     }
 
     /// 要件98: `sessions` is what `host` lists now. The tabs attached to one
@@ -1577,5 +1615,20 @@ impl TmuxState {
         let mut tabs = self.attached.sessions_of_owner(owner);
         tabs.retain(|_, session| is_tmux_session_id(session));
         tabs
+    }
+
+    /// requirements.md #134 契約8: the machines of the tmux tabs of window
+    /// `owner`: whether it has tabs of this Mac's tmux, and the hosts of its
+    /// tabs of other machines (by name, each once). As its page told them: a
+    /// tab not attached yet, or whose terminal has ended, counts too.
+    pub fn tab_machines_of(&self, owner: &str) -> (bool, Vec<String>) {
+        self.tab_machines.lock().unwrap().get(owner).cloned().unwrap_or_default()
+    }
+
+    /// requirements.md #134: the page of window `owner` tells the machines of
+    /// its tmux tabs, in place of those it told before.
+    pub fn set_tab_machines(&self, owner: &str, local: bool, hosts: Vec<String>) {
+        let hosts: BTreeSet<String> = hosts.into_iter().collect();
+        self.tab_machines.lock().unwrap().insert(owner.to_string(), (local, hosts.into_iter().collect()));
     }
 }

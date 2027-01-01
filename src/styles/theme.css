@@ -115,6 +115,10 @@
 	--color-pane-border: #cdd0d7;
 	--color-tab-strip-focus: rgba(66,86,232,.11);
 	--opacity-pane-dimmed: 0.62;
+	--color-background-session: #6f3fc9;
+	--color-background-tab: rgba(130,80,223,.17);
+	--color-background-tab-active: rgba(130,80,223,.09);
+	--color-background-tab-text: #494459;
 
 	/* Names from 要件#7 kept as aliases (not theme keys). */
 	--color-bg-primary: var(--color-bg-surface);
@@ -203,6 +207,10 @@
 	--color-pane-border: #666b77;
 	--color-tab-strip-focus: rgba(85,102,238,.22);
 	--opacity-pane-dimmed: 0.75;
+	--color-background-session: #d2a8ff;
+	--color-background-tab: rgba(210,168,255,.19);
+	--color-background-tab-active: rgba(210,168,255,.12);
+	--color-background-tab-text: #d8d4e2;
 }
 
 /* Dark, following the OS (System). */
@@ -283,6 +291,10 @@
 		--color-pane-border: #666b77;
 		--color-tab-strip-focus: rgba(85,102,238,.22);
 		--opacity-pane-dimmed: 0.75;
+		--color-background-session: #d2a8ff;
+		--color-background-tab: rgba(210,168,255,.19);
+		--color-background-tab-active: rgba(210,168,255,.12);
+		--color-background-tab-text: #d8d4e2;
 	}
 }
 
@@ -395,6 +407,10 @@
 		--color-pane-border: #cdd0d7;
 		--color-tab-strip-focus: rgba(66,86,232,.11);
 		--opacity-pane-dimmed: 0.62;
+		--color-background-session: #6f3fc9;
+		--color-background-tab: rgba(130,80,223,.17);
+		--color-background-tab-active: rgba(130,80,223,.09);
+		--color-background-tab-text: #494459;
 	}
 }
 

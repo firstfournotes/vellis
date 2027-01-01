@@ -19,6 +19,7 @@
 -->
 <script lang="ts">
 	import { onMount, untrack } from 'svelte';
+	import { placeText } from '../BackgroundMark.svelte';
 	import {
 		CONNECT_USAGE_LABEL,
 		MACHINES_LABEL,
@@ -502,7 +503,7 @@
 	</span>
 	<span class="agent-line agent-sub">
 		{#if row.cwd}<span class="agent-cwd" data-testid="agent-cwd-{row.key}">{row.cwd}</span>{/if}
-		<span class="agent-place" data-testid="agent-place-{row.key}">{rowPlaceText(row.origin, row.name)}</span>
+		<span class="agent-place" data-testid="agent-place-{row.key}">{@render placeText(row.key, rowPlaceText(row.origin, row.name), row.origin)}</span>
 		<!-- 要件109 (g): a background session no tmux pane is attached to. A plain mark (the row opens when it is clicked). -->
 		{#if isOutsideTmux(row.origin)}
 			<span class="agent-outside-tmux" data-testid="agent-outside-tmux-{row.key}" title={OUTSIDE_TMUX_HINT}

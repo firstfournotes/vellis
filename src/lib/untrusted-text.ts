@@ -3,7 +3,7 @@
  *
  * Rust の `agents::table::sanitize_untrusted_text`(src-tauri/src/agents/table.rs)の双子。範囲は table.rs の
  * `is_direction_mark`・`is_invisible_mark`・`is_joiner`・`is_emoji_for_joiner`・`is_joining_script` と同じにする。
- * どちらかを直すときは、もう一方も直す(両方を同じ fixture `src-tauri/tests/fixtures/issue1048/` で確かめている)。
+ * どちらかを直すときは、もう一方も直す(両方を同じ fixture `src-tauri/tests/fixtures/issue1048/`・`issue1222/` で確かめている)。
  *
  * 表示にだけ使う。照合と開くパス(windowState.root など)は生のまま。
  */
@@ -23,13 +23,18 @@ const DIRECTION_MARKS: readonly Range[] = [
 	[0x2066, 0x2069]
 ];
 
-/** 見えない文字(table.rs の is_invisible_mark): ZWSP・BOM・ソフトハイフン・行と段落の区切り・word joiner。 */
+/**
+ * 見えない文字(table.rs の is_invisible_mark): ZWSP・BOM・ソフトハイフン・行と段落の区切り・word joiner と、続く見えない演算子
+ * (U+2061〜U+2064)・モンゴル語の母音の区切り(U+180E)・タグ文字の全部(U+E0000〜U+E007F。地域の旗は黒い旗になる。Issue #1222)。
+ */
 const INVISIBLE_MARKS: readonly Range[] = [
 	[0x200b, 0x200b],
 	[0xfeff, 0xfeff],
 	[0x00ad, 0x00ad],
 	[0x2028, 0x2029],
-	[0x2060, 0x2060]
+	[0x2060, 0x2064],
+	[0x180e, 0x180e],
+	[0xe0000, 0xe007f]
 ];
 
 /** ZWNJ(U+200C)と ZWJ(U+200D)(table.rs の is_joiner)。 */

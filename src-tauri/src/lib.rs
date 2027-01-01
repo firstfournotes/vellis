@@ -4,6 +4,7 @@ pub mod agent_windows;
 pub mod agents;
 pub mod annotation;
 pub mod audio_extract;
+pub mod background_tabs;
 pub mod bookmarks;
 pub mod branches;
 pub mod channel;
@@ -770,6 +771,8 @@ pub(crate) fn run_app(
             menu::listen_tab_state(app.handle());
             // View ▸ Show Left / Right Sidebar と View ▸ Panels のチェック印はアプリ全体の配置に合わせる(要件92 契約21)
             menu::listen_side_layout_state(app.handle());
+            // 要件134: the machines of each window's tmux tabs, for the watch started below
+            background_tabs::listen_tab_machines(app.handle());
             // File の Web の項目と Find and Replace / Find in Folder の灰色は前面の窓の報告に合わせる(要件93 契約2・7 の 3)
             menu::listen_web_menu_state(app.handle());
             // The page ends a remote read it no longer shows (要件133 契約5).
@@ -1224,6 +1227,9 @@ pub(crate) fn run_app(
             // `--self-check` (要件#72 契約8): nothing kept running, no window.
             if self_check_session.is_none() {
                 agents::start_poller(app.handle().clone());
+                // 要件134: which tmux tabs show a Background session, told to
+                // the window in front.
+                background_tabs::start_watch(app.handle().clone());
                 // 段階2: one task per ssh host of `agents.remoteHosts`, apart
                 // from the poller above (契約15 (s3)).
                 agents::remote::start_remote_pollers(app.handle().clone());

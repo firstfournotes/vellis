@@ -205,6 +205,18 @@ const TAB_STRIP_TOKENS = ['--color-tab-strip'] as const;
  */
 const PANE_TOKENS = ['--color-pane-border', '--color-tab-strip-focus', '--opacity-pane-dimmed'] as const;
 
+/**
+ * 要件134 で改めた(2026-12-24・仕様の変更に合わせる=req-134.md 契約2・3・6): 前は 102 名。今は Background のセッションの印と文字の紫・
+ * 選んでいないタブの濃い地・選んだタブの薄い地・選んでいないタブの文字の 4 名を足して 106 名(色の判定は
+ * src/components/layout/TabStrip.req134-colors.test.ts)。
+ */
+const BACKGROUND_TOKENS = [
+	'--color-background-session',
+	'--color-background-tab',
+	'--color-background-tab-active',
+	'--color-background-tab-text',
+] as const;
+
 const TOKEN_NAMES: readonly string[] = [
 	...COLOR_TOKENS,
 	EMPHASIS_TOKEN,
@@ -221,6 +233,7 @@ const TOKEN_NAMES: readonly string[] = [
 	...USAGE_BAR_TOKENS,
 	...TAB_STRIP_TOKENS,
 	...PANE_TOKENS,
+	...BACKGROUND_TOKENS,
 ];
 
 /** 契約 2 の本文に値まで書かれているトークン(空白と先頭 0 の違いは吸収する)。 */
@@ -640,10 +653,11 @@ async function loadBuildThemeCss(): Promise<(theme: unknown) => string> {
 // 要件119 で改めた(2026-12-20・仕様の変更に合わせる): タブの帯の色 `--color-tab-strip` の 1 名が入り 98 → 99。
 // 2026-12-20 Issue #1091(由谷が案A を選んだ)で改めた(仕様の変更に合わせる。根拠= Issue #1091): 前は 99 名。今は境目の線の色
 // `--color-pane-border`・帯の青み `--color-tab-strip-focus`・濃さ `--opacity-pane-dimmed` の 3 名が入り 102 名。
-describe('AC-56-1 トークンの集合(契約 2): 生成物 theme.css の :root と正本 themes/default.json の鍵が同じ 102 名', () => {
-	test('名前の集合は 102(色 23+emphasis 1・余白 6・角丸 2・タイポ 15・影 2・遷移 4・ファイル種別 9・検索 3・ターミナル 21・線の色 8・状態の文字の色 3・棒の黄 1・タブの帯 1・グループの境目と印 3)', () => {
-		expect(TOKEN_NAMES.length).toBe(102);
-		expect(new Set(TOKEN_NAMES).size).toBe(102);
+// 要件134 で改めた(2026-12-24・仕様の変更に合わせる=req-134.md 契約2・3・6): 前は 102 名。今は Background のセッションの紫の 4 名(`BACKGROUND_TOKENS`)が入り 106 名。
+describe('AC-56-1 トークンの集合(契約 2): 生成物 theme.css の :root と正本 themes/default.json の鍵が同じ 106 名', () => {
+	test('名前の集合は 106(色 23+emphasis 1・余白 6・角丸 2・タイポ 15・影 2・遷移 4・ファイル種別 9・検索 3・ターミナル 21・線の色 8・状態の文字の色 3・棒の黄 1・タブの帯 1・グループの境目と印 3・Background の紫 4)', () => {
+		expect(TOKEN_NAMES.length).toBe(106);
+		expect(new Set(TOKEN_NAMES).size).toBe(106);
 	});
 
 	test('65 名が theme.css の :root(at-rule の外・属性なし)に定義されている', () => {

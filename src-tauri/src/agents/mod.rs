@@ -45,7 +45,7 @@ pub mod window;
 pub mod window_state;
 
 pub use state::{read_claude_sessions_now, start_poller, wake_agents_poller, windows_changed, AgentsState};
-pub(crate) use state::{home_string, publish};
+pub(crate) use state::{home_string, local_tmux_client, publish};
 
 use std::time::Duration;
 

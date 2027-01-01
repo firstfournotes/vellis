@@ -55,6 +55,7 @@
 		content,
 		kept,
 		bells,
+		backgrounds,
 		onFocusGroup,
 		onResizeSplit,
 		onEqualizeSplit,
@@ -84,6 +85,8 @@
 		kept?: Snippet<[Tab, boolean, boolean]>;
 		/** 要件76 契約10: ベルの印のあるタブ(表でないターミナルが BEL を受けた)。 */
 		bells?: ReadonlySet<TabId>;
+		/** 要件134 契約1: Background のセッションのタブ。 */
+		backgrounds?: ReadonlySet<TabId>;
 		/** 契約11 の 6: フォーカス中でないグループの中が押された。 */
 		onFocusGroup?: (groupId: GroupId) => void;
 		/** 契約11 の 4: 境目のドラッグ(pointermove ごとに前回からの差分 px・その split のその向きの長さ px)。 */
@@ -130,7 +133,8 @@
 			hint: labels[tab.id].hint,
 			tooltip: labels[tab.id].tooltip,
 			dirty: tab.content.kind === 'document' && isDirty(tab.content.uri),
-			bell: bells?.has(tab.id) ?? false
+			bell: bells?.has(tab.id) ?? false,
+			background: backgrounds?.has(tab.id) ?? false
 		}));
 	}
 

@@ -526,9 +526,21 @@ fn is_direction_mark(c: char) -> bool {
 
 /// Invisible characters dropped wherever they are: zero width space, zero
 /// width no-break space (BOM), soft hyphen, line and paragraph separators,
-/// word joiner.
+/// word joiner and the invisible math operators after it (U+2061-U+2064),
+/// Mongolian vowel separator, and all the tag characters (U+E0000-U+E007F; the
+/// flag of a region such as England becomes the black flag, Issue #1222).
 fn is_invisible_mark(c: char) -> bool {
-    matches!(c, '\u{200B}' | '\u{FEFF}' | '\u{00AD}' | '\u{2028}' | '\u{2029}' | '\u{2060}')
+    matches!(
+        c,
+        '\u{200B}'
+            | '\u{FEFF}'
+            | '\u{00AD}'
+            | '\u{2028}'
+            | '\u{2029}'
+            | '\u{2060}'..='\u{2064}'
+            | '\u{180E}'
+            | '\u{E0000}'..='\u{E007F}'
+    )
 }
 
 /// Zero width non-joiner (U+200C) and zero width joiner (U+200D).
@@ -603,7 +615,7 @@ fn may_be_joined(c: Option<char>) -> bool {
 /// (Issue #1048), with the same ranges as [`is_direction_mark`],
 /// [`is_invisible_mark`], [`is_joiner`], [`is_emoji_for_joiner`] and
 /// [`is_joining_script`]: when changing one, change the other too (both are
-/// checked against `tests/fixtures/issue1048/`).
+/// checked against `tests/fixtures/issue1048/` and `issue1222/`).
 pub fn sanitize_untrusted_text(text: &str) -> String {
     let kept: Vec<char> = text
         .chars()

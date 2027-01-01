@@ -461,10 +461,20 @@ fn p8_a_c1_control_in_the_path_empties_it_too() {
 }
 
 /// 見張り: ふつうのフォルダ(空白・日本語・絵文字・記号)は tmux が答えたまま。
+/// Issue #1222 で改めた(2026-12-25・仕様の変更に合わせる): 前= U+200B を含むパスもそのまま・後= `sanitize_untrusted_text` が落とす
+/// 文字を含むパスは空(下の `p8_a_zero_width_character_in_the_path_empties_it`。詳しくは acceptance_issue1222.rs)。ほかの期待は同じ。
 #[test]
 fn p8_an_ordinary_path_is_kept_as_tmux_gave_it() {
-    for good in ["/Users/someone/w/my folder", "/Users/someone/w/日本語のフォルダ", "/Users/someone/w/🙂-x", "/Users/someone/w/a'b\"c$(d)", "/Users/someone/w/zero\u{200b}width"] {
+    for good in ["/Users/someone/w/my folder", "/Users/someone/w/日本語のフォルダ", "/Users/someone/w/🙂-x", "/Users/someone/w/a'b\"c$(d)"] {
         let rows = build_rows(&[session("$1", "s", "/Users/someone/w", 100)], &[pane("$1", good, true)], None, Path::new("/Users/someone"), 200, true, &HashMap::new());
         assert_eq!(row(&rows, "$1").path, good, "{good:?} is kept");
     }
+}
+
+/// Issue #1222: U+200B を含むパスは空(前は `p8_an_ordinary_path_is_kept_as_tmux_gave_it` で「そのまま」と見ていた)。
+#[test]
+fn p8_a_zero_width_character_in_the_path_empties_it() {
+    let bad = "/Users/someone/w/zero\u{200b}width";
+    let rows = build_rows(&[session("$1", "s", "/Users/someone/w", 100)], &[pane("$1", bad, true)], None, Path::new("/Users/someone"), 200, true, &HashMap::new());
+    assert_eq!(row(&rows, "$1").path, "", "{bad:?}: a zero width space empties the path (Issue #1222)");
 }

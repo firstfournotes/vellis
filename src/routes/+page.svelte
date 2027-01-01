@@ -80,6 +80,15 @@
 		type TabMenuItemId
 	} from '$lib/layout/tab-menu';
 	import { canSplit, leafOrder, type NeighborDirection } from '$lib/layout/group-tree';
+	import {
+		BACKGROUND_TABS_EVENT,
+		NO_BACKGROUND_SESSIONS,
+		backgroundTabIds,
+		keepMachinesOf,
+		withBackgroundSessions,
+		type BackgroundSessions
+	} from '$lib/layout/background-tabs';
+	import { tmuxTabMachinesReporter } from '$lib/layout/tmux-tab-machines';
 	import { clearBell, ringBell, type BellMarks } from '$lib/layout/terminal-tabs';
 	import { sshUriHost, terminalTargetOf, treeDropPaths, type GroupDropTarget } from '$lib/layout/drop';
 	import { restoreScrollTops } from '$lib/layout/scroll-restore';
@@ -1915,6 +1924,20 @@
 		terminalBells = clearBell(terminalBells, workspace.activeTabId);
 	});
 
+	/** 要件134: Rust が知らせた、マシンごとの Background のセッションの名前(読むたびに決まる。保存しない)。 */
+	let backgroundSessions = $state.raw<BackgroundSessions>(NO_BACKGROUND_SESSIONS);
+	const backgroundTabs = $derived(backgroundTabIds(workspace.state.tabs, backgroundSessions));
+
+	$effect(() => {
+		backgroundSessions = keepMachinesOf(backgroundSessions, workspace.state.tabs);
+	});
+
+	// 要件134 契約8: Rust が読むマシンは、この窓の tmux のタブで決まる(まだ表にしていないタブも)。
+	const reportTmuxTabMachines = tmuxTabMachinesReporter();
+	$effect(() => {
+		reportTmuxTabMachines(workspace.state.tabs);
+	});
+
 	/** タブの id → TerminalView の実体(bind:this。フォーカスの口)。 */
 	let terminalViews = $state<
 		Record<TabId, { focus: () => void; insertDroppedPaths: (paths: readonly string[]) => void } | null | undefined>
@@ -2797,6 +2820,10 @@
 					event.payload.from,
 					event.payload.to
 				);
+			}),
+			// 要件134 契約7: 1 つのマシンの、選んでいるペインが Background のセッション(読めたときだけ届く)。
+			listen<unknown>(BACKGROUND_TABS_EVENT, (event) => {
+				backgroundSessions = withBackgroundSessions(backgroundSessions, event.payload);
 			}),
 			listen(MENU_OPEN_URL_EVENT, () => openNewWebTab('')),
 			listen(MENU_OPEN_REPOSITORY_ON_WEB_EVENT, () => openRepositoryOnWeb()),
@@ -3841,6 +3868,7 @@
 				onClose={(tabId) => closeTabsInScope('this', tabId)}
 				onMenu={(item, tabId) => void handleTabMenu(item, tabId)}
 				bells={terminalBells}
+				backgrounds={backgroundTabs}
 				onFocusGroup={(groupId) => void workspace.focusGroup(groupId)}
 				onResizeSplit={(path, index, deltaPx, nodePx) => workspace.resizeSplit(path, index, deltaPx, nodePx)}
 				onEqualizeSplit={(path, index) => workspace.equalizeSplit(path, index)}

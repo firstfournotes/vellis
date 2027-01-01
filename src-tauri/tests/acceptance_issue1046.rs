@@ -113,7 +113,8 @@ const AC2_DROP_OUTSIDE_SET_CASES: &[(&str, &str)] = &[
     ("а\u{200d}б", "аб"),
     ("한\u{200d}글", "한글"),
     ("ho\u{34f}\u{200d}\u{34f}st", "ho\u{34f}\u{34f}st"),
-    ("a\u{2061}\u{200d}\u{2061}b", "a\u{2061}\u{2061}b"),
+    // Issue #1222 で改めた(仕様の変更に合わせる): 前= U+2061 は残り joiner だけ落ちる("a\u{2061}\u{2061}b")・後= U+2061 も落ちる
+    ("a\u{2061}\u{200d}\u{2061}b", "ab"),
     ("é\u{200d}é", "éé"),
     ("😀\u{200d}東", "😀東"),
     ("東\u{200d}😀", "東😀"),
@@ -268,7 +269,7 @@ fn issue1046_ac2_zwnj_follows_the_same_rule_as_zwj() {
 #[test]
 fn issue1046_ac2_joiners_next_to_characters_outside_the_joining_set_are_dropped() {
     // CJK・キリル・ハングル・アクセント付きのラテン・U+034F・U+2061 など、集合の外の文字の隣の joiner は落とす
-    // (U+034F・U+2061 自体はこの件では落とさない)
+    // (U+034F 自体は落とさない。U+2061 は Issue #1222 から落とす)
     for (input, expected) in AC2_DROP_OUTSIDE_SET_CASES {
         assert_sanitized(input, expected);
     }

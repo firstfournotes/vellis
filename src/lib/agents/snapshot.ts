@@ -60,6 +60,21 @@ export function isAttachedBackground(origin: Origin): boolean {
 	return origin.place === 'tmux' && !!origin.background_id;
 }
 
+/** Req 134 contract 6: the row of a background session, attached in a tmux pane or not. */
+export function isBackgroundSession(origin: Origin): boolean {
+	return origin.place === 'background' || isAttachedBackground(origin);
+}
+
+/**
+ * Req 134 contract 6: a row's place as shown (`text`: rowPlaceText or agentPanelPlace of `origin`), cut around its word
+ * `Background`: what comes before and after it. The last one: a tmux session may be named `Background` too. Null for
+ * the row of any other session.
+ */
+export function aroundBackgroundWord(text: string, origin: Origin): { before: string; after: string } | null {
+	const at = isBackgroundSession(origin) ? text.lastIndexOf(BACKGROUND_TITLE) : -1;
+	return at < 0 ? null : { before: text.slice(0, at), after: text.slice(at + BACKGROUND_TITLE.length) };
+}
+
 /** The key of a place group. */
 export type PlaceKind =
 	| { kind: 'vellis' }
@@ -279,7 +294,7 @@ export const OTHER_ROOT_NAME = 'Other';
 const CLAUDE_APP_NAME = 'Claude';
 
 /** The name of the Background place (Rust's PlaceKind::title), also put after a tmux session attached to one (req 109). */
-const BACKGROUND_TITLE = 'Background';
+export const BACKGROUND_TITLE = 'Background';
 
 /**
  * req 113 contract 7: whether a tmux row's session has exactly the agent's name (the name Vellis gave the Claude Code

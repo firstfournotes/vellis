@@ -63,6 +63,18 @@ struct Client<'a> {
     pane: &'a TmuxPaneTitle,
 }
 
+impl Client<'_> {
+    /// The id of the background session of `sessions` it is attached to;
+    /// `None` when that cannot be told.
+    fn background_id<'s>(&self, sessions: &'s [ClaudeSession]) -> Option<&'s str> {
+        let tied = match self.kind {
+            PaneClient::Attach => self.argument.as_deref().and_then(|id| session_by_id(sessions, id)),
+            PaneClient::AgentView => session_by_title(sessions, &self.pane.title),
+        };
+        tied?.id.as_deref()
+    }
+}
+
 /// Where a background session is attached from.
 struct Attachment<'a> {
     client: PaneClient,
@@ -186,6 +198,16 @@ pub fn read_pane_titles(client: Option<&TmuxClient>) -> Option<HashMap<i32, Tmux
     client?.list_pane_titles().ok()
 }
 
+/// requirements.md #134 契約1: the pids of every tmux pane attached to a
+/// background session of the list (`claude attach <id>`, or a `claude agents`
+/// whose title names the session). All of them: the rows tie a session to its
+/// first pane only ([`attachments`]). `None` while the panes are unknown.
+pub fn background_pane_pids(input: &BackgroundClientsInput<'_>) -> Option<HashSet<i32>> {
+    input.panes?;
+    let clients = clients_in_panes(input);
+    Some(clients.iter().filter(|client| client.background_id(input.sessions).is_some()).map(|client| client.pane_pid).collect())
+}
+
 /// Background id → where it is attached from (the first pane of each, see
 /// [`Attachment::order`]), and the `claude agents` clients whose session
 /// cannot be told.
@@ -196,11 +218,7 @@ fn attachments<'c, 'a>(
     let mut attached: HashMap<&'a str, Attachment<'a>> = HashMap::new();
     let mut agent_views: Vec<&'c Client<'a>> = Vec::new();
     for client in clients {
-        let tied = match client.kind {
-            PaneClient::Attach => client.argument.as_deref().and_then(|id| session_by_id(input.sessions, id)),
-            PaneClient::AgentView => session_by_title(input.sessions, &client.pane.title),
-        };
-        let Some(id) = tied.and_then(|session| session.id.as_deref()) else {
+        let Some(id) = client.background_id(input.sessions) else {
             if client.kind == PaneClient::AgentView {
                 agent_views.push(client);
             }

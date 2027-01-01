@@ -26,6 +26,7 @@
 	 * - The words are English (req 51).
 	 */
 	import { onMount, untrack } from 'svelte';
+	import BackgroundMark, { placeText } from './BackgroundMark.svelte';
 	import { message } from '@tauri-apps/plugin-dialog';
 	import { listen as listenTauri } from '@tauri-apps/api/event';
 	import { invoke } from '$lib/ipc';
@@ -71,6 +72,7 @@
 		AGENTS_SNAPSHOT_EVENT,
 		OUTSIDE_TMUX_HINT,
 		OUTSIDE_TMUX_MARK,
+		isBackgroundSession,
 		phaseReason,
 		type AgentRow
 	} from '$lib/agents/snapshot';
@@ -886,12 +888,20 @@
 	>
 {/snippet}
 
+<!-- Req 134: a tmux session's row and a child row show no place: the mark alone. -->
+{#snippet backgroundMark(key: string, agent: AgentRow | null)}
+	{#if agent && isBackgroundSession(agent.origin)}
+		<BackgroundMark size={12} testid="background-mark-{key}" />
+	{/if}
+{/snippet}
+
 {#snippet tmuxRowBody(row: SessionRow, tmux: TmuxSessionRow, editing: boolean)}
 	{@const badge = openedBadge(tmux.opened)}
 	{@const title = sanitizeUntrustedText(row.title ?? '')}
 	<span class="session-row-line session-row-wrap">
 		<span class="session-row-head">
 			{@render kindCell(row.key, row.kind)}
+			{@render backgroundMark(row.key, row.agent)}
 			{#if editing}
 				<input
 					bind:this={renameInput}
@@ -984,6 +994,7 @@
 			><span aria-hidden="true">{view.symbol}</span> {view.label}{#if view.detail}&nbsp;{view.detail}{/if}</span
 		>
 		<span class="session-row-head">
+			{#if !sessionRow}{@render backgroundMark(agent.key, agent)}{/if}
 			{#if editing}
 				<input
 					bind:this={rename.input}
@@ -1027,7 +1038,7 @@
 			<span class="agents-row-folder">{sessionRow.folder}</span>
 		{/if}
 		{#if sessionRow}
-			<span class="agents-row-place">{view.place}</span>
+			<span class="agents-row-place">{@render placeText(agent.key, view.place, agent.origin)}</span>
 		{/if}
 		<!-- 要件109 (g): a background session no tmux pane is attached to. A plain mark (clicking it opens the row). -->
 		{#if sessionRow?.outsideTmux}

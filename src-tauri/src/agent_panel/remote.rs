@@ -34,7 +34,7 @@
 //! Everything here decides from values; the commands that run it are in
 //! `commands/agent_panel.rs`.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::future::Future;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -45,7 +45,7 @@ use super::{
     background_session_tmux_name, cannot_show_message, claude_attach_check, is_claude_attach_id, lock_ignoring_poison,
     AgentPanelOpen, AGENT_PANE_NOT_FOUND_MESSAGE, BACKGROUND_ATTACH_GRACE,
 };
-use crate::agents::attached::{attach_background_clients_keyed, BackgroundClientsInput};
+use crate::agents::attached::{attach_background_clients_keyed, background_pane_pids, BackgroundClientsInput};
 use crate::agents::claude_cli::{first_nonempty_line, ClaudeSession};
 use crate::agents::process::ProcessFacts;
 use crate::agents::remote::{
@@ -199,37 +199,55 @@ fn tie_background_clients(
     facts: &HashMap<i32, ProcessFacts>,
     now_ms: u64,
 ) -> Vec<AgentRow> {
-    let Some(panes) = read.panes.as_ref() else {
+    if read.panes.is_none() {
         return rows;
-    };
-    let titles: HashMap<i32, TmuxPaneTitle> = panes
-        .iter()
-        .map(|(pid, pane)| (*pid, TmuxPaneTitle { session_name: pane.session_name.clone(), title: pane.title.clone() }))
-        .collect();
+    }
+    let mut rows =
+        with_background_clients(read, facts, now_ms, |input| attach_background_clients_keyed(rows, input, &|pid| remote_pid_key(host, pid)));
+    sort_rows(&mut rows);
+    rows
+}
+
+/// requirements.md #134 契約1: the panes of a machine's tmux attached to a
+/// background session, from one run's output (the same run as
+/// [`remote_panel_read`]); `None` when the run does not know the panes.
+pub fn remote_background_panes(stdout: &str) -> Result<Option<HashSet<i32>>, RemoteFailure> {
+    let read = parse_remote_output(stdout)?;
+    // The time is only for the rows.
+    Ok(with_background_clients(&read, &facts_from_ps(&read.ps), 0, background_pane_pids))
+}
+
+/// `f` over the run's own `ps`, agents list and tmux panes, as
+/// [`BackgroundClientsInput`].
+fn with_background_clients<T>(
+    read: &RemoteRead,
+    facts: &HashMap<i32, ProcessFacts>,
+    now_ms: u64,
+    f: impl FnOnce(&BackgroundClientsInput<'_>) -> T,
+) -> T {
+    let titles: Option<HashMap<i32, TmuxPaneTitle>> = read.panes.as_ref().map(|panes| {
+        let title = |pane: &RemotePane| TmuxPaneTitle { session_name: pane.session_name.clone(), title: pane.title.clone() };
+        panes.iter().map(|(pid, pane)| (*pid, title(pane))).collect()
+    });
     let pids: Vec<i32> = read.ps.iter().map(|entry| entry.pid).collect();
     let facts_of = |pid: i32| facts.get(&pid).cloned();
     let parent_of = |pid: i32| facts.get(&pid).map(|f| f.parent);
     let no_tty = |_: i32| None;
     let pane_folder = |pid: i32| {
+        let panes = read.panes.as_ref()?;
         pane_up_the_parents(pid, &parent_of, panes).map(|(_, pane)| pane.current_path.clone()).filter(|path| !path.is_empty())
     };
-    let mut rows = attach_background_clients_keyed(
-        rows,
-        &BackgroundClientsInput {
-            sessions: &read.sessions,
-            pids: &pids,
-            facts_of: &facts_of,
-            tty_of: &no_tty,
-            cwd_of: &pane_folder,
-            panes: Some(&titles),
-            // No home: the folder as it is (as the machine's other rows).
-            home: read.home.as_deref().unwrap_or_default(),
-            now_ms,
-        },
-        &|pid| remote_pid_key(host, pid),
-    );
-    sort_rows(&mut rows);
-    rows
+    f(&BackgroundClientsInput {
+        sessions: &read.sessions,
+        pids: &pids,
+        facts_of: &facts_of,
+        tty_of: &no_tty,
+        cwd_of: &pane_folder,
+        panes: titles.as_ref(),
+        // No home: the folder as it is (as the machine's other rows).
+        home: read.home.as_deref().unwrap_or_default(),
+        now_ms,
+    })
 }
 
 /// How long a kept read is used for a press or an attach without reading
@@ -251,6 +269,9 @@ struct HostReads {
     settled: u64,
     /// The last read kept and when it was made.
     kept: Option<(Arc<RemotePanelRead>, u64)>,
+    /// requirements.md #134: the panes attached to a background session in
+    /// that read; `None` when it does not know them.
+    background_panes: Option<HashSet<i32>>,
 }
 
 /// The last read of each host by the Agents panels (契約15: apart from the
@@ -281,12 +302,32 @@ impl RemotePanelReads {
         if seq > entry.settled {
             entry.settled = seq;
             entry.kept = kept;
+            entry.background_panes = None;
         }
     }
 
     /// Keep the read `seq` (made at `read_at_ms`) as the last read of `host`.
     pub fn keep(&self, host: &str, seq: u64, read: Arc<RemotePanelRead>, read_at_ms: u64) {
         self.settle(host, seq, Some((read, read_at_ms)));
+    }
+
+    /// requirements.md #134: the panes attached to a background session in the
+    /// read `seq` of `host`, kept with it (after [`Self::keep`]); nothing when
+    /// that read is not the one kept.
+    pub fn keep_background_panes(&self, host: &str, seq: u64, panes: Option<HashSet<i32>>) {
+        if let Some(entry) = self.lock().get_mut(host).filter(|entry| entry.settled == seq && entry.kept.is_some()) {
+            entry.background_panes = panes;
+        }
+    }
+
+    /// requirements.md #134: the panes attached to a background session in the
+    /// kept read of `host`, and when it was made; `None` without a read or
+    /// when it does not know them.
+    pub fn background_panes(&self, host: &str) -> Option<(HashSet<i32>, u64)> {
+        let hosts = self.lock();
+        let entry = hosts.get(host)?;
+        let (_, read_at_ms) = entry.kept.as_ref()?;
+        Some((entry.background_panes.clone()?, *read_at_ms))
     }
 
     /// The read `seq` of `host` failed: no row of it may be pressed (契約8・14).

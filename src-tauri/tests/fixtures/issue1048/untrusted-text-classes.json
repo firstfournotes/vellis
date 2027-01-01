@@ -1,15 +1,17 @@
 {
-  "about": "Issue #1048: the character classes of sanitize_untrusted_text (Rust: src-tauri/src/agents/table.rs), as inclusive ranges of code points (hex). 'dropped' = the characters a one-character text loses (char::is_control = Cc, is_direction_mark, is_invisible_mark, and the joiners U+200C/U+200D, which have no neighbours there). 'joinable' = may_be_joined (is_emoji_for_joiner and is_joining_script): a joiner between two of the same such character stays. Both the Rust function and its TS twin sanitizeUntrustedText (src/lib/untrusted-text.ts) are checked against these over every code point (surrogates excluded). Read by src-tauri/tests/acceptance_issue1048.rs and src/lib/untrusted-text.issue1048.acceptance.test.ts.",
+  "about": "Issue #1048: the character classes of sanitize_untrusted_text (Rust: src-tauri/src/agents/table.rs), as inclusive ranges of code points (hex). 'dropped' = the characters a one-character text loses (char::is_control = Cc, is_direction_mark, is_invisible_mark, and the joiners U+200C/U+200D, which have no neighbours there). 'joinable' = may_be_joined (is_emoji_for_joiner and is_joining_script): a joiner between two of the same such character stays. Both the Rust function and its TS twin sanitizeUntrustedText (src/lib/untrusted-text.ts) are checked against these over every code point (surrogates excluded). Read by src-tauri/tests/acceptance_issue1048.rs and src/lib/untrusted-text.issue1048.acceptance.test.ts. Issue #1222 added U+180E, U+2061-2064 and the tag characters U+E0000-E007F to 'dropped' (so U+180E left the Mongolian range of 'joinable').",
   "dropped": [
     ["0000", "001F"],
     ["007F", "009F"],
     ["00AD", "00AD"],
     ["061C", "061C"],
+    ["180E", "180E"],
     ["200B", "200F"],
     ["2028", "202E"],
-    ["2060", "2060"],
+    ["2060", "2064"],
     ["2066", "2069"],
-    ["FEFF", "FEFF"]
+    ["FEFF", "FEFF"],
+    ["E0000", "E007F"]
   ],
   "joinable": [
     ["1F000", "1FAFF"],
@@ -41,6 +43,7 @@
     ["0F00", "0FFF"],
     ["1000", "109F"],
     ["1780", "17FF"],
-    ["1800", "18AF"]
+    ["1800", "180D"],
+    ["180F", "18AF"]
   ]
 }

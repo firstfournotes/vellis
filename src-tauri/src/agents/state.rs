@@ -19,7 +19,7 @@ use tauri::{AppHandle, Emitter, Manager, Runtime};
 
 use crate::fs::uri::Uri;
 
-use super::attached::{attach_background_clients, read_pane_titles, BackgroundClientsInput};
+use super::attached::{attach_background_clients, background_pane_pids, read_pane_titles, BackgroundClientsInput};
 use super::claude_cli::{
     find_in_path, is_executable_file, login_shell_path, parse_agents_json,
     run_agents_json_with_path, with_install_dirs, AgentsFailure, BackgroundState, ClaudeSession,
@@ -139,6 +139,13 @@ struct Inner {
     /// requirements.md #102 契約3 の 2: the document windows that show the
     /// Agents panel.
     panel_windows: HashSet<String>,
+    /// requirements.md #134 契約8: the window in front has tabs of this Mac's
+    /// tmux ([`crate::background_tabs`]).
+    tabs_shown: bool,
+    /// requirements.md #134 契約1: this Mac's panes attached to a background
+    /// session, as of the last list; `None` while unknown (the panes or the
+    /// agents list were not read, or their last read failed).
+    background_panes: Option<HashSet<i32>>,
     /// requirements.md #102 周回0 の 2: the Codex in tmux of the last list,
     /// whose panes the next read of tmux attaches the relay to.
     relay_targets: Vec<RelayTarget>,
@@ -361,6 +368,27 @@ impl AgentsState {
     /// Whether any document window shows its Agents panel.
     pub fn panel_shown(&self) -> bool {
         !self.lock().panel_windows.is_empty()
+    }
+
+    /// requirements.md #134: whether the window `label` shows its panel.
+    pub fn panel_shown_in(&self, label: &str) -> bool {
+        self.lock().panel_windows.contains(label)
+    }
+
+    /// requirements.md #134 契約8: whether the window in front has tabs of
+    /// this Mac's tmux: the list is then read as often as for a shown panel.
+    pub fn set_tabs_shown(&self, shown: bool) {
+        self.lock().tabs_shown = shown;
+    }
+
+    pub fn tabs_shown(&self) -> bool {
+        self.lock().tabs_shown
+    }
+
+    /// requirements.md #134 契約1: this Mac's panes attached to a background
+    /// session, as of the last list; `None` while unknown.
+    pub fn background_panes(&self) -> Option<HashSet<i32>> {
+        self.lock().background_panes.clone()
     }
 
     /// Forget the panels of the windows that are gone.
@@ -713,19 +741,22 @@ impl AgentsState {
         // tmux pane is that pane's row; a `claude agents` pane whose session
         // cannot be told is an `agent view` row; the rest are outside tmux.
         // This Mac's rows only, before the roots (an `agent view` gets one).
-        let mut rows = attach_background_clients(
-            rows,
-            &BackgroundClientsInput {
-                sessions: &inner.sessions,
-                pids: &pids,
-                facts_of: &cached_facts,
-                tty_of: &tty_of,
-                cwd_of: &cwd_of,
-                panes: inner.tmux_pane_titles.as_ref(),
-                home: &home,
-                now_ms: now,
-            },
-        );
+        let clients = BackgroundClientsInput {
+            sessions: &inner.sessions,
+            pids: &pids,
+            facts_of: &cached_facts,
+            tty_of: &tty_of,
+            cwd_of: &cwd_of,
+            panes: inner.tmux_pane_titles.as_ref(),
+            home: &home,
+            now_ms: now,
+        };
+        // requirements.md #134: for the tabs. After a failed read the sessions
+        // are the ones read before: which panes are attached is not known.
+        let list_read = inner.failure.is_none() && inner.updated_at_ms.is_some();
+        let background_panes = if list_read { background_pane_pids(&clients) } else { None };
+        let mut rows = attach_background_clients(rows, &clients);
+        inner.background_panes = background_panes;
         // requirements.md #122 契約1〜7: each Claude Code row's subagents
         // (from their `meta.json`; only the sessions of the rows are read),
         // and the parent working while one runs. Before the groups, which
@@ -809,7 +840,7 @@ fn read_tmux_panes<R: Runtime>(app: &AppHandle<R>) -> (HashMap<i32, String>, Opt
 
 /// The default server of this Mac, through the tmux the tmux panel found
 /// (要件95); `None` without tmux.
-fn local_tmux_client<R: Runtime>(app: &AppHandle<R>) -> Option<TmuxClient> {
+pub(crate) fn local_tmux_client<R: Runtime>(app: &AppHandle<R>) -> Option<TmuxClient> {
     let path = app.try_state::<TmuxState>()?.tmux_path(login_shell)?;
     Some(TmuxClient::new(path, None))
 }
@@ -1056,7 +1087,8 @@ fn run_agents_json_list(program: &Path, path_env: &str) -> Result<Vec<ClaudeSess
 }
 
 /// Start the one thread that runs `claude agents --json` (契約3・10・11):
-/// every 2 s while the Agents window is shown, every 5 s while it is hidden,
+/// every 2 s while the Agents window (or a panel, or tabs of this Mac's tmux in
+/// the window in front: requirements.md #134) is shown, every 5 s otherwise,
 /// never two at once, not at all without a document window or a `claude`.
 pub fn start_poller(app: AppHandle) {
     let spawned = std::thread::Builder::new()
@@ -1094,7 +1126,7 @@ fn poll_loop(app: AppHandle) {
             (claude, inner.in_flight)
         };
         let ctx = PollContext {
-            agents_window_shown: shown_for_polling(shown, state.panel_shown()),
+            agents_window_shown: shown_for_polling(shown, state.panel_shown() || state.tabs_shown()),
             document_windows,
             claude_found: claude.is_some(),
             in_flight,

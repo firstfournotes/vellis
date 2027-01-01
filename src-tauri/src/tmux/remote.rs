@@ -24,7 +24,7 @@ use std::future::Future;
 use std::path::{Component, Path};
 
 use super::{
-    claude_launch_line, claude_name_env, escape_tmux_format, escape_tmux_name, front_folder, is_tmux_pane_id, is_tmux_session_id, newest_first, sanitize_tmux_session_name,
+    claude_launch_line, claude_name_env, escape_tmux_format, escape_tmux_name, front_folder, is_tmux_pane_id, is_tmux_session_id, newest_first, sanitize_tmux_session_name, selected_pane_line,
     session_exists_message, session_gone_message, session_row, shell_quote, tmux_literal_arg, unescape_tmux_name, TmuxLaunch, TmuxPaneInfo,
     TmuxSessionInfo, TmuxSessionRow, TMUX_EMPTY_NAME_MESSAGE,
 };
@@ -131,6 +131,51 @@ fi
 echo __VELLIS_TMUX_PANES_END__
 [ -z "$vl_tcut" ] || printf '__VELLIS_TMUX_TIMED_OUT__ %s\n' "$vl_twd"
 echo __VELLIS_TMUX_LIST_END__
+"#
+);
+
+/// requirements.md #134 契約1・10: the command that reads the selected pane of
+/// each tmux session of a machine (`SELECTED_PANES_FORMAT`, written out here),
+/// between the panes' marks, under the tmux watchdog. Nothing is changed on
+/// the machine. No server, or no tmux, prints an empty section; a tmux that
+/// does not answer prints [`REMOTE_TMUX_MARK_TIMED_OUT`] and any other failure
+/// nothing in place of the end mark. Its output: [`parse_remote_active_panes`].
+pub const REMOTE_ACTIVE_PANES_COMMAND: &str = concat!(
+    remote_tmux_preamble!(),
+    r#"vl_rc=0
+vl_out=""
+echo __VELLIS_TMUX_PANES_BEGIN__
+if [ -n "$vl_tmux" ]; then
+"#,
+    tmux_watchdog!(
+        @run "vl_out",
+        concat!(
+            r#"( ( "$vl_tmux" -u list-panes -a -F "#,
+            "'#{window_active}\t#{pane_active}\t#{pane_pid}\t#{session_name}'",
+            r#" 2>&1 </dev/null; printf '\n__VL_RC__ %s' "$?" ) | cat ) 3>&- &"#
+        )
+    ),
+    r#"  if [ "$vl_ttail" = 0 ]; then
+    vl_rc=cut
+  else
+    vl_rc=${vl_out##*__VL_RC__ }
+    vl_out=$(printf '%s' "${vl_out%__VL_RC__*}")
+    case "$vl_rc:$vl_out" in
+      0:*) ;;
+      *"no server running"*|*"error connecting to"*"(No such file or directory)"*)
+        vl_rc=0
+        vl_out=""
+        ;;
+    esac
+  fi
+fi
+case "$vl_rc" in
+  0)
+    [ -z "$vl_out" ] || printf '%s\n' "$vl_out"
+    echo __VELLIS_TMUX_PANES_END__
+    ;;
+  cut) printf '__VELLIS_TMUX_TIMED_OUT__ %s\n' "$vl_twd" ;;
+esac
 "#
 );
 
@@ -395,6 +440,42 @@ pub fn parse_remote_tmux_output(stdout: &str) -> Result<RemoteTmuxRead, RemoteFa
         }
     }
     Err(unreadable(format!("The output has no {} mark.", MARKS[next].trim_matches('_'))))
+}
+
+/// requirements.md #134 契約1: read one run of [`REMOTE_ACTIVE_PANES_COMMAND`]:
+/// each session's name → the process of its selected pane. Read as strictly as
+/// [`parse_remote_tmux_output`]: too long, too many panes, a mark missing or
+/// one line of another shape → `Unreadable`. A session whose only fault is a
+/// name over 256 bytes is left out alone; its panes count toward the limit.
+pub fn parse_remote_active_panes(stdout: &str) -> Result<HashMap<String, i32>, RemoteFailure> {
+    if stdout.len() > REMOTE_TMUX_OUTPUT_MAX_BYTES {
+        return Err(unreadable(format!("The output is larger than {REMOTE_TMUX_OUTPUT_MAX_BYTES} bytes.")));
+    }
+    let mut lines = stdout.lines().skip_while(|line| line.trim_end() != REMOTE_TMUX_MARK_PANES_BEGIN);
+    if lines.next().is_none() {
+        return Err(unreadable("The output has no start mark."));
+    }
+    let mut selected = HashMap::new();
+    let mut panes = 0usize;
+    for line in lines {
+        if line.trim_end() == REMOTE_TMUX_MARK_PANES_END {
+            return Ok(selected);
+        }
+        if let Some(value) = mark_value(line.trim_end(), REMOTE_TMUX_MARK_TIMED_OUT) {
+            return Err(timed_out(value));
+        }
+        let (is_selected, pid, name) = selected_pane_line(line)
+            .filter(|(_, pid, name)| *pid > 0 && is_tmux_name_of_any_length(name))
+            .ok_or_else(|| unreadable("A pane line cannot be read."))?;
+        panes += 1;
+        if panes > REMOTE_TMUX_MAX_PANES {
+            return Err(unreadable(format!("There are more than {REMOTE_TMUX_MAX_PANES} panes.")));
+        }
+        if is_selected && is_tmux_session_name(&name) {
+            selected.insert(name, pid);
+        }
+    }
+    Err(unreadable("The output has no end mark."))
 }
 
 // ---------------------------------------------------------------------------

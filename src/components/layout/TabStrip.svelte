@@ -18,6 +18,7 @@
 	  `onEmptyDoubleClick`(グループの最大化=(ag))
 	- 色(Issue #969・要件119 契約1・2): 選んでいるタブ=本文の地の色(--color-bg-surface)・選んでいないタブ=リストの地の一段濃い色
 	  (--color-tab-strip)。帯の下端とタブの右の線は --color-pane-border(Issue #1091)。ライト・ダーク・左右に分けたグループのリストとも同じ
+	- Background のセッションのタブ(要件134): 名前の前に印(BackgroundMark。ベルの点の後)、地に紫を重ねる(選んだタブは薄く)
 	- 印刷では描かない(<style> の印刷用の規則で隠す。print.css は触らない)
 -->
 <script lang="ts" module>
@@ -32,10 +33,13 @@
 		dirty: boolean;
 		/** 要件76 契約10: 表でないターミナルのタブが BEL を受けた(表になったら外が消す)。 */
 		bell?: boolean;
+		/** 要件134 契約1: Background のセッションのタブ。 */
+		background?: boolean;
 	}
 </script>
 
 <script lang="ts">
+	import BackgroundMark from '../BackgroundMark.svelte';
 	import Icon from '../Icon.svelte';
 
 	let {
@@ -132,6 +136,7 @@
 			class="tab"
 			class:active={tab.id === activeId}
 			class:dirty={tab.dirty}
+			class:background={tab.background}
 			role="tab"
 			data-testid="tab-{tab.id}"
 			data-tab-id={tab.id}
@@ -146,6 +151,9 @@
 			<span class="tab-label">
 				{#if tab.bell}
 					<span class="tab-bell" data-testid="tab-bell-{tab.id}" aria-label="Terminal bell"></span>
+				{/if}
+				{#if tab.background}
+					<BackgroundMark size={14} testid="tab-background-{tab.id}" />
 				{/if}
 				<span class="tab-title">{tab.title}</span>
 				{#if tab.hint !== null}
@@ -217,6 +225,19 @@
 		background-color: var(--color-bg-hover);
 	}
 
+	/*
+	 * 要件134 契約3: Background のタブは、今の地(帯・ポインタの重ね色・選んだタブの地)の上に紫を重ねる。選んだタブは薄く、文字は
+	 * ほかの選んだタブと同じ(下の .tab.active が勝つ)。
+	 */
+	.tab.background {
+		background-image: linear-gradient(var(--color-background-tab), var(--color-background-tab));
+		color: var(--color-background-tab-text);
+	}
+
+	.tab.background.active {
+		background-image: linear-gradient(var(--color-background-tab-active), var(--color-background-tab-active));
+	}
+
 	.tab.active {
 		background-color: var(--color-bg-surface);
 		color: var(--color-text-primary);
@@ -271,6 +292,11 @@
 		font-size: var(--text-xs);
 		overflow: hidden;
 		text-overflow: ellipsis;
+	}
+
+	/* 要件134 契約5: 紫の地では薄い字が読めないので、見出しと同じ色にする。 */
+	.tab.background .tab-hint {
+		color: inherit;
 	}
 
 	/* 未保存の印と閉じるボタンは同じ置き場(契約9 の 1)。 */

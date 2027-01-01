@@ -242,6 +242,12 @@ pub const TOKENS: &[(&str, TokenType)] = &[
     ("color-pane-border", TokenType::Color),
     ("color-tab-strip-focus", TokenType::Color),
     ("opacity-pane-dimmed", TokenType::Opacity),
+    // A Background session (req 134): its mark and word, the tints of its tab (not selected, selected; laid over the
+    // tab's own ground) and the text of its tab when not selected
+    ("color-background-session", TokenType::Color),
+    ("color-background-tab", TokenType::Color),
+    ("color-background-tab-active", TokenType::Color),
+    ("color-background-tab-text", TokenType::Color),
 ];
 
 /// A resolved theme, as sent to the front end (`get_theme`, `theme_changed`).

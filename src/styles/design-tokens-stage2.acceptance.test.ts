@@ -65,6 +65,8 @@ const BUILD_SCRIPT = resolve(REPO_ROOT, 'scripts/build-theme-css.mjs');
  * + 要件119 で改めた(2026-12-20・仕様の変更に合わせる): タブの帯の色の 1 名 = 99 名
  * + 2026-12-20 Issue #1091(由谷が案A を選んだ)で改めた(仕様の変更に合わせる。根拠= Issue #1091): 前は 99 名。今はグループの境目の線の色・
  *   帯の青み・フォーカスしていないグループの濃さの 3 名 = 102 名。
+ * + 要件134 で改めた(2026-12-24・仕様の変更に合わせる=req-134.md 契約2・3・6): 前は 102 名。今は Background のセッションの紫の
+ *   4 名(印と文字・濃い地・薄い地・選んでいないタブの文字)を足して 106 名。
  */
 const TOKEN_NAMES: readonly string[] = [
 	'--color-bg-base', '--color-bg-surface', '--color-bg-raised', '--color-bg-hover', '--color-bg-active',
@@ -99,6 +101,8 @@ const TOKEN_NAMES: readonly string[] = [
 	'--color-tab-strip',
 	// 2026-12-20 Issue #1091 で改めた(仕様の変更に合わせる。根拠= Issue #1091): グループの境目の線の色・帯の青み・濃さの 3。
 	'--color-pane-border', '--color-tab-strip-focus', '--opacity-pane-dimmed',
+	// 要件134 で改めた(2026-12-24・仕様の変更に合わせる=req-134.md 契約2・3・6): Background のセッションの紫の 4。
+	'--color-background-session', '--color-background-tab', '--color-background-tab-active', '--color-background-tab-text',
 ];
 
 /**
@@ -112,6 +116,8 @@ const STAGE2_COMPONENT_FILES = [
 	// 要件111 ステージ1(2026-12-18・根拠= req-111.md 契約1): AgentSessionsPanel.svelte と TmuxPanel.svelte はパネルごと無くなり、Sessions の
 	// パネル SessionsPanel.svelte 1 つになった。外すのは部品が無くなったため・足すのは AC-56-3 の部品の集合への追加=由谷の常の扱い(承認不要・記帳する)。
 	'AudioViewer.svelte',
+	// 要件134(2026-12-24・根拠= req-134.md 契約2・6): Background のセッションの印(重なった層)。タブ・Sessions のパネル・Agents の窓が使う。色はトークンだけ。AC-56-3 の部品の集合への追加=由谷の常の扱い(承認不要・記帳する)。
+	'BackgroundMark.svelte',
 	// 要件96 段階1(2026-12-06): ブランチのツリーのタブ。色はトークンだけ。AC-56-3 の部品の集合への追加=由谷の常の扱い(承認不要・記帳する)。
 	'BranchesView.svelte',
 	// 要件130(2026-12-22): Help ▸ Keyboard Shortcuts のタブの中身。色はトークンだけ。AC-56-3 の部品の集合への追加(承認不要・記帳する)。
@@ -651,7 +657,8 @@ describe('契約 7 第2段 (e) color-scheme: app.css で標準部品もモード
 // Issue #1052 で改めた(2026-12-15・仕様の変更に合わせる): 98 名(+ 使用量の棒の黄の 1)。
 // 要件119 で改めた(2026-12-20・仕様の変更に合わせる): 99 名(+ タブの帯の色の 1)。
 // 2026-12-20 Issue #1091(由谷が案A を選んだ)で改めた(仕様の変更に合わせる。根拠= Issue #1091): 前は 99 名。今は 102 名(+ 境目の線の色・帯の青み・濃さの 3)。
-describe('AC-56-22 ダークのまま印刷の固定(CSS 側): theme.css の @media print は 1 つ・:root:root:root・102 名= Default のライトの値', () => {
+// 要件134 で改めた(2026-12-24・仕様の変更に合わせる=req-134.md 契約2・3・6): 前は 102 名。今は 106 名(+ Background のセッションの紫の 4)。
+describe('AC-56-22 ダークのまま印刷の固定(CSS 側): theme.css の @media print は 1 つ・:root:root:root・106 名= Default のライトの値', () => {
 	test('@media print のブロックがちょうど 1 つ', () => {
 		expect(printRulesOf(readText(THEME_CSS)).atRules.length).toBe(1);
 	});
